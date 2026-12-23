@@ -61,6 +61,12 @@ const IMAGE_ONLY_TEXT_THRESHOLD = 50;
  * Exported so the test scaffold can construct an over-cap buffer without hard-coding the value.
  */
 export const MAX_PDF_BYTES = 50 * 1024 * 1024; // 50 MB
+/**
+ * What a PDF download is allowed: the size cap, and a total time for the whole
+ * transfer. A PDF is large and is read whole, so it gets more time than a
+ * request's default total. Spread into the options of every fetch of a PDF.
+ */
+export const PDF_DOWNLOAD_LIMITS = { maxBodyBytes: MAX_PDF_BYTES, totalTimeoutMs: 5 * 60 * 1000 } as const;
 
 /**
  * Wall-clock timeout for the pdf-parse call in milliseconds (30 s). If the parse does not

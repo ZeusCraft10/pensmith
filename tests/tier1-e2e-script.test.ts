@@ -42,11 +42,11 @@
 
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { asText, E2E_SCRIPT, loadE2e, loopEgress, loopRecording, readLoopRun, REAL_LOOP_DIR, REAL_PAPER, RECORDING_FILES, syntheticStream, toolResult, toolUse, type E2eScript, type Line, type LoopRecording } from './lib/loop-recording.js';
 import { PLUGIN_DIR } from './lib/built-plugin.js';
 import { withEnv } from './lib/env.js';
@@ -442,6 +442,28 @@ test('--check reads the committed recording from its folder: it passes with no w
   assert.equal(run(dir).status, 0, 'a copy of the folder is the same recording');
   writeFileSync(join(dir, RECORDING_FILES.egress), asText([...real().egress, { host: 'api.anthropic.com', purpose: 'model' }]));
   assert.equal(run(dir).status, 1);
+});
+
+/** Whether the `yaml` package resolves from a folder that has `dir` among its ancestors, as a `node_modules` folder in any of them. */
+const holdsYamlAbove = (dir: string): boolean => {
+  for (let at = resolve(dir); ; at = dirname(at)) {
+    if (existsSync(join(at, 'node_modules', 'yaml'))) return true;
+    if (dirname(at) === at) return false;
+  }
+};
+
+test('the script loads where no dependency is installed: --check on a folder with no stream says so, from a copy of scripts/ with no node_modules above it', { skip: holdsYamlAbove(tmpdir()) ? 'a node_modules folder with yaml sits above the temp folder, so no copy there is bare' : false }, (t) => {
+  // scripts/tier1-e2e.mjs reads the command the skill runs from scripts/skill-command.mjs, and that module is what the script, the smoke and the tests share. The
+  // script is run by hand on a machine that may have installed nothing, to check a recording it was given: reading the skill's YAML at import time (the `yaml`
+  // package) would stop it before it printed anything.
+  const dir = mkdtempSync(join(tmpdir(), 'pensmith-e2e-bare-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  cpSync(dirname(E2E_SCRIPT), join(dir, 'scripts'), { recursive: true });
+  mkdirSync(join(dir, 'empty'));
+  const r = spawnSync(process.execPath, [join(dir, 'scripts', 'tier1-e2e.mjs'), '--check', join(dir, 'empty')], { cwd: dir, encoding: 'utf8' });
+  assert.doesNotMatch(r.stderr, /ERR_MODULE_NOT_FOUND|Cannot find package/, r.stdout + r.stderr);
+  assert.match(r.stdout + r.stderr, /holds no stream\.jsonl/, r.stdout + r.stderr);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
 });
 
 test('a main-session Read of a file a gate lists in `show` is not a read of the work, and a Read of any other file there still fails', () => {

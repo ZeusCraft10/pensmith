@@ -204,31 +204,34 @@ function proxyClientFactory(origin: URL, opts: object): Dispatcher {
  * Where a request was when its deadline passed: its host was still being
  * looked up (by the SSRF guard before it was handed on, or by the direct
  * connection opened for it), the proxy had not opened its tunnel, or it had
- * been sent and no response head came back.
+ * been sent and no response head came back, or the head came and the body had
+ * not finished arriving within the total the request was allowed.
  */
-export type DeadlineStage = 'lookup' | 'tunnel' | 'response';
+export type DeadlineStage = 'lookup' | 'tunnel' | 'response' | 'body';
 
 const DEADLINE_TEXT: Record<DeadlineStage, (host: string, timeoutMs: number) => string> = {
   lookup: (host, ms) => `http: looking up ${host} took more than ${ms} ms, so nothing was sent (deadline exceeded)`,
   tunnel: (host, ms) => `http: the proxy did not open a tunnel to ${host} within ${ms} ms (deadline exceeded)`,
   response: (host, ms) => `http: no response from ${host} within ${ms} ms (deadline exceeded)`,
+  body: (host, ms) => `http: ${host} was still sending its answer after ${ms} ms (deadline exceeded)`,
 };
 
-/** No response headers arrived within the request's timeout. */
+/** The response headers, or the whole body, did not arrive within the time the request was given. */
 export class HttpDeadlineError extends Error {
   readonly code = 'PENSMITH_HTTP_DEADLINE';
   readonly stage: DeadlineStage;
   /**
    * False when the request was still being looked up, or still waiting for
    * the proxy to open its tunnel: none of it reached the server, and sending
-   * it again is safe.
+   * it again is safe. A body that ran out of time was answered by the server,
+   * which has done its work on the request.
    */
   readonly mayHaveReachedServer: boolean;
   constructor(url: string, timeoutMs: number, stage: DeadlineStage) {
     super(DEADLINE_TEXT[stage](new URL(url).host, timeoutMs));
     this.name = 'HttpDeadlineError';
     this.stage = stage;
-    this.mayHaveReachedServer = stage === 'response';
+    this.mayHaveReachedServer = stage === 'response' || stage === 'body';
   }
 }
 
@@ -271,12 +274,14 @@ export function causeChain(err: unknown): Error[] {
 /**
  * Which deadline `err`, or an error it was caused by, says was missed: the
  * answer did not start ('head', after a request that may have reached the
- * server) or a streamed body went quiet partway ('idle', from undici). An SDK
- * wraps both as a connection or generic error, which they are not.
+ * server) or it stopped arriving partway ('idle': a streamed body that went
+ * quiet, from undici, or one that was still being sent when its total time
+ * ran out). An SDK wraps both as a connection or generic error, which they
+ * are not.
  */
 export function missedDeadline(err: unknown): 'head' | 'idle' | null {
   for (const e of causeChain(err)) {
-    if (e instanceof HttpDeadlineError && e.mayHaveReachedServer) return 'head';
+    if (e instanceof HttpDeadlineError && e.mayHaveReachedServer) return e.stage === 'body' ? 'idle' : 'head';
     if ((e as { code?: unknown }).code === 'UND_ERR_BODY_TIMEOUT') return 'idle';
   }
   return null;
@@ -770,6 +775,15 @@ export interface FetchOptions {
    * quiet for longer than it.
    */
   timeoutMs?: number;
+  /**
+   * How long one attempt may take in all, from the request to the last byte of
+   * the body. `timeoutMs` alone cannot say: a host that sends one byte every
+   * few seconds is never quiet for that long. Default four times `timeoutMs`,
+   * and never less than it. Past it the request fails with an HttpDeadlineError
+   * of stage 'body', which is not sent again. Pass more for a document that is
+   * large and is read whole (a PDF).
+   */
+  totalTimeoutMs?: number;
   /** Skip the cache entirely (read AND write). */
   noCache?: boolean;
   /**
@@ -1128,6 +1142,8 @@ async function writeCache(key: string, response: HttpResponse): Promise<void> {
 //   Constants
 // ============================================================
 const DEFAULT_TIMEOUT_MS = 30_000;
+/** How many times `timeoutMs` one attempt may take in all, when a caller does not say. */
+const TOTAL_TIMEOUT_FACTOR = 4;
 
 /** The default limit on one response body: far above any registry answer. */
 const DEFAULT_MAX_BODY_BYTES = 64 * 1024 * 1024;
@@ -1146,6 +1162,16 @@ function bodyless(method: string, status: number): boolean {
 }
 
 /**
+ * Destroy a body nobody will read. Destroying an unread body aborts it: undici
+ * emits an 'error' event on the next tick, and with no listener Node ends the
+ * process, after the caller has already handled the refusal that led here.
+ */
+function discardBody(body: Dispatcher.ResponseData['body']): void {
+  body.on('error', () => { /* the abort is the point */ });
+  body.destroy();
+}
+
+/**
  * Refuse a response whose declared length is already past `limit`, destroying
  * its unread body first.
  */
@@ -1158,7 +1184,7 @@ function assertDeclaredLength(
   const v = rh['content-length'];
   const declared = Number(Array.isArray(v) ? v[0] : v);
   if (Number.isFinite(declared) && declared > limit) {
-    body.destroy();
+    discardBody(body);
     throw new ResponseTooLargeError(url, limit);
   }
 }
@@ -1240,7 +1266,8 @@ function isRetryable(err: unknown, method: string): boolean {
     if (e.status === 429) return true;
     return RETRYABLE_STATUSES.has(e.status) && IDEMPOTENT_METHODS.has(method);
   }
-  if (err instanceof HttpDeadlineError) return !mustNotResend(err, method);
+  // A host that kept sending past the total it was given would only be given the whole time again.
+  if (err instanceof HttpDeadlineError) return err.stage !== 'body' && !mustNotResend(err, method);
   return typeof e.code === 'string' && RETRYABLE_ERR_CODES.has(e.code) && !mustNotResend(err, method);
 }
 
@@ -1361,6 +1388,7 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
   const ttlMs = requestTtlMs(opts);
   const key = requestCacheKey(method, url, opts);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const totalTimeoutMs = Math.max(opts.totalTimeoutMs ?? timeoutMs * TOTAL_TIMEOUT_FACTOR, timeoutMs);
 
   // --- 1. Cache short-circuit (GET only, opt-in) ---
   if (method === 'GET' && !opts.noCache) {
@@ -1390,6 +1418,7 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
   const untrusted = opts.untrusted === false ? false
     : (source === 'generic' || opts.untrusted === true);
   const callOnce = async (): Promise<HttpResponse> => {
+    const started = Date.now();
     const { statusCode, headers: rh, body } = await openResponse(url, {
       method,
       headers,
@@ -1398,16 +1427,27 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
       untrusted,
       purpose: asked.purpose,
     });
+    // undici gives up on a body that is quiet for timeoutMs, and a host that
+    // sends a byte every so often is never quiet. The whole attempt has a
+    // total of its own, counted from the request; it is armed once the head is
+    // in, because until then the head's deadline rules.
+    const bodyTimer = setTimeout(() => {
+      body.destroy(new HttpDeadlineError(url, totalTimeoutMs, 'body'));
+    }, Math.max(0, started + totalTimeoutMs - Date.now()));
     // Read the raw bytes once, stopping at the size limit. `text`
     // is the UTF-8 decode for text consumers; `bodyBytes` preserves the exact
     // bytes for binary content (PDFs fetched by URL).
     let bodyBytes: Buffer;
-    if (bodyless(method, statusCode)) {
-      await body.dump();
-      bodyBytes = Buffer.alloc(0);
-    } else {
-      assertDeclaredLength(rh, body, url, maxBodyBytes);
-      bodyBytes = await readCapped(body, url, maxBodyBytes);
+    try {
+      if (bodyless(method, statusCode)) {
+        await body.dump();
+        bodyBytes = Buffer.alloc(0);
+      } else {
+        assertDeclaredLength(rh, body, url, maxBodyBytes);
+        bodyBytes = await readCapped(body, url, maxBodyBytes);
+      }
+    } finally {
+      clearTimeout(bodyTimer);
     }
     const text = bodyBytes.toString('utf8');
     const flatHeaders: Record<string, string> = {};
@@ -1648,7 +1688,9 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
     }
     const { statusCode, headers: rh, body: resBody } = head;
     if (bodyless(method, statusCode)) {
-      resBody.destroy();
+      // Not dump(): llhttp reads the body a 205 declares, and nothing here ends
+      // that wait but the body going quiet, which a trickle never does.
+      discardBody(resBody);
       return new Response(null, { status: statusCode, headers: responseHeaders(rh) });
     }
     assertDeclaredLength(rh, resBody, url, opts.maxBodyBytes);

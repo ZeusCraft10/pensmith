@@ -70,7 +70,8 @@ import { isOfflineMode } from '../network-mode.js';
 import { oneLine } from './verdict-rows.js';
 import { arxivDoi, arxivFromDoi, normalizeDoi, sameDoi } from '../doi.js';
 import type { WorkRecord } from '../sources/work-record.js';
-import { claimedWork, listsNoAuthors, matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
+import { listsNoAuthors, matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
+import { claimedFromEntry } from './claimed-work.js';
 import { containerIsbn, failureList, LISTED_EDITION_ADVICE, registryList, resolveId, workIdentifiers, type IdResolution, type WorkId } from './resolve.js';
 import { lookupArxiv } from '../sources/arxiv.js';
 
@@ -310,10 +311,9 @@ async function verdictForRecord(ctx: CiteContext, work: ClaimedWork, id: WorkId,
   const compared = await withPeople(record, id);
   // A "RETRACTED:" label a publisher put on the title is not part of it, on
   // either side.
-  const m = matchWork(
-    { ...work, title: withoutRetractionLabel(work.title) },
-    { ...compared, title: withoutRetractionLabel(record.title) },
-  );
+  const claimed: ClaimedWork = { ...work, title: withoutRetractionLabel(work.title) };
+  if (work.alsoTitle !== undefined) claimed.alsoTitle = withoutRetractionLabel(work.alsoTitle);
+  const m = matchWork(claimed, { ...compared, title: withoutRetractionLabel(record.title) });
   const source = `the ${record.registry} record for ${id.shown}`;
   const notes = m.notes.length > 0 ? ` (${m.notes.join('; ')})` : '';
   // A registry may answer an alias DOI with the work's canonical DOI.
@@ -352,7 +352,7 @@ async function verdictForCitekey(
   if (!claimed) {
     return result(ck, 'FABRICATED', 'citekey not in .paper/CITATIONS.bib (drafter invented)');
   }
-  const work = claimedWork(claimed, fields);
+  const work = await claimedFromEntry(claimed, fields);
   if (!work.title || work.authors.length === 0) {
     return result(ck, 'MIS-CITED', 'claimed citation metadata incomplete (empty title or no authors)');
   }

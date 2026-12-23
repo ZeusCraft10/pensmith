@@ -62,6 +62,8 @@ interface NamedWork {
 /** A work as its own PDF prints it: its whole title, and its authors' family names for the byline. */
 export interface PrintedWork extends NamedWork {
   title: string;
+  /** Another reading of the same title, which the PDF is the work's when it prints as well (ClaimedWork.alsoTitle). */
+  alsoTitle?: string;
 }
 
 export type Hydration =
@@ -1364,11 +1366,25 @@ function supplementToHeads(work: NamedWork, opening: readonly string[], i: numbe
   return !SUPPLEMENT_NOTE.test(mid) && (namedIn(work, [mid]) || THE_WORK.test(mid));
 }
 
-/** What the opening of a PDF's `text` shows about whether it is `work` (PdfIdentity). */
+const IDENTITY_RANK: Readonly<Record<PdfIdentity['kind'], number>> = { refuted: 0, uncertain: 1, confirmed: 2 };
+
+/**
+ * What the opening of a PDF's `text` shows about whether it is `work`
+ * (PdfIdentity): the best of what it shows for each reading of the work's
+ * title, the second looked at only when the first does not confirm it.
+ */
 export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
+  const first = identityByTitle(text, work, work.title);
+  if (first.kind === 'confirmed' || work.alsoTitle === undefined) return first;
+  const also = identityByTitle(text, work, work.alsoTitle);
+  return IDENTITY_RANK[also.kind] > IDENTITY_RANK[first.kind] ? also : first;
+}
+
+/** What the opening of a PDF's `text` shows about whether it is `work`, looking for the title `printed`. */
+function identityByTitle(text: string, work: NamedWork, printed: string): PdfIdentity {
   const opening = openingLines(text);
   const blockEnd = titleBlock(opening).length;
-  const title = letters(work.title);
+  const title = letters(printed);
   // The opening's letters run together, and where each line's start in them.
   const folded = opening.map(letters);
   const starts: number[] = [];
@@ -1457,7 +1473,7 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
   }
   if (doubt !== undefined) return { kind: 'uncertain', why: doubt };
   if (refutedBy !== undefined) return { kind: 'refuted', why: `not the cited work: ${refutedBy}` };
-  return { kind: 'refuted', why: `could not be confirmed as the cited work: its opening does not print its title, "${work.title}"` };
+  return { kind: 'refuted', why: `could not be confirmed as the cited work: its opening does not print its title, "${printed}"` };
 }
 
 /** The lines of a PDF's `text` that `hydrateFromText` may ask Crossref about as its title, in the order it asks them: all that leaves the machine for the search. */

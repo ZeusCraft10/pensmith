@@ -73,12 +73,18 @@ asymmetry precedent, keeping one workflow body per verb).
      its opening (before any reference list) whose work's title and byline
      head the PDF (the byline next to the title, and nothing above it that
      could be another work's title: only page furniture such as a running
-     head, a label or a permission notice, or prose, may be), else a Crossref
-     title search whose hit's whole title heads the PDF the same way and an
-     author the opening names; two hits named alike are refused. A PDF whose
-     identity is in doubt, or a notice about a work (an erratum, a
-     correction, a comment, a book review, a withdrawal), is refused (exit
-     2): add it by its DOI instead, `pensmith add <doi>`.
+     head, a label or a permission notice, or prose, may be; a title that the
+     extraction ran together is read by its letters, and a DOI that no
+     registry holds is asked for again in up to two shorter forms, cut where
+     a web address, a date or a word ran into it), else a Crossref title
+     search (up to three lines chosen by their shape, never an e-mail
+     address, a sidebar's field or a line under the title's byline) whose
+     hit's whole title heads the PDF the same way and an author the opening
+     names; two hits named alike are refused. A PDF whose identity is in
+     doubt, or a notice about a work (an erratum, a correction, a comment, a
+     book review, a withdrawal), is refused (exit 2): add it by its DOI
+     instead, `pensmith add <doi>`, or, when the PDF prints no DOI or arXiv
+     ID, from a `.bib` entry, `pensmith add refs.bib`.
    - **URL** → `httpFetch` (the http.ts chokepoint, with its SSRF guard) →
      PDF bytes go the PDF path; an HTML page's citation `<meta>` DOI goes the
      DOI path.

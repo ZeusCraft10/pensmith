@@ -14,7 +14,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { PDFDocument, PDFName } from 'pdf-lib';
-import { scanExportFile, scanText } from '../bin/lib/trace-scan.js';
+import { scanExportBuffer, scanExportFile, scanText, type TraceFinding, type TraceScanContext } from '../bin/lib/trace-scan.js';
+import { escapeLatexText, latexEscapeGap, latexUnescape, latexUnescapeLoosely } from '../bin/lib/csl-html.js';
+import { AUTHOR_PATHS_CODE, AUTHOR_PATHS_PROSE } from './lib/author-paths.js';
 import { pandocLikeDocx } from './lib/docx-fixture.js';
 import { FENCE_OPEN } from './lib/fence.js';
 
@@ -175,4 +177,253 @@ test("done: a compiled draft holding one of pensmith's marks is refused before t
   assert.doesNotMatch(out, /"pending"|plagiarism/i, 'no audit ran and nothing was asked');
   assert.ok(!existsSync(join(root, '.paper', 'gates', 'export.json')), 'no confirmation is kept');
   nothingExported(root);
+});
+
+// The author's own paths. The exported file writes them in its format's
+// escaping (`deep\_learning` in LaTeX, `&lt;user&gt;` in a docx), so the
+// scan must read them back before it asks whether the author typed them.
+const AUTHOR_PATHS = `${AUTHOR_PATHS_PROSE}\n\n${AUTHOR_PATHS_CODE}\n`;
+const TEX_PATHS = [
+  'Barrages change estuaries (Alpha, 2019). During training, checkpoints are written to /tmp/run\\_01/ckpt and the logs to /home/alice/deep\\_learning/logs for later analysis.',
+  "We cached the features in \\texttt{/tmp/feature\\_cache/train.npy} before training, and each user\\textquotesingle{}s checkpoints were written under \\texttt{/home/\\textless{}user\\textgreater{}/runs/exp\\_01}.",
+  '',
+].join('\n\n');
+
+async function scanTex(tex: string, ctx: TraceScanContext) {
+  return scanExportBuffer(Buffer.from(tex), 'DRAFT.tex', 'latex', ctx);
+}
+
+/** The scan found a path of this machine, though the author typed it. */
+function assertMachinePath(found: TraceFinding[], label = ''): void {
+  assert.ok(found.some((f) => f.what === 'local path of this machine'), `${label}${JSON.stringify(found)}`);
+}
+
+test('scanner: a path the author typed is the author\'s in a .tex, where the writer escaped its underscores and angle brackets', async () => {
+  const found = await scanTex(TEX_PATHS, { authorText: AUTHOR_PATHS });
+  assert.deepEqual(found, []);
+});
+
+test('scanner: a path the author did not type is still a trace in a .tex', async () => {
+  const found = await scanTex(TEX_PATHS, { authorText: 'Barrages change estuaries [@alpha2019].\n' });
+  const matches = found.filter((f) => f.what === 'absolute local path').map((f) => f.match);
+  assert.ok(matches.some((m) => m.startsWith('/tmp/run\\_01/ckpt')), JSON.stringify(found));
+  assert.ok(matches.some((m) => m.startsWith('/home/alice/deep\\_learning/logs')), JSON.stringify(found));
+  assert.ok(matches.some((m) => m.startsWith('/tmp/feature\\_cache/train.npy')), JSON.stringify(found));
+  assert.ok(matches.some((m) => m.startsWith('/home/\\textless')), JSON.stringify(found));
+  // A path of another shape than the author's is not excused by the unescaping.
+  const other = await scanTex('see /home/alice/other\\_dir/x', { authorText: AUTHOR_PATHS });
+  assert.equal(other.length, 1, JSON.stringify(other));
+});
+
+test('scanner: a path the author escaped by hand in the manuscript is still the author\'s in a .tex', async () => {
+  const text = 'checkpoints are written to /tmp/run\\_01/ckpt for later analysis';
+  assert.deepEqual(await scanTex(text, { authorText: text }), []);
+});
+
+test('scanner: a path of this machine is a trace in a .tex, though the author typed it and the writer escaped it', async () => {
+  const author = 'The logs are in /home/alice/deep_learning/logs and /home/al_ice/deep_learning.';
+  const tex = 'The logs are in /home/alice/deep\\_learning/logs and /home/al\\_ice/deep\\_learning.';
+  const alice = await scanTex(tex, { authorText: author, sensitivePaths: ['/home/alice'] });
+  assertMachinePath(alice);
+  // A folder whose own name has an underscore is written escaped in the file.
+  const underscore = await scanTex('The logs are in /home/al\\_ice/deep\\_learning.', {
+    authorText: 'The logs are in /home/al_ice/deep_learning.',
+    sensitivePaths: ['/home/al_ice'],
+  });
+  assertMachinePath(underscore);
+  // Pandoc writes a control word bare, and the one space after it ends the word, before a letter.
+  const tilde = await scanTex('The logs are in /home/a\\textasciitilde b/logs.', {
+    authorText: 'The logs are in /home/a~b/logs.',
+    sensitivePaths: ['/home/a~b'],
+  });
+  assertMachinePath(tilde);
+});
+
+test('scanner: a path the author typed is the author\'s in a docx body, and a docx property never borrows the author\'s words', async () => {
+  const file = tmp('paths.docx');
+  await pandocLikeDocx(file, '/home/someone');
+  const zip = await JSZip.loadAsync(readFileSync(file));
+  zip.file(
+    'word/document.xml',
+    '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="w"><w:body><w:p><w:r><w:t>/tmp/run_01/ckpt</w:t></w:r></w:p>' +
+      '<w:p><w:r><w:rPr><w:rStyle w:val="VerbatimChar"/></w:rPr><w:t>/home/&lt;user&gt;/runs/exp_01</w:t></w:r></w:p></w:body></w:document>',
+  );
+  zip.file('docProps/custom.xml', '<?xml version="1.0" encoding="UTF-8"?><Properties></Properties>');
+  zip.file('docProps/core.xml', '<?xml version="1.0" encoding="UTF-8"?><cp:coreProperties xmlns:cp="x" xmlns:dc="y"><dc:title>/home/&lt;user&gt;/runs</dc:title></cp:coreProperties>');
+  const bytes = await zip.generateAsync({ type: 'nodebuffer' });
+  const found = await scanExportBuffer(bytes, 'DRAFT.docx', 'docx', { authorText: AUTHOR_PATHS });
+  assert.deepEqual(
+    found.filter((f) => f.part === 'word/document.xml'),
+    [],
+    JSON.stringify(found),
+  );
+  // core.xml is a strict part: its path is found whatever the author typed.
+  assert.ok(
+    found.some((f) => f.part === 'docProps/core.xml' && f.what === 'absolute local path' && /\/home\/&lt;user/.test(f.match)),
+    JSON.stringify(found),
+  );
+  // The body of a docx whose author typed no such path keeps its findings.
+  const strange = await scanExportBuffer(bytes, 'DRAFT.docx', 'docx', { authorText: 'Barrages change estuaries.\n' });
+  assert.ok(strange.some((f) => f.part === 'word/document.xml' && f.what === 'absolute local path'), JSON.stringify(strange));
+  // A path of this machine in the body is a trace though the author typed it.
+  const sensitive = await scanExportBuffer(bytes, 'DRAFT.docx', 'docx', { authorText: AUTHOR_PATHS, sensitivePaths: ['/tmp/run_01'] });
+  assert.ok(sensitive.some((f) => f.part === 'word/document.xml' && f.what === 'local path of this machine'), JSON.stringify(sensitive));
+});
+
+test('latexUnescape: reads back what the offline writer and Pandoc escape', () => {
+  const plain = String.raw`a\b {c} & 100% $5 #1 x_y ~ ^ end`;
+  assert.equal(latexUnescape(escapeLatexText(plain)), plain);
+  assert.equal(latexUnescape(String.raw`/home/\textless{}user\textgreater{}/a\textbar{}b\^{}c\textquotesingle{}d`), "/home/<user>/a|b^c'd");
+  // A control word with no empty group is ended by the space after it, which is not text.
+  assert.equal(
+    latexUnescape(String.raw`a\textbar b a\textbar{} b x\textbackslash y /home/a\textasciitilde b`),
+    String.raw`a|b a| b x\y /home/a~b`,
+  );
+  // A match cut at the brace of `\textless{}` still reads.
+  assert.equal(latexUnescape(String.raw`/home/\textless`), '/home/<');
+  // A command that only starts like an escape is left as written.
+  assert.equal(latexUnescape(String.raw`\textlessfoo \texttt`), String.raw`\textlessfoo \texttt`);
+});
+
+// A writer wraps its lines. A path of this machine with a space in its name can
+// be broken at that space, and the file then names it across a line break.
+test('scanner: a path of this machine that the writer wrapped at its space is still found, escaped or not', async () => {
+  const sensitive = await scanTex('We keep xxxxxx the logs of every run made for the paper in /home/a\\_b\nc/x here.\n', {
+    authorText: 'We keep xxxxxx the logs of every run made for the paper in /home/a_b c/x here.\n',
+    sensitivePaths: ['/home/a_b c'],
+  });
+  assertMachinePath(sensitive);
+  // The same with nothing to escape, and in a format that reads nothing back.
+  for (const [format, file] of [['latex', 'D.tex'], ['md', 'D.md']] as const) {
+    const plain = await scanExportBuffer(Buffer.from('We keep the logs in /home/ab\nc/x here.\n'), file, format, {
+      authorText: 'We keep the logs in /home/ab c/x here.\n',
+      sensitivePaths: ['/home/ab c'],
+    });
+    assertMachinePath(plain, `${format}: `);
+  }
+  // A folder that only starts like it, or a wrap in another place, is not that path.
+  const other = await scanTex('We keep the logs in /home/a\\_b\nd/x here, and the rest in /home/a\\_bc\nc/y.\n', {
+    authorText: 'We keep the logs in /home/a_b d/x here, and the rest in /home/a_bc c/y.\n',
+    sensitivePaths: ['/home/a_b c'],
+  });
+  assert.deepEqual(other.filter((f) => f.what === 'local path of this machine'), [], JSON.stringify(other));
+});
+
+// A pattern for a path stops at a brace, and at the space that ends a bare
+// control word. The path goes on past both, so the whole path is what the
+// author's text must hold, not the part before the cut.
+test('scanner: a path cut inside an escape is excused only when the author typed all of it', async () => {
+  const author = 'We wrote under `/home/<user>/runs`.\n';
+  // The first part of a cited work's path is the author's; the rest is not.
+  const brace = await scanTex('\\texttt{/home/\\textless{}bob\\textgreater{}/private\\_keys}\n', { authorText: author });
+  assert.ok(brace.some((f) => f.what === 'absolute local path'), JSON.stringify(brace));
+  const bare = await scanTex('in /home/a\\textasciitilde bob/secret and more\n', { authorText: 'in /home/a~b/logs and more\n' });
+  assert.ok(bare.some((f) => f.what === 'absolute local path'), JSON.stringify(bare));
+  // Controls: the author typed all of it, so it is excused (a wrapped line included).
+  assert.deepEqual(
+    await scanTex('\\texttt{/home/\\textless{}bob\\textgreater{}/private\\_keys}\n', { authorText: 'Keys live in `/home/<bob>/private_keys`.\n' }),
+    [],
+  );
+  assert.deepEqual(
+    await scanTex('in /home/a\\textasciitilde bob/secret and more\n', { authorText: 'in /home/a~bob/secret and more\n' }),
+    [],
+  );
+  assert.deepEqual(
+    await scanTex('\\texttt{/home/\\textless{}user\\textgreater{}/runs/exp\\_01}.\n', { authorText: 'under `/home/<user>/runs/exp_01`.\n' }),
+    [],
+  );
+  assert.deepEqual(
+    await scanTex('in /home/a\\textbar\nb/secret and more\n', { authorText: 'in /home/a|b/secret and more\n' }),
+    [],
+  );
+});
+
+test('scanner: a path of this machine holding a bracket or a quotation mark is found in the .tex Pandoc writes', async () => {
+  // Pandoc writes `[` as `{[}`, `]` as `{]}`, and a `"` in prose as `''`.
+  const bracket = await scanTex('We keep the logs in /home/a{[}1{]}/x here.\n', {
+    authorText: 'We keep the logs in /home/a[1]/x here.\n',
+    sensitivePaths: ['/home/a[1]'],
+  });
+  assertMachinePath(bracket);
+  const quote = await scanTex("We keep the logs in /home/a''b/x here.\n", {
+    authorText: 'We keep the logs in /home/a"b/x here.\n',
+    sensitivePaths: ['/home/a"b'],
+  });
+  assertMachinePath(quote);
+  // Two apostrophes the author typed are still found as typed.
+  const typed = await scanTex("We keep the logs in /home/a''b/x here.\n", {
+    authorText: "We keep the logs in /home/a''b/x here.\n",
+    sensitivePaths: ["/home/a''b"],
+  });
+  assertMachinePath(typed);
+});
+
+test('latexUnescape: a bracket is read back, and two apostrophes only by the wider reading', () => {
+  assert.equal(latexUnescape('/home/a{[}1{]}/x'), '/home/a[1]/x');
+  // The inverse of escapeLatexText holds for text that looks like Pandoc's bracket.
+  for (const typed of ["it's {[}x{]} and ''", 'a{[}b']) assert.equal(latexUnescape(escapeLatexText(typed)), typed);
+  assert.equal(latexUnescape("a''b"), "a''b");
+  assert.equal(latexUnescapeLoosely("a''b {[}1{]}"), 'a"b [1]');
+});
+
+test('scanner: a bracket in a path cut inside its escape is excused only when the author typed all of it', async () => {
+  const cited = 'in /home/a{[}1{]}/secret and more\n';
+  const found = await scanTex(cited, { authorText: 'in /home/a[1]/x and more\n' });
+  assert.ok(found.some((f) => f.what === 'absolute local path'), JSON.stringify(found));
+  assert.deepEqual(await scanTex(cited, { authorText: 'in /home/a[1]/secret and more\n' }), []);
+});
+
+// scanText is exported, and a caller names the reading of a format's escapes
+// with three callbacks that are independent of one another: `unescape` reads
+// text back as typed, `searchAlso` widens the text as written for the search for
+// a path of this machine, and `escapeGap` joins a path that a pattern stopped
+// inside an escape. The scan keeps them in one reading inside the module.
+test('scanText: the callbacks of an escaped format excuse a path the author typed and join one cut inside an escape', () => {
+  const read = { unescape: latexUnescape, escapeGap: latexEscapeGap };
+  assert.deepEqual(scanText(TEX_PATHS, { authorText: AUTHOR_PATHS }, read), []);
+  // The one escape a caller leaves out is the one that is found.
+  assert.ok(scanText(TEX_PATHS, { authorText: AUTHOR_PATHS }).some((f) => f.what === 'absolute local path'));
+  // Each of the two reads a path that a pattern stopped inside a bracket's escape, alone or together.
+  const cited = 'in /home/a{[}1{]}/secret and more\n';
+  const wrong = { authorText: 'in /home/a[1]/x and more\n' };
+  assert.deepEqual(scanText(cited, wrong), [], 'with no gap read, the part before the brace is the author\'s');
+  for (const opts of [read, { escapeGap: latexEscapeGap }]) {
+    const found = scanText(cited, wrong, opts);
+    assert.ok(found.some((f) => f.what === 'absolute local path'), JSON.stringify(found));
+  }
+  assert.deepEqual(scanText(cited, { authorText: 'in /home/a[1]/secret and more\n' }, read), []);
+  // A metadata part gets no allowance, whatever the caller reads.
+  assert.ok(scanText(TEX_PATHS, { authorText: AUTHOR_PATHS }, { ...read, strict: true }).length > 0);
+});
+
+test('scanText: a path of this machine is found in the wider reading a caller names, with or without an unescape', () => {
+  const ctx = {
+    authorText: 'We keep the logs in /home/a"b/x here.\n',
+    sensitivePaths: ['/home/a"b'],
+  };
+  const text = "We keep the logs in /home/a''b/x here.\n";
+  const machine = (found: Array<{ what: string }>): boolean => found.some((f) => f.what === 'local path of this machine');
+  assert.ok(!machine(scanText(text, ctx)));
+  assert.ok(machine(scanText(text, ctx, { searchAlso: latexUnescapeLoosely })));
+  assert.ok(machine(scanText(text, ctx, { unescape: latexUnescape, searchAlso: latexUnescapeLoosely })));
+  // The wider reading is a search aid only: it never excuses a path the author did not type.
+  assert.ok(machine(scanText(text, { ...ctx, authorText: text }, { unescape: latexUnescape, searchAlso: latexUnescapeLoosely })));
+});
+
+test('scanText: the wider reading is taken from the text as written, not from the text read back', () => {
+  // Two toy readings that disagree: reading the text back first loses what the wider one needs.
+  const unescape = (t: string): string => t.replace('SECRET', 'x');
+  const searchAlso = (t: string): string => t.replace('SECRET', '/home/bob');
+  const found = scanText('see the SECRET folder', { sensitivePaths: ['/home/bob'] }, { unescape, searchAlso });
+  assert.deepEqual(found, [{ what: 'local path of this machine', match: '/home/bob' }]);
+  assert.deepEqual(scanText('see the SECRET folder', { sensitivePaths: ['/home/bob'] }, { unescape }), []);
+});
+
+test('latexUnescape: the one space that ends a bare control word is not a paragraph break', () => {
+  assert.equal(latexUnescape('a\\textbar b'), 'a|b');
+  assert.equal(latexUnescape('a\\textbar\nb'), 'a|b');
+  assert.equal(latexUnescape('a\\textbar \n  b'), 'a|b');
+  // A blank line after the word is the writer's paragraph break, and stays one.
+  assert.equal(latexUnescape('a\\textbar\n\nb'), 'a|\nb');
+  assert.equal(latexUnescape('a\\textbar\n\n\n\nb'), 'a|\n\n\nb');
 });

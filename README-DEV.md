@@ -13,10 +13,15 @@
   It has no `bin/` folder: claude.ai refuses a plugin with files in one, and
   `claude plugin validate --strict` fails on it. So Claude gets no `pensmith`
   command, and the skill runs the CLI by its path,
-  `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" <verb>`, the one command its
-  `allowed-tools` approves while the skill is active (in a live session that
-  was the turn that invoked it; after the user's next message the command
-  asked for permission again). The `scripts/` shims are for a terminal only.
+  `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" <verb>`. Its `allowed-tools`
+  is a list with a rule for each of the loop's own commands (`next --json`,
+  `status`, `--version`, `submit`, `verify`, `compile`, `done`) and no wider
+  one, while the skill is active (in a live session that was the turn that
+  invoked it; after the user's next message the command asked for permission
+  again). Any other pensmith command asks the user first: a rule cannot say
+  "with no option", so `gate answer` has none, and `add`, `ack`, `new` and
+  `done --yolo` are left to the user's own prompt. The `scripts/` shims are for
+  a terminal only.
 - `templates/`, `references/` — prompt templates, CSL styles, presets and
   locked user-facing copy, read at run time (and copied into `plugin/`).
 - `workflows/` — the older per-verb workflow notes; nothing at run time reads

@@ -90,6 +90,11 @@ test('citekey 8: Latin letters with no decomposition, Greek and Cyrillic surname
     ['Kılıç, Ayşe', 'kilic2020'],
     ['Dı́az, Sandra', 'diaz2020'],
     ['Naȷera, Ana', 'najera2020'],
+    ['Þórðarson, Jón', 'thordarson2020'],
+    ['Đokić, Milan', 'dokic2020'],
+    ['Ðurić, Ana', 'duric2020'],
+    ['Cœur, Marie', 'coeur2020'],
+    ['Gołąb, Piotr', 'golab2020'],
   ] as const) {
     const k = generateCitekey({ authors: [author], year: 2020 });
     assert.equal(k, key, author);

@@ -1,9 +1,10 @@
 // tests/yolo-inside-claude-code.test.ts — an approval skips only with a `--yolo`
 // the user typed.
 //
-// Inside Claude Code the session holds the command line, and the skill's
-// `allowed-tools` rule lets it run `done` with any arguments, so a `--yolo` it
-// adds is not the user's word. `done --yolo` there keeps the export
+// Inside Claude Code the session holds the command line and can type any
+// arguments (the skill's rules approve `done` with none, but the user's own
+// prompt can still allow `done --yolo`), so a `--yolo` it adds is not the
+// user's word. `done --yolo` there keeps the export
 // confirmation for a terminal: it exits 2, exports nothing and writes no
 // approval; `sketch --yolo` keeps the question whether to start the paper. In a
 // terminal the flag still skips the question, and the export's approval is

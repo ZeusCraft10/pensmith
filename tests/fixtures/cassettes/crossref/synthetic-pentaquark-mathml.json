@@ -1,0 +1,146 @@
+[
+ {
+  "scope": "https://api.crossref.org",
+  "method": "GET",
+  "path": "/works/10.1103/PhysRevLett.115.072001",
+  "status": 200,
+  "response": {
+   "status": "ok",
+   "message-type": "work",
+   "message-version": "1.0.0",
+   "message": {
+    "reference-count": 0,
+    "publisher": "American Physical Society (APS)",
+    "issue": "7",
+    "short-container-title": [
+     "Phys. Rev. Lett."
+    ],
+    "DOI": "10.1103/physrevlett.115.072001",
+    "type": "journal-article",
+    "created": {
+     "date-parts": [
+      [
+       2015,
+       8,
+       12
+      ]
+     ],
+     "date-time": "2015-08-12T14:00:00Z",
+     "timestamp": 1439388000000
+    },
+    "source": "Crossref",
+    "is-referenced-by-count": 0,
+    "title": [
+     "Observation of\n                    <mml:math xmlns:mml=\"http://www.w3.org/1998/Math/MathML\" display=\"inline\">\n                      <mml:mi>J</mml:mi>\n                      <mml:mo>/</mml:mo>\n                      <mml:mi>ψ</mml:mi>\n                      <mml:mi>p</mml:mi>\n                    </mml:math>\n                    Resonances Consistent with Pentaquark States in\n                    <mml:math xmlns:mml=\"http://www.w3.org/1998/Math/MathML\" display=\"inline\">\n                      <mml:mrow>\n                        <mml:msubsup>\n                          <mml:mi mathvariant=\"normal\">Λ</mml:mi>\n                          <mml:mi>b</mml:mi>\n                          <mml:mn>0</mml:mn>\n                        </mml:msubsup>\n                        <mml:mo stretchy=\"false\">→</mml:mo>\n                        <mml:mi>J</mml:mi>\n                        <mml:mo>/</mml:mo>\n                        <mml:mi>ψ</mml:mi>\n                        <mml:msup>\n                          <mml:mi>K</mml:mi>\n                          <mml:mo>−</mml:mo>\n                        </mml:msup>\n                        <mml:mi>p</mml:mi>\n                      </mml:mrow>\n                    </mml:math>\n                    Decays"
+    ],
+    "prefix": "10.1103",
+    "volume": "115",
+    "author": [
+     {
+      "given": "R.",
+      "family": "Aaij",
+      "sequence": "first",
+      "affiliation": [],
+      "role": [
+       {
+        "vocabulary": "crossref",
+        "role": "author"
+       }
+      ]
+     },
+     {
+      "given": "B.",
+      "family": "Adeva",
+      "sequence": "additional",
+      "affiliation": [],
+      "role": [
+       {
+        "vocabulary": "crossref",
+        "role": "author"
+       }
+      ]
+     },
+     {
+      "given": "M.",
+      "family": "Adinolfi",
+      "sequence": "additional",
+      "affiliation": [],
+      "role": [
+       {
+        "vocabulary": "crossref",
+        "role": "author"
+       }
+      ]
+     }
+    ],
+    "member": "16",
+    "published-online": {
+     "date-parts": [
+      [
+       2015,
+       8,
+       12
+      ]
+     ]
+    },
+    "container-title": [
+     "Physical Review Letters"
+    ],
+    "original-title": [],
+    "language": "en",
+    "subtitle": [],
+    "short-title": [],
+    "issued": {
+     "date-parts": [
+      [
+       2015,
+       8,
+       12
+      ]
+     ]
+    },
+    "references-count": 0,
+    "journal-issue": {
+     "issue": "7",
+     "published-online": {
+      "date-parts": [
+       [
+        2015,
+        8
+       ]
+      ]
+     }
+    },
+    "URL": "https://doi.org/10.1103/physrevlett.115.072001",
+    "ISSN": [
+     "0031-9007",
+     "1079-7114"
+    ],
+    "issn-type": [
+     {
+      "value": "0031-9007",
+      "type": "print"
+     },
+     {
+      "value": "1079-7114",
+      "type": "electronic"
+     }
+    ],
+    "subject": [],
+    "published": {
+     "date-parts": [
+      [
+       2015,
+       8,
+       12
+      ]
+     ]
+    },
+    "article-number": "072001"
+   }
+  },
+  "responseHeaders": {
+   "content-type": "application/json"
+  }
+ }
+]

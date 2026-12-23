@@ -103,3 +103,31 @@ test('normalize: a dotless i or j, with or without the accent TeX puts on it, is
   assert.equal(nfkcNormalize('Díaz'), 'Diaz', 'the accented letter still loses its mark');
   assert.equal(nfkcNormalize(nfkcNormalize('Dı́az')), 'Diaz', 'idempotent');
 });
+
+// ß æ œ ø ł đ ð þ are letters of their own as well: NFD takes nothing off them,
+// so "Groß" and "Gross", "Høj" and "Hoj" were different names to every
+// comparison, and a registry that prints one for a bibliography that types the
+// other made a correct citation MIS-CITED. They read as the letters a name is
+// spelled with where they are not typed, as the citekey generator spells them.
+test('normalize: ß æ œ ø ł đ ð þ are read as the plain spelling, in lower case and in capitals', async () => {
+  const { nfkcNormalize } = await import('../bin/lib/normalize.js');
+  for (const [typed, plain] of [
+    ['Groß', 'Gross'], ['Strauß', 'Strauss'], ['Kjær', 'Kjaer'], ['Høj', 'Hoj'], ['Gołąb', 'Golab'], ['Đokić', 'Dokic'],
+    ['Þórðarson', 'Thordarson'], ['Cœur', 'Coeur'], ['Ðurić', 'Duric'],
+    // A capital is read as the capital: it is the lower case a comparison reads.
+    ['ØSTERGAARD', 'OSTERGAARD'], ['ŁUKASIEWICZ', 'LUKASIEWICZ'], ['ÆSIR', 'AeSIR'], ['ŒUVRE', 'OeUVRE'], ['GROẞ', 'GROSS'],
+    ['Østergaard', 'Ostergaard'], ['Łukasiewicz', 'Lukasiewicz'], ['Ærø', 'Aero'], ['Œuvre', 'Oeuvre'],
+  ] as const) {
+    assert.equal(nfkcNormalize(typed), plain, typed);
+  }
+  // A letter that also carries an accent is the plain letter once the accent is off.
+  assert.equal(nfkcNormalize('ǿ'), 'o');
+  assert.equal(nfkcNormalize('ǽ'), 'ae');
+  assert.equal(nfkcNormalize('Ǿ'), 'O');
+  assert.equal(nfkcNormalize('Ǽ'), 'Ae');
+  // The letters of the first table are still read, and a plain word is left as it is.
+  assert.equal(nfkcNormalize('Kılıç'), 'Kilic');
+  assert.equal(nfkcNormalize('Gross'), 'Gross');
+  // One reading, however often it is applied.
+  for (const s of ['Groß', 'Høj', 'ǿ', 'ŒUVRE', 'Þórðarson']) assert.equal(nfkcNormalize(nfkcNormalize(s)), nfkcNormalize(s), s);
+});

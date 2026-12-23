@@ -37,7 +37,7 @@
 import { defineCommand } from 'citty';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { extractPdfText, MAX_PDF_BYTES } from '../lib/pdf-text.js';
+import { extractPdfText, PDF_DOWNLOAD_LIMITS } from '../lib/pdf-text.js';
 import { updateFrontmatter } from '../lib/frontmatter.js';
 import { atomicWriteFile, PaperLinkError, readFileGuarded } from '../lib/atomic-write.js';
 import { withLock } from '../lib/lock.js';
@@ -148,8 +148,9 @@ async function fromLink(source: string): Promise<Ingested> {
   try {
     // Redirects are followed, each hop through the SSRF guard. noCache: a
     // PDF must be read as the bytes served, never as cached text. A
-    // response past the PDF size limit is refused while it downloads.
-    res = (await fetchFollowingRedirects(source, { source: 'generic', purpose: 'document', noCache: true, maxBodyBytes: MAX_PDF_BYTES })).response;
+    // response past the PDF size limit is refused while it downloads, and
+    // one that goes on past the PDF time limit is stopped.
+    res = (await fetchFollowingRedirects(source, { source: 'generic', purpose: 'document', noCache: true, ...PDF_DOWNLOAD_LIMITS })).response;
   } catch (e) {
     return { kind: 'work', hydration: { kind: 'none', reason: `the page could not be read (${printableLine((e as Error).message)})` } };
   }

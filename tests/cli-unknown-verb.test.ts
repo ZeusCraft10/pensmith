@@ -93,6 +93,17 @@ test('unknown verb: humanize, score and plagiarism point at `pensmith done`', ()
     assert.equal(r.status, 2, `${word}: ${r.stderr}`);
     assert.match(r.stderr, new RegExp(`unknown command '${word}'`));
     assert.match(r.stderr, /pensmith done/, `${word}: the hint must name pensmith done`);
+    if (word === 'humanize') {
+      // done, help, the README, doctor and the honesty report all say that the
+      // humanizer does not run in this version; the hint for the word a user
+      // types to ask for it has to say the same, not that humanizing runs
+      // inside done.
+      assert.match(r.stderr, /does not run in this version of pensmith/, r.stderr);
+      assert.doesNotMatch(r.stderr, /Humanizing runs inside/, r.stderr);
+      // The command is printed as code, so a user can copy it: the loop's
+      // shared check above accepts the words without the backticks.
+      assert.match(r.stderr, /`pensmith done`/, `${word}: the hint must print pensmith done as code`);
+    }
     assertNothingWritten(dir, [], r);
   }
 });

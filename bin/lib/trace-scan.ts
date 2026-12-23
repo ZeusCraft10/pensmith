@@ -19,6 +19,7 @@ import { readFileGuarded } from './atomic-write.js';
 import { pathToFileURL } from 'node:url';
 import JSZip from 'jszip';
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFStream, PDFString } from 'pdf-lib';
+import { decodeEntities, latexEscapeGap, latexLoosen, latexUnescape } from './csl-html.js';
 import { realPath } from './paths.js';
 import { DATA_MARKER, PAPER_PATH, PATH_TAIL, shorten, TOOL_NAME, type Pattern } from './pensmith-marks.js';
 
@@ -114,9 +115,14 @@ function sensitiveNeedles(paths: readonly string[] | undefined): string[] {
   return [...out];
 }
 
-/** Lower case with every run of whitespace as one space: Pandoc and the LaTeX writer reflow lines. */
+/** Every run of whitespace as one space: a writer wraps its lines, and may do so inside a path. */
+function flat(s: string): string {
+  return s.replace(/\s+/g, ' ');
+}
+
+/** Lower case and flat: Pandoc and the LaTeX writer reflow lines. */
 function comparable(s: string): string {
-  return s.toLowerCase().replace(/\s+/g, ' ');
+  return flat(s.toLowerCase());
 }
 
 /** A scan context with everything that does not change between texts worked out once. */
@@ -136,11 +142,40 @@ function prepare(ctx: TraceScanContext): Prepared {
   };
 }
 
-function excused(match: string, kind: Pattern['kind'], prep: Prepared, strict: boolean): boolean {
-  if (strict || kind === 'mark') return false;
-  const m = comparable(match);
-  if (prep.author !== null && prep.author.includes(m)) return true;
-  return kind === 'word' && prep.bibliographic !== null && prep.bibliographic.includes(m);
+/**
+ * A match may be excused when the author's text holds it. The exported file
+ * writes text in its format's escaping (`deep\_learning` in LaTeX,
+ * `&lt;user&gt;` in a docx), so a match is also read back as typed before it
+ * is looked up. Both readings are tried, since the author may have typed the
+ * escape too. `read` is the whole path as written (see wholePath).
+ */
+function excused(read: string, kind: Pattern['kind'], prep: Prepared, opts: ScanOptions): boolean {
+  if (opts.strict || kind === 'mark') return false;
+  return [...new Set([read, opts.reading?.unescape?.(read) ?? read])].some((text) => {
+    const m = comparable(text);
+    if (prep.author !== null && prep.author.includes(m)) return true;
+    return kind === 'word' && prep.bibliographic !== null && prep.bibliographic.includes(m);
+  });
+}
+
+const PATH_RUN = new RegExp(PATH_TAIL, 'y');
+
+/**
+ * The match with the rest of the path that an escape cut off. A pattern for a
+ * path stops at a brace and at a blank, so `/home/\textless{}bob` is read as
+ * `/home/\textless`, which is the author's whenever they typed `/home/<`.
+ * What is compared with the author's text is the whole path.
+ */
+function wholePath(text: string, m: RegExpMatchArray, gap: NonNullable<Reading['escapeGap']>): string {
+  let read = m[0];
+  let end = m.index! + read.length;
+  for (let n = gap(read, text, end); n > 0; n = gap(read, text, end)) {
+    PATH_RUN.lastIndex = end + n;
+    const run = PATH_RUN.exec(text)?.[0] ?? '';
+    read += text.slice(end, end + n) + run;
+    end += n + run.length;
+  }
+  return read;
 }
 
 // A character that continues a file or folder name, or a host name before a path.
@@ -176,35 +211,96 @@ function containsPath(hay: string, needle: string): boolean {
 }
 
 /**
+ * What a caller of scanText says about a format that escapes text: one
+ * callback for each part of how the scan reads it back, each optional and
+ * none needing another. Inside this module they are one `Reading`.
+ */
+interface ScanTextOptions {
+  strict?: boolean;
+  extra?: readonly Pattern[];
+  /**
+   * Reads text back as typed when the file's format escapes it. The excuse
+   * uses it on a match, and a path of this machine is looked for in the text
+   * as written and as read back, so an escape the reading knows never hides one.
+   */
+  unescape?: (text: string) => string;
+  /** A wider reading of the text as written, for the search for a path of this machine only, which it can never excuse. */
+  searchAlso?: (text: string) => string;
+  /**
+   * How many characters at `text[at]` the escape that `read` ends in still
+   * claims, where a pattern for a path stopped inside it (see latexEscapeGap).
+   */
+  escapeGap?: (read: string, text: string, at: number) => number;
+}
+
+/**
  * Scan one text for traces. `strict` (metadata) text gets no allowance for
  * the author's own words.
  */
 export function scanText(
   text: string,
   ctx: TraceScanContext,
-  opts: ScanOptions = {},
+  opts: ScanTextOptions = {},
 ): Array<{ what: string; match: string }> {
-  return scanPrepared(text, prepare(ctx), opts);
+  const { unescape, searchAlso, escapeGap, ...scan } = opts;
+  const reading: Reading = {};
+  if (unescape) reading.unescape = unescape;
+  // A Reading widens the text read back, and this callback takes the text as written.
+  if (searchAlso) reading.loosen = (_typed, written) => searchAlso(written);
+  if (escapeGap) reading.escapeGap = escapeGap;
+  return scanPrepared(text, prepare(ctx), { ...scan, reading });
 }
+
+/** How a format escapes text, and so how a scan reads it back. */
+interface Reading {
+  /**
+   * Reads text back as typed. The excuse uses it on a match, and a path of
+   * this machine is looked for in the text as written and as read back, so an
+   * escape the reading knows never hides one.
+   */
+  unescape?: (text: string) => string;
+  /**
+   * A wider reading of the text, for the search for a path of this machine
+   * only, which it can never excuse. It is given the text as typed and as written.
+   */
+  loosen?: (typed: string, written: string) => string;
+  /**
+   * How many characters at `text[at]` the escape that `read` ends in still
+   * claims, where a pattern for a path stopped inside it (see latexEscapeGap).
+   */
+  escapeGap?: (read: string, text: string, at: number) => number;
+}
+
+const LATEX_READING: Reading = { unescape: latexUnescape, loosen: latexLoosen, escapeGap: latexEscapeGap };
+const DOCX_READING: Reading = { unescape: decodeEntities };
 
 interface ScanOptions {
   strict?: boolean;
   extra?: readonly Pattern[];
+  /** Set for a format that escapes text. */
+  reading?: Reading | undefined;
 }
 
 function scanPrepared(text: string, prep: Prepared, opts: ScanOptions = {}): Array<{ what: string; match: string }> {
   const found: Array<{ what: string; match: string }> = [];
-  const strict = opts.strict === true;
+  const { escapeGap, loosen, unescape } = opts.reading ?? {};
   // Every pattern has the g flag; matchAll iterates its own copy of the regex.
   for (const p of opts.extra ? [...BASE_PATTERNS, ...opts.extra] : BASE_PATTERNS) {
     for (const m of text.matchAll(p.re)) {
-      if (!excused(m[0], p.kind, prep, strict)) found.push({ what: p.what, match: shorten(m[0]) });
+      const read = p.kind === 'path' && escapeGap ? wholePath(text, m, escapeGap) : m[0];
+      if (!excused(read, p.kind, prep, opts)) found.push({ what: p.what, match: shorten(m[0]) });
     }
   }
   const caseless = process.platform === 'win32';
-  const hay = caseless ? text.toLowerCase() : text;
+  const fold = (s: string): string => (caseless ? s.toLowerCase() : s);
+  const typed = unescape?.(text) ?? text;
+  const readings = [...new Set([text, typed, loosen?.(typed, text) ?? typed])].map(fold);
+  const hit = (rs: readonly string[], needle: string): boolean => rs.some((r) => containsPath(r, needle));
+  let wrapped: string[] | undefined;
   for (const needle of prep.needles) {
-    if (containsPath(hay, caseless ? needle.toLowerCase() : needle)) {
+    const n = fold(needle);
+    // A name with a space in it can be wrapped at the space, so each reading is also looked at with its lines joined.
+    if (hit(readings, n) || (/\s/.test(n) && hit((wrapped ??= readings.map(flat)), flat(n)))) {
       found.push({ what: 'local path of this machine', match: shorten(needle) });
     }
   }
@@ -245,7 +341,8 @@ async function scanDocx(buf: Buffer, file: string, prep: Prepared): Promise<Trac
     if (/custom-properties/i.test(text) && /\.rels$|\[Content_Types\]\.xml$/.test(name)) {
       findings.push({ file, part: name, what: 'custom document properties', match: 'custom-properties' });
     }
-    for (const f of scanPrepared(text, prep, { strict: !AUTHOR_DOCX_PART.test(name) })) {
+    // Only an author part can excuse a path, but a path of this machine is looked for in every part's typed reading.
+    for (const f of scanPrepared(text, prep, { strict: !AUTHOR_DOCX_PART.test(name), reading: DOCX_READING })) {
       findings.push({ file, part: name, ...f });
     }
   }
@@ -303,7 +400,7 @@ export async function scanExportBuffer(
   const prep = prepare(ctx);
   if (format === 'docx') return scanDocx(buf, file, prep);
   if (format === 'pdf') return scanPdf(buf, file, prep);
-  return scanPrepared(buf.toString('utf8'), prep).map((f) => ({ file, ...f }));
+  return scanPrepared(buf.toString('utf8'), prep, format === 'latex' ? { reading: LATEX_READING } : {}).map((f) => ({ file, ...f }));
 }
 
 /** Scan one exported file. An empty result means it may ship. */

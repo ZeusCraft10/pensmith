@@ -12,6 +12,9 @@
 //            numeral must match ("Part I" is not "Part II", "K-12" not "K-13"),
 //            but one a title prints apart from its word ("CO 2") is the same
 //            number when the other prints it inside the word ("CO2");
+//            a formula is read as it prints, whether TeX ($B^0_s\to\mu^+\mu^-$),
+//            MathML or text ("Bs0 →µ+µ−"), and a different formula is a
+//            different title ($\sqrt{s}=8$ is not 7 TeV);
 //            a stopword may be left out but not swapped for another ("to"
 //            for "from"); one slip (two letters swapped, one left out) is
 //            forgiven in a word of seven letters or more, but not one letter
@@ -46,12 +49,22 @@
 import { CHARACTER_REFERENCE, decodeEntities as readReference } from '../csl-html.js';
 import { levenshtein } from '../fuzzy.js';
 import { nfkcNormalize } from '../normalize.js';
-import { cslDateYear, cslNames, firstString, SCRIPT_INDENTATION, SCRIPT_NAME, str, TAG_END, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
+import { cslDateYear, cslNames, firstString, NAMESPACE_PREFIX, SCRIPT_INDENTATION, SCRIPT_NAME, str, TAG_END, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
+import { TEXT_COMMANDS } from '../tex-math.js';
 import { oneLine } from './verdict-rows.js';
 
 /** What a bibliography entry says about the work it cites. */
 export interface ClaimedWork {
   title: string;
+  /**
+   * Another reading of the same title, when `title` is one of two: a title
+   * with dollars in it is a formula to a TeX reader and plain text to
+   * citation-js, and nothing in the field says which the author meant ("The
+   * $100 {Laptop} in US$ terms"). The entry names the record's work when
+   * either reading is its title, and the second is looked at only when the
+   * first is not.
+   */
+  alsoTitle?: string;
   /** The entry's authors, or its editors when it has no authors. */
   authors: WorkName[];
   year?: number;
@@ -72,6 +85,9 @@ export interface CitedEntry {
 /**
  * What the entry says about the work: title, authors (or editors), year, journal,
  * and, from the entry's raw BibTeX `fields` (which CSL-JSON does not carry), its collaboration.
+ * Code that checks an entry reads it with claimedFromEntry (claimed-work.ts),
+ * which reads the title as well; this is the part of that reading that needs
+ * no parser.
  */
 export function claimedWork(entry: CitedEntry, fields?: Readonly<Record<string, string>>): ClaimedWork {
   const authors = cslNames(entry.author);
@@ -151,13 +167,69 @@ const withoutIndentation = (white: string): string => (/[\r\n]/.test(white) ? ''
 
 const tagText = (_m: string, name: string): string => (SCRIPT_TAG.test(name) ? '' : ' ');
 
+// A formula in MathML is one run of symbols: `<mml:mi>J</mml:mi><mml:mo>/</mml:mo>
+// <mml:mi>ψ</mml:mi>` prints "J/ψ", and the line breaks and indentation between
+// its elements are the XML's, not spaces. `<mml:mspace/>` is a space, and a space
+// that a text node holds is its own. The same tags outside a formula are word
+// breaks, as every other tag is.
+const MATH_NAME = new RegExp(`^${NAMESPACE_PREFIX}math$`, 'i');
+const SPACE_NAME = new RegExp(`^${NAMESPACE_PREFIX}mspace$`, 'i');
+const MATH_TAG = new RegExp(String.raw`(<\/?${NAMESPACE_PREFIX})math(?=[\s/>])`, 'gi');
+
+/**
+ * `s` with each MathML formula replaced by its text, in one run. The tags are
+ * read one after the other, so a long title is read once. A formula that is
+ * never closed is left as it was written.
+ */
+function formulasAsText(s: string): string {
+  let out = '';
+  let copied = 0; // the first character of `s` not yet copied or replaced
+  let depth = 0;
+  let from = 0; // where the last tag inside the formula ended
+  let formula = '';
+  for (const m of s.matchAll(ANY_TAG)) {
+    const tag = m[0];
+    const name = m[1]!;
+    const start = m.index!;
+    const closing = tag[1] === '/';
+    const selfClosing = tag.endsWith('/>');
+    const math = MATH_NAME.test(name);
+    if (depth === 0) {
+      if (!math || closing || selfClosing) continue;
+      out += s.slice(copied, start);
+      copied = start; // an unclosed formula is copied from here, as it was written
+      depth = 1;
+      formula = '';
+    } else {
+      const text = s.slice(from, start);
+      formula += /\S/.test(text) ? text : '';
+      if (math && !selfClosing) depth += closing ? -1 : 1;
+      else if (!closing && SPACE_NAME.test(name)) formula += ' ';
+      if (depth === 0) {
+        out += formula;
+        copied = start + tag.length;
+      }
+    }
+    from = start + tag.length;
+  }
+  return out + s.slice(copied);
+}
+
+/**
+ * `title` with its MathML formulas read as any other markup is, each element a
+ * word break ("Λ b 0 → J / ψ"): how OpenAlex prints a formula, and how an
+ * entry that copied it types it. A title is read this way too, beside the
+ * formula as one run, so an entry typed either way is the registry's title.
+ */
+const formulasApart = (title: string): string => title.replace(MATH_TAG, '$1mrow');
+
 /**
  * `s` without comments and tags. A sub- or superscript tag goes without a
  * trace and any other tag leaves a space. With `joinScripts` the indentation
  * beside a script tag goes too, so the script joins its word.
  */
 function withoutTags(s: string, joinScripts: boolean): string {
-  const bare = s.replace(/<!--[\s\S]*?-->/g, ' ');
+  const bare = formulasAsText(s.replace(/<!--[\s\S]*?-->/g, ' '));
   return (joinScripts ? bare.replace(SCRIPT_INDENTATION, withoutIndentation) : bare).replace(ANY_TAG, tagText);
 }
 
@@ -174,32 +246,235 @@ export function stripMarkup(s: string): string {
   return decodeEntities(withoutTags(s, true));
 }
 
-/**
- * `s` with each TeX formula's sub- and superscripts attached to the text
- * before them, as they print. arXiv and DataCite keep the authors' TeX in a
- * title (CO$_2$, $^{13}$C), which citation-js reads in a bibliography as CO₂
- * and ¹³C, CO2 and 13C under NFKC. A formula's other commands are left to the
- * tokenizer.
- */
-function texScripts(s: string): string {
-  return s.replace(/\$([^$\n]{1,200})\$/g, (_m, body: string) =>
-    body.replace(/\\(?:mathrm|mathit|mathbf|mathsf|textrm|text|rm)\b\s*/g, '').replace(/[_^{}]/g, ''));
+// A formula in a title that TeX would set: LaTeX's `\(…\)`, or `$…$`, which it is
+// only as Pandoc reads it: not an escaped dollar, a non-space right after the
+// opening one and right before the closing one, and no digit after the closing
+// one ("from $5 to $10" holds no formula). A formula is short, and may be
+// wrapped onto the next line by a BibTeX tool but not across a blank one.
+const MATH_SPAN = /\\\(((?:\\[^]|[^\\]){1,200}?)\\\)|\\[^]|\$(?=\S)((?:\\[^]|\n(?![ \t\r]*\n)|[^$\\\n]){1,200})(?<!\s)\$(?!\d)/g;
+// What marks the body of a formula as TeX; a body with none is its own text.
+const TEX_MARKER = /[\\^_{}]/;
+
+const GREEK_LETTERS: Readonly<Record<string, string>> = {
+  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ',
+  vartheta: 'θ', iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', varpi: 'π', rho: 'ρ',
+  varrho: 'ρ', sigma: 'σ', varsigma: 'σ', tau: 'τ', upsilon: 'υ', phi: 'φ', varphi: 'φ', chi: 'χ', psi: 'ψ',
+  omega: 'ω', Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π', Sigma: 'Σ', Upsilon: 'Υ',
+  Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
+};
+// The symbols a registry prints as characters. A symbol is no word, so no title token is one.
+const TEX_SYMBOLS: Readonly<Record<string, string>> = {
+  to: '→', rightarrow: '→', longrightarrow: '→', Rightarrow: '→', mapsto: '→', leftarrow: '←', gets: '←',
+  longleftarrow: '←', leftrightarrow: '↔', pm: '±', mp: '∓', times: '×', cdot: '·', leq: '≤', le: '≤', geq: '≥',
+  ge: '≥', approx: '≈', sim: '∼', infty: '∞', ell: 'ℓ', hbar: 'ħ',
+};
+// The commands that print a word, which a plain spelling of the title writes as
+// that word ("O(n log n)", "x in R^n"): the names of operators and the relation
+// "in". Each is set apart from the symbols around it, as TeX sets it. Any other
+// command is a symbol or a style, and prints no word.
+const TEX_WORDS: Readonly<Record<string, string>> = Object.fromEntries([
+  ...[
+    'log', 'ln', 'lg', 'exp', 'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'coth', 'arcsin', 'arccos',
+    'arctan', 'max', 'min', 'sup', 'inf', 'lim', 'liminf', 'limsup', 'det', 'dim', 'ker', 'gcd', 'deg', 'arg', 'Pr', 'hom',
+    'mod', 'in',
+  ].map((name) => [name, name] as const),
+  ['bmod', 'mod'], ['pmod', 'mod'],
+]);
+// The spacing a formula prints: a thin space, a quad, a forced line break.
+const TEX_SPACES: ReadonlySet<string> = new Set([',', ';', ':', ' ', '\\', 'quad', 'qquad', 'enspace', 'thinspace', 'medspace', 'thickspace']);
+// The commands that set their argument as text, in which a space is a space.
+const TEX_TEXT: ReadonlySet<string> = new Set([...TEXT_COMMANDS, 'textnormal', 'textup', 'hbox']);
+const TEX_NAME = /[A-Za-z]+\s*/y;
+// What each command that prints something prints. The three tables above share
+// no name, and a Map holds no name every object has ("constructor").
+const TEX_PRINTS: ReadonlyMap<string, string> = new Map([
+  ...Object.entries(GREEK_LETTERS),
+  ...Object.entries(TEX_SYMBOLS),
+  ...Object.entries(TEX_WORDS).map(([name, word]) => [name, ` ${word} `] as const),
+]);
+
+/** Whether a command prints nothing of its own, so that the group after it is what it sets (`\mathrm{s}`, `\hat{p}`). */
+const printsNothing = (name: string): boolean =>
+  name !== 'sqrt' && !TEX_TEXT.has(name) && !TEX_SPACES.has(name) && !TEX_PRINTS.has(name);
+
+/** The command name that starts at `at`, just after its backslash, and where it ends, the space after it included; null for `\,` and the like. */
+function commandNameAt(tex: string, at: number): { name: string; end: number } | null {
+  TEX_NAME.lastIndex = at;
+  const found = TEX_NAME.exec(tex);
+  return found ? { name: found[0].trim(), end: at + found[0].length } : null;
 }
 
-/** `s` as plain text: markup and TeX scripts removed, NFKC-normalized. */
-const plain = (s: string): string => nfkcNormalize(stripMarkup(texScripts(s)));
+/** A formula's body and where the reader of it is. */
+interface TexReader {
+  tex: string;
+  at: number;
+}
+
+const skipSpace = (r: TexReader): void => {
+  while (/\s/.test(r.tex[r.at] ?? '')) r.at++;
+};
 
 /**
- * `title` as it is read, and on one line when that reads differently. A
- * registry's pretty-printed title ("C\n  <sub>4</sub>\n  F\n  <sub>7</sub>\n  N") is
- * the formula "C4F7N" with its indentation dropped. The library keeps the same
- * title on one line ("C <sub>4</sub> F <sub>7</sub> N") and OpenAlex prints it
- * "C 4 F 7 N", so an entry may hold it either way, and either way is the
- * registry's title.
+ * One piece of a formula: a character, a `{group}`, or a command and what it
+ * prints. A command that prints nothing is dropped and its argument stays, so
+ * `\mathrm{CO}` and `\hat{p}` read "CO" and "p". What comes out holds no
+ * character that TeX, BibTeX or markup reads as one, so it can be set into a
+ * title again.
+ */
+function texAtom(r: TexReader, text: boolean): string {
+  const c = r.tex[r.at++];
+  if (c === undefined || c === '}') return '';
+  if (c === '{') return texRun(r, text, true);
+  if (c === '\\') return texCommand(r);
+  if (c === '~') return ' ';
+  if (text) return /[\n\r\t]/.test(c) ? ' ' : /[$%#&_^<>]/.test(c) ? '' : c;
+  return /[\s$%#&<>]/.test(c) ? '' : c;
+}
+
+function texCommand(r: TexReader): string {
+  const command = commandNameAt(r.tex, r.at);
+  if (!command) {
+    const symbol = r.tex[r.at++] ?? '';
+    return TEX_SPACES.has(symbol) ? ' ' : '';
+  }
+  r.at = command.end;
+  const { name } = command;
+  if (TEX_TEXT.has(name)) return texAtom(r, true);
+  if (name === 'sqrt') {
+    if (r.tex[r.at] === '[') r.at = r.tex.indexOf(']', r.at) + 1 || r.tex.length;
+    return `√${texArgument(r)}`;
+  }
+  if (TEX_SPACES.has(name)) return ' ';
+  return TEX_PRINTS.get(name) ?? '';
+}
+
+/**
+ * What a `_`, a `^` or a root sign takes: a group, a command, or one character.
+ * A command that prints nothing of its own takes the group after it with it,
+ * as `_\mathrm{s}` is the subscript "s", not the base that comes next.
+ */
+function texArgument(r: TexReader): string {
+  skipSpace(r);
+  if (r.tex[r.at] === '}') return '';
+  const next = r.tex[r.at] === '\\' ? commandNameAt(r.tex, r.at + 1) : null;
+  const style = next !== null && printsNothing(next.name);
+  const argument = texAtom(r, false);
+  if (!style) return argument;
+  skipSpace(r);
+  return r.tex[r.at] === '{' ? argument + texAtom(r, false) : argument;
+}
+
+/**
+ * A formula as it prints, up to the `}` that closes a group. A base's
+ * subscript comes before its superscript whichever order was typed, the way a
+ * registry prints them: `B^0_s` and `B_s^0` are both "Bs0". The spaces a
+ * formula is typed with are nothing, as TeX sets it, except where a command
+ * sets one.
+ */
+function texRun(r: TexReader, text: boolean, group: boolean): string {
+  let out = '';
+  while (r.at < r.tex.length) {
+    if (r.tex[r.at] === '}') {
+      r.at++;
+      if (group) return out;
+      continue;
+    }
+    if (text) {
+      out += texAtom(r, true);
+      continue;
+    }
+    const script = r.tex[r.at] === '_' || r.tex[r.at] === '^';
+    const base = script ? '' : texAtom(r, false);
+    let sub = '';
+    let sup = '';
+    for (;;) {
+      skipSpace(r);
+      const mark = r.tex[r.at];
+      if (mark !== '_' && mark !== '^') break;
+      r.at++;
+      if (mark === '_') sub += texArgument(r);
+      else sup += texArgument(r);
+    }
+    // A word (an operator) is set apart from its scripts as well: "log 2 n".
+    out += base.length > 2 && base.startsWith(' ') && base.endsWith(' ') && sub + sup !== '' ? `${base}${sub}${sup} ` : base + sub + sup;
+  }
+  return out;
+}
+
+const readTex = (body: string): string => texRun({ tex: body, at: 0 }, false, false).replace(/ {2,}/g, ' ');
+
+/**
+ * `s` with `read(body, whole)` in place of each formula, `whole` being the
+ * formula as it was typed, delimiters and all; an escaped character stays as it was.
+ */
+function replaceFormulas(s: string, read: (body: string, whole: string) => string): string {
+  return s.replace(MATH_SPAN, (m, parens: string | undefined, dollars: string | undefined) => {
+    const body = parens ?? dollars;
+    return body === undefined ? m : read(body, m);
+  });
+}
+
+/**
+ * `s` with each TeX formula read as it prints. arXiv and DataCite keep the
+ * authors' TeX in a title (CO$_2$, $^{13}$C, $B^0_s\to\mu^+\mu^-$), where a
+ * registry prints "CO2", "13C" and "Bs0 →µ+µ−", and a bibliography types it
+ * the same way. A body with no TeX in it is left as it was, less its dollars.
+ */
+const texMath = (s: string): string => replaceFormulas(s, (body) => (TEX_MARKER.test(body) ? readTex(body) : body));
+
+/**
+ * The raw `title` field of a BibTeX entry with each formula that holds TeX
+ * replaced by the text it prints, or null when it holds none. citation-js reads
+ * a formula as it can, which is not as it prints: `\Lambda_b^0 \to J/\psi K^- p`
+ * becomes "Λ<sub>b</sub>⁰ \to J/ψK⁻ p" and `\sqrt{s}=7` becomes "\sqrts=7". The
+ * rest of the field, with its accents and braces, is left for citation-js.
+ */
+export function texMathTitle(raw: string): string | null {
+  const title = replaceFormulas(raw, (body, whole) => (TEX_MARKER.test(body) ? readTex(body) : whole));
+  return title === raw ? null : title;
+}
+
+/** `s` as plain text: markup removed, TeX formulas read, NFKC-normalized. */
+const plain = (s: string): string => nfkcNormalize(stripMarkup(texMath(s)));
+
+/**
+ * `s` with each `$…$` formula's scripts attached and its commands left in the
+ * text, to be read as the words they are named: "L$^\infty$" is "L\infty", as
+ * the same title typed without its dollars ("L^\infty") is. A title is read
+ * this way beside the way the formula prints, so a formula in dollars is the
+ * title of an entry or a record that typed the same commands as words.
+ */
+const commandsAsWords = (s: string): string =>
+  s.replace(/\$([^$\n]{1,200})\$/g, (_m, body: string) =>
+    body.replace(/\\(?:mathrm|mathit|mathbf|mathsf|textrm|text|rm)\b\s*/g, '').replace(/[_^{}]/g, ''));
+
+/**
+ * `title` as it is read, and on one line, and with its MathML formulas apart,
+ * when each reads differently. A registry's pretty-printed title
+ * ("C\n  <sub>4</sub>\n  F\n  <sub>7</sub>\n  N") is the formula "C4F7N" with its
+ * indentation dropped. The library keeps the same title on one line
+ * ("C <sub>4</sub> F <sub>7</sub> N") and OpenAlex prints it "C 4 F 7 N", and it
+ * prints a MathML formula the same way ("B s 0"), so an entry may hold it
+ * either way, and either way is the registry's title. A title with a TeX
+ * formula is read with its commands as words too. A title that two readings
+ * make of one run of tokens is one reading.
  */
 function readings(title: string): string[] {
-  const line = oneLine(title);
-  return line !== title && tokens(line).join(' ') !== tokens(title).join(' ') ? [title, line] : [title];
+  const candidates = new Set<string>();
+  for (const whole of [title, formulasApart(title)]) {
+    for (const reading of [whole, oneLine(whole)]) {
+      candidates.add(reading);
+      candidates.add(commandsAsWords(reading));
+    }
+  }
+  // A title that no reading changes is tokenized by the caller alone.
+  if (candidates.size === 1) return [title];
+  const read = new Map<string, string>();
+  for (const reading of candidates) {
+    const key = tokens(reading).join(' ');
+    if (!read.has(key)) read.set(key, reading);
+  }
+  return [...read.values()];
 }
 
 // A retraction label's words, with `gap` standing wherever the text may hold
@@ -264,6 +539,7 @@ const UNSPACED_PARTS = new RegExp(`${UNSPACED.source}|[^${UNSPACED.source.slice(
 function tokens(s: string): string[] {
   let t = plain(s).toLowerCase();
   t = t.replace(/[αβγδεζηθικλμνξοπρσςτυφχψω]/g, (c) => ` ${GREEK[c] ?? c} `);
+  t = t.replace(/√/g, ' sqrt ');
   t = t.replace(/&/g, ' and ').replace(/['’`]/g, '');
   // Runs of unspaced script split into characters; Latin runs stay whole.
   return t.split(/[^\p{L}\p{N}]+/u).filter(Boolean).flatMap((w) => w.match(UNSPACED_PARTS) ?? []);
@@ -363,6 +639,11 @@ const TITLE_STOPWORDS: ReadonlySet<string> = new Set([
 // theory"). Any other stopword may be left out, but swapping it for another
 // changes the title ("Learning to rank", "Learning from rank").
 const ARTICLES: ReadonlySet<string> = new Set(['a', 'an', 'the', 'la', 'le', 'les', 'el', 'der', 'die', 'das']);
+// The word a symbol is read as. A registry prints the root of a formula as the
+// element and no sign in its text (MathML's msqrt), or as the sign "√", and an
+// entry types "sqrt" or "√", so the word may be on either side or on neither:
+// it is no content word, and it takes the place of no other word.
+const SYMBOL_WORDS: ReadonlySet<string> = new Set(['sqrt']);
 
 // ---------------------------------------------------------------------------
 //   Titles
@@ -395,14 +676,18 @@ function alignTitles(a: string[], b: string[]): TitleAlignment {
   // The keys of each word joined with the next one.
   const ka2 = a.map((w, i) => (i + 1 < n ? wordKey(w + a[i + 1]!) : ''));
   const kb2 = b.map((w, j) => (j + 1 < m ? wordKey(w + b[j + 1]!) : ''));
-  const content = (t: string): boolean => !TITLE_STOPWORDS.has(t);
+  // What each word is, found once: a content word (0), a word that goes
+  // unmatched at no cost, an article or a symbol's name (1), or another stopword (2).
+  const kind = (t: string): 0 | 1 | 2 => (!TITLE_STOPWORDS.has(t) && !SYMBOL_WORDS.has(t) ? 0 : ARTICLES.has(t) || SYMBOL_WORDS.has(t) ? 1 : 2);
+  const kindA = a.map(kind);
+  const kindB = b.map(kind);
   // dp[f][i][j]: fewest unmatched words aligning a[i..] with b[j..], when the
   // stopwords skipped since the last match are those flagged in f.
   const dp: number[][][] = [0, 1, 2, 3].map(() => Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0)));
   // Leave word t of one side unmatched: its cost and the flags it leaves.
-  const skip = (t: string, f: number, mine: number, theirs: number): [number, number] => {
-    if (content(t)) return [1, f];
-    if (ARTICLES.has(t)) return [0, f];
+  const skip = (k: 0 | 1 | 2, f: number, mine: number, theirs: number): [number, number] => {
+    if (k === 0) return [1, f];
+    if (k === 1) return [0, f];
     return [f === theirs ? 1 : 0, f | mine];
   };
   for (let i = n; i >= 0; i--) {
@@ -418,18 +703,18 @@ function alignTitles(a: string[], b: string[]): TitleAlignment {
       for (let f = 0; f < 4; f++) {
         let best = pair;
         if (i < n) {
-          const [c, g] = skip(a[i]!, f, SKIP_A, SKIP_B);
+          const [c, g] = skip(kindA[i]!, f, SKIP_A, SKIP_B);
           best = Math.min(best, dp[g]![i + 1]![j]! + c);
         }
         if (j < m) {
-          const [c, g] = skip(b[j]!, f, SKIP_B, SKIP_A);
+          const [c, g] = skip(kindB[j]!, f, SKIP_B, SKIP_A);
           best = Math.min(best, dp[g]![i]![j + 1]! + c);
         }
         dp[f]![i]![j] = best;
       }
     }
   }
-  const words = Math.max(a.filter(content).length, b.filter(content).length);
+  const words = Math.max(kindA.filter((k) => k === 0).length, kindB.filter((k) => k === 0).length);
   return { unmatched: dp[0]![0]![0]!, content: words };
 }
 
@@ -529,9 +814,11 @@ function mainTitle(title: string, minWords: number): string | null {
 /**
  * How well `claimed` matches a registry title, 0..1, and whether it matches.
  * The title may lack its subtitle on either side, but two titles that share
- * only a main title before different subtitles are different works.
+ * only a main title before different subtitles are different works. `claimed`
+ * may be several readings of the entry's one title (ClaimedWork.alsoTitle):
+ * it matches when any reading does, and otherwise scores as the closest.
  */
-export function matchTitle(claimed: string, record: Pick<WorkRecord, 'title' | 'subtitle' | 'altTitles'>): { ok: boolean; score: number } {
+export function matchTitle(claimed: string | readonly string[], record: Pick<WorkRecord, 'title' | 'subtitle' | 'altTitles'>): { ok: boolean; score: number } {
   // The record's whole titles. A subtitle kept in a field of its own
   // (Crossref, DataCite, Open Library) belongs to the whole title, so the
   // bare `title` is only the record's main title.
@@ -545,7 +832,7 @@ export function matchTitle(claimed: string, record: Pick<WorkRecord, 'title' | '
   // The entry may leave out the record's subtitle (claimed against a record
   // main title), or the record may lack the entry's (the entry's main title
   // against a whole record title). Two different subtitles pair neither way.
-  const pairs: Array<[string, string]> = readings(claimed).flatMap((c): Array<[string, string]> => {
+  const pairs: Array<[string, string]> = [claimed].flat().flatMap(readings).flatMap((c): Array<[string, string]> => {
     const claimedMain = mainTitle(c, 1);
     return [
       ...recordTitles.map((r): [string, string] => [c, r]),
@@ -1169,8 +1456,22 @@ function initials(t: string[]): string {
   return t.map((w) => w[0] ?? '').join('');
 }
 
-/** Whether a bibliography's journal name can be the registry's. */
-export function venuesMatch(claimed: string, registry: string): boolean {
+/**
+ * A journal's name without the place or qualifier in parentheses and without
+ * the subtitle after a colon ("Research (Washington, D.C.)" is "Research",
+ * "SERIEs: Journal of the Spanish Economic Association" is "SERIEs"), or null
+ * when the name was not cut: it has no such part, or what comes before it
+ * leaves nothing a journal is called by.
+ */
+function venueHead(name: string): string | null {
+  const at = name.search(/[(:]/);
+  if (at < 0) return null;
+  const head = name.slice(0, at);
+  return venueTokens(head).length > 0 ? head : null;
+}
+
+/** Whether the journal names `claimed` and `registry` are one name, abbreviated, as an acronym, or in the same words. */
+function sameVenue(claimed: string, registry: string): boolean {
   const c = venueTokens(claimed);
   const r = venueTokens(registry);
   if (c.length === 0 || r.length === 0) return true;
@@ -1181,10 +1482,43 @@ export function venuesMatch(claimed: string, registry: string): boolean {
   const tc = telling(c);
   const tr = telling(r);
   if (tc.some((a) => tr.some((b) => abbreviates(a, b)))) return true;
-  // An acronym for the other name: PNAS, JAMA, NEJM, JACS.
-  const acronym = (one: string[], other: string[]): boolean =>
+  // An acronym for the other name: PNAS, JAMA, NEJM, JACS. It counts the words
+  // the other name is made of, generic ones too (Proceedings of the National
+  // Academy of Sciences).
+  const acronymOf = (one: string[], other: string[]): boolean =>
     one.length === 1 && one[0]!.length >= 2 && one[0]!.length <= 8 && one[0] === initials(other);
-  return acronym(c, r) || acronym(r, c);
+  const acronym = (a: string[], b: string[]): boolean => acronymOf(a, b) || acronymOf(b, a);
+  if (acronym(c, r)) return true;
+  // Or it counts the telling words only, when a generic word stands beside the
+  // acronym as well (ILR Review, MIS Quarterly, Proceedings of the IRE). The
+  // generic words are part of the name, so both names must hold the same ones:
+  // "MIS Quarterly" is not "Journal of Management Information Systems", "AI
+  // Magazine" is not "Artificial Intelligence Review", and a bare "MIS" names
+  // neither.
+  if (!acronym(tc, tr)) return false;
+  const genericWords = (t: string[]): string[] => t.filter((w) => VENUE_GENERIC.has(w));
+  const gc = genericWords(c);
+  const gr = genericWords(r);
+  return gc.every((a) => gr.some((b) => abbreviates(a, b))) && gr.every((b) => gc.some((a) => abbreviates(a, b)));
+}
+
+/**
+ * `cut` is `whole` with a place, a qualifier or a subtitle after it: the name
+ * `cut` has before its "(" or ":" is the very words of `whole`, which has no
+ * such part itself. A name of generic words only ("Research", "Proceedings")
+ * cannot be told apart from another journal that holds them ("Research
+ * Policy"), except by the punctuation that sets the rest apart. Two names that
+ * were both cut are not compared by what is left: the qualifier is what tells
+ * "Proceedings (MDPI)" from "Proceedings: Biological Sciences".
+ */
+function isQualifiedForm(cut: string, whole: string): boolean {
+  const head = venueHead(cut);
+  return head !== null && venueHead(whole) === null && venueTokens(head).join(' ') === venueTokens(whole).join(' ');
+}
+
+/** Whether a bibliography's journal name can be the registry's. */
+export function venuesMatch(claimed: string, registry: string): boolean {
+  return sameVenue(claimed, registry) || isQualifiedForm(claimed, registry) || isQualifiedForm(registry, claimed);
 }
 
 const PREPRINT_VENUE = /\b(?:arxiv|biorxiv|medrxiv|chemrxiv|psyarxiv|ssrn|research square|preprints?)\b/i;
@@ -1214,7 +1548,8 @@ export function matchWork(claimed: ClaimedWork, record: WorkRecord): WorkMatch {
   const problems: string[] = [];
   const notes: string[] = [];
 
-  const title = matchTitle(claimed.title, record);
+  // A title neither reading matches reports the score of the closer one.
+  const title = matchTitle(claimed.alsoTitle === undefined ? claimed.title : [claimed.title, claimed.alsoTitle], record);
   if (!title.ok) {
     const theirs = plain(oneLine(wholeTitle(record)));
     problems.push(`the title is not the one ${record.registry} gives ("${theirs}")`);

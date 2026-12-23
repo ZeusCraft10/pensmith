@@ -24,10 +24,12 @@
 //          diacritical marks) + back to NFC          — "naïve" → "naive",
 //                                                      "Müller" → "Muller" so
 //                                                      that JW vs "Mueller"
-//                                                      scores ≥ 0.85. A dotless
-//                                                      i or j is read as the
-//                                                      plain letter first
-//                                                      (readUndecomposed).
+//                                                      scores ≥ 0.85. Then a
+//                                                      letter with no
+//                                                      decomposition (ı, ß, ø,
+//                                                      ł, …) is read as the
+//                                                      letters it is spelled
+//                                                      with (readUndecomposed).
 //       7. Collapse whitespace runs to single space  — PDF kerning sometimes
 //                                                      emits double spaces.
 //       8. Trim leading/trailing whitespace.
@@ -48,12 +50,20 @@
 //   its older name. Modules import `nfkcNormalize`.
 
 /**
- * Letters that NFD does not decompose and that mean a plain letter with its
- * mark left off, folded to it by `readUndecomposed`, which `nfkcNormalize` and
- * the citekey generator (citekey.ts) both call. A letter goes here when every
- * comparison has to read it as its base; a letter that only a key spells out
- * (ø as "o", æ as "ae") stays in citekey.ts, and moves here when the
- * comparisons must read it too.
+ * Letters that NFD does not decompose and that mean a plain spelling with the
+ * mark left off, or that a keyboard without them spells out: read as that
+ * spelling by `readUndecomposed`, which `nfkcNormalize` and the citekey
+ * generator (citekey.ts) both call. "Groß" and "Gross", "Høj" and "Hoj" are
+ * one name to a person, and were two to every comparison, so a registry that
+ * printed one for a bibliography that typed the other made a correct citation
+ * MIS-CITED. Titles, journals and the names a PDF prints read them the same
+ * way, so a title typed "Strasse" is the registry's "Straße".
+ *
+ * A capital that becomes two letters stays one capital (Æ is "Ae", Þ is
+ * "Th"): the comparisons read case where they tell a name set in capitals
+ * (ATLAS) from a word that only starts a sentence. A capital sharp s exists
+ * only in text set wholly in capitals, so it is "SS". Letters that only the
+ * citekey spells out (ħ, ŋ) stay in citekey.ts.
  *
  * BibTeX sets an accent over an i with {\'\i}, and citation-js reads that as
  * the dotless i (U+0131) followed by the combining acute: NFD cannot take a
@@ -64,6 +74,14 @@
 const UNDECOMPOSED_LETTERS: Readonly<Record<string, string>> = {
   'ı': 'i', // U+0131 LATIN SMALL LETTER DOTLESS I
   'ȷ': 'j', // U+0237 LATIN SMALL LETTER DOTLESS J
+  'ß': 'ss', 'ẞ': 'SS',
+  'æ': 'ae', 'Æ': 'Ae',
+  'œ': 'oe', 'Œ': 'Oe',
+  'ø': 'o', 'Ø': 'O',
+  'ł': 'l', 'Ł': 'L',
+  'đ': 'd', 'Đ': 'D',
+  'ð': 'd', 'Ð': 'D',
+  'þ': 'th', 'Þ': 'Th',
 };
 
 const UNDECOMPOSED_LETTER = new RegExp(`[${Object.keys(UNDECOMPOSED_LETTERS).join('')}]`, 'g');
@@ -109,10 +127,10 @@ export function nfkcNormalize(s: string): string {
   //    Decomposes "naïve" → "naïve" → "naive"; "Müller" → "Muller".
   //    Uses an explicit hex-escaped character class (NOT a literal combining
   //    mark in the source) so the regex survives copy-paste and editor
-  //    re-encoding without becoming malformed. Dotless letters go first: NFD
-  //    cannot take a mark off them (see UNDECOMPOSED_LETTERS).
-  out = readUndecomposed(out);
-  out = out.normalize('NFD').replace(/[̀-ͯ]/g, '').normalize('NFC');
+  //    re-encoding without becoming malformed. The letters NFD cannot take a
+  //    mark off (see UNDECOMPOSED_LETTERS) are read after it, so ǿ (ø with an
+  //    acute) is read as the o that ø is, and a second pass finds nothing.
+  out = readUndecomposed(out.normalize('NFD').replace(/[̀-ͯ]/g, '').normalize('NFC'));
 
   // 7. Collapse whitespace runs (Pitfall 7: PDF kerning emits double spaces).
   out = out.replace(/\s+/g, ' ');
