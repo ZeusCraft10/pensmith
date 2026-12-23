@@ -43,7 +43,7 @@ import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, t
 import { isPandocPresent, isPdfEnginePresent, programToRun, relativeEntryReason, relativeEntryRemedy, relativePathProgram } from './ecosystem-presence.js';
 import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
-import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV, type PandocRunOptions } from './pandoc.js';
+import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV, texTempRoot, type PandocRunOptions } from './pandoc.js';
 import { pensmithMarks } from './pensmith-marks.js';
 import { commandPattern, unlistedMathCommands } from './tex-math.js';
 import { mathPandocCannotRead, readWithPandoc, type PandocReading } from './verify/pandoc-reading.js';
@@ -475,15 +475,19 @@ const STAGED: AtomicWriteOptions = { fsync: false };
 /**
  * Run Pandoc for an export in `cwd`; its warnings (stderr), or an ExportError
  * that names the failure. A pdf runs TeX in its sandbox (TEX_SANDBOX_ENV),
- * and names the pdflatex to run by its absolute path, so Pandoc never looks
- * the engine up by name from the export's folder. Exported for its test.
+ * in a temporary folder the sandbox may open files in (texTempRoot), and
+ * names the pdflatex to run by its absolute path, so Pandoc never looks the
+ * engine up by name from the export's folder. Exported for its test.
  */
 export async function runExportPandoc(args: string[], cwd: string, format: ExportFormat): Promise<string> {
   let run: { args: string[]; opts: PandocRunOptions } = { args, opts: { cwd } };
+  let texRoot: string | null = null;
   if (format === 'pdf') {
     const pdflatex = programToRun('pdflatex', cwd);
     if (pdflatex === null) throw new ExportError('missing-tool', 'No PDF engine is installed (Pandoc needs pdflatex).');
-    run = { args: [...args, `--pdf-engine=${pdflatex}`], opts: { cwd, env: TEX_SANDBOX_ENV } };
+    texRoot = texTempRoot();
+    const temp = texRoot === null ? {} : { TMPDIR: texRoot, TMP: texRoot, TEMP: texRoot };
+    run = { args: [...args, `--pdf-engine=${pdflatex}`], opts: { cwd, env: { ...TEX_SANDBOX_ENV, ...temp } } };
   }
   try {
     return (await runPandoc(run.args, run.opts)).stderr;
@@ -495,9 +499,20 @@ export async function runExportPandoc(args: string[], cwd: string, format: Expor
     }
     const refused = TEX_REFUSED_READ.exec(err.stderr);
     if (format === 'pdf' && refused) {
+      const file = refused[1]!;
+      // Pandoc's own input file in its temporary folder is not the paper's fault: the sandbox refuses a dot in the path.
+      if (basename(dirname(file)).startsWith('tex2pdf.') && (texRoot === null || path.resolve(dirname(dirname(file))) === path.resolve(texRoot))) {
+        throw new ExportError(
+          'tool-failed',
+          `TeX's sandbox refused to read its own input file, ${file}: it refuses a path with a part that starts with a dot, and TeX's ` +
+            'temporary folder has one. This is not a fault of the paper. Set TMPDIR to a writable folder whose path has no part ' +
+            'starting with a dot (for example /tmp), or export with --format docx.',
+          [lastLines(err.stderr)],
+        );
+      }
       throw new ExportError(
         'invalid-input',
-        `The paper asks TeX to read or write a file outside the export (${refused[1]}), most likely a command in TeX math; ` +
+        `The paper asks TeX to read or write a file outside the export (${file}), most likely a command in TeX math; ` +
           'pensmith never lets TeX open a local file. Remove the command from the text.',
         [lastLines(err.stderr)],
       );
@@ -804,7 +819,8 @@ const STAGE_PREFIX = '.export-';
 /**
  * Why `format` cannot be made on this machine, and what to install, or null
  * when it can: a docx or pdf needs Pandoc, and a pdf pdflatex too (the TeX
- * engine Pandoc uses). `pdfEnginePresent` is asked only for a pdf. A program
+ * engine Pandoc uses) and a temporary folder its sandbox may open files in
+ * (`tempRoot`, which is asked only for a pdf, as `pdfEnginePresent` is). A program
  * PATH offers only through a relative entry is named (the export would
  * refuse to run it), looked for from where the export runs it: its staging
  * folder in `paper` (the paper's .paper/ folder), and the current folder.
@@ -814,6 +830,7 @@ export function formatUnavailable(
   pandocPresent: boolean,
   paper: string,
   pdfEnginePresent: () => boolean = isPdfEnginePresent,
+  tempRoot: () => string | null = texTempRoot,
 ): { reason: string; remedy: string } | null {
   if (format !== 'docx' && format !== 'pdf') return null;
   // The staging folder is made only once the export starts; a name in the
@@ -833,6 +850,14 @@ export function formatUnavailable(
     return {
       reason: 'No PDF engine is installed (Pandoc needs pdflatex), so a .pdf cannot be made.',
       remedy: 'Install a TeX distribution with pdflatex (TeX Live, MiKTeX or MacTeX), or export with --format docx or md.',
+    };
+  }
+  if (format === 'pdf' && tempRoot() === null) {
+    return {
+      reason:
+        `TeX has no temporary folder it may use, so a .pdf cannot be made: its sandbox refuses a path with a part that starts with a dot, ` +
+        `and no writable folder without one was found (the system's temporary folder is ${tmpdir()}).`,
+      remedy: 'Set TMPDIR to a writable folder whose path has no part starting with a dot (for example /tmp), or export with --format docx or md.',
     };
   }
   return null;
@@ -1163,10 +1188,14 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
 
     // The last gate: every file that would ship is scanned, and the bytes
     // scanned are the bytes that ship.
+    const tempRoot = format === 'pdf' ? texTempRoot() : null;
     const ctx = {
       authorText: md,
       bibliographicText: JSON.stringify(exported),
-      sensitivePaths: [...homeDirs(), paper, path.resolve(opts.paperRoot ?? process.cwd()), PKG_ROOT, tmpdir(), stage],
+      sensitivePaths: [
+        ...homeDirs(), paper, path.resolve(opts.paperRoot ?? process.cwd()), PKG_ROOT, tmpdir(), stage,
+        ...(tempRoot === null ? [] : [tempRoot]),
+      ],
     };
     const bytes = await Promise.all(files.map((f) => readFileGuarded(f)));
     const findings = (

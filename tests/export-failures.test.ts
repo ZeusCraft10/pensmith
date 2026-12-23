@@ -132,3 +132,32 @@ test('done --format pdf: a TeX engine gone by the time of the export is refused 
   assert.deepEqual(exportDir(root), []);
   assert.ok(!existsSync(join(root, '.paper', 'FINAL.md')));
 });
+
+/**
+ * A PATH with a fake Pandoc and a fake pdflatex that answers `--version`.
+ * Pandoc answers the readings done makes (`--to json`) and runs `onPdf` only
+ * for the run that names a PDF engine.
+ */
+function fakePdfPath(onPdf: string): string {
+  const path = fakePandocPath(`case " $* " in *" --pdf-engine="*)\n${onPdf}\n;; esac\nexit 0`);
+  const engine = join(path.split(delimiter)[0]!, 'pdflatex');
+  writeFileSync(engine, '#!/bin/sh\necho "pdfTeX 3.141592653-2.6-1.40.25"\n');
+  chmodSync(engine, 0o755);
+  return path;
+}
+
+test("done --format pdf: TeX refusing its own input file under TMPDIR is pensmith's fault (exit 1), named as such, and not a command in TeX math", { skip: !POSIX }, async () => {
+  const root = await paper();
+  // The fake prints what kpathsea prints for a path with a dot folder in it, using the TMPDIR it was given.
+  const PATH = fakePdfPath(
+    'echo "/usr/bin/pdflatex: Not reading from $TMPDIR/tex2pdf.-1a2b/input.tex (openin_any = p)." >&2\nexit 43',
+  );
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'pdf'], root, { PATH });
+  assert.equal(r.status, 1, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.match(r.stdout, /TMPDIR/);
+  assert.match(r.stdout, /dot/i);
+  assert.match(r.stdout, /tex2pdf\./, 'it names the file TeX could not read');
+  assert.doesNotMatch(r.stdout, /TeX math|Remove the command/);
+  assert.deepEqual(exportDir(root), []);
+});
+

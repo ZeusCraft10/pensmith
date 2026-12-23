@@ -397,3 +397,22 @@ test('done --format latex: TeX in math that reads a file is refused before the a
   assert.ok(!existsSync(join(root, '.paper', 'gates', 'export.json')), 'no audit was kept: it was refused before');
   assert.ok(!existsSync(join(root, '.paper', 'export')) || readdirSync(join(root, '.paper', 'export')).length === 0);
 });
+
+// TeX's sandbox refuses a path with a part that starts with a dot, and
+// Pandoc writes its input.tex in a folder of the system temporary folder, so
+// a TMPDIR under a dot folder (~/.cache/tmp) made every PDF fail, and fail
+// with the accusation that the paper's math asks TeX to read a file.
+test('done --format pdf: a TMPDIR under a dot folder still makes the PDF, and the PDF names no part of the temporary path', tools(), async () => {
+  const dotted = join(mkdtempSync(join(tmpdir(), 'pensmith-dot-tmp-')), 'home', '.cache', 'tmp');
+  mkdirSync(dotted, { recursive: true });
+  const root = await compiledPaper({
+    title: 'Tidal Barrages',
+    bib: '@article{alpha2019, author = {Alpha, Al}, title = {Barrage Effects}, journal = {K}, year = {2019}, doi = {10.1000/alpha}}\n',
+    sections: [{ slug: 'intro', title: 'Introduction', draft: 'Barrages change estuaries in measurable ways [@alpha2019].\n', sources: ['alpha2019'] }],
+  });
+  const r = runCli(['done', '--yolo', '--raw', '--no-score', '--format', 'pdf'], root, { TMPDIR: dotted });
+  assert.equal(r.status, 0, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  const pdf = join(root, '.paper', 'export', 'DRAFT.pdf');
+  assert.ok(existsSync(pdf), 'the PDF is made');
+  assert.ok(!readFileSync(pdf).toString('latin1').includes('.cache'), 'the PDF names no part of the temporary path');
+});

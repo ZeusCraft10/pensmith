@@ -9,7 +9,10 @@
 // in, and gives it a PATH of absolute folders only.
 
 import { execFile } from 'node:child_process';
+import { accessSync, constants, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { absolutePathEnv, programToRun } from './ecosystem-presence.js';
+import { realPathStrict } from './paths.js';
 
 /**
  * How Pandoc reads a draft: the export and the verifier's cross-check alike.
@@ -31,11 +34,41 @@ export const PANDOC_READER: readonly string[] = ['--from', 'markdown-yaml_metada
  * (pandocRefusal), and this keeps `$\input{/a/file}$` from putting a local
  * file in the PDF should anything pass that. MiKTeX does not read these
  * variables, so on MiKTeX that refusal is the only guard.
+ *
+ * `openin_any=p` also refuses any path with a part that starts with a dot, and
+ * Pandoc writes TeX's input in a folder of the system temporary folder, so a
+ * temporary folder under a dot folder (~/.cache/tmp) makes every PDF fail
+ * before TeX reads a word: texTempRoot finds one TeX may read.
  */
 export const TEX_SANDBOX_ENV: Readonly<Record<string, string>> = { openin_any: 'p', openout_any: 'p', shell_escape: 'f' };
 
 /** What kpathsea prints when it refuses a file under TEX_SANDBOX_ENV. */
 export const TEX_REFUSED_READ = /Not (?:reading from|writing to) (.+?) \(open(?:in|out)_any = p\)/;
+
+/**
+ * The folder for TeX's temporary files that a PDF export uses: the real path
+ * of the first of `candidates` that is a writable folder with no part of its
+ * path starting with a dot, which is what TeX's sandbox (TEX_SANDBOX_ENV)
+ * will open a file in; null when there is none. The real path is the one
+ * returned, as it is the one TeX is given and a link can hide a dot folder.
+ * Windows has only its own temporary folder to offer.
+ */
+export function texTempRoot(
+  candidates: readonly string[] = process.platform === 'win32' ? [tmpdir()] : [tmpdir(), '/tmp', '/var/tmp'],
+): string | null {
+  for (const candidate of candidates) {
+    let real: string;
+    try {
+      real = realPathStrict(candidate);
+      if (!statSync(real).isDirectory()) continue;
+      accessSync(real, constants.W_OK | constants.X_OK);
+    } catch {
+      continue;
+    }
+    if (!real.split(/[\\/]/).some((part) => part.startsWith('.'))) return real;
+  }
+  return null;
+}
 
 /** Why a Pandoc run gave no output. */
 export type PandocFailureKind = 'missing' | 'timeout' | 'failed';
