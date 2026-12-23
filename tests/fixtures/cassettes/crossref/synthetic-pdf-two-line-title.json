@@ -282,5 +282,22 @@
     "responseHeaders": {
       "content-type": "application/json"
     }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=A%20reply%20to%20Roe&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
   }
 ]

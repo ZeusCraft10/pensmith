@@ -988,6 +988,79 @@ test('a title is the first line alone when what follows is the byline, a label, 
   assert.equal((await foundOf([SHORT_BYLINE, 'Graph signals on sensor networks', 'Abstract', 'We study.'])).doi, '10.0000/pensmith-two-line-short');
 });
 
+// What goes on a title is not always a subtitle of some length: a part's
+// marker ("Part II"), a volume's, an edition's year ("2020") or a word of one
+// ("Redux") sets a longer title or another work under the first line, and a
+// line that names one of the authors but is no byline ("A reply to Roe") is
+// the title's own text. Marks of a byline's affiliations are none of them.
+const GOES_ON = ['Part II', 'Part 2', 'II', 'Redux', '2020', 'Volume 2', 'Vol. 2', 'A reply to Roe', 'Current Trends and Directions'];
+const WORK = { title: 'Graph signals on sensor networks', names: [{ family: 'Roe' }, { family: 'Doe' }] };
+
+test('a short, numeric or part-marking line under the title is its continuation, through a title search and a printed DOI', async () => {
+  for (const second of GOES_ON) {
+    for (const extra of [[], [SHORT_DOI_LINE]]) {
+      const lines = ['Graph signals on sensor networks', second, SHORT_BYLINE, 'Abstract', 'We study.', ...extra];
+      const r = await hydrateFromText(lines.join('\n'));
+      assert.equal(r.kind, 'none', `${lines.join(' / ')}: ${r.kind === 'found' ? `${r.candidate.doi} ${r.via}` : r.kind}`);
+      // The refusal is the PDF's, not a request that failed.
+      assert.match(r.kind === 'none' ? r.reason : '', /Crossref has no work titled "Graph signals on sensor networks"/, lines.join(' / '));
+      assert.doesNotMatch(r.kind === 'none' ? r.reason : '', /could not be searched/, lines.join(' / '));
+    }
+  }
+});
+
+test('a PDF whose title goes on in a short, numeric or part-marking line is in doubt as the work titled by its first line alone', () => {
+  for (const second of GOES_ON) {
+    const lines = ['Graph signals on sensor networks', second, SHORT_BYLINE, 'Abstract', 'We study.'];
+    const r = pdfIdentity(lines.join('\n'), WORK);
+    assert.equal(r.kind, 'uncertain', lines.join(' / '));
+    assert.match(r.kind === 'uncertain' ? r.why : '', /title goes on in the next line/, lines.join(' / '));
+  }
+});
+
+test('a title that runs together goes on in a part marker or a year as well', async () => {
+  for (const second of ['PartII', 'Part2', '2020']) {
+    const lines = ['Graphsignalsonsensornetworks', second, 'JaneRoe, JohnDoe', 'Abstract', 'We study.'];
+    const r = await hydrateFromText(lines.join('\n'));
+    assert.equal(r.kind, 'none', `${lines.join(' / ')}: ${r.kind === 'found' ? `${r.candidate.doi} ${r.via}` : r.kind}`);
+    assert.equal(pdfIdentity(lines.join('\n'), WORK).kind, 'uncertain', lines.join(' / '));
+  }
+});
+
+// What stays under a title as the title's own, or is none of it: a byline (set
+// "by", with marks, or run together), the marks of its affiliations, a series'
+// label, a report's number, a letter's heading, a date set in a bracket.
+const NOT_GOING_ON = [
+  ['a,b'], ['a'], ['3*'], ['†'], ['1,2*'], ['by'], ['and'],
+  ['Jane Roe'], ['J. Roe'], ['Roe, J.'], ['Jane Roe 1,2*'], ['Jane Roe and John Doe'],
+  ['Working Paper'], ['Working Paper No. 12'], ['Working Paper 12345'], ['Extended Abstract'],
+  ['Technical Report No. 12'], ['Letter to the Editor'], ['(Dated: January 21, 2022)'],
+  ['Tel: +1 555 0100'], ['ORCID: 0000-0002-1825-0097'], ['Original Article'], ['Review Article'],
+  ['Vol. 12, No. 3'], ['Erratum'], ['Reply'], ['Supplementary Material'],
+];
+
+test('a title is the first line alone when what follows is a mark, a byline, a label or a notice\'s heading, a report\'s number or a date in a bracket', async () => {
+  for (const between of NOT_GOING_ON) {
+    const lines = ['Graph signals on sensor networks', ...between, SHORT_BYLINE, 'Abstract', 'We study.'];
+    assert.equal((await foundOf(lines)).doi, '10.0000/pensmith-two-line-short', lines.join(' / '));
+    assert.equal(pdfIdentity(lines.join('\n'), WORK).kind, 'confirmed', lines.join(' / '));
+  }
+  // The same under a title that runs together, with the author's name run together too.
+  for (const between of [['a,b'], ['by'], ['JaneRoe'], ['Working Paper']]) {
+    const lines = ['Graphsignalsonsensornetworks', ...between, 'JaneRoe, JohnDoe', 'Abstract', 'We study.'];
+    assert.equal((await foundOf(lines)).doi, '10.0000/pensmith-two-line-short', lines.join(' / '));
+  }
+});
+
+// A line longer than a mark that goes on, or that is no label, still does.
+test('a subtitle, a longer edition or a version under the title is its continuation', async () => {
+  for (const second of ['2020 Edition', 'Part II: Theory', 'A Survey', 'Extended Version', 'Revisited', 'A reply to Roe and Doe']) {
+    const lines = ['Graph signals on sensor networks', second, SHORT_BYLINE, 'Abstract', 'We study.'];
+    assert.equal((await hydrateFromText(lines.join('\n'))).kind, 'none', lines.join(' / '));
+    assert.equal(pdfIdentity(lines.join('\n'), WORK).kind, 'uncertain', lines.join(' / '));
+  }
+});
+
 // The lines of a title search are the PDF's own text. The line under one that
 // runs on ("... Methods for", "Jane Roe, John Doe,") is joined to it only when
 // it could start a title of its own: a contact address, a sidebar's field or an
@@ -1016,6 +1089,36 @@ test('a title that runs on is not joined to a contact address, a sidebar field o
     assert.ok(searched.every((t) => !t.includes(under)), `${under}: ${JSON.stringify(searched)}`);
     assert.equal(searched[0], 'A Careful Study of Methods for', under);
   }
+});
+
+// A contact line, a funding line or a title of address is no part of a title
+// either: what leaves the machine is the title's own words.
+test('a title that runs on is not joined to a telephone number, an ORCID iD, an address, a funding line, a title of address or a masked e-mail address', () => {
+  for (const under of [
+    'Tel: +1 555 0100',
+    'Phone +1 555 0100',
+    'Fax: +1 555 0101',
+    'ORCID: 0000-0002-1825-0097',
+    'Address: 12 Main street',
+    'Funding: none',
+    'Dr. Jane Roe',
+    'Jane Roe 1',
+    'Jane Roe1,2',
+    'Jane Roe (jane.roe at example.org)',
+    'jane.roe [at] example.org',
+  ]) {
+    const searched = titleSearches(['A Careful Study of Methods for', under, 'Abstract'].join('\n'));
+    assert.equal(searched[0], 'A Careful Study of Methods for', `${under}: ${JSON.stringify(searched)}`);
+  }
+});
+
+// A bare word of those fields can be a title's last line.
+test('a title that runs on is still joined to a last line that begins with the word of a field', () => {
+  assert.deepEqual(titleSearches(['Reflections on the Nature of', 'Address Terms in Spanish', 'Abstract'].join('\n')), ['Reflections on the Nature of Address Terms in Spanish']);
+  assert.deepEqual(titleSearches(['Lessons from the Cost of', 'Funding Science', 'Abstract'].join('\n')), ['Lessons from the Cost of Funding Science']);
+  assert.deepEqual(titleSearches(['A Study of the Role of', 'Phone Use in Class', 'Abstract'].join('\n')), ['A Study of the Role of Phone Use in Class']);
+  // A name or a title with a star after it reads alike, and the last line is the title's.
+  assert.deepEqual(titleSearches(['Efficient Methods for', 'Deep Learning*', 'Abstract'].join('\n')), ['Efficient Methods for Deep Learning*']);
 });
 
 test('a title that wraps is still one search, whatever its last line holds', () => {

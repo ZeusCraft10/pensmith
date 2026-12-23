@@ -40,7 +40,11 @@
 // to it, a later line that can be a title and is no byline or affiliation is,
 // three searches at most, and nothing after the title's byline is. An e-mail
 // address, or a sidebar's field ("Keywords: ...") is never sent, alone or
-// joined to a title.
+// joined to a title. A telephone number, an ORCID iD, an address or a funding
+// line in the form of a field, a masked e-mail address ("jane.roe at
+// example.org"), and a name after an honorific or with an affiliation's number
+// after it ("Jane Roe 1") are not joined to a title either; a line of one of
+// those that can start a title of its own is asked about as one, as any line is.
 // The PDF's text stays local.
 
 import { search as crossrefSearch } from './sources/crossref.js';
@@ -337,33 +341,98 @@ function titleHeadsPdf(c: NamedWork & { title: string }, block: readonly string[
 /**
  * Whether the title printed up to line `last` of `block` goes on in the line
  * under it, so that what is printed is a longer title and not the whole of
- * `c`'s: the next line with letters in it (an affiliation number set on a line
- * of its own is none) could itself be title text. It is a line that can be a
- * title (titleLike, no notice's heading, no sidebar field) and is no label
- * (labelAlone), affiliation (an institution's name), contact address, date,
- * citation line or abstract heading, names none of `c`'s authors and is no
- * byline of other names: a title that is whole is followed by its byline, a
- * label, a date, an affiliation or the abstract. An extended version, a part
- * or an annual edition prints an earlier work's whole title as its first line
- * ("Graph signals on sensor networks" / "A survey for 2020").
+ * `c`'s: the next line that is no mark (markLine: an affiliation number or
+ * letter set on a line of its own) or word that joins a byline ("by") could
+ * itself be title text. A part's, a volume's or an edition's marker ("Part
+ * II", "Volume 2", a year) goes on whatever else it reads like. Any other line
+ * of any length (a word as short as "Redux" too) is title text unless it is a
+ * notice's heading, a sidebar's or a contact field, a label (labelAlone, a
+ * series' or a report's: SERIES_LABEL), an affiliation (an institution's name),
+ * a contact address, a date, a citation line or an abstract heading, or a
+ * byline: names that are surely names (certainNamesNoTitle) or that give one of
+ * `c`'s authors without any word of a title (namesItsAuthors). A title that is
+ * whole is followed by its byline, a label, a date, an affiliation or the
+ * abstract; an extended version, a part or an annual edition prints an earlier
+ * work's whole title as its first line ("Graph signals on sensor networks" /
+ * "A survey for 2020"). A label that is only article-type words ("Case Study",
+ * "Systematic Review") cannot be told from "Original Article", which is not a
+ * title's continuation, and is passed over as one is.
  */
 function titleGoesOn(c: NamedWork, block: readonly string[], last: number): boolean {
-  const next = block.slice(last + 1).find((line) => /\p{L}/u.test(line));
+  const next = block.slice(last + 1).find((line) => !markLine(line) && !BYLINE_JOINER.test(line));
+  if (next === undefined) return false;
+  if (PART_MARKER.test(next)) return true;
   return (
-    next !== undefined &&
-    titleLike(next) &&
-    !notTheWorkHeading(next) &&
+    titleLike(next, 1) &&
+    !headingAlone(next) &&
     !NAME_FIELD.test(next) &&
     !SIDEBAR_FIELD.test(next) &&
+    !contactLine(next) &&
     !labelAlone(next) &&
+    !SERIES_LABEL.test(next) &&
     !(AFFILIATION.test(next) && joinersOnly(next)) &&
-    !next.includes('@') &&
     !DATE_LINE.test(next) &&
     !CITE_LABEL.test(next) &&
     !ABSTRACT_START.test(next) &&
-    !namedIn(c, [next]) &&
-    !certainNamesNoTitle(next)
+    !namesItsAuthors(c, next) &&
+    // A subject's or a venue's name set as "Current Trends and Directions" reads as two names: it is a label, not a byline.
+    !(certainNamesNoTitle(next) && !label(next))
   );
+}
+
+/**
+ * Whether `line` is a notice's or a supplement's heading with no text of a
+ * title after it ("Erratum", "Supplementary Material", "Online Appendix to"):
+ * a label. A heading that goes on ("A reply to Roe", "Comment on Roe et al.",
+ * "Correction to: <title>") has words of its own, which are title text under a
+ * title as a subtitle is.
+ */
+function headingAlone(line: string): boolean {
+  if (SUPPLEMENT_HEADING.test(line) || SUPPLEMENT_TO.test(line)) return true;
+  const notice = NOTICE.exec(line);
+  return notice !== null && !/\p{L}/u.test(line.slice(notice[0].length));
+}
+
+// A part's, a volume's, a chapter's or an edition's marker alone on its line
+// ("Part II", "Part 2", "Volume 2", "Vol. 2", "Book 3"), or a year ("2020"):
+// what sets the work under it apart from the one titled by the line above.
+const PART_MARKER = new RegExp(String.raw`^\W*(?:(?:part|volume|vol|book|chapter|section|edition)\.?\s*(?:\d{1,3}|[ivxlc]{1,6})|(?:1[5-9]|20)\d\d)\W*$`, 'i');
+// A year alone on a line.
+const YEAR_LINE = /^\W*(?:1[5-9]|20)\d\d\W*$/;
+// The words that join a byline's lines ("by", "and", "et al"), set alone on a line.
+const BYLINE_JOINER = /^\W*(?:by|and|et al)\W*$/i;
+// A series' or a report's label, with its number, or an article type that no label list holds, set alone on a line: "Working Paper", "Working Paper No. 12",
+// "Technical Report No. 12", "Extended Abstract", "Letter to the Editor", "Reply".
+const SERIES_LABEL = new RegExp(
+  String.raw`^\W*(?:working paper|discussion paper|research report|technical report|extended abstract|letters? to the editors?|reply|response|rebuttal)(?:\s*(?:no\.?|number|#)?\s*\d+(?:[/-]\d+)?)?\W*$`,
+  'i',
+);
+
+/** Whether `line` holds no word, only marks ("1,2*", "a,b", "†", "3"): the affiliation marks of a byline, set on a line of their own. A year is not one. */
+function markLine(line: string): boolean {
+  return !YEAR_LINE.test(line) && !/\p{L}{2}/u.test(line);
+}
+
+// The words a line of names holds that are no name: "and", "by", "et al".
+const NAME_JOINERS = new Set(['and', 'by', 'et', 'al']);
+
+/**
+ * Whether `line` is a byline that names one of `c`'s authors: names that are
+ * surely names (surelyNamesOf), one of them an author's; or, where no rule
+ * reads the line as names (pdf.js ran them together, "IlsaVelmora"; they are
+ * set with no comma between, with "et al." and a collaboration after them), a
+ * line that names one of `c`'s authors by a change of case or as a word
+ * (namedIn) and holds nothing a title does: no word of a title (TITLE_WORDS),
+ * no lower case word but a particle or a joiner of names, and, past four
+ * words, the names of two of `c`'s authors. A line that only names an author
+ * ("A reply to Roe", "Comment on Roe et al.") is a title's own.
+ */
+function namesItsAuthors(c: NamedWork, line: string): boolean {
+  const byline = bylineOf(line);
+  if (byline !== undefined && surelyNamesOf(byline.names) && byline.names.some((n) => shareNamed(c, bylineWords(n)) > 0)) return true;
+  const words = (line.match(/\p{L}[\p{L}'’.-]*/gu) ?? []).map((w) => w.replace(/[.'’-]+$/u, ''));
+  const isName = (w: string): boolean => (NAME_JOINERS.has(w.toLowerCase()) ? true : /^\p{Ll}/u.test(w) ? PARTICLE.test(w) : !TITLE_WORDS.has(w.toLowerCase()));
+  return words.every(isName) && namedIn(c, [line]) && (words.length <= 4 || namedKeys(c, [line]).length >= 2);
 }
 
 /** The BYLINE_LINES opening lines after line `last`, where the byline of a title printed on lines up to `last` is. */
@@ -698,9 +767,9 @@ const JOURNAL_CITATION_LINE = String.raw`^[^\s,\d][^,\d]{1,60},\s*\d{1,4}(?:\s*\
 const CONFERENCE_PLACE_DATES_LINE = String.raw`^[^\s,\d][^,\d]{1,40},\s*[^\s,\d][^,\d]{1,40},\s*${MONTH}\d{1,2}(?:\s*[-–—]\s*(?:${MONTH})?\d{1,2})?,\s*(?:1[5-9]|20)\d\d\W*$`;
 // The banners "RESEARCH ARTICLE" and "Open access, freely available online", as whole lines.
 const BANNER_LINES = String.raw`^\W*research\s*article\W*$|^\W*open access\b[^.]*\bfreely available online\W*$`;
-// A date on a line of its own, as a whole line: "January 21, 2022", "21 January 2022", "2022-01-21", "21.01.2022".
+// A date on a line of its own, as a whole line: "January 21, 2022", "21 January 2022", "2022-01-21", "21.01.2022", "(Dated: January 21, 2022)".
 const DATE_LINE = new RegExp(
-  String.raw`^\W*(?:(?:\d{1,2}\s+)?${MONTH}(?:\d{1,2},?\s*)?(?:1[5-9]|20)\d\d|(?:1[5-9]|20)\d\d[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-](?:1[5-9]|20)\d\d)\W*$`,
+  String.raw`^\W*(?:dated?\s*:\s*)?(?:(?:\d{1,2}\s+)?${MONTH}(?:\d{1,2},?\s*)?(?:1[5-9]|20)\d\d|(?:1[5-9]|20)\d\d[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-](?:1[5-9]|20)\d\d)\W*$`,
   'i',
 );
 
@@ -735,9 +804,9 @@ const EDITOR_WORDS = 'editors?(?:-in-chief)?|reviewers?';
 // The editor who handled a paper ("Communicated by ...", "Edited by ...").
 const EDITED_BY = new RegExp(String.raw`^\W*(?:${HANDLED_BY}) by\b`, 'i');
 
-/** Whether `line` can be a title: 8 to 300 characters, and not page furniture. */
-function titleLike(line: string): boolean {
-  return line.length >= 8 && line.length <= 300 && !NOT_A_TITLE.test(line) && !EDITED_BY.test(line);
+/** Whether `line` can be a title: `min` (8) to 300 characters, and not page furniture. */
+function titleLike(line: string, min = 8): boolean {
+  return line.length >= min && line.length <= 300 && !NOT_A_TITLE.test(line) && !EDITED_BY.test(line);
 }
 
 // A line of one short word is a journal's name ("sustainability") or a label, not a title.
@@ -754,22 +823,45 @@ interface SearchedTitle {
   last: number;
 }
 
+// A telephone number, an ORCID iD, an address or a funding line in the form of
+// a field ("Tel: +1 555 0100", "Phone +1 555 0100", "ORCID: 0000-0002-1825-0097",
+// "Address: 12 Main street", "Funding: none"). A bare "Address" or "Phone" can
+// start a title's last line ("Address Terms in Spanish"), so a field has its
+// colon or its number.
+const CONTACT_FIELD = new RegExp(
+  String.raw`^\W*(?:(?:tel(?:ephone)?|phone|fax|mobile)\b\s*[:.]?\s*[+(]?\d|(?:orcid(?:\s*id)?|address|funding|affiliations?|acknowledg(?:e)?ments?)\s*:|orcid\b.*\d{4}-\d{4}-\d{4}-\d{3}[\dX])`,
+  'iu',
+);
+// An e-mail address written so that a crawler does not read it: "jane.roe at example.org", "jane.roe [at] example.org", "jane (dot) roe (at) example.org".
+const MASKED_EMAIL = /[\p{L}\p{N}._-]+\s*(?:[(\[{]at[)\]}]|\s+at\s+)\s*[\p{Ll}\p{N}-]+(?:\s*(?:[(\[{]dot[)\]}]|\s+dot\s+|\.)\s*[\p{Ll}\p{N}-]+)+/u;
+// An honorific before a name ("Dr. Jane Roe"): a byline's, not a title's words.
+const HONORIFIC = /^\W*(?:Dr|Prof|Mr|Mrs|Ms|Mx)\.\s+\p{Lu}/u;
+// An affiliation's number after a word ("Jane Roe 1", "Jane Roe1,2", "Roe²").
+const NUMBER_AFTER_WORD = /\p{L}[\s,]*[\p{N}⁰¹²³⁴⁵⁶⁷⁸⁹]/u;
+
+/** Whether `line` is a contact address (an e-mail address, masked or not) or a contact field (CONTACT_FIELD): none of it is part of a title. */
+function contactLine(line: string): boolean {
+  return line.includes('@') || MASKED_EMAIL.test(line) || CONTACT_FIELD.test(line);
+}
+
 /**
  * Whether `line`, under a line that runs on, can be the rest of that title: no
- * contact address, and none of what a title candidate is not (a notice's
- * heading, a sidebar's field, page furniture: titleCandidate, but for its
- * length, since a title's last line can be one short word, and for labels,
- * which are no secret and are the words a title wraps onto: "Neural
+ * contact address or field (contactLine), and none of what a title candidate is
+ * not (a notice's heading, a sidebar's field, page furniture: titleCandidate,
+ * but for its length, since a title's last line can be one short word, and for
+ * labels, which are no secret and are the words a title wraps onto: "Neural
  * Networks"), no affiliation (an affiliation word with no lower case word but
  * the ones an institution's name is set with) and no byline that is surely one
- * (certainNamesNoTitle: two names, or a name with initials). A lone name of two
+ * (certainNamesNoTitle: two names, or a name with initials; or a name set after
+ * an honorific, or with an affiliation's number after it). A lone name of two
  * words is not one, since a last line in title case reads the same ("Deep
- * Learning"). What follows a title is not joined to it, so it is not sent in
- * its words.
+ * Learning"), nor is a name with a star or a dagger ("Jane Roe*"), which reads
+ * as a title's last line with a footnote mark. What follows a title is not
+ * joined to it, so it is not sent in its words.
  */
 function wrapsOnto(line: string): boolean {
   return (
-    !line.includes('@') &&
+    !contactLine(line) &&
     line.length <= 300 &&
     !NOT_A_TITLE.test(line) &&
     !EDITED_BY.test(line) &&
@@ -777,6 +869,8 @@ function wrapsOnto(line: string): boolean {
     !NAME_FIELD.test(line) &&
     !SIDEBAR_FIELD.test(line) &&
     !(AFFILIATION.test(line) && joinersOnly(line)) &&
+    !HONORIFIC.test(line) &&
+    !(NUMBER_AFTER_WORD.test(line) && bylineOf(line) !== undefined) &&
     !certainNamesNoTitle(line)
   );
 }
@@ -785,8 +879,9 @@ function wrapsOnto(line: string): boolean {
  * The lines of `block` that are asked about as the PDF's title, the first
  * TITLE_SEARCHES in all, each one with the lines it wraps onto: a line that
  * ends in a comma or a function word ("... Neural Networks from") goes on to
- * the next, when that line could be the rest of a title (wrapsOnto). What
- * leaves the machine is a would-be title: never a contact address, a line that
+ * the next, when that line could be the rest of a title (wrapsOnto: no contact
+ * address or field, no honorific, no numbered name). What leaves the machine is
+ * a would-be title: never a contact address, a line that
  * is only a label, a notice's heading, a sidebar's field ("Keywords: ...",
  * "Corresponding author: ..."), a link, a line of one short word or, as the
  * first line, an institution's name (institutionLine: "Department of Physics,

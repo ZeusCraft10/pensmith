@@ -216,6 +216,30 @@ test('add refuses a PDF whose title goes on in the next line, though an earlier 
   assert.equal(alone.entries[0]!.DOI, '10.0000/pensmith-two-line-short');
 });
 
+// A part's marker, a year and a line that names an author without being a
+// byline are the title's own: the work titled by the first line alone is not
+// the PDF's, whichever way it is found.
+test('add refuses a PDF whose title goes on in a part marker, a year or a line that only names an author', () => {
+  for (const second of ['Part II', '2020', 'Volume 2', 'A reply to Roe']) {
+    const lines = ['Graph signals on sensor networks', second, 'Jane Roe, John Doe', 'Abstract', 'We study graph signals on sensor networks.'];
+    for (const [what, pdf] of [
+      ['a title search', lines],
+      ['a printed DOI', [...lines, 'See also https://doi.org/10.0000/pensmith-two-line-short']],
+    ] as const) {
+      const r = addPdf(pdf);
+      assert.notEqual(r.status, 0, `${second}, ${what}: ${r.out}`);
+      assert.equal(r.entries.length, 0, `${second}, ${what}: ${r.out}`);
+      assert.doesNotMatch(r.out, /added |found Graph signals on sensor networks/, `${second}, ${what}: ${r.out}`);
+    }
+  }
+  // A report's label, a letter's heading or the marks of affiliations under the title do not make it go on.
+  for (const second of ['Working Paper No. 12', 'Letter to the Editor', 'a,b']) {
+    const r = addPdf(['Graph signals on sensor networks', second, 'Jane Roe, John Doe', 'Abstract', 'We study graph signals on sensor networks.']);
+    assert.equal(r.status, 0, `${second}: ${r.out}`);
+    assert.equal(r.entries[0]!.DOI, '10.0000/pensmith-two-line-short', second);
+  }
+});
+
 // What leaves the machine for a title search is the PDF's own text, and a
 // contact address under a line that runs on is not part of a title.
 test('the e-mail address under a byline that runs on is never sent to Crossref', () => {
