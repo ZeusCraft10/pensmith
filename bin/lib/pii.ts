@@ -93,15 +93,18 @@ const RE_PHONE = /(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g;
 // optional bracketed area code, in groups split by a space or a dash. A `.`
 // is not a separator, so a DOI or a decimal is not read as a number, and the
 // start may not follow a word character, a `.`, a `+` or a `-`, so the tail of
-// an ISBN or a hash is not read as one either. Every group has a fixed upper
-// length and a fixed count, and a separator is required before each group
-// after the first, so there is one way to split a run. The number of digits
-// (10 to 15) is counted in classifyPii, where a miscount costs nothing.
+// an ISBN or a hash is not read as one either. After a `+` a group may be one
+// digit (+33 1 23 45 67 89, +31 6 12345678); a national number has at least
+// two digits in a group, so an ISBN-10 such as 0-306-40615-2 is not one. Every
+// group has a fixed upper length and a fixed count, and a separator is
+// required before each group after the first, so there is one way to split a
+// run. The number of digits (10 to 15) is counted in classifyPii, where a
+// miscount costs nothing.
 const RE_PHONE_INTL = new RegExp(
   String.raw`(?<![\w.+-])(?:` +
     String.raw`\+\d{9,15}` +
-    String.raw`|\+\d{1,3}[ -]?(?:\(0\)[ -]?)?\d{2,6}(?:[ -]\d{2,6}){1,4}` +
-    String.raw`|\(?0\d{1,4}\)?(?:[ -]\d{2,6}){1,4}` +
+    String.raw`|\+\d{1,3}[ -]?(?:\(0\)[ -]?)?\d{1,9}(?:[ -]\d{1,9}){1,5}` +
+    String.raw`|\(?0\d{1,4}\)?(?:[ -]\d{2,9}){1,4}` +
     String.raw`|0\d{9,14}` +
     String.raw`)(?!\d)`,
   'g',
@@ -131,7 +134,9 @@ const RE_IBAN_LIKE = /\b[A-Z]{2}\d{2}[A-Z0-9]{4,30}\b/g;
 // also takes
 //   - letters of any script with capitals, and combining marks (José García,
 //     Zoë Müller; written as a letter and a mark, too);
-//   - a middle initial between words (Jane Q. Smith), or before one (J. Smith);
+//   - a middle initial (Jane Q. Smith), and an initial after a title (Dr. J.
+//     Smith); an initial and one word on their own are not a name, because
+//     "vitamin D. Deficiency" and "hepatitis B. Vaccination" read like one;
 //   - an apostrophe before a capital (O'Brien, D'Angelo; not I'm or don't) and
 //     a prefixed capital (McDonald, MacArthur, FitzGerald, DiCaprio), the only
 //     inner capitals read, so JavaScript and DeepMind are left alone;
@@ -150,8 +155,7 @@ const NAME_TITLE = String.raw`(?:Prof|Dr|Mr|Mrs|Ms|Mx|Miss)\.?`;
 const RE_NAME = new RegExp(
   String.raw`(?<![\p{L}\p{M}\p{N}_])(?:` +
     String.raw`${NAME_TITLE}[ ]${NAME_UNIT}(?:[ -]${NAME_UNIT}){0,2}` +
-    String.raw`|${NAME_UNIT}(?:[ -]${NAME_UNIT}){1,2}` +
-    String.raw`|(?:${NAME_INITIAL}){1,2}${NAME_WORD}` +
+    String.raw`|${NAME_WORD}(?:[ -]${NAME_UNIT}){1,2}` +
     String.raw`|${NAME_CAPS}(?:[ ]${NAME_CAPS}){1,2}` +
     String.raw`)(?![\p{L}\p{M}\p{N}_])`,
   'gu',

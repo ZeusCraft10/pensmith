@@ -62,6 +62,11 @@ const _POSITIVES_RAW = [
   { input: 'Phone +44 (0)20 7946 0958 for the library.', kind: 'PHONE', raw: '+44 (0)20 7946 0958' },
   { input: 'Mobile +442079460958 is the quickest.', kind: 'PHONE', raw: '+442079460958' },
   { input: 'Tel +49-30-901820 daily', kind: 'PHONE', raw: '+49-30-901820' },
+  // A group of one digit after the country code.
+  { input: 'Paris office +33 1 23 45 67 89 until six.', kind: 'PHONE', raw: '+33 1 23 45 67 89' },
+  { input: 'Amsterdam +31 6 12345678 after lunch.', kind: 'PHONE', raw: '+31 6 12345678' },
+  { input: 'Mexico City +52 1 55 1234 5678 any time.', kind: 'PHONE', raw: '+52 1 55 1234 5678' },
+  { input: 'Mobile 06 12345678 from the Netherlands.', kind: 'PHONE', raw: '06 12345678' },
   // NAME: middle initials, accents, apostrophes, inner capitals, capitals only, titles.
   { input: 'Supervisor is Jane Q. Smith this term.', kind: 'NAME', raw: 'Jane Q. Smith' },
   { input: 'Interview with José García in March.', kind: 'NAME', raw: 'José García' },
@@ -71,6 +76,7 @@ const _POSITIVES_RAW = [
   { input: 'Peer review by Zoë Müller was fair.', kind: 'NAME', raw: 'Zoë Müller' },
   { input: 'Prepared for Prof. Jane Q. Probewell.', kind: 'NAME', raw: 'Prof. Jane Q. Probewell' },
   { input: 'Please email Dr. Okafor soon.', kind: 'NAME', raw: 'Dr. Okafor' },
+  { input: 'Please email Dr. J. Okafor soon.', kind: 'NAME', raw: 'Dr. J. Okafor' },
   // A letter outside ASCII at either end of the name: \b would end the name early.
   { input: 'Interview with Émile Dupré today.', kind: 'NAME', raw: 'Émile Dupré' },
   { input: 'Joint work with Ana Beatriz Núñez.', kind: 'NAME', raw: 'Ana Beatriz Núñez' },
@@ -108,6 +114,10 @@ export const NEGATIVES: NegativeCase[] = [
   { input: 'INTRODUCTION TO THE STUDY', reason: 'a heading in capitals is made of words name-suppression.json knows' },
   { input: 'The check says MIS-CITED or NOT FOUND for a source.', reason: 'verdict words in capitals are not a name' },
   { input: 'Appendix B. Methods are listed.', reason: 'an appendix letter and a heading word are not a name' },
+  { input: 'Screening for hepatitis B. Vaccination rates rose.', reason: 'a letter and a capitalised word are not a name' },
+  { input: 'It lacks vitamin D. Deficiency is common here.', reason: 'a letter and a capitalised word are not a name' },
+  { input: 'DUE DATE and GRADING RUBRIC and WORD COUNT are listed.', reason: 'assignment headings in capitals are made of words name-suppression.json knows' },
+  { input: 'Due Date and Grading Rubric are listed.', reason: 'assignment headings are made of words name-suppression.json knows' },
   { input: "I'm Interested in how it works, and I'd Rather start now.", reason: 'a contraction is not a name with an apostrophe' },
   { input: 'JavaScript Developer and DeepMind Technologies are named.', reason: 'a capital inside a word is read only after Mc, Mac and the like' },
   // Numbers that are not phone numbers, IDs or dates.

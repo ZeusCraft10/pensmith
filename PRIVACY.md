@@ -108,8 +108,9 @@ config to see whether a Zotero MCP server is set up there.
   What each kind covers, and what it does not:
   - Phone numbers: North American numbers, and numbers written with a `+` and
     a country code or with a leading `0`, of 10 to 15 digits in groups split
-    by spaces or dashes (`020 7946 0958`, `+44 20 7946 0958`). A number with
-    dots in it is not read as one unless it is North American.
+    by spaces or dashes (`020 7946 0958`, `+44 20 7946 0958`,
+    `+33 1 23 45 67 89`). A number with dots in it is not read as one unless it
+    is North American.
   - Labelled ID numbers: a number of 6 to 12 letters and digits (with at least
     one digit), or digits in groups such as `943 476 5919`, right after
     `student`, `ID`, `passport` or `NHS`, with or without `number`, `no.` or
@@ -119,10 +120,13 @@ config to see whether a Zotero MCP server is set up there.
     capitals, with accents, an apostrophe (`O'Brien`), a prefixed capital
     (`McDonald`) or a middle initial (`Jane Q. Smith`); two or three words in
     capitals (`JANE SMITH`); or a title (`Prof.`, `Dr`, `Mr`, `Mrs`, `Ms`) and
-    one to three names. A first name or a surname on its own, a name with a
-    lowercase particle between its words (`van`, `de`), and a name in a script
-    without capitals are not recognised. Other capitalised words that sit
-    together, a street name for one, can be redacted as a name.
+    one to three names. A first name or a surname on its own, an initial and a
+    surname (`J. Smith`, unless a title comes first), a name with a lowercase
+    particle between its words (`van`, `de`), and a name in a script without
+    capitals are not recognised. Other capitalised words that sit together
+    can be redacted as a name, a street name or a heading in capitals for
+    one, unless pensmith knows each word is not a name (`Related Work`,
+    `DUE DATE`).
   - Full dates: `2024-03-15`, `03/15/2024`, `15.03.2024`, `12 March 2004` and
     `March 12, 2004`. A month and a year with no day is not redacted.
   - Social security numbers are the dashed form `123-45-6789`, and IP
