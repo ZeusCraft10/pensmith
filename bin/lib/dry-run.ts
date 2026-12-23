@@ -562,11 +562,14 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
       // The three look and change no file of the paper, but each adds a line to the session log: the paper's own
       // when the project root has a `.paper/` folder, else the global one. `status` logs only the paper it reads, so
       // with no `.paper/` folder it writes nothing. `list` also makes the global list of papers when there is none.
+      // A doctor with a probe that fails exits before it logs, which a dry run cannot know the result of.
       const log = isFolder(paperDir(paperRoot)) ? paper('SESSION.log') : verb === 'status' ? null : 'the global session log';
       const writes = [...(log === null ? [] : [log]), ...(verb === 'list' ? ['the global list of papers (made when there is none)'] : [])];
       return {
         command,
-        summary: writes.length === 0 ? 'Report state only.' : 'Report state only: the paper itself is not changed, and a line is added to the session log.',
+        summary: writes.length === 0
+          ? 'Report state only.'
+          : `Report state only: the paper itself is not changed, and a line is added to the session log${verb === 'doctor' ? ' unless a probe fails' : ''}.`,
         reads: [paper('STATE.json'), '.paper/'],
         writes,
         model: NO_MODEL,

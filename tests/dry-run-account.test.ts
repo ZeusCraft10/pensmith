@@ -157,7 +157,11 @@ for (const verb of ['status', 'list', 'doctor']) {
       assert.deepEqual([changedFiles(before.root, fileHashes(root)), changedFiles(before.home, fileHashes(home))], [[], []], 'a dry run changes nothing');
       const writes = reportLine(dry.stdout, 'Writes') ?? '';
 
-      runCli([verb], root, env);
+      const real = runCli([verb], root, env);
+      // A doctor with a probe that FAILs exits 1 and writes no log line, and `status` with no paper refuses (exit 2),
+      // so each account is held to the run it describes, and a run that ended another way is said so.
+      const expected = verb === 'status' && where === 'with no paper' ? 2 : 0;
+      assert.equal(real.status, expected, `the real ${verb} exited ${real.status}, not ${expected}${verb === 'doctor' ? ' (a probe that FAILs makes it exit 1 before it logs: the build artifact a tree that was not built does not have, say)' : ''}:\n${real.stdout}${real.stderr}`);
       const changed = [...changedFiles(before.root, fileHashes(root)), ...changedFiles(before.home, fileHashes(home)).filter((f) => !/(^|\/)locks\//.test(f))];
       for (const file of changed) {
         const name = namedBy(file);
