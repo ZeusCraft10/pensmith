@@ -54,6 +54,7 @@ import { printableLine } from './printable.js';
 import { RESEARCH_STAGES, type ResearchStep } from './research-store.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
 import { classifySource } from './source-kind.js';
+import { contactEmail } from './sources/work-record.js';
 import type { Ux02Verb } from './verbs.js';
 
 /** 1 inside Claude Code, where pensmith calls no model; 2 in a terminal. The action stream's own numbering. */
@@ -170,6 +171,46 @@ const SECTION_FILES = {
 
 const NO_MODEL = 'none';
 const MODEL_PROVIDER = 'the model provider';
+
+/**
+ * The name an account prints for each host a registry request goes to. PRIVACY.md
+ * is the document of these hosts, and a test holds each name here to a host it
+ * lists and to the hosts a real run asks (the EGRESS.log of `verify`), so an
+ * account cannot name fewer than the step asks.
+ */
+export const REGISTRY_NAMES: Readonly<Record<string, string>> = {
+  'api.crossref.org': 'Crossref',
+  'api.datacite.org': 'DataCite',
+  'data.crosscite.org': 'DataCite',
+  'doi.org': 'doi.org',
+  'japanlinkcenter.org': 'JaLC',
+  'data.medra.org': 'mEDRA',
+  'ra.publications.europa.eu': 'the EU Publications Office',
+  'export.arxiv.org': 'arXiv',
+  'eutils.ncbi.nlm.nih.gov': 'PubMed',
+  'openlibrary.org': 'Open Library',
+  'api.openalex.org': 'OpenAlex',
+  'api.semanticscholar.org': 'Semantic Scholar',
+  'api.unpaywall.org': 'Unpaywall',
+};
+
+/** `names` as a sentence's list: "a, b and c". */
+const listed = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** The hosts Pass 1 asks for a cited work, whichever way the entry names it: a DOI, an arXiv ID, a PubMed ID or an ISBN. */
+const PASS1_HOSTS = ['api.crossref.org', 'api.datacite.org', 'doi.org', 'export.arxiv.org', 'eutils.ncbi.nlm.nih.gov', 'openlibrary.org', 'api.openalex.org'] as const;
+
+/**
+ * Who `verify` contacts: Pass 1's registries, the agency a DOI is registered
+ * with (doi.org sends the request on to it), and the open-access PDFs of the
+ * works it quotes, which OpenAlex points to, and Unpaywall too when a contact
+ * address is set (Unpaywall needs one).
+ */
+const verifyNetwork = (): string[] => [
+  listed(PASS1_HOSTS.map((host) => REGISTRY_NAMES[host]!)),
+  'the registration agency a DOI is registered with, where doi.org sends it on',
+  `open-access PDFs for quotes, found through OpenAlex${contactEmail() === '' ? '' : ' and Unpaywall'}`,
+];
 
 // What `add` asks for a DOI: the registries Pass 1 asks, in turn, until one holds it.
 const DOI_REGISTRIES = 'Crossref, then DataCite and doi.org if Crossref does not return the work';
@@ -416,7 +457,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         reads: [sec('DRAFT.md'), paper('CITATIONS.bib'), sec('PLAN.md'), sec('ACKNOWLEDGEMENTS.json')],
         writes: [sec('VERIFICATION.json'), sec('VERIFICATION.md'), `${sec('PLAN.md')} (status)`],
         model: 'claim-support and orphan-claim checks (advisory)',
-        network: [MODEL_PROVIDER, 'Crossref and doi.org', 'open-access PDFs for quotes'],
+        network: [MODEL_PROVIDER, ...verifyNetwork()],
       };
     case 'compile':
       return {
