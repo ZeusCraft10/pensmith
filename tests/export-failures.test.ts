@@ -207,6 +207,18 @@ test("done --format pdf: TeX refusing its own input file under TMPDIR is pensmit
   assert.deepEqual(exportDir(root), []);
 });
 
+test('done --format pdf: a refusal before the audit leaves a confirmation kept by an earlier run as it was', { skip: !POSIX }, async () => {
+  const root = await symbolPaper();
+  // Without a terminal the first run audits, keeps the question and stops (exit 3).
+  const asked = runCli(['done', '--raw', '--no-score', '--format', 'md'], root);
+  assert.equal(asked.status, 3, `stdout=${asked.stdout}\nstderr=${asked.stderr}`);
+  const gate = join(root, '.paper', 'gates', 'export.json');
+  const kept = readFileSync(gate, 'utf8');
+  const r = runCli(['done', '--raw', '--no-score', '--format', 'pdf'], root, { PATH: fakePdfPath(UNSET_LEQ) });
+  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.equal(readFileSync(gate, 'utf8'), kept, 'the answer still waited for is not closed by a refusal that comes first');
+});
+
 test('done --format md is not held up by what only a PDF cannot hold, and its trial leaves no staging folder', { skip: !POSIX }, async () => {
   const root = await symbolPaper();
   const r = runCli(['done', '--yolo', '--raw', '--format', 'md'], root, { PATH: fakePdfPath(UNSET_LEQ) });
