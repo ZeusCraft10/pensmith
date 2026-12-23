@@ -9,7 +9,7 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -21,4 +21,11 @@ export function approvalTuples(root: string): Array<[unknown, unknown, unknown]>
     const l = JSON.parse(line) as Record<string, unknown>;
     return [l['gate'], l['options'], l['captured_by']];
   });
+}
+
+/** The lines of `<root>/.paper/APPROVALS.log` as objects, none when the paper has no log. */
+export function approvalLines(root: string): Array<Record<string, unknown>> {
+  const file = join(root, '.paper', 'APPROVALS.log');
+  if (!existsSync(file)) return [];
+  return readFileSync(file, 'utf8').split('\n').filter((l) => l !== '').map((l) => JSON.parse(l) as Record<string, unknown>);
 }

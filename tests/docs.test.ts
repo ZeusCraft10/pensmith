@@ -603,11 +603,10 @@ test('the skill says what the user can ask for, what it never does, and what --y
 
 test('the skill and the documents say that the export question names what passed without being checked', () => {
   // A quotation whose source has no readable text is compiled with a warning and exported after a yes: the question the user answers has to say so.
-  const exit = skillBetween('## Exit codes', '## Flags');
-  const exit0 = exit.slice(exit.indexOf('**Exit 0**'), exit.indexOf('**Exit 1**'));
+  const exit0 = skillBetween('**Exit 0**', '**Exit 1**');
   assert.match(exit0, /could not be checked against the source text/, 'the skill passes on a quotation nothing could check');
   assert.match(exit0, /Pandoc/, 'and the notice that Pandoc is not installed');
-  const exit3 = exit.slice(exit.indexOf('**Exit 3**'));
+  const exit3 = skillBetween('**Exit 3**', '## Flags');
   assert.match(exit3, /`warnings`[^.]*before (you )?ask/, 'the skill shows the export question\'s warnings before it asks');
   assert.match(exit3, /never (call|say)[^.]*(clean|no issues)[^.]*(warnings|counts)/i, 'and never calls the paper clean while one stands');
 

@@ -29,7 +29,7 @@ import { ackQuestion, gptzeroConsentQuestion, QUESTION_CAPS, SHOW_FIRST_LINE, wr
 import { PaperLinkError } from '../bin/lib/atomic-write.js';
 import { gateAppliesNow } from '../bin/lib/gate-binding.js';
 import { GateRecordSchema, type GateRecord } from '../bin/lib/gates.js';
-import { actionId, actionRecordFile, actionScopeKey, actionWorkDir, paperActionsLog, parseActionId, pensmithDataDir, SLUG_MAX } from '../bin/lib/paths.js';
+import { actionId, actionRecordFile, actionScopeKey, actionWorkDir, paperActionsLog, parseActionId, SLUG_MAX } from '../bin/lib/paths.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
 import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
@@ -39,7 +39,8 @@ import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
 import { actionLines, fileHashes, gitIgnored } from './lib/files.js';
 import { asGate } from './lib/next-action.js';
 import { keptGateFile, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
-import { pandocNotices, quotePaper, sessionWithHooks, UNCHECKED_QUOTE_WARNING } from './lib/quote-paper.js';
+import { sessionWithHooks } from './lib/hooks-session.js';
+import { pandocNotices, quotePaper, UNCHECKED_QUOTE_WARNING } from './lib/quote-paper.js';
 import { corpusEntries } from './lib/verify-cli.js';
 import {
   A2020, ATTENTION_STAGES, candidatesWaiting, compiled, emptyFolder, exported, exportWaiting, JOURNEY, OUTLINE_HEAD, outlineWaiting, paper, PLANTED,
@@ -990,7 +991,7 @@ test('the export gate\'s first description counts the warnings, and the text sho
   };
 
   done();
-  for (const env of [{}, sessionWithHooks()]) {
+  for (const env of [{}, sessionWithHooks().env]) {
     const { first, shown } = warned(env);
     // The quotation, and without Pandoc the notice that the full check did not run.
     assert.match(first, new RegExp(`Passed with warnings: ${1 + pandocNotices().length}\\b`));
@@ -1016,7 +1017,7 @@ test('the export gate says that warnings stand when the kept record\'s list of t
   const file = keptGateFile(root);
   const kept = JSON.parse(readFileSync(file, 'utf8')) as { shown: { extra: Record<string, unknown> } };
   const first = (): string => {
-    const gate = asGate(issue(root, [], sessionWithHooks()).action);
+    const gate = asGate(issue(root, [], sessionWithHooks().env).action);
     assert.equal(gate.id, 'export');
     assertWithinCaps(gate.ask, 'export with warnings');
     return gate.ask.options[0]!.description;
@@ -1137,20 +1138,14 @@ test('an export confirmed and then refused by done because a section changed is 
 
 test('a gate handed out while pensmith\'s hooks keep a record of the session is marked so, and the mark is never taken back', async () => {
   const { root } = await outlineWaiting();
-  const data = mkdtempSync(join(tmpdir(), 'pensmith-data-'));
-  const session = 'a1b2c3d4-0000-4000-8000-123456789abc';
-  const env = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: session, HOME: data, XDG_DATA_HOME: data, LOCALAPPDATA: data };
-  // Where the engine looks for the record, worked out as it does for the environment the command runs in.
-  const sessions = join(pensmithDataDir(process.platform, { HOME: data, XDG_DATA_HOME: data, LOCALAPPDATA: data }), 'sessions');
-  mkdirSync(sessions, { recursive: true });
-  writeFileSync(join(sessions, `${session}.json`), '{"hooks":true}\n');
+  const { env, session, record } = sessionWithHooks();
 
   const gate = asGate(issue(root, [], env).action);
   assert.equal(gate.capture, 'hook');
   assert.deepEqual(gateRecord(root, 'outline').issued_to, { session_id: session, hooks: true });
 
   // The record is gone (deleted, or a session without the hooks): the gate was issued under hooks, and stays so.
-  rmSync(join(sessions, `${session}.json`));
+  rmSync(record);
   const again = asGate(issue(root, [], env).action);
   assert.equal(again.capture, 'hook');
   assert.equal(gateRecord(root, 'outline').issued_to?.hooks, true);

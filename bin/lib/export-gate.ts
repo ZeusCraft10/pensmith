@@ -159,7 +159,7 @@ export async function runExportBlockingGate(paperRoot: string, compiled?: Buffer
     const gate = verificationGate(record.record, where);
     reasons.push(...gate.reasons);
     warnings.push(...gate.warnings);
-    uncheckedQuotes += record.record.quotes.filter((q) => UNCHECKED_QUOTE.has(q.verdict)).length;
+    uncheckedQuotes += gate.uncheckedQuotes;
   }
 
   const bib = await readBib(paperRoot, bibText);

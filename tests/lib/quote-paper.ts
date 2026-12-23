@@ -1,13 +1,12 @@
 // tests/lib/quote-paper.ts — a paper whose one quotation no source text could
-// check, and a Claude Code session whose hooks keep a record.
+// check, and the plain paper it is compared with.
 //
 // Not a test file (the runner collects only *.test.ts).
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pensmithDataDir } from '../../bin/lib/paths.js';
 import { NO_PANDOC_WARNING } from '../../bin/lib/verify/pandoc-reading.js';
 import { VerificationRecordSchema } from '../../bin/lib/verify/verification-record.js';
 import { compiledPaper, hasTool, runCli } from './export-fixture.js';
@@ -35,8 +34,21 @@ export function pandocNotices(): string[] {
 export const OWN_WORDS =
   'Tidal barrages hold back the incoming water at high tide and release it through turbines as the level falls again, which changes how sediment settles across the whole basin behind the wall.\n\n';
 
-/** A paper whose one section holds the quotation (after `prose`, when there is some), verified and compiled by the real commands. */
-export async function quotePaper(prose = ''): Promise<string> {
+/** The section of the plain paper: it cites its source and quotes nothing. */
+const PLAIN_DRAFT = 'Barrages change estuaries [@alpha2019].\n';
+
+/** The plain paper, compiled by the real command: nothing in it needs a warning. */
+export async function plainPaper(): Promise<string> {
+  return compiledPaper({
+    bib: QUOTE_BIB,
+    sections: [{ slug: 'intro', title: 'Introduction', draft: PLAIN_DRAFT, sources: ['alpha2019'] }],
+  });
+}
+
+/** The papers built so far, by the prose before the quotation: building one runs two commands, copying it does not. */
+const built = new Map<string, Promise<string>>();
+
+async function buildQuotePaper(prose: string): Promise<string> {
   const root = await compiledPaper({
     title: 'Quote',
     bib: QUOTE_BIB,
@@ -57,16 +69,18 @@ export async function quotePaper(prose = ''): Promise<string> {
 }
 
 /**
- * The environment of a Claude Code session whose hooks keep their record: a
- * question about the export is then handed to the user's own dialog, as
- * `pensmith done` prints it and as the action stream hands it out.
+ * A paper whose one section holds the quotation (after `prose`, when there is
+ * some), verified and compiled by the real commands. Each call gives a folder
+ * of its own, a copy of the paper built once for that `prose`, so a test may
+ * change what it is given: nothing in a paper's files names the folder it is in.
  */
-export function sessionWithHooks(): Record<string, string> {
-  const data = mkdtempSync(join(tmpdir(), 'pensmith-data-'));
-  const session = 'a1b2c3d4-0000-4000-8000-123456789abc';
-  const env = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: session, HOME: data, USERPROFILE: data, XDG_DATA_HOME: data, LOCALAPPDATA: data };
-  const sessions = join(pensmithDataDir(process.platform, { HOME: data, XDG_DATA_HOME: data, LOCALAPPDATA: data }), 'sessions');
-  mkdirSync(sessions, { recursive: true });
-  writeFileSync(join(sessions, `${session}.json`), '{"hooks":true}\n');
-  return env;
+export async function quotePaper(prose = ''): Promise<string> {
+  let template = built.get(prose);
+  if (template === undefined) {
+    template = buildQuotePaper(prose);
+    built.set(prose, template);
+  }
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-export-'));
+  cpSync(await template, root, { recursive: true });
+  return root;
 }

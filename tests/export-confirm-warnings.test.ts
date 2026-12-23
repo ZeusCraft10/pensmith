@@ -15,16 +15,19 @@ import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GateRecordSchema } from '../bin/lib/gates.js';
-import { compiledPaper, keptGateFile, pathWithoutPandoc, pendingDecision, runCli, type CliRun } from './lib/export-fixture.js';
+import { GateRecordSchema, type GateRecord } from '../bin/lib/gates.js';
+import { keptGateFile, pathWithoutPandoc, pendingDecision, runCli, type CliRun } from './lib/export-fixture.js';
+import { approvalLines } from './lib/approvals-log.js';
 import { isolatedCliEnv } from './lib/cli-env.js';
-import { OWN_WORDS, pandocNotices, QUOTE_BIB, quotePaper, sessionWithHooks, UNCHECKED_QUOTE_WARNING } from './lib/quote-paper.js';
+import { FAKE_TERMINAL_STDERR } from './lib/fake-terminal.js';
+import { sessionWithHooks } from './lib/hooks-session.js';
+import { OWN_WORDS, pandocNotices, plainPaper, quotePaper, UNCHECKED_QUOTE_WARNING } from './lib/quote-paper.js';
 
 const NO_ADVISORY_ISSUES = /No advisory issues were found/;
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
-// A terminal on stdin and stderr, with the answer piped into stdin: done then asks as it does a person.
-const FAKE_TERMINAL = 'data:text/javascript,process.stdin.isTTY=true;process.stderr.isTTY=true;';
+// The summary an older build kept for the question: it says nothing of a warning.
+const OLDER_SUMMARY = 'Export .paper/DRAFT.md as md? No advisory issues were found.';
 
 const DONE = ['done', '--format', 'md', '--no-score'];
 
@@ -50,6 +53,11 @@ function assertNamesTheQuotation(q: Question, label: string): void {
   assert.match(q.summary, /1 quotation[^.]*could not be checked/, label);
 }
 
+/** The export question the paper keeps now. */
+function keptQuestion(root: string): GateRecord {
+  return GateRecordSchema.parse(JSON.parse(readFileSync(keptGateFile(root), 'utf8')));
+}
+
 /**
  * Rewrites the kept export question as an older build kept it: no warnings and
  * no count of quotations not checked in what it shows, and, when `summary` is
@@ -57,7 +65,7 @@ function assertNamesTheQuotation(q: Question, label: string): void {
  */
 function keepAsAnOlderBuildDid(root: string, summary?: string): void {
   const file = keptGateFile(root);
-  const kept = GateRecordSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
+  const kept = keptQuestion(root);
   const extra: Record<string, unknown> = { ...kept.shown!.extra };
   const issues: Record<string, unknown> = { ...(extra['issues'] as Record<string, unknown>) };
   delete issues['quotations_not_checked'];
@@ -67,34 +75,29 @@ function keepAsAnOlderBuildDid(root: string, summary?: string): void {
   writeFileSync(file, `${JSON.stringify(GateRecordSchema.parse(older), null, 2)}\n`);
 }
 
-/** The lines of the paper's APPROVALS.log. */
-function approvalLines(root: string): Array<Record<string, unknown>> {
-  const file = join(root, '.paper', 'APPROVALS.log');
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8').split('\n').filter((l) => l !== '').map((l) => JSON.parse(l) as Record<string, unknown>);
-}
-
 /** `done` with a terminal to ask in, `answer` piped in for the prompt. */
 function doneAtTerminal(root: string, answer: string): SpawnSyncReturns<string> {
   const env = isolatedCliEnv({
     ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, GPTZERO_API_KEY: undefined,
     PENSMITH_NO_LLM: '1', PENSMITH_OFFLINE: undefined, PENSMITH_TEST_CASSETTES: '1', PENSMITH_PROMPT_MODE: 'numbered',
   });
-  return spawnSync(process.execPath, ['--import', FAKE_TERMINAL, '--import', TSX_LOADER, PENSMITH_TS, ...DONE], {
+  return spawnSync(process.execPath, ['--import', FAKE_TERMINAL_STDERR, '--import', TSX_LOADER, PENSMITH_TS, ...DONE], {
     cwd: root, env, encoding: 'utf8', input: answer, stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000,
   });
 }
 
 test('the export question names a quotation no source text could check, in a terminal and inside Claude Code, and the export is still allowed', async () => {
-  for (const [label, env] of [['a pipe', {}], ['Claude Code, with its hooks running', sessionWithHooks()]] as const) {
+  let pipe: { root: string; ref: string } | undefined;
+  for (const [label, env] of [['a pipe', {}], ['Claude Code, with its hooks running', sessionWithHooks().env]] as const) {
     const root = await quotePaper();
-    assertNamesTheQuotation(question(runCli(DONE, root, env)), label);
+    const asked = question(runCli(DONE, root, env));
+    assertNamesTheQuotation(asked, label);
+    pipe ??= { root, ref: asked.ref };
   }
 
   // Not a block: an unverifiable section is exported after a yes, as it always was.
-  const root = await quotePaper();
-  const asked = question(runCli(DONE, root));
-  const answered = runCli(['gate', 'answer', asked.ref, 'export'], root);
+  const { root, ref } = pipe!;
+  const answered = runCli(['gate', 'answer', ref, 'export'], root);
   assert.equal(answered.status, 0, `${answered.stdout}\n${answered.stderr}`);
   const exported = readFileSync(join(root, '.paper', 'export', 'DRAFT.md'), 'utf8');
   assert.match(exported, /barrages are entirely unrelated to estuaries/);
@@ -108,7 +111,7 @@ test('inside Claude Code with no hooks the question is kept for a terminal, whic
   assert.doesNotMatch(r.stdout, /"pending"/);
   assert.match(r.stderr, UNCHECKED_QUOTE_WARNING);
   // What the terminal will ask is kept with the warning in it.
-  const kept = GateRecordSchema.parse(JSON.parse(readFileSync(keptGateFile(root), 'utf8')));
+  const kept = keptQuestion(root);
   assert.match(kept.summary, /1 quotation[^.]*could not be checked/);
   assert.doesNotMatch(kept.summary, NO_ADVISORY_ISSUES);
 });
@@ -124,10 +127,7 @@ test('without Pandoc the export question says the full check did not run', async
 });
 
 test('a paper with nothing to warn of is asked the plain question, with no warnings', async () => {
-  const root = await compiledPaper({
-    bib: QUOTE_BIB,
-    sections: [{ slug: 'intro', title: 'Introduction', draft: 'Barrages change estuaries [@alpha2019].\n', sources: ['alpha2019'] }],
-  });
+  const root = await plainPaper();
   const q = question(runCli(DONE, root));
   // Without Pandoc the full check did not run, and the question says so; nothing else is warned of.
   assert.deepEqual(q.warnings ?? [], pandocNotices());
@@ -149,15 +149,14 @@ test('a kept export question from an older build is asked again with the warning
   assert.ok(before > 0, 'the audit searched for a phrase, so a second search would show');
 
   // The question as an older build kept it: a clean summary and no warnings.
-  const file = keptGateFile(root);
-  keepAsAnOlderBuildDid(root, 'Export .paper/DRAFT.md as md? No advisory issues were found.');
+  keepAsAnOlderBuildDid(root, OLDER_SUMMARY);
 
   const again = question(runCli(DONE, root));
   assertNamesTheQuotation(again, 'second run');
   assert.notEqual(again.ref, first.ref, 'a new question, with a new ref');
   assert.equal(searches(), before, 'the kept audit is reused: nothing is searched again');
   // The question kept is the one just printed.
-  const now = GateRecordSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
+  const now = keptQuestion(root);
   assert.equal(now.ref, again.ref);
   assert.equal(now.summary, again.summary);
 });
@@ -170,10 +169,7 @@ test('a kept question that already names this run\'s warnings is kept as it is',
 });
 
 test('a kept question from an older build that has nothing to warn of is kept as it is: a field it did not keep is not a difference', async () => {
-  const root = await compiledPaper({
-    bib: QUOTE_BIB,
-    sections: [{ slug: 'intro', title: 'Introduction', draft: 'Barrages change estuaries [@alpha2019].\n', sources: ['alpha2019'] }],
-  });
+  const root = await plainPaper();
   const first = question(runCli(DONE, root));
   keepAsAnOlderBuildDid(root);
   const again = question(runCli(DONE, root));
@@ -199,7 +195,7 @@ test('an export answered under a question that left a warning out is not taken: 
   const root = await quotePaper();
   const first = question(runCli(DONE, root));
   // The usual way this happens after an upgrade: the question was kept by an older build, and the user answers it through `gate answer`.
-  keepAsAnOlderBuildDid(root, 'Export .paper/DRAFT.md as md? No advisory issues were found.');
+  keepAsAnOlderBuildDid(root, OLDER_SUMMARY);
 
   const answered = runCli(['gate', 'answer', first.ref, 'export'], root);
   assert.equal(answered.status, 3, `${answered.stdout}\n${answered.stderr}`);
@@ -223,7 +219,7 @@ test('an export answered under a question that left a warning out is not taken: 
 test('a cancel answered under a question that left a warning out is still taken', async () => {
   const root = await quotePaper();
   const first = question(runCli(DONE, root));
-  keepAsAnOlderBuildDid(root, 'Export .paper/DRAFT.md as md? No advisory issues were found.');
+  keepAsAnOlderBuildDid(root, OLDER_SUMMARY);
   const answered = runCli(['gate', 'answer', first.ref, 'cancel'], root);
   assert.equal(answered.status, 2, `${answered.stdout}\n${answered.stderr}`);
   assert.ok(!existsSync(join(root, '.paper', 'export')));
@@ -233,7 +229,7 @@ test('a cancel answered under a question that left a warning out is still taken'
 test('at a terminal a question an older build kept is asked at the prompt with the warnings, and a yes there is recorded as the terminal\'s', async () => {
   const root = await quotePaper();
   question(runCli(DONE, root));
-  keepAsAnOlderBuildDid(root, 'Export .paper/DRAFT.md as md? No advisory issues were found.');
+  keepAsAnOlderBuildDid(root, OLDER_SUMMARY);
 
   const r = doneAtTerminal(root, 'y\n');
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);

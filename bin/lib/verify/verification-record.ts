@@ -311,9 +311,10 @@ export const UNCHECKED_QUOTE: ReadonlySet<string> = new Set<string>(['PDF_UNAVAI
  * The record as compile and done gate it: a refusal reason for a section verify
  * did not pass (not checked, failed, or any blocking verdict, whatever the
  * status says), and a warning for each thing that passes but must not look
- * clean. `where` names the section.
+ * clean. `where` names the section. `uncheckedQuotes` is how many quotations
+ * no source text could check, the count behind the warning that says so.
  */
-export function verificationGate(record: VerificationRecord, where: string): { reasons: string[]; warnings: string[] } {
+export function verificationGate(record: VerificationRecord, where: string): { reasons: string[]; warnings: string[]; uncheckedQuotes: number } {
   const reasons: string[] = [];
   if (!record.checked) {
     reasons.push(`${where}: not verified — ${record.reason ?? 'verify did not check it'}`);
@@ -326,7 +327,7 @@ export function verificationGate(record: VerificationRecord, where: string): { r
   if (unattributed > 0) warnings.push(unattributedWarning(where, unattributed));
   const unchecked = record.quotes.filter((q) => UNCHECKED_QUOTE.has(q.verdict)).length;
   if (unchecked > 0) warnings.push(uncheckedQuoteWarning(where, unchecked));
-  return { reasons, warnings };
+  return { reasons, warnings, uncheckedQuotes: unchecked };
 }
 
 /** What the record's verdicts are compared against: the section as it is now. */
