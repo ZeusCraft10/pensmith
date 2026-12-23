@@ -107,7 +107,11 @@ async function readDrafts(args: Record<string, unknown>, root: string): Promise<
     if (slug !== null) sectionDraftIsAuthors(root, n, slug);
     return;
   }
-  for (const s of lastCheckedOutline(root)?.sections ?? []) {
+  // The wave refuses an outline that is missing, hand-edited, placeholder or without sections before it reads any
+  // draft, so a draft that cannot be read is not what it would say then.
+  const outline = readOutline(root);
+  if (!outline.ok || outline.outline.sections.length === 0) return;
+  for (const s of outline.outline.sections) {
     if (await loadSectionPlan(root, s.n, s.slug).then((plan) => plan !== null, () => false)) sectionDraftIsAuthors(root, s.n, s.slug);
   }
 }

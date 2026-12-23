@@ -9,7 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REGISTRY_NAMES } from '../bin/lib/dry-run.js';
@@ -233,6 +233,22 @@ test('a section whose DRAFT.md is a file, or is missing, is described as before'
   assert.match(dry.stdout, /would run `pensmith write 1`/);
   const status = runCli(['status'], root);
   assert.equal(status.status, 0, status.stdout + status.stderr);
+});
+
+test('with a hand edit of OUTLINE.md not checked yet, the wave `write` refuses the outline before it reads a draft, and its dry run does not name a folder at a DRAFT.md instead', async () => {
+  const { root, draft } = await folderAtDraft();
+  appendFileSync(join(root, '.paper', 'OUTLINE.md'), '\nA hand edit that is not checked yet.\n');
+  const real = runCli(['write'], root);
+  assert.equal(real.status, 2, real.stdout + real.stderr);
+  assert.match(real.stderr, /^pensmith write: no usable outline \(OUTLINE\.md was changed after the outline was written/, real.stderr);
+
+  const dry = runCli(['write', '--dry-run'], root);
+  assert.ok(!(dry.stdout + dry.stderr).includes('it is a folder'), `the dry run does not say what the wave would not reach:\n${dry.stdout}${dry.stderr}`);
+  // A single section is read by the list as last checked, so there the folder is what the real write refuses and says.
+  const one = runCli(['write', '1', '--dry-run'], root);
+  assert.equal(one.status, 2, one.stdout + one.stderr);
+  assert.ok(one.stderr.includes(FOLDER_LINE(draft)), one.stderr);
+  assert.equal(runCli(['write', '1'], root).status, 2);
 });
 
 // ---- the stream does not hand in an answer that cannot be kept ----
