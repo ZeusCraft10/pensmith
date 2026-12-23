@@ -6,6 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { holdsNonText } from '../bin/lib/printable.js';
 import { scopeProblems, type ScopesAnswer } from '../bin/lib/research-answers.js';
 
 /** Scopes with these labels, in this order, each with a query. */
@@ -50,4 +51,15 @@ test('a label that starts with a letter or digit, in any script, is taken, whate
 
 test('an unusable label and a repeated one are each named', () => {
   assert.deepEqual(scopeProblems(scopes('-a', 'b', 'b')), [unusable('-a'), repeats('b')]);
+});
+
+test('a label with a character that is not text is written as an escape in its problem, so the line sent back to the model and shown to the user holds only text', () => {
+  // A zero-width space, a C1 control (U+009B is a terminal's escape introducer), DEL and a line separator:
+  // JSON.stringify leaves each of them as it is.
+  assert.deepEqual(scopeProblems(scopes('\u200bfoo', 'b')), ['the scope label "\\u200bfoo" must start with a letter or a digit']);
+  for (const [label, written] of [['dup\u009b', 'dup\\u009b'], ['dup\u007f', 'dup\\u007f'], ['dup\u2028', 'dup\\u2028'], ['dup\u200b', 'dup\\u200b']] as const) {
+    const problems = scopeProblems(scopes(label, label));
+    assert.deepEqual(problems, [`more than one scope is labelled "${written}"; give each scope a label of its own`]);
+    assert.equal(holdsNonText(problems.join('\n')), false, JSON.stringify(problems));
+  }
 });
