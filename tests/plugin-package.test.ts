@@ -668,6 +668,26 @@ test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines int
       for (const line of copyrights) assert.ok(notices.includes(line.trim()), `THIRD-PARTY-NOTICES lacks ${dir}/${readme}'s "${line.trim()}"`);
     }
   }
+  // The copyright lines the bundled files print themselves, read here without
+  // the script's help: a file may keep its notice in a comment anywhere
+  // (undici's receiver.js under its requires, pdf-lib's svgPath.js under
+  // "use strict"), so a notice the script's reading of comments misses fails
+  // here whatever its comment looks like. Letters and digits only, as the
+  // script compares.
+  const bareText = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const noticesBare = bareText(notices);
+  const unnoticed = new Set<string>();
+  for (const { entry, out } of RELEASE_BUNDLES) {
+    for (const input of await inputsOf(entry, out)) {
+      if (!/node_modules\//.test(input)) continue;
+      for (const [n, line] of readFileSync(path.join(repoRoot, input), 'utf8').split(/\r?\n/).entries()) {
+        if (!/copyright\s*(\(c\)|©|\d{4})/i.test(line)) continue;
+        const bare = bareText(line.replace(/^\s*(\/\/+|\/\*+|\*+\/?)\s*/, '').replace(/\s*\*\/\s*$/, ''));
+        if (!noticesBare.includes(bare)) unnoticed.add(`${input.slice(input.lastIndexOf('node_modules/'))}:${n + 1}: ${line.trim()}`);
+      }
+    }
+  }
+  assert.deepEqual([...unnoticed], [], 'THIRD-PARTY-NOTICES lacks a copyright line that a bundled file prints');
   // The notices the old bundles lost: pdf.js's Mozilla header (Apache-2.0) and
   // the licence it points to, citeproc's, and zod's. Then undici's fetch code,
   // taken from another project, under that project's LICENSE in
@@ -682,6 +702,10 @@ test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines int
     'Copyright (c) 2020 Ethan Arrowood',
     'Copyright (c) 2013 Julian Gruber',
     '\ndist/THIRD-PARTY-LICENSES.md:\n',
+    // The ws code inside undici and the pdfkit code inside pdf-lib, whose
+    // notices sit in comments further down their files.
+    'Copyright (c) 2016 Luigi Pinca and contributors',
+    'Originated from pdfkit Copyright (c) 2014 Devon Govett',
   ]) {
     assert.ok(notices.includes(s), `THIRD-PARTY-NOTICES lacks "${s}"`);
   }

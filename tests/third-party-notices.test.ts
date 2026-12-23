@@ -249,6 +249,82 @@ test("a package's own licence file beside a LICENSE-THIRD-PARTY is still its own
   assert.equal(count(entry, 'Permission is hereby granted'), 1, 'its own MIT text, once');
 });
 
+// A package may keep a copyright notice for code it took from another project
+// in a comment anywhere in a file, not only the one that opens it: undici's
+// receiver.js (ws's authors) under its requires, pdf-lib's svgPath.js
+// (pdfkit's author) under "use strict".
+
+test('a run of // lines holding a copyright line, after the requires, is carried', () => {
+  const run = [
+    '// This code was influenced by thing released under the MIT license.',
+    '// Copyright (c) 2013 Someone and contributors',
+    '// Copyright (c) 2016 Another and contributors',
+  ].join('\n');
+  const root = fakeRepo({
+    'node_modules/inner/package.json': pkgJson('inner', 'MIT'),
+    'node_modules/inner/LICENSE': `Copyright (c) 2001 Root Author\n\n${MIT}`,
+    'node_modules/inner/lib/a.js': `'use strict'\n\nconst a = require('node:assert')\nconst b = require('./b')\n\n${run}\n\nclass A {}\n`,
+    'node_modules/inner/lib/b.js': 'module.exports = 1;\n',
+  });
+  const notices = thirdPartyNotices(root, bundle('node_modules/inner/lib/a.js', 'node_modules/inner/lib/b.js'));
+  const entry = entryOf(notices, 'inner');
+  assert.ok(entry.includes(`\nNotice in lib/a.js:\n\n${run}\n`), entry);
+  assert.ok(!entry.includes('lib/b.js'), 'a file with no notice has none');
+  assert.ok(!entry.includes('class A'), 'only the comment is carried');
+});
+
+test('a // line after "use strict" holding a copyright line is carried', () => {
+  const root = fakeRepo({
+    'node_modules/strict/package.json': pkgJson('strict', 'MIT'),
+    'node_modules/strict/LICENSE': `Copyright (c) 2001 Root Author\n\n${MIT}`,
+    'node_modules/strict/lib/path.js': '"use strict";\n// Originated from x Copyright (c) 2014 Someone\n// Updated for y by Someone Else\nexports.p = 1;\n',
+  });
+  const entry = entryOf(thirdPartyNotices(root, bundle('node_modules/strict/lib/path.js')), 'strict');
+  assert.ok(entry.includes('\nNotice in lib/path.js:\n\n// Originated from x Copyright (c) 2014 Someone\n// Updated for y by Someone Else\n'), entry);
+});
+
+test('a block comment in the middle of a file holding a copyright line is carried whole', () => {
+  const block = ['/*', ' * Adapted from other code.', ' * Copyright 2019 Someone', ' * Use of this source code is governed by a BSD-style licence.', ' */'].join('\n');
+  const root = fakeRepo({
+    'node_modules/middle/package.json': pkgJson('middle', 'MIT'),
+    'node_modules/middle/LICENSE': `Copyright (c) 2001 Root Author\n\n${MIT}`,
+    'node_modules/middle/lib/m.js': `const x = 1;\n\n  ${block.split('\n').join('\n  ')}\nfunction f() {}\nmodule.exports = { x, f };\n`,
+  });
+  const entry = entryOf(thirdPartyNotices(root, bundle('node_modules/middle/lib/m.js')), 'middle');
+  assert.ok(entry.includes(`\nNotice in lib/m.js:\n\n${block}\n`), entry);
+});
+
+test('comments that hold no copyright line, a copyright text inside a string, and a notice the licence file holds are not carried', () => {
+  const root = fakeRepo({
+    'node_modules/quiet/package.json': pkgJson('quiet', 'MIT'),
+    'node_modules/quiet/LICENSE': `Copyright (c) 2001 Root Author\n\n${MIT}`,
+    'node_modules/quiet/lib/q.js': [
+      "const url = 'http://example.invalid/x'; // Copyright (c) 2020 Trailing Holder",
+      "const text = 'Copyright (c) 2021 Quoted Holder';",
+      '// Copyright law is a long story.',
+      '// TODO: ask about copyright and licences.',
+      '/* Copyright (c) 2001 Root Author */',
+      'module.exports = {};',
+    ].join('\n'),
+  });
+  const entry = entryOf(thirdPartyNotices(root, bundle('node_modules/quiet/lib/q.js')), 'quiet');
+  assert.ok(!entry.includes('Notice in'), entry);
+  for (const holder of ['Trailing Holder', 'Quoted Holder', 'Copyright law', 'ask about copyright']) assert.ok(!entry.includes(holder), `${holder} was carried:\n${entry}`);
+  assert.equal(count(entry, 'Copyright (c) 2001 Root Author'), 1, 'a notice the licence file holds is not repeated');
+});
+
+test('the notices say that a notice may be in any comment of a bundled file, not only the top', () => {
+  const root = fakeRepo({
+    'node_modules/words/package.json': pkgJson('words', 'MIT'),
+    'node_modules/words/LICENSE': `Copyright (c) 2001 Root Author\n\n${MIT}`,
+    'node_modules/words/index.js': 'module.exports = 1;\n',
+  });
+  const notices = thirdPartyNotices(root, bundle('node_modules/words/index.js'));
+  const opening = notices.slice(0, notices.indexOf('Packages (')).replace(/\s+/g, ' ');
+  assert.ok(!/at the top of one/.test(opening), opening);
+  assert.match(opening, /in a comment of one of its bundled files/);
+});
+
 test('a bundled package with no licence file and a declared licence with no text in scripts/licenses/ stops the bundle', () => {
   const root = fakeRepo({
     'node_modules/wtfpl-pkg/package.json': pkgJson('wtfpl-pkg', 'WTFPL'),

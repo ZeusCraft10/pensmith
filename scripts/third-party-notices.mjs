@@ -13,9 +13,12 @@
 //   it took from another project under that project's LICENSE, in
 //   lib/web/fetch/), third-party licence and notice files among them (citty
 //   lists the scule code it inlines in dist/THIRD-PARTY-LICENSES.md);
-// - any copyright or licence comment that opens one of its bundled files and
-//   is not already in them (pdf.js, inside pdf-parse, is Mozilla's Apache-2.0
-//   code with only such a header);
+// - any copyright or licence comment that opens one of its bundled files, and
+//   any other comment of one that holds a copyright line, when the licence
+//   files above do not already hold it (pdf.js, inside pdf-parse, is
+//   Mozilla's Apache-2.0 code with only such a header; undici keeps the
+//   copyright lines of the ws code it took in `//` lines under its requires,
+//   and pdf-lib those of pdfkit's under "use strict");
 // - for a package with no licence file of its own at its root, the licence
 //   its package.json declares, its README's licence section and every
 //   copyright line it gives (isarray 1.0.0 names its copyright holder only
@@ -66,11 +69,60 @@ export function packageDirOf(input) {
   return `${input.slice(0, at)}node_modules/${name}`;
 }
 
-/** The comment that opens a source file (after a shebang or "use strict"), when it is about copyright or a licence. */
-function headerNotice(src) {
-  const m = /^(?:#![^\n]*\n)?\s*(?:(['"])use strict\1;?\s*)?(\/\*[\s\S]*?\*\/)/.exec(src);
-  if (!m || !/copyright|licen[cs]e/i.test(m[2])) return null;
-  return tidy(m[2]);
+// A line that gives a copyright: "Copyright (c) 2013 …", "Copyright © …", "Copyright 2019 …".
+const COPYRIGHT_LINE = /copyright\s*(\(c\)|©|\d{4})/i;
+
+/**
+ * The comments of a source file that carry a copyright or licence notice, each
+ * as written (comment marks and all), in file order:
+ * - the comment that opens it (after a shebang or "use strict"), when it is
+ *   about copyright or a licence;
+ * - every other block comment, and every run of consecutive `//` lines, that
+ *   holds a copyright line.
+ * A comment is read only where it starts a line (after spaces), so a `//`
+ * inside a string or a URL is never taken for one. A notice kept in any other
+ * position is left to the check in tests/plugin-package.test.ts, which reads
+ * the bundled files without this reading.
+ */
+export function copyrightNotices(src) {
+  const notices = [];
+  const add = (text) => {
+    if (!notices.includes(text)) notices.push(text);
+  };
+  const opening = /^(?:#![^\n]*\n)?\s*(?:(['"])use strict\1;?\s*)?(\/\*[\s\S]*?\*\/)/.exec(src);
+  if (opening && /copyright|licen[cs]e/i.test(opening[2])) add(tidy(opening[2]));
+
+  const lines = src.replace(/\r\n?/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; ) {
+    const line = lines[i].trimStart();
+    if (line.startsWith('/*')) {
+      // Up to the first "*/" after the opening mark, with the indent of the
+      // mark taken off the lines after it; a mark that is never closed is
+      // not a comment.
+      const indent = lines[i].slice(0, lines[i].length - line.length);
+      let end = i;
+      let text = line;
+      let close = text.indexOf('*/', 2);
+      while (close < 0 && ++end < lines.length) {
+        text += `\n${lines[end].startsWith(indent) ? lines[end].slice(indent.length) : lines[end]}`;
+        close = text.indexOf('*/', 2);
+      }
+      if (close < 0) {
+        i++;
+        continue;
+      }
+      const comment = text.slice(0, close + 2);
+      if (COPYRIGHT_LINE.test(comment)) add(tidy(comment));
+      i = end + 1;
+    } else if (line.startsWith('//')) {
+      const run = [];
+      for (; i < lines.length && lines[i].trimStart().startsWith('//'); i++) run.push(lines[i].trim());
+      if (run.some((l) => COPYRIGHT_LINE.test(l))) add(run.join('\n'));
+    } else {
+      i++;
+    }
+  }
+  return notices;
 }
 
 /**
@@ -181,12 +233,13 @@ export function thirdPartyNotices(repoRoot, bundles) {
     const pkg = JSON.parse(readFileSync(path.join(repoRoot, dir, 'package.json'), 'utf8'));
     const texts = licenceFiles(repoRoot, dir, inputs);
     const inFiles = bare(texts.map((t) => t.text).join('\n'));
-    const headers = [];
+    const comments = [];
     for (const input of [...inputs].sort()) {
       if (!/\.[cm]?js$/.test(input)) continue;
-      const notice = headerNotice(readFileSync(path.join(repoRoot, input), 'utf8'));
-      if (notice === null || inFiles.includes(bare(notice)) || headers.some((h) => h.notice === notice)) continue;
-      headers.push({ input: path.posix.relative(dir, input), notice });
+      for (const notice of copyrightNotices(readFileSync(path.join(repoRoot, input), 'utf8'))) {
+        if (inFiles.includes(bare(notice)) || comments.some((c) => c.notice === notice)) continue;
+        comments.push({ input: path.posix.relative(dir, input), notice });
+      }
     }
     const declared = typeof pkg.license === 'string' ? pkg.license : JSON.stringify(pkg.license ?? null);
     const author = typeof pkg.author === 'string' ? pkg.author : pkg.author?.name;
@@ -213,7 +266,7 @@ export function thirdPartyNotices(repoRoot, bundles) {
         texts.push({ heading: `The ${declared} licence reads:`, text: fallback });
       }
     }
-    return { name: pkg.name, version: pkg.version, declared, outs: [...outs].sort(), note, texts, headers };
+    return { name: pkg.name, version: pkg.version, declared, outs: [...outs].sort(), note, texts, comments };
   });
   packages.sort((a, b) => (a.name === b.name ? a.version.localeCompare(b.version) : a.name < b.name ? -1 : 1));
 
@@ -225,8 +278,8 @@ export function thirdPartyNotices(repoRoot, bundles) {
     'from the npm packages listed below, each under its own licence. Each entry',
     'gives the licence its package.json declares, the bundles that hold it, the',
     'licence and notice files that cover its bundled code (named by their path in',
-    'the package), and any copyright or licence notice printed at the top of one',
-    'of its bundled files that those files do not already hold.',
+    'the package), and any copyright or licence notice in a comment of one of its',
+    'bundled files that those files do not already hold.',
     "pensmith's own licence, the GNU AGPL version 3 or later, is in LICENSE.",
     '',
     `Packages (${packages.length}):`,
@@ -236,13 +289,13 @@ export function thirdPartyNotices(repoRoot, bundles) {
     lines.push('', RULE, `${p.name} ${p.version}`, `License: ${p.declared}`, `Bundled in: ${p.outs.join(', ')}`, THIN_RULE);
     if (p.note !== null) lines.push('', p.note);
     for (const { heading, text } of p.texts) lines.push('', heading, '', text);
-    for (const { input, notice } of p.headers) lines.push('', `Notice at the top of ${input}:`, '', notice);
+    for (const { input, notice } of p.comments) lines.push('', `Notice in ${input}:`, '', notice);
   }
   // The Apache licence itself, when a text or notice cites it and no licence text above holds it.
   const licenceTexts = packages.flatMap((p) => p.texts.map((t) => t.text));
-  const headerTexts = packages.flatMap((p) => p.headers.map((h) => h.notice));
+  const commentTexts = packages.flatMap((p) => p.comments.map((c) => c.notice));
   if (
-    [...licenceTexts, ...headerTexts].some((t) => /Apache License|Apache 2\.0/i.test(t)) &&
+    [...licenceTexts, ...commentTexts].some((t) => /Apache License|Apache 2\.0/i.test(t)) &&
     !licenceTexts.some((t) => /TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION/.test(t))
   ) {
     lines.push('', RULE, 'The Apache License, Version 2.0, which notices above refer to', THIN_RULE, '', tidy(licenceText(repoRoot, 'Apache-2.0')));
