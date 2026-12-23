@@ -1085,6 +1085,22 @@ test('a line under the title that names an author and goes on in a title\'s word
   }
 });
 
+// A byline's tail names a group, or a supervisor: other words after "for the", "on behalf of" or "supervised by" are a title's.
+test('a line under the title that names an author and then no named group and no supervisor does not confirm the title above it', () => {
+  for (const second of [
+    'Jane Roe and the Bloomsbury Group', 'Jane Roe and the Study of Society', 'Jane Roe for the Royal Society', 'Jane Roe and the Committee', 'Jane Roe and the Team',
+    'Jane Roe on behalf of science and its future', 'Jane Roe, supervised by The Machine',
+  ]) {
+    assert.equal(pdfIdentity(page(second).join('\n'), WORK).kind, 'uncertain', second);
+  }
+  for (const byline of [
+    'Jane Roe for the XYZ Study Group', 'Jane Roe and the XYZ Investigators', 'Jane Roe for the XYZ Consortium', 'Jane Roe on behalf of all authors', 'Jane Roe on behalf of all the authors',
+    'JANE ROE ON BEHALF OF THE XYZ STUDY GROUP', 'Jane Roe, supervised by Dr. John Doe', 'Jane Roe, supervised by J. Doe',
+  ]) {
+    assert.equal(pdfIdentity(page(byline).join('\n'), WORK).kind, 'confirmed', byline);
+  }
+});
+
 // A line longer than a mark that goes on, or that is no label, still does.
 test('a subtitle, a longer edition or a version under the title is its continuation', async () => {
   for (const second of ['2020 Edition', 'Part II: Theory', 'A Survey', 'Extended Version', 'Revisited', 'A reply to Roe and Doe']) {
@@ -1171,6 +1187,34 @@ test('a title that runs on is not joined to a telephone number, an ORCID iD, an 
     'Affiliation: Example Company',
     'Acknowledgments: The authors thank Jane Roe',
     'Acknowledgment: A Roe',
+    // A field's sentence that holds a word of a subtitle, or ends in one.
+    'Funding: The sponsors had no role in the design of the study',
+    'Funding: No sponsor took part in the analysis',
+    'Funding: Jane Roe was paid for this study',
+    'Funding: Private donation from Jane Roe for the study',
+    'Funding: Paid by Jane Roe for a review of the study',
+    'Funding: Jane Roe Review',
+    'Acknowledgments: Jane Roe helped with the analysis',
+    'Acknowledgments: I am indebted to Jane Roe for the model',
+    'Acknowledgments: Our colleagues in Basel improved the analysis',
+    'Acknowledgments: Jane Roe for the review',
+    'Address: Jane Roe Practice',
+    'Address: Roe Lane Surgery Practice',
+    // The same set as a subtitle's phrase or as a question.
+    'FUNDING: JANE ROE PAID FOR THE STUDY',
+    'Funding: A Review by Jane Roe',
+    'Funding: Study for Jane Roe',
+    'Funding: The Study of Roe and Doe',
+    'Funding: A Review of the work of J. Roe',
+    'Funding: The study of streets was paid by Roe',
+    'Funding: A Review: Jane Roe',
+    'Address: Practice in Basel',
+    'Acknowledgments: How Jane Roe Helped',
+    'Acknowledgments: How Roe helped',
+    'Funding: Who Paid Jane Roe?',
+    'Funding: Is Jane Roe a Sponsor?',
+    'Funding: What J. Roe Paid',
+    'Funding: Is pending',
     'please look at jane.roe at example.org',
     'write to roe at example.org for the data',
     'Jane Roe (jane.roe at example.org)',
@@ -1201,6 +1245,7 @@ test('a title that runs on is still joined to a last line that begins with the w
     'Type 2 Diabetes', 'Windows 10 Users', 'Phase 3 Trials', 'World War 2', 'Sars Cov 2', 'Figure 1 Captions', 'Jane Austen 200 Years On',
     'Dr. Strangelove Revisited', 'Mr. Robot',
     'Funding: A Review', 'Address: Forms and Functions', 'Affiliation: Does It Matter?', 'Acknowledgment: A Theory',
+    'Funding: How Science Pays', 'Funding: Review of Policies', 'FUNDING: A REVIEW', 'Address: A History of Streets', 'Funding: A Systematic Review', 'Funding: Theory and Practice',
     'users look at example.org pages',
   ]) {
     assert.deepEqual(titleSearches(['A Careful Study of Methods for', last, 'Abstract'].join('\n')), [`A Careful Study of Methods for ${last}`]);

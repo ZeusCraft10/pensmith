@@ -46,11 +46,14 @@
 // and none of them, a name after an honorific ("Dr. Jane Roe") or a name with
 // an affiliation's number after it ("Jane Roe 1") is joined to a title. A
 // title's own last line that holds the same words is ("Funding: A Review",
-// "Type 2 Diabetes", "Dr. Strangelove Revisited"). A field that cannot be told
-// from a title is not joined, so less is sent; a name can be, where a title
-// has its shape: "Jane Roe 2" reads as "World War 2" does, "Mr. Roe" as "Mr.
-// Robot", and "Jane Roe" as "Deep Learning". As the first line, any of them is
-// asked about, as any first line is.
+// "Type 2 Diabetes", "Dr. Strangelove Revisited"). A field is joined only when
+// it holds a short question or a subtitle's phrase that names no one, so a
+// sentence in it is not ("Funding: The sponsors had no role in the design of
+// the study"), but one name set as a subject is ("Funding: A Study of Roe", as
+// "A History of Streets"). A name can be joined as well, where a title has its
+// shape: "Jane Roe 2" reads as "World War 2" does, "Mr. Roe" as "Mr. Robot",
+// and "Jane Roe" as "Deep Learning". As the first line, any of them is asked
+// about, as any first line is.
 // The PDF's text stays local.
 
 import { search as crossrefSearch } from './sources/crossref.js';
@@ -458,19 +461,25 @@ const BYLINE_LEAD = /^\W*(?:[Ww]ritten\s+by|[Bb]y|[Pp]ar|[Pp]or)\s+/u;
 const JOINED_BY = /\s(?:und|en|och|og|ve|et|with)(?=\s)/gu;
 // The kinds of group that authors write for, or that a paper is signed by.
 const GROUP = '(?:[Cc]ollaborations?|[Cc]onsortium|[Tt]eam)';
-const WRITTEN_FOR = `(?:${GROUP}|(?:[Ww]orking\\s+|[Ss]tudy\\s+)?[Gg]roup|[Ii]nvestigators|[Cc]ommittee|[Ss]ociety)`;
+const WRITTEN_FOR = `(?:${GROUP}|(?:[Ww]orking|[Ss]tudy)\\s+[Gg]roup|[Ii]nvestigators)`;
+// The same set in capitals, as a byline in capitals sets it after "on behalf of".
+const WRITTEN_FOR_CAPITALS = '(?:COLLABORATIONS?|CONSORTIUM|TEAM|(?:WORKING|STUDY)\\s+GROUP|INVESTIGATORS)';
+// "the" and a group's name, which starts with a capital: "the ATLAS", "the Global Burden of Disease".
+const THE_NAMED = String.raw`the\s+[^\s\p{Ll}]\S*\s+(?:(?:[^\s\p{Ll}]\S*|of|for|and)\s+){0,7}`;
 // What a byline prints after its names, to the line's end: "on behalf of the
 // ATLAS Collaboration", "for the XYZ Collaboration", "and the XYZ team",
-// "(eds.)", "corresponding author", "supervised by John Doe". A group is named
-// in capitals, so "and the history of the XYZ team" is none of them.
+// "on behalf of all the authors", "(eds.)", "corresponding author", "supervised
+// by John Doe", whose supervisor is the one group captured. A group has a name
+// in capitals, so "and the history of the XYZ team" and "and the Committee" are
+// none of them.
 const BYLINE_TAIL = new RegExp(
   String.raw`[\s,;(]+(?:` +
     [
-      String.raw`on\s+behalf\s+of(?:\s.*)?`,
-      String.raw`(?:(?:for|and|with)\s+)?the\s+(?:(?:[^\s\p{Ll}]\S*|of|for|and)\s+){0,8}${WRITTEN_FOR}`,
+      String.raw`on\s+behalf\s+of\s+(?:${THE_NAMED}(?:${WRITTEN_FOR}|${WRITTEN_FOR_CAPITALS})|all\s+(?:the\s+)?authors)`,
+      String.raw`(?:(?:for|and|with)\s+)?${THE_NAMED}${WRITTEN_FOR}`,
       String.raw`(?:[Ee]ds?|[Ee]ditors?)`,
       String.raw`(?:the\s+)?corresponding\s+authors?`,
-      String.raw`supervised\s+by\s+\p{Lu}.*`,
+      String.raw`supervised\s+by\s+(\p{Lu}.*)`,
     ].join('|') +
     String.raw`)\W*$`,
   'u',
@@ -478,18 +487,23 @@ const BYLINE_TAIL = new RegExp(
 // The tail that stands for names the byline leaves out: "and others", "and colleagues".
 const OTHERS_TAIL = /[\s,;]+(?:and|&)\s+(?:others|colleagues)\W*$/u;
 // The lower-case words of those patterns, for a byline set in capitals.
-const CAPITAL_BYLINE_WORDS = /\b(?:written by|by|par|por|und|en|och|og|ve|et|and|with|on behalf of|for|of|the|others|colleagues|corresponding authors?|supervised by)\b/giu;
+const CAPITAL_BYLINE_WORDS = /\b(?:written by|by|par|por|und|en|och|og|ve|et|and|with|on behalf of(?: all(?: the)? authors)?|for|of|the|others|colleagues|corresponding authors?|supervised by)\b/giu;
 // A paper signed by a group called after one person: "The Roe Collaboration".
 const GROUP_BYLINE = new RegExp(String.raw`^\W*[Tt]he\s+([^\s\p{Ll}]\S*)\s+${GROUP}\W*$`, 'u');
+
+/** The names `text` prints as a byline (bylineOf), or the one it is as a signature ("J. Roe"), else undefined. */
+function bylineOrSignature(text: string): string[] | undefined {
+  return bylineOf(text)?.names ?? (signature(text) ? [text] : undefined);
+}
 
 /**
  * Whether `line` starts with names, one of them an author of `c`, and prints
  * nothing else but what a byline does: a lead before them (BYLINE_LEAD),
  * another language's "and" between them (JOINED_BY), and a tail after them
- * (BYLINE_TAIL, OTHERS_TAIL); or is the name of a group called after an author
- * (GROUP_BYLINE). A title can start with an author's name too ("Roe and Doe
- * revisited", "Roe with Applications", "Roe Theorem for the Plane"), so any
- * other words after the names make the line a title's, each name must be set
+ * (BYLINE_TAIL, whose supervisor must read as a name, and OTHERS_TAIL); or is
+ * the name of a group called after an author (GROUP_BYLINE). A title can start
+ * with an author's name too ("Roe and Doe revisited", "Roe with Applications",
+ * "Roe Theorem for the Plane"), so any other words after the names make the line a title's, each name must be set
  * with a given name or initials, and the author's is a name's last word.
  * "Jane Roe with Deep Graphs" and "Jane Roe en Nueva York" read as two names
  * do, so names joined by such a word must hold two of `c`'s authors, and
@@ -500,11 +514,16 @@ function bylineWithMore(c: NamedWork, line: string): boolean {
   const cased = /\p{Ll}/u.test(line) ? line : line.replace(CAPITAL_BYLINE_WORDS, (w) => w.toLowerCase());
   const group = GROUP_BYLINE.exec(cased)?.[1];
   if (group !== undefined) return shareNamed(c, bylineWords(group)) > 0;
+  const supervisor = BYLINE_TAIL.exec(cased)?.[1];
+  if (supervisor !== undefined) {
+    const supervisors = bylineOrSignature(supervisor);
+    if (supervisors === undefined || !surelyNamesOf(supervisors)) return false;
+  }
   const more = cased.replace(BYLINE_LEAD, '').replace(BYLINE_TAIL, '');
   const run = more.replace(OTHERS_TAIL, '');
   const listed = run.replace(/\s+et al\b\.?/iu, '');
   const text = listed.replace(JOINED_BY, ' and');
-  const names = bylineOf(text)?.names ?? (signature(text) ? [text] : undefined);
+  const names = bylineOrSignature(text);
   if (names === undefined || !surelyNamesOf(names)) return false;
   const parts = names.map((n) => n.split(/\s+/).filter((t) => !/^\p{Ll}$/u.test(t)));
   if (run !== more && names.length < 2 && !parts[0]!.some((t) => INITIALS.test(t))) return false;
@@ -931,9 +950,18 @@ const WORDED_FIELD = /^\W*(?:address|funding|affiliations?|acknowledg(?:e)?ments
 // What such a field holds and a title's words do not: a number, a comma or a semicolon (an address, a list), a funder or another body, thanks.
 const FIELD_VALUE =
   /[\p{N},;]|\b(?:grants?|gifts?|awards?|fund(?:s|ed|ing)?|fellowships?|scholarships?|support(?:s|ed)?|foundations?|council|ministry|agency|trust|company|group|office|society|association|network|program(?:me)?|project|commission|board|bank|union|organi[sz]ation|national|inc|ltd|gmbh|none|thanks?|grateful|we|authors?)\b/iu;
-// The words that make what follows a field's colon a title: a question, or a word titles end a phrase with ("A Review", "A History of Streets", "Forms and Functions").
-const SUBTITLE =
-  /^(?:how|why|what|when|where|does|do|is|are|can|should)\s|\?\W*$|\b(?:reviews?|surveys?|theor(?:y|ies)|stud(?:y|ies)|histor(?:y|ies)|overview|analysis|introduction|perspectives?|framework|models?|guide|primer|approach|comparison|critique|synthesis|taxonomy|typology|practices?|forms?|functions?|causes|consequences|patterns|trends)(?=\W*$|\s+(?:of|in|for|on|and|from|to)\s)/iu;
+// The words titles end a phrase with ("A Review", "Forms and Functions"). "Practice" is one only after another ("Theory and Practice"): alone, it is a doctor's address.
+const SUBTITLE_NOUN =
+  '(?:reviews?|surveys?|theor(?:y|ies)|stud(?:y|ies)|histor(?:y|ies)|overview|analysis|introduction|perspectives?|framework|models?|guide|primer|approach|comparison|critique|synthesis|taxonomy|typology|forms?|functions?|causes|consequences|patterns|trends)';
+// A phrase of such a word and nothing before it but an article and a word like "systematic", with what it is of: "A Review", "A History of Streets".
+const SUBTITLE = new RegExp(
+  String.raw`^(?:(?:an?|the)\s+)?(?:(?:systematic|critical|comparative|literature|case|brief|short|general|historical|empirical|theoretical)\s+)*${SUBTITLE_NOUN}(?:\s+(?:and|&)\s+(?:${SUBTITLE_NOUN}|practices?))?(?:\s+(?:of|in|for|on)\s+(\S.*))?$`,
+  'iu',
+);
+// A question a title asks: "Does It Matter?", "How Science Pays".
+const QUESTION = /^(?:how|why|what)\s|\?\W*$/iu;
+// The words a subtitle has at most.
+const SUBTITLE_MAX_WORDS = 8;
 // An honorific before a name ("Dr. Jane Roe"), one that a byline sets ("Dr.", "Prof.") or another.
 const HONORIFIC = /^\W*(?:(Dr|Prof)|Mr|Mrs|Ms|Mx)\.\s+(?=\p{Lu})/u;
 // The words of a title after a name in it ("Dr. Strangelove Revisited").
@@ -945,6 +973,39 @@ const NAME_MARKS = /\p{L}(?:\p{No}|\s*\d{1,2}(?!\d)(?=\s*[,;*∗†‡§¶&\d]|\
 /** Whether `line` is a contact address (an e-mail address, masked or not) or a contact field (CONTACT_FIELD): none of it is part of a title. */
 function contactLine(line: string): boolean {
   return line.includes('@') || MASKED_EMAIL.test(line) || CONTACT_FIELD.test(line);
+}
+
+/**
+ * Whether `text`, what a subtitle asks or is about ("Streets", "How Science
+ * Pays"), is set as a title's words are and names no one: words alone, with no
+ * mark between them, no lower case word but a title's own (a sentence has
+ * others: "How Roe helped"), no "by" or "with", and no two words, side by side
+ * or joined by "and", that read as a name ("the Work of Jane Roe", "Roe and
+ * Doe"). "Deep Learning" reads as a name does, and is taken for one.
+ */
+function titleWordsOnly(text: string): boolean {
+  const words = text.split(/\s+/);
+  const small = (w: string): boolean => TITLE_WORDS.has(w.toLowerCase()) || /^(?:an?|it)$/i.test(w);
+  if (words.some((w) => !/^\p{L}[\p{L}'’-]*$/u.test(w) || /^(?:by|with)$/i.test(w) || (/^\p{Ll}/u.test(w) && !small(w)))) return false;
+  const run = words.filter((w) => !/^and$/i.test(w));
+  return !run.some((w, i) => i > 0 && !small(run[i - 1]!) && !small(w) && surelyNames(`${run[i - 1]!} ${w}`));
+}
+
+/**
+ * Whether `value`, what a field holds after its colon, is a title's subtitle:
+ * a short question (QUESTION) or a phrase that one of a subtitle's words
+ * carries (SUBTITLE), and no one's name in either (titleWordsOnly). A sentence
+ * that holds such a word is the field's ("The sponsors had no role in the
+ * design of the study"), and so is a name before one ("Jane Roe Review"). One
+ * name alone reads as a subject does, so "A Study of Roe" is taken for a
+ * subtitle, as "A History of Streets" is.
+ */
+function subtitleValue(value: string): boolean {
+  const text = value.replace(/[\s.!?*]+$/u, '');
+  if (text.split(/\s+/).length > SUBTITLE_MAX_WORDS) return false;
+  if (QUESTION.test(value)) return titleWordsOnly(text);
+  const phrase = SUBTITLE.exec(text);
+  return phrase !== null && (phrase[1] === undefined || titleWordsOnly(phrase[1]));
 }
 
 /**
@@ -960,7 +1021,7 @@ function titleOverContact(line: string): boolean {
   const rest = line.replace(LOOK_AT, '');
   if (!contactLine(rest)) return true;
   const value = WORDED_FIELD.exec(rest)?.[1];
-  return value !== undefined && !contactLine(value) && !FIELD_VALUE.test(value) && !AFFILIATION.test(value) && SUBTITLE.test(value);
+  return value !== undefined && !contactLine(value) && !FIELD_VALUE.test(value) && !AFFILIATION.test(value) && subtitleValue(value);
 }
 
 /**
