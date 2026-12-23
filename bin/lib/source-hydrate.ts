@@ -334,9 +334,18 @@ function titleHeadsPdf(c: NamedWork & { title: string }, block: readonly string[
   const hasAuthors = (c.names ?? []).some((n) => n.family);
   return spans.some(([first, last]) => {
     if (!hasAuthors) return titleLike(block[first]!) && block.slice(0, first).every(furniture);
-    if (shareNamed(c, wordsAfter(c, block, opening, last, glued)) > 0) return !anotherWorkAbove(c, block, first) && !titleGoesOn(c, block, last);
+    if (shareNamed(c, wordsAfter(c, block, opening, last, glued)) > 0) return headsAlone(c, block, first, last);
     return bylineAbove(c, block, first, opening[last + 1]);
   });
+}
+
+/**
+ * Whether `c`'s title, printed on lines `first` to `last` of `block`, heads the
+ * PDF alone: no other work's above it (anotherWorkAbove), and no longer title
+ * that it is the start of (titleGoesOn).
+ */
+function headsAlone(c: NamedWork, block: readonly string[], first: number, last: number): boolean {
+  return !anotherWorkAbove(c, block, first) && !titleGoesOn(c, block, last);
 }
 
 /**
@@ -347,8 +356,8 @@ function titleHeadsPdf(c: NamedWork & { title: string }, block: readonly string[
  * itself be title text. A part's, a volume's or an edition's marker ("Part
  * II", "Volume 2", a year) goes on whatever else it reads like. Any other line
  * of any length (a word as short as "Redux" too) is title text unless it is a
- * notice's heading, a sidebar's field, a label (labelAlone, a
- * series' or a report's: SERIES_LABEL), an affiliation (an institution's name),
+ * notice's heading, a sidebar's field, a label (labelAlone, a series' or a
+ * report's among them), an affiliation (an institution's name),
  * a contact address, a date, a citation line or an abstract heading, or a
  * byline: names that are surely names (certainNamesNoTitle) or that give one of
  * `c`'s authors without any word of a title (namesItsAuthors). A title that is
@@ -360,18 +369,18 @@ function titleHeadsPdf(c: NamedWork & { title: string }, block: readonly string[
  * title's continuation, and is passed over as one is.
  */
 function titleGoesOn(c: NamedWork, block: readonly string[], last: number): boolean {
-  const next = block.slice(last + 1).find((line) => !markLine(line) && !BYLINE_JOINER.test(line));
+  let at = last + 1;
+  while (at < block.length && (markLine(block[at]!) || BYLINE_JOINER.test(block[at]!))) at++;
+  const next = block[at];
   if (next === undefined) return false;
-  if (PART_MARKER.test(next)) return true;
+  if (PART_MARKER.test(next) || YEAR_LINE.test(next)) return true;
   return (
     titleLike(next, 1) &&
     !headingAlone(next) &&
-    !NAME_FIELD.test(next) &&
-    !SIDEBAR_FIELD.test(next) &&
+    !sidebarField(next) &&
     !next.includes('@') &&
     !labelAlone(next) &&
-    !SERIES_LABEL.test(next) &&
-    !(AFFILIATION.test(next) && joinersOnly(next)) &&
+    !affiliationLine(next) &&
     !DATE_LINE.test(next) &&
     !CITE_LABEL.test(next) &&
     !ABSTRACT_START.test(next) &&
@@ -394,20 +403,16 @@ function headingAlone(line: string): boolean {
   return notice !== null && !/\p{L}/u.test(line.slice(notice[0].length));
 }
 
+// A year: 1500 to 2099.
+const YEAR = String.raw`(?:1[5-9]|20)\d\d`;
 // A part's, a volume's, a chapter's or an edition's marker alone on its line
-// ("Part II", "Part 2", "Volume 2", "Vol. 2", "Book 3"), or a year ("2020"):
-// what sets the work under it apart from the one titled by the line above.
-const PART_MARKER = new RegExp(String.raw`^\W*(?:(?:part|volume|vol|book|chapter|section|edition)\.?\s*(?:\d{1,3}|[ivxlc]{1,6})|(?:1[5-9]|20)\d\d)\W*$`, 'i');
-// A year alone on a line.
-const YEAR_LINE = /^\W*(?:1[5-9]|20)\d\d\W*$/;
+// ("Part II", "Part 2", "Volume 2", "Vol. 2", "Book 3"): what sets the work
+// under it apart from the one titled by the line above. So does a year alone
+// on its line (YEAR_LINE, "2020").
+const PART_MARKER = /^\W*(?:part|volume|vol|book|chapter|section|edition)\.?\s*(?:\d{1,3}|[ivxlc]{1,6})\W*$/i;
+const YEAR_LINE = new RegExp(String.raw`^\W*${YEAR}\W*$`);
 // The words that join a byline's lines ("by", "and", "et al"), set alone on a line.
 const BYLINE_JOINER = /^\W*(?:by|and|et al)\W*$/i;
-// A series' or a report's label, with its number, or an article type that no label list holds, set alone on a line: "Working Paper", "Working Paper No. 12",
-// "Technical Report No. 12", "Extended Abstract", "Letter to the Editor".
-const SERIES_LABEL = new RegExp(
-  String.raw`^\W*(?:working paper|discussion paper|research report|technical report|extended abstract|letters? to the editors?)(?:\s*(?:no\.?|number|#)?\s*\d+(?:[/-]\d+)?)?\W*$`,
-  'i',
-);
 
 /** Whether `line` holds no word, only marks ("1,2*", "a,b", "†", "3"): the affiliation marks of a byline, set on a line of their own. A year is not one. */
 function markLine(line: string): boolean {
@@ -432,8 +437,11 @@ function namesItsAuthors(c: NamedWork, line: string): boolean {
   const byline = bylineOf(line);
   if (byline !== undefined && surelyNamesOf(byline.names) && byline.names.some((n) => shareNamed(c, bylineWords(n)) > 0)) return true;
   const words = (line.match(/\p{L}[\p{L}'’.-]*/gu) ?? []).map((w) => w.replace(/[.'’-]+$/u, ''));
-  const isName = (w: string): boolean => (NAME_JOINERS.has(w.toLowerCase()) ? true : /^\p{Ll}/u.test(w) ? PARTICLE.test(w) : !TITLE_WORDS.has(w.toLowerCase()));
-  return words.every(isName) && namedIn(c, [line]) && (words.length <= 4 || namedKeys(c, [line]).length >= 2);
+  const isName = (w: string): boolean => {
+    const lower = w.toLowerCase();
+    return NAME_JOINERS.has(lower) || (/^\p{Ll}/u.test(w) ? PARTICLE.test(w) : !TITLE_WORDS.has(lower));
+  };
+  return words.every(isName) && (words.length <= 4 ? namedIn(c, [line]) : namedKeys(c, [line]).length >= 2);
 }
 
 /** The BYLINE_LINES opening lines after line `last`, where the byline of a title printed on lines up to `last` is. */
@@ -543,7 +551,7 @@ function bylineAbove(c: NamedWork, block: readonly string[], first: number, afte
 // The start of a numbered reference: "[1] ", "1. ", "12) ".
 const REFERENCE_START = /^\s*(?:\[\d+\]|\d+[.)]\s)/;
 // The year a reference prints: "1921", "2014b".
-const REF_YEAR = String.raw`(?:1[5-9]|20)\d\d[a-z]?`;
+const REF_YEAR = `${YEAR}[a-z]?`;
 // A reference's year as a word of its own.
 const YEAR_TOKEN = new RegExp(`^${REF_YEAR}$`);
 // A reference's venue, volume or year: "13(2)", "pp. 22", "vol. 13", ", 2011."
@@ -669,30 +677,40 @@ const JOINING = new Set(['a', 'an', 'and', 'at', 'for', 'from', 'in', 'of', 'on'
  * no one and is no work's title: each of its words is one NOT_A_NAME or
  * LABEL_WORDS lists, a joining word or a number ("Research Article", "Open
  * Access", "CC BY 4.0", "IEEE Transactions on Pattern Analysis and Machine
- * Intelligence", "Workshop track - ICLR 2016").
+ * Intelligence", "Workshop track - ICLR 2016"). With `joiningOk` false, a
+ * joining word makes it no label (labelAlone).
  */
-function label(line: string): boolean {
+function label(line: string, joiningOk = true): boolean {
   const tokens = line.normalize('NFC').replace(/['’]s\b/gu, '').match(/[\p{L}\p{N}]+/gu) ?? [];
   let labelled = false;
   for (const t of tokens) {
     const w = normalizeForFuzzy(t);
-    if (JOINING.has(w) || /^\p{N}+$/u.test(t)) continue;
+    const joining = JOINING.has(w);
+    if (joining && !joiningOk) return false;
+    if (joining || /^\p{N}+$/u.test(t)) continue;
     if (!NOT_A_NAME.has(w) && !LABEL_WORDS.has(w)) return false;
     labelled = true;
   }
   return labelled;
 }
 
+// A series' or a report's label, with its number, or an article type that no label list holds, set alone on a line: "Working Paper", "Working Paper No. 12",
+// "Technical Report No. 12", "Extended Abstract", "Letter to the Editor".
+const SERIES_LABEL = new RegExp(
+  String.raw`^\W*(?:working paper|discussion paper|research report|technical report|extended abstract|letters? to the editors?)(?:\s*(?:no\.?|number|#)?\s*\d+(?:[/-]\d+)?)?\W*$`,
+  'i',
+);
+
 /**
  * Whether `line` is a label that nothing under a title reads as the rest of
  * it: its words are all ones that labels print (label), none of them a joining
- * word, or it is a badge ("Check for updates"). "Original Article" is one. "A
- * survey for 2020" is made of the same kind of words and the joining "a" and
- * "for": a subtitle, and not a label.
+ * word, or it is a badge ("Check for updates"), or a series' or a report's
+ * label (SERIES_LABEL). "Original Article" is one. "A survey for 2020" is made
+ * of the same kind of words and the joining "a" and "for": a subtitle, and not
+ * a label.
  */
 function labelAlone(line: string): boolean {
-  if (/^\W*check for updates\W*$/i.test(line)) return true;
-  return label(line) && !(line.match(/[\p{L}\p{N}]+/gu) ?? []).some((t) => JOINING.has(normalizeForFuzzy(t)));
+  return /^\W*check for updates\W*$/i.test(line) || SERIES_LABEL.test(line) || label(line, false);
 }
 
 // Affiliation marks set against a name: digits, superscripts, symbols.
@@ -763,14 +781,14 @@ function bylineNames(line: string): string[] | undefined {
 // A month's name or abbreviation, and the space after it ("June ", "Jun. ").
 const MONTH = String.raw`(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+`;
 // A journal's citation line, as a whole line: "Atmos. Chem. Phys., 20, 1–13, 2020".
-const JOURNAL_CITATION_LINE = String.raw`^[^\s,\d][^,\d]{1,60},\s*\d{1,4}(?:\s*\(\d+\))?,\s*[a-z]?\d+(?:\s*[-–—]\s*[a-z]?\d+)?,\s*(?:1[5-9]|20)\d\d\W*$`;
+const JOURNAL_CITATION_LINE = String.raw`^[^\s,\d][^,\d]{1,60},\s*\d{1,4}(?:\s*\(\d+\))?,\s*[a-z]?\d+(?:\s*[-–—]\s*[a-z]?\d+)?,\s*${YEAR}\W*$`;
 // The place and dates of a conference, as a whole line: "Minneapolis, Minnesota, June 2 - June 7, 2019."
-const CONFERENCE_PLACE_DATES_LINE = String.raw`^[^\s,\d][^,\d]{1,40},\s*[^\s,\d][^,\d]{1,40},\s*${MONTH}\d{1,2}(?:\s*[-–—]\s*(?:${MONTH})?\d{1,2})?,\s*(?:1[5-9]|20)\d\d\W*$`;
+const CONFERENCE_PLACE_DATES_LINE = String.raw`^[^\s,\d][^,\d]{1,40},\s*[^\s,\d][^,\d]{1,40},\s*${MONTH}\d{1,2}(?:\s*[-–—]\s*(?:${MONTH})?\d{1,2})?,\s*${YEAR}\W*$`;
 // The banners "RESEARCH ARTICLE" and "Open access, freely available online", as whole lines.
 const BANNER_LINES = String.raw`^\W*research\s*article\W*$|^\W*open access\b[^.]*\bfreely available online\W*$`;
 // A date on a line of its own, as a whole line: "January 21, 2022", "21 January 2022", "2022-01-21", "21.01.2022", "(Dated: January 21, 2022)".
 const DATE_LINE = new RegExp(
-  String.raw`^\W*(?:dated?\s*:\s*)?(?:(?:\d{1,2}\s+)?${MONTH}(?:\d{1,2},?\s*)?(?:1[5-9]|20)\d\d|(?:1[5-9]|20)\d\d[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-](?:1[5-9]|20)\d\d)\W*$`,
+  String.raw`^\W*(?:dated?\s*:\s*)?(?:(?:\d{1,2}\s+)?${MONTH}(?:\d{1,2},?\s*)?${YEAR}|${YEAR}[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-]${YEAR})\W*$`,
   'i',
 );
 
@@ -866,13 +884,10 @@ function contactLine(line: string): boolean {
 function wrapsOnto(line: string): boolean {
   return (
     !contactLine(line) &&
-    line.length <= 300 &&
-    !NOT_A_TITLE.test(line) &&
-    !EDITED_BY.test(line) &&
+    titleLike(line, 0) &&
     !notTheWorkHeading(line) &&
-    !NAME_FIELD.test(line) &&
-    !SIDEBAR_FIELD.test(line) &&
-    !(AFFILIATION.test(line) && joinersOnly(line)) &&
+    !sidebarField(line) &&
+    !affiliationLine(line) &&
     !HONORIFIC.test(line) &&
     !(NUMBER_AFTER_WORD.test(line) && bylineOf(line) !== undefined) &&
     !certainNamesNoTitle(line)
@@ -911,16 +926,16 @@ function searchTitles(block: readonly string[]): SearchedTitle[] {
     const line = block[i]!;
     const byline = bylineOf(line) !== undefined;
     const contact = line.includes('@');
-    const field = NAME_FIELD.test(line) || SIDEBAR_FIELD.test(line);
+    const field = sidebarField(line);
     const affiliation = AFFILIATION.test(line);
-    if (titled && (byline || contact || field || affiliation || contactLine(line))) break;
+    if (titled && (byline || field || affiliation || contactLine(line))) break;
     if (skipped && out.length === 0 && (byline || contact)) break;
     if (contact || !titleCandidate(line)) continue;
     if (ONE_SHORT_WORD.test(line) || (out.length === 0 && institutionLine(line))) {
       skipped = true;
       continue;
     }
-    if (out.length > 0 && (byline || !LOWER_CASE_WORD.test(line) || (affiliation && joinersOnly(line)))) continue;
+    if (out.length > 0 && (byline || !LOWER_CASE_WORD.test(line) || affiliationLine(line))) continue;
     let title = line;
     let last = i;
     while (RUNS_ON.test(block[last]!) && last + 1 < block.length && last - i + 1 < TITLE_MAX_LINES && title.length + block[last + 1]!.length < 300 && wrapsOnto(block[last + 1]!)) {
@@ -1186,6 +1201,11 @@ function joinersOnly(line: string): boolean {
   });
 }
 
+/** Whether `line` is an affiliation: a word that an affiliation prints (AFFILIATION), and no lower case word but the ones an institution's name is set with (joinersOnly). */
+function affiliationLine(line: string): boolean {
+  return AFFILIATION.test(line) && joinersOnly(line);
+}
+
 /**
  * Whether `line` is an institution's name or its address and no title: it
  * holds an affiliation word, sets lower-case words only as an institution's
@@ -1268,7 +1288,7 @@ function bylineUnderTitle(c: NamedWork, lines: readonly string[], i: number): bo
  * runs on is left to the caller.
  */
 function titleCandidate(line: string): boolean {
-  return titleLike(line) && !label(line) && !notTheWorkHeading(line) && !NAME_FIELD.test(line) && !SIDEBAR_FIELD.test(line);
+  return titleLike(line) && !label(line) && !notTheWorkHeading(line) && !sidebarField(line);
 }
 
 /**
@@ -1312,6 +1332,11 @@ const SIDEBAR_DATE_LABELS = ['received', 'revised', 'accepted', 'published', Str
 // A sidebar's date or keywords: "Published: 12 May 2014", "Published 12 May
 // 2014", "Published: May 12, 2014", "Keywords: ...".
 const SIDEBAR_FIELD = new RegExp(String.raw`^\W*(?:(?:${SIDEBAR_DATE_LABELS.join('|')})\s*:?\s*(?:\d|\p{L}+\.?\s+\d)|key\s*words?\s*:)`, 'iu');
+
+/** Whether `line` is a sidebar's field that gives names (NAME_FIELD) or a date or keywords (SIDEBAR_FIELD). */
+function sidebarField(line: string): boolean {
+  return NAME_FIELD.test(line) || SIDEBAR_FIELD.test(line);
+}
 
 // Capitalised words a title prints and a name does not: "Why Rhythm Is Not
 // Attention", "TIME CELLS OF THE HIPPOCAMPUS", "Timing Without Time Cells".
@@ -1562,7 +1587,8 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
 /** What the opening of a PDF's `text` shows about whether it is `work`, looking for the title `printed`. */
 function identityByTitle(text: string, work: NamedWork, printed: string): PdfIdentity {
   const opening = openingLines(text);
-  const blockEnd = titleBlock(opening).length;
+  const block = titleBlock(opening);
+  const blockEnd = block.length;
   const title = letters(printed);
   // The opening's letters run together, and where each line's start in them.
   const folded = opening.map(letters);
@@ -1645,7 +1671,7 @@ function identityByTitle(text: string, work: NamedWork, printed: string): PdfIde
         // Named under the title, a title that goes on in the line there is a longer one (titleGoesOn); a byline printed above it is not read that way.
         const after = namedIn(work, near(last + 1, 1));
         if (!after && !namedIn(work, near(first - 1, -1))) why = 'none of its authors is named next to the title';
-        else if (after && titleGoesOn(work, opening.slice(0, blockEnd), last)) why = 'its title goes on in the next line, so what it prints is a longer title';
+        else if (after && titleGoesOn(work, block, last)) why = 'its title goes on in the next line, so what it prints is a longer title';
       } else if (!above.every(furniture)) {
         why = 'it has no author to look for next to the title, and lines above the title may be another work\'s';
       }
@@ -1771,7 +1797,7 @@ function rankedHits(
       ([first, last]) =>
         !block.slice(0, first).some(notTheWorkHeading) &&
         !searchedAbove(hit, block, earlier, first) &&
-        ((!anotherWorkAbove(hit, block, first) && !titleGoesOn(hit, block, last)) || (earlier.length === 0 && bylineAbove(hit, block, first, opening[last + 1]))),
+        (headsAlone(hit, block, first, last) || (earlier.length === 0 && bylineAbove(hit, block, first, opening[last + 1]))),
     );
     if (heads.length === 0) continue;
     // The whole opening may name an author, but only a byline next to the
