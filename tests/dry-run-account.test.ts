@@ -317,3 +317,28 @@ test('`submit` sends back scopes with a label that starts with a dash, and takes
   const taken = runCli(['submit', again.id], root, INSIDE_CLAUDE_CODE);
   assert.deepEqual(JSON.parse(taken.stdout), { accepted: true, scopes: 2 });
 });
+
+// ---- a --slug that starts with a dash names no folder ----
+
+for (const [verb, rest] of [['plan', []], ['write', []], ['verify', []]] as const) {
+  test(`\`${verb} 1 --slug --version\` with no outline is refused, and no folder is made for a slug that starts with a dash`, () => {
+    const root = started();
+    const before = fileHashes(root);
+    for (const slug of ['--version', '-x', '-']) {
+      const r = runCli([verb, '1', ...rest, '--slug', slug], root);
+      assert.equal(r.status, 2, `${slug}: ${r.stdout}${r.stderr}`);
+      assert.ok(r.stderr.includes(`pensmith ${verb}: --slug ${JSON.stringify(slug)} is not a section slug: it must start with a letter or a digit`), r.stderr);
+      const dry = runCli([verb, '1', ...rest, '--slug', slug, '--dry-run'], root);
+      assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+      assert.ok(dry.stdout.includes(`  Refused: ${r.stderr.trim()}\n`), dry.stdout);
+    }
+    assert.deepEqual(changedFiles(before, fileHashes(root)).filter((f) => !f.endsWith('SESSION.log')), [], 'nothing was written');
+  });
+}
+
+test('a --slug that starts with a letter or a digit still names the folder of a section with no outline', () => {
+  const root = started();
+  const r = runCli(['plan', '1', '--slug', '2nd-reading'], root);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(changedFiles(new Map(), fileHashes(root)).some((f) => f === '.paper/sections/01-2nd-reading/PLAN.md' || f === 'sections/01-2nd-reading/PLAN.md'), 'the section folder was made');
+});

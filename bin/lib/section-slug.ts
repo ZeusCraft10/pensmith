@@ -65,6 +65,11 @@ export function sectionSlugOrWhy(
   if (explicit !== null && !SLUG_RE.test(explicit)) {
     return { slug: null, why: `--slug ${JSON.stringify(explicit)} is not a section slug: use lowercase letters, digits and hyphens` };
   }
+  // The engine makes no slug that starts with a hyphen (slugify trims them), and one named here would make a
+  // folder like `01---version` from a word the command line took for the slug's value.
+  if (explicit !== null && !/^[a-z0-9]/.test(explicit)) {
+    return { slug: null, why: `--slug ${JSON.stringify(explicit)} is not a section slug: it must start with a letter or a digit` };
+  }
   // The engine makes no longer slug, so a longer one names a folder no
   // proposed outline could register; long enough, it is a name the file
   // system refuses, and that refusal would come as a crash.
