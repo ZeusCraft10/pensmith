@@ -80,11 +80,18 @@ function waitingDrafter(gate: Promise<void>, counter: Counter): Generator {
 const io = useWriteHarness();
 
 test('a wave write whose sections could together pass the cap drafts them two at a time, and drafts every one', async (t) => {
-  const savedCap = process.env['PENSMITH_COST_CAP_USD'];
+  // The model's price comes from runtime.json in the data folder, which other test files running at the
+  // same time write; a folder of this test's own keeps their prices out.
+  const home = mkdtempSync(join(tmpdir(), 'pensmith-write-cap-home-'));
+  const own = ['XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'LOCALAPPDATA', 'HOME', 'USERPROFILE', 'PENSMITH_COST_CAP_USD'];
+  const saved = own.map((k) => [k, process.env[k]] as const);
   t.after(() => {
-    if (savedCap === undefined) delete process.env['PENSMITH_COST_CAP_USD'];
-    else process.env['PENSMITH_COST_CAP_USD'] = savedCap;
+    for (const [k, v] of saved) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
   });
+  for (const k of own.slice(0, -1)) process.env[k] = home;
   const root = await paper();
 
   // Room for two writes at their output limits, and not for a third: the

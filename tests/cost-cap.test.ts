@@ -30,7 +30,10 @@ import { costRows } from './lib/cost-ledger.js';
 /** The scripted drafter that takes its time and reports a heavy usage (tests/lib/costly-drafter.ts). */
 const COSTLY_DRAFTER = fileURLToPath(new URL('./lib/costly-drafter.ts', import.meta.url));
 
-const ENV_KEYS = ['PENSMITH_NO_LLM', 'PENSMITH_COST_CAP_USD', 'PENSMITH_OFFLINE', 'GPTZERO_API_KEY', 'PENSMITH_TEST_CASSETTES'];
+const ENV_KEYS = [
+  'PENSMITH_NO_LLM', 'PENSMITH_COST_CAP_USD', 'PENSMITH_OFFLINE', 'GPTZERO_API_KEY', 'PENSMITH_TEST_CASSETTES',
+  'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'LOCALAPPDATA', 'HOME', 'USERPROFILE',
+];
 let saved: Record<string, string | undefined> = {};
 let root: string;
 let origCwd: string;
@@ -48,6 +51,10 @@ beforeEach(() => {
   for (const k of ['PENSMITH_NO_LLM', 'PENSMITH_COST_CAP_USD', 'PENSMITH_OFFLINE']) delete process.env[k];
   root = mkdtempSync(path.join(tmpdir(), 'pensmith-cost-cap-'));
   mkdirSync(path.join(root, '.paper'), { recursive: true });
+  // The model's price comes from runtime.json in the data folder, which other test files
+  // running at the same time write; a folder of this file's own keeps their prices out.
+  const home = mkdtempSync(path.join(tmpdir(), 'pensmith-cost-cap-home-'));
+  for (const k of ['XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'LOCALAPPDATA', 'HOME', 'USERPROFILE']) process.env[k] = home;
   origCwd = process.cwd();
   process.chdir(root);
   calls = 0;
