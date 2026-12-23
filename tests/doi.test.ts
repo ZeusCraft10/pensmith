@@ -18,6 +18,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  arxivFromLink,
   normalizeDoi,
   normalizeArxiv,
   normalizePmid,
@@ -295,6 +296,40 @@ test('normalizeArxiv: no whitespace between the arxiv: prefix and the ID', () =>
     assert.equal(normalizeArxiv(s), null, s);
     assert.equal(isArxiv(s), false, s);
   }
+});
+
+test('arxivFromLink: slashes at the end of an abstract or PDF link are not part of the ID', () => {
+  assert.equal(arxivFromLink('https://arxiv.org/abs/hep-th/9711200/'), 'hep-th/9711200');
+  assert.equal(arxivFromLink('https://arxiv.org/abs/1706.03762/'), '1706.03762');
+  assert.equal(arxivFromLink('https://arxiv.org/pdf/1706.03762/'), '1706.03762');
+  assert.equal(arxivFromLink('https://arxiv.org/abs/1706.03762//'), '1706.03762');
+  // Slashes before a query or a fragment, and after the ".pdf" a link may end in.
+  assert.equal(arxivFromLink('https://arxiv.org/abs/1706.03762/?context=cs'), '1706.03762');
+  assert.equal(arxivFromLink('https://arxiv.org/abs/hep-th/9711200/#abstract'), 'hep-th/9711200');
+  assert.equal(arxivFromLink('https://arxiv.org/pdf/1706.03762v5.pdf/'), '1706.03762v5');
+  // Slashes alone are no ID.
+  assert.equal(arxivFromLink('https://arxiv.org/abs//'), '');
+});
+
+test('arxivFromLink: the forms that read before still read the same', () => {
+  assert.equal(arxivFromLink('https://arxiv.org/pdf/1706.03762v5.pdf'), '1706.03762v5');
+  assert.equal(arxivFromLink('https://arxiv.org/pdf/1706.03762.pdf'), '1706.03762');
+  assert.equal(arxivFromLink('https://arxiv.org/abs/1706.03762v7'), '1706.03762v7');
+  assert.equal(arxivFromLink('http://arxiv.org/abs/math.DG/0211159v1'), 'math.DG/0211159v1');
+  assert.equal(arxivFromLink('https://arxiv.org/abs/1706.03762?context=cs'), '1706.03762');
+  assert.equal(arxivFromLink('https://arxiv.org/abs/1706.03762#abstract'), '1706.03762');
+  // Not an abstract or PDF link, or no ID after it.
+  assert.equal(arxivFromLink('https://arxiv.org/list/cs.CL/recent'), '');
+  assert.equal(arxivFromLink('https://arxiv.org/abs/'), '');
+  assert.equal(arxivFromLink('https://example.org/abs/1706.03762'), '');
+});
+
+test('arxivFromLink: a long run of slashes is read in linear time', () => {
+  const started = Date.now();
+  assert.equal(arxivFromLink(`https://arxiv.org/abs/1${'/'.repeat(20000)} x`), '');
+  assert.equal(arxivFromLink(`https://arxiv.org/abs/1706.03762${'/'.repeat(20000)}`), '1706.03762');
+  assert.equal(arxivFromLink(`https://arxiv.org/abs/${'a/'.repeat(20000)} x`), '');
+  assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
 });
 
 // ---------------------------------------------------------------------------

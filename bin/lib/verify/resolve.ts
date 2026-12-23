@@ -21,7 +21,7 @@
 //   - otherwise, some registry gave no answer (timeout, 429, 5xx) → unavailable
 //     (UNRESOLVED: blocking, and worth retrying).
 
-import { arxivFromLink, doiFromLink, isbnsIn, looksLikeIsbn, normalizeArxiv, normalizeDoi, normalizeIsbn, normalizePmid } from '../doi.js';
+import { arxivFromLink, arxivIdsIn, doiFromLink, isbnsIn, looksLikeIsbn, normalizeArxiv, normalizeDoi, normalizeIsbn, normalizePmid } from '../doi.js';
 import { lookupDoi as crossrefLookup } from '../sources/crossref.js';
 import { lookupDoi as dataciteLookup } from '../sources/datacite.js';
 import { lookupDoi as doiOrgLookup } from '../sources/doi-content.js';
@@ -96,6 +96,28 @@ function isbnField(csl: Record<string, unknown>, fields: Record<string, string>)
   return str(csl['ISBN']) || str(fields['isbn']);
 }
 
+// The fields in which an entry may print its arXiv ID as text. Google
+// Scholar's BibTeX puts it in `journal` ("arXiv preprint arXiv:1412.6980") and
+// has no `eprint`; other tools use `note` or `howpublished`.
+const ARXIV_TEXT_FIELDS = ['journal', 'note', 'howpublished'] as const;
+
+/**
+ * The arXiv ID an entry's `journal`, `note` and `howpublished` fields print,
+ * or '' unless they name exactly one. A field that prints two ("arXiv:A and
+ * arXiv:B") is about more than one work, so which is the entry's is not
+ * said, and neither are the others' fields read then: nothing is looked up
+ * rather than the wrong work.
+ */
+function arxivPrintedInText(fields: Record<string, string>): string {
+  const named = new Set<string>();
+  for (const name of ARXIV_TEXT_FIELDS) {
+    const ids = arxivIdsIn(str(fields[name]));
+    if (ids.length > 1) return '';
+    for (const id of ids) named.add(id);
+  }
+  return named.size === 1 ? [...named][0]! : '';
+}
+
 /**
  * The identifiers of a bibliography entry, most reliable first: DOI, arXiv ID,
  * PMID, ISBN. `csl` is the entry as citation-js reads it; `fields` holds its
@@ -119,6 +141,7 @@ export function workIdentifiers(csl: Record<string, unknown>, fields: Record<str
     str(fields['arxivid']),
     eprintType === '' && arxivQueryId(eprint) !== null ? eprint : '',
     arxivFromLink(url),
+    arxivPrintedInText(fields),
   ].find((s) => s !== '');
   if (arxivRaw) {
     const value = arxivQueryId(arxivRaw);

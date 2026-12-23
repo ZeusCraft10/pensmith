@@ -323,8 +323,12 @@ export function arxivFromDoi(doi: string): string | null {
 }
 
 // An arxiv.org abstract or PDF link ("arxiv.org/abs/1706.03762v7",
-// "arxiv.org/pdf/1706.03762.pdf").
-const ARXIV_LINK = /arxiv\.org\/(?:abs|pdf)\/([^\s?#]+?)(?:\.pdf)?(?:[?#]|$)/i;
+// "arxiv.org/pdf/1706.03762.pdf"). The ID neither starts nor ends with a slash:
+// those at the end of the link ("abs/1706.03762/") are not part of it. Because
+// the capture cannot end in one, each slash has one reading, and a long run of
+// them is read in linear time (a capture that may end in a slash, beside a
+// pattern for the slashes after it, took seconds for a few thousand).
+const ARXIV_LINK = /arxiv\.org\/(?:abs|pdf)\/([^\s?#/](?:[^\s?#]*?[^\s?#/])??)(?:\.pdf)?\/*(?:[?#]|$)/i;
 
 /**
  * The arXiv ID an arxiv.org abstract or PDF link names, as the link writes it
