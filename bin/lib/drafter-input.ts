@@ -12,7 +12,8 @@
 // is empty, cites a key outside the section's sources, cites none of them
 // when it has some, writes a citation as text, backs a claim with a web link
 // (nothing checks a link, and the export would carry it as a live
-// hyperlink), holds a metadata block or a container for the reference list,
+// hyperlink: any address Pandoc reads as a link's, however it is spelled, or
+// one printed as text), holds a metadata block or a container for the reference list,
 // or names the tool or echoes the prompt's data marker, which the export
 // would refuse as a trace. write.ts
 // sends a failing draft back once, then refuses.
@@ -24,6 +25,8 @@ import {
   findCitations,
   findRawCitations,
   findUnparseableCitations,
+  lineAt,
+  linkDestinations,
 } from './citation-grammar.js';
 import { findMetadataBlocks } from './metadata-block.js';
 import { findRefsContainers } from './refs-container.js';
@@ -31,6 +34,7 @@ import { interpolate, loadPrompt } from './prompt-loader.js';
 import { renderSourceContext, SourceContextEntrySchema } from './source-context.js';
 import { pensmithMark } from './pensmith-marks.js';
 import { promptText } from './untrusted-fence.js';
+import { printableLine } from './verify/verdict-rows.js';
 
 /** Everything the drafter prompt is rendered from, and nothing else. */
 export const DrafterInputSchema = z.object({
@@ -92,15 +96,17 @@ export type SectionDraft = z.infer<typeof SectionDraftSchema>;
 /** How a problem quotes the text it is about. */
 const QUOTED = 80;
 
-// A web address: one with a scheme, one starting www., or a domain followed
-// by a path (`example.org/report.pdf`). A domain alone is not matched, so an
-// e-mail address or a name like `Node.js` is not taken for a link, and a
-// domain with a path must also pass webLikeDomain.
+// A web address printed as text: one with a scheme, one starting www. (or
+// www2.), or a domain followed by a path (`example.org/report.pdf`), a port
+// and a path (`example.org:8080/report`) or a query (`example.org?id=5`). A
+// domain alone is not matched, so an e-mail address or a name like `Node.js`
+// is not taken for a link, and a domain with a path must also pass
+// webLikeDomain.
 const URL_CHARS = '[^\\s<>()[\\]{}"\'`]';
 const WEB_LINK = new RegExp(
   `\\b(?:(?:https?|ftp)://${URL_CHARS}+` +
-    `|www\\.[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:/${URL_CHARS}*)?` +
-    `|(?<![@./\\w-])(?:[a-z0-9-]+\\.)+[a-z]{2,24}/${URL_CHARS}*)`,
+    `|www\\d*\\.[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:/${URL_CHARS}*)?` +
+    `|(?<![@./\\w-])(?:[a-z0-9-]+\\.)+[a-z]{2,24}(?:(?::\\d{1,5})?/${URL_CHARS}*|\\?[\\w.%-]{1,40}=${URL_CHARS}*))`,
   'gi',
 );
 
@@ -149,14 +155,17 @@ const isGenericWebEnding = (ending: string): boolean =>
  * verifier never checks must not pass for a file name.
  */
 function webLikeDomain(link: string): boolean {
-  const slash = link.indexOf('/');
-  const host = link.slice(0, slash);
+  const cut = /[/?:]/.exec(link)!.index;
+  const host = link.slice(0, cut);
   if (!/[a-z]/.test(host)) return false;
   const labels = host.split('.');
   if (labels.length >= 3) return true;
   // WEB_LINK gives a domain at least two labels, so these are both of them.
   const [first, last] = labels as [string, string];
-  const path = link.slice(slash + 1);
+  // A port or a query after a dotted name is an address's, unless the name is
+  // a framework's or a file's, written with a capital (`Node.js:3000/api`).
+  if (link[cut] !== '/') return !CODE_ENDINGS.has(last.toLowerCase()) || !/[A-Z]/.test(first);
+  const path = link.slice(cut + 1);
   const next = path.split('/')[0]!;
   const twoNames = next === path && !isGenericWebEnding(last) && /^[A-Z]/.test(first) && /[A-Z]/.test(last) && /^[A-Z]/.test(next);
   if (twoNames) return false;
@@ -165,23 +174,63 @@ function webLikeDomain(link: string): boolean {
   return !isCodeFileName(next);
 }
 
+interface WebLink {
+  start: number;
+  end: number;
+  url: string;
+  /** Where the line of a reference definition starts, when its words hold no address: the text of a line that only reads as one. */
+  definition?: number;
+}
+
+// A first word that reads as an address: a scheme, a path or a dotted name.
+const ADDRESS_LIKE = /^[a-z][a-z0-9+.-]*:|[/.]/i;
+
 /**
  * The web links in `md` outside code, each with its span: what a reader
- * would follow to a page no verifier has checked. Trailing sentence
- * punctuation is not part of a link.
+ * would follow to a page no verifier has checked. Two kinds, both read as the
+ * export would print them:
+ *
+ * - an address Pandoc reads as a link's or an image's, however it is typed
+ *   (linkDestinations): the target of a link or an image, an autolink, a
+ *   reference definition, a tag's `href` or `src`, with character references
+ *   and escapes decoded, so `https&#58;//host`, `//host`, `host.example`,
+ *   `mailto:` and a relative path are each one. A same-document anchor
+ *   (`#methods`) leads to no page, and an empty address is none;
+ * - an address printed as text (WEB_LINK) that no link's address holds.
+ *   Trailing sentence punctuation is not part of it.
+ *
+ * `url` is what a problem quotes: the address as it is read, on one line and
+ * with no control or format character, which decoding may have made.
  */
-function webLinks(md: string): Array<{ start: number; end: number; url: string }> {
+function webLinks(md: string): WebLink[] {
   const code = codeRanges(md);
-  const out: Array<{ start: number; end: number; url: string }> = [];
+  const out: WebLink[] = [];
+  for (const d of linkDestinations(md)) {
+    if (d.url.startsWith('#')) continue;
+    const url = printableLine(d.url);
+    // The address of a reference definition (`[label]: address`) that is no address: the words of a line that only reads as one.
+    const words = d.definition !== undefined && !ADDRESS_LIKE.test(url.split(' ')[0]!) ? { definition: d.definition } : {};
+    out.push({ start: d.start, end: d.end, url, ...words });
+  }
   for (const m of md.matchAll(WEB_LINK)) {
     const url = m[0].replace(/[.,;:!?*_~]+$/, '');
-    if (!/^(?:https?|ftp):\/\/|^www\./i.test(url) && !webLikeDomain(url)) continue;
+    if (!/^(?:https?|ftp):\/\/|^www\d*\./i.test(url) && !webLikeDomain(url)) continue;
     const start = m.index;
     const end = start + url.length;
     if (code.some(([a, b]) => start < b && end > a)) continue;
+    // One address, one problem: a link's own address is the printed text. An
+    // anchor is no address Pandoc prints, so what is printed in one is its own.
+    if (out.some((d) => start < d.end && end > d.start)) continue;
     out.push({ start, end, url });
   }
-  return out;
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/** Where the definition whose line starts at `from` is, and its words: `line 3, "[Note]: This is a note"`. */
+function definitionLine(md: string, from: number): string {
+  const to = md.indexOf('\n', from);
+  const text = md.slice(from, to === -1 ? md.length : to).trim();
+  return `line ${lineAt(md, from)}, "${text.slice(0, QUOTED)}"`;
 }
 
 /** Every reason `d` cannot be saved as the section's draft; empty when it can. */
@@ -216,10 +265,11 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
   // A link to a DOI, arXiv or PubMed page is reported once, as the citation written as text above.
   for (const l of webLinks(d.draft)) {
     if (raw.some((r) => l.start < r.end && l.end > r.start)) continue;
-    problems.push(
-      `it links to a web page as a source, "${l.url.slice(0, QUOTED)}"; nothing checks a link, so cite a source from the list ` +
-        'as [@citekey] where it supports the claim, or leave the claim out and list it in gaps',
-    );
+    problems.push(l.definition !== undefined
+      ? `${definitionLine(d.draft, l.definition)} reads as a link definition, which the export drops from the text; ` +
+        'reword it, or write a backslash before its opening bracket so that it stays text'
+      : `it links to a web page as a source, "${l.url.slice(0, QUOTED)}"; nothing checks a link, so cite a source from the list ` +
+        'as [@citekey] where it supports the claim, or leave the claim out and list it in gaps');
   }
   for (const u of findUnparseableCitations(d.draft, cites)) {
     problems.push(u.inner === undefined

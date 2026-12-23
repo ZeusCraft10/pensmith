@@ -303,3 +303,42 @@ test('a draft that backs a claim with a web link is sent back once, then refused
   assert.match(io.stderr, /https:\/\/example\.com\/teen-survey/);
   assert.equal(existsSync(draftFile(root)), false, 'nothing was saved');
 });
+
+// A link whose scheme is typed as a character reference reads as no web
+// address in the characters as typed, and Pandoc prints it as a live
+// hyperlink: the drafter is told the address as Pandoc reads it, and the
+// draft is never saved.
+test('a draft whose link has its scheme typed as a character reference is sent back once, then refused with exit 2 and nothing saved', async () => {
+  const root = await paper();
+  const calls: Call[] = [];
+  const linked = {
+    draft: 'Daily use predicted later anxiety [@hayes2020]. Practitioners keep a [practitioner dashboard](https&#58;//dashboards.example/vision) of it.',
+    gaps: [],
+  };
+  _setGeneratorForTest(drafter(calls, [linked]));
+  const res = await runWrite(root, { n: 1 });
+  assert.equal(res['exitCode'], 2, io.stderr);
+  assert.equal(calls.length, 2, 'sent back once, then refused');
+  assert.match(calls[1]!.user, /https:\/\/dashboards\.example\/vision/, 'the repair turn names the address as it reads');
+  assert.match(io.stderr, /not drafted, and nothing was saved/);
+  assert.match(io.stderr, /https:\/\/dashboards\.example\/vision/);
+  assert.equal(existsSync(draftFile(root)), false, 'nothing was saved');
+});
+
+for (const [form, link, shown] of [
+  ['a protocol-relative link', '[Teen Survey](//example.com/teen-survey)', '//example.com/teen-survey'],
+  ['a bare host as a link target', '[Teen Survey](example.com)', 'example.com'],
+  ['a mailto autolink', '<mailto:survey@example.com>', 'mailto:survey@example.com'],
+  ['a telephone autolink', '<tel:+4912345>', 'tel:+4912345'],
+] as const) {
+  test(`a draft with ${form} is refused with exit 2 and nothing saved`, async () => {
+    const root = await paper();
+    const calls: Call[] = [];
+    _setGeneratorForTest(drafter(calls, [{ draft: `Daily use predicted later anxiety [@hayes2020]. A 2023 survey found 87% of teens agree (${link}).`, gaps: [] }]));
+    const res = await runWrite(root, { n: 1 });
+    assert.equal(res['exitCode'], 2, io.stderr);
+    assert.equal(calls.length, 2, 'sent back once, then refused');
+    assert.ok(io.stderr.includes(shown), io.stderr);
+    assert.equal(existsSync(draftFile(root)), false, 'nothing was saved');
+  });
+}

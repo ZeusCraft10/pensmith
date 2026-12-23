@@ -54,6 +54,7 @@ import {
   findCitations,
   findRawCitations,
   findUnparseableCitations,
+  identifiersInAddress,
   inSorted,
   isIdentifierKind,
   LINE_MARKER,
@@ -101,6 +102,13 @@ export interface Pass1Options extends RawCitationOptions {
    * a citation typed as text there that no row names is RAW_CITATION too.
    */
   pandocProse?: PrintedProse;
+  /**
+   * The address of every link and image Pandoc reads in the draft
+   * (PandocReading's `links` and `images`), as Pandoc holds them: an
+   * identifier in one is a typed citation, which the export prints as a live
+   * hyperlink, wherever the verifier's own reading of the draft found none.
+   */
+  pandocLinks?: readonly string[];
 }
 
 export interface Pass1Result {
@@ -719,6 +727,17 @@ export async function runPass1(
       const passes = (printed: string): boolean =>
         !raw.whole && !isIdentifierKind(raw.kind) && ((quoted && isQuoted(printed)) || isEscaped(printed));
       report(raw.kind, raw.raw, where, passes);
+    }
+  }
+  // A link's address stands in no text Pandoc prints, so the targets of the
+  // links Pandoc reads are read for an identifier too. A row for one folds
+  // into a row that already holds it, or is held by it (the grammar names
+  // the address as typed, Pandoc's holds it decoded).
+  for (const url of opts.pandocLinks ?? []) {
+    const where = "Pandoc reads it as a link's address, where the verifier's own reading of the draft found none";
+    for (const [kind, raw] of identifiersInAddress(url)) {
+      // A character reference in the address made Pandoc's text: it may hold a control character, which a row never prints.
+      report(kind, raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), where, (printed) => named.some((n) => printed.includes(n)));
     }
   }
   for (const u of findUnparseableCitations(draftMd, cites)) {

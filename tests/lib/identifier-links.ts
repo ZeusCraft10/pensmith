@@ -43,6 +43,17 @@ export const IDENTIFIER_LINKS: readonly IdentifierLink[] = [
   // In a query no slash precedes the registrant: the row quotes the DOI alone.
   link('doi', 'https://example.org/lookup?doi=10.1234%2Ffake', '10.1234%2Ffake'),
   link('doi', 'doi:10.1007%2Fs00123-020-01234-5'),
+  // An address spelled with character references, which the characters as
+  // typed hide from a reader of host names and numbers. The row quotes the
+  // address as typed, whole, so the author can find it.
+  link('doi', '[the survey](https://doi.org/10&#46;1234/fake.5678)', 'https://doi.org/10&#46;1234/fake.5678'),
+  link('doi', '[the survey](https&#58;//www.doi.org/10.1234/fake.5678)', 'https&#58;//www.doi.org/10.1234/fake.5678'),
+  link('doi', '[the survey](https://link.springer.com/article/10&#46;1234/fake.5678)', 'https://link.springer.com/article/10&#46;1234/fake.5678'),
+  link('doi', '[the survey](https&#58;//link.springer.com/article/10.1234/fake.5678 "the survey")', 'https&#58;//link.springer.com/article/10.1234/fake.5678'),
+  link('doi', '<https://link.springer.com/article/10&#46;1234/fake.5678>', 'https://link.springer.com/article/10&#46;1234/fake.5678'),
+  link('arxiv', '[the preprint](https://arxiv.org/&#97;bs/2401.00001)', 'https://arxiv.org/&#97;bs/2401.00001'),
+  link('arxiv', '[the preprint](https://arxiv&#46;org/abs/2401.00001)', 'https://arxiv&#46;org/abs/2401.00001'),
+  link('doi', '<a href="https&#58;//link.springer.com/article/10.1234/fake.5678">the survey</a>', 'https&#58;//link.springer.com/article/10.1234/fake.5678'),
   // A name with no scheme that is still a host: an underscore in a label, a
   // punycode top-level name, a dot that ends the name.
   link('doi', 'my_site.example.org/doi/10.1234/fake.5678'),

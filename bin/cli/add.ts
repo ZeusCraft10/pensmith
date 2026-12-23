@@ -38,7 +38,6 @@ import { defineCommand } from 'citty';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { extractPdfText, PDF_DOWNLOAD_LIMITS } from '../lib/pdf-text.js';
-import { bareArxivId, isDoi } from '../lib/doi.js';
 import { updateFrontmatter } from '../lib/frontmatter.js';
 import { atomicWriteFile, PaperLinkError, readFileGuarded } from '../lib/atomic-write.js';
 import { withLock } from '../lib/lock.js';
@@ -48,13 +47,55 @@ import { parseSectionNumber, sectionSlugOrWhy } from '../lib/section-slug.js';
 import { readOutline } from '../lib/outline-read.js';
 import { fetchFollowingRedirects, type HttpResponse } from '../lib/http.js';
 import { isOfflineMode } from '../lib/network-mode.js';
+import { holdsNonText, printable, printableLine } from '../lib/printable.js';
+import { classifySource } from '../lib/source-kind.js';
 import { DuplicateKeyError, importBibliography, importCslJson, MacroConflictError, mergeCandidates, updateLibrary, type ImportResult } from '../lib/library.js';
 import { hydrateArxiv, hydrateDoi, hydrateFromPage, hydrateFromText, type Hydration } from '../lib/source-hydrate.js';
 import { crossCheckRetractions } from '../lib/sources/retraction-cross-check.js';
 
-/** True for an http(s) URL — a URL ending in .pdf must not be read as a local file. */
-function isHttpUrl(s: string): boolean {
-  return /^https?:\/\//i.test(s.trim());
+/**
+ * Everything add prints goes through here. A line holds words from outside: a
+ * page's title, a registry's record, the names in a file, an error that quotes
+ * them. None of it may write to the terminal or hold words nobody sees, and a
+ * line printed any other way would skip that. A line is never cut here, since
+ * what ends a refusal is the advice; a piece of outside text is cut where it is
+ * put into a sentence (printableLine).
+ */
+function say(stream: NodeJS.WriteStream, text: string): void {
+  stream.write(printable(text, Infinity));
+}
+
+/** The most of a parser's message that is shown: its code frame has a line to a line, and a long line of the file cuts it. */
+const PARSE_MESSAGE_MAX = 2000;
+
+/** `source`, as typed, inside a sentence: on one line, cut when it is long, and without what is not text. */
+const quoted = (source: string): string => `"${printableLine(source)}"`;
+
+/**
+ * After a refusal that names `source`: when the name shown is not the one
+ * typed, because it held characters that are not text (a zero-width space in a
+ * DOI pasted from a page), say so. Without it the person is shown a name that
+ * looks right and is called wrong.
+ */
+function noteHidden(stream: NodeJS.WriteStream, source: string): void {
+  if (!holdsNonText(source)) return;
+  say(stream, 'pensmith add: the source holds a character that is not text (an invisible or control character), which is not shown above; type it again without it.\n');
+}
+
+/**
+ * A refusal that names `source`: the line `text`, then (when the name in it is
+ * not the one typed) the note that says so, and exit 2. The two always go
+ * together, so a refusal cannot show a name that looks right and is called wrong.
+ */
+function refuseNaming(stream: NodeJS.WriteStream, source: string, text: string): { ok: false } {
+  say(stream, text);
+  noteHidden(stream, source);
+  return refuse();
+}
+
+/** `s` as one word for a POSIX shell: bare when it holds only plain characters, else in single quotes, which run nothing. */
+function shellQuote(s: string): string {
+  return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
 /**
@@ -73,7 +114,8 @@ function addedResult(keys: string[]): { ok: true; citekey: string } | { ok: true
 
 /** Refusal for a source that needs the network while offline / --dry-run. */
 function reportOffline(what: string): { ok: false } {
-  process.stderr.write(
+  say(
+    process.stderr,
     `pensmith add: ${what} requires network access and is disabled in ` +
     `offline / --dry-run mode. Source NOT added.\n`,
   );
@@ -94,74 +136,84 @@ async function fromPdf(bytes: Buffer, file: string): Promise<Ingested> {
   return { kind: 'work', hydration: await hydrateFromText(text), pdfText: text, file };
 }
 
-async function ingest(source: string): Promise<Ingested> {
-  if (isDoi(source)) {
-    if (isOfflineMode()) return { kind: 'refused', result: reportOffline('DOI lookup') };
-    return { kind: 'work', hydration: await hydrateDoi(source) };
+/** A link's page, or the PDF it serves. */
+async function fromLink(source: string): Promise<Ingested> {
+  let res: HttpResponse;
+  try {
+    // Redirects are followed, each hop through the SSRF guard. noCache: a
+    // PDF must be read as the bytes served, never as cached text. A
+    // response past the PDF size limit is refused while it downloads, and
+    // one that goes on past the PDF time limit is stopped.
+    res = (await fetchFollowingRedirects(source, { source: 'generic', purpose: 'document', noCache: true, ...PDF_DOWNLOAD_LIMITS })).response;
+  } catch (e) {
+    return { kind: 'work', hydration: { kind: 'none', reason: `the page could not be read (${printableLine((e as Error).message)})` } };
   }
-
-  if (isHttpUrl(source)) {
-    if (isOfflineMode()) return { kind: 'refused', result: reportOffline('URL ingestion') };
-    const abs = /arxiv\.org\/abs\/([^\s?#]+)/i.exec(source)?.[1];
-    if (abs && bareArxivId(abs)) return { kind: 'work', hydration: await hydrateArxiv(abs) };
-    let res: HttpResponse;
+  // An error page says nothing about the work, whatever it holds.
+  if (res.status < 200 || res.status >= 300) return { kind: 'work', hydration: { kind: 'none', reason: `the page answered HTTP ${res.status}` } };
+  const ct = (res.headers['content-type'] ?? '').toLowerCase();
+  if (ct.includes('application/pdf') || source.toLowerCase().endsWith('.pdf')) {
     try {
-      // Redirects are followed, each hop through the SSRF guard. noCache: a
-      // PDF must be read as the bytes served, never as cached text. A
-      // response past the PDF size limit is refused while it downloads, and
-      // one that goes on past the PDF time limit is stopped.
-      res = (await fetchFollowingRedirects(source, { source: 'generic', purpose: 'document', noCache: true, ...PDF_DOWNLOAD_LIMITS })).response;
+      return await fromPdf(res.bodyBytes ?? Buffer.from(res.body, 'binary'), source);
     } catch (e) {
-      return { kind: 'work', hydration: { kind: 'none', reason: `the page could not be read (${(e as Error).message})` } };
+      return { kind: 'work', hydration: { kind: 'none', reason: `the PDF could not be read (${printableLine((e as Error).message)})` } };
     }
-    // An error page says nothing about the work, whatever it holds.
-    if (res.status < 200 || res.status >= 300) return { kind: 'work', hydration: { kind: 'none', reason: `the page answered HTTP ${res.status}` } };
-    const ct = (res.headers['content-type'] ?? '').toLowerCase();
-    if (ct.includes('application/pdf') || source.toLowerCase().endsWith('.pdf')) {
-      try {
-        return await fromPdf(res.bodyBytes ?? Buffer.from(res.body, 'binary'), source);
-      } catch (e) {
-        return { kind: 'work', hydration: { kind: 'none', reason: `the PDF could not be read (${(e as Error).message})` } };
-      }
-    }
-    return { kind: 'work', hydration: await hydrateFromPage(res.body) };
   }
+  return { kind: 'work', hydration: await hydrateFromPage(res.body) };
+}
 
-  const local = path.resolve(source);
+/** A local .bib file, CSL-JSON file or PDF. */
+async function fromFile(source: string, kind: 'bib' | 'csl' | 'pdf'): Promise<Ingested> {
   const ext = path.extname(source).toLowerCase();
-  if (fs.existsSync(local) || ext === '.pdf' || ext === '.bib' || ext === '.json') {
-    let bytes: Buffer;
-    try {
-      bytes = await readFileGuarded(local);
-    } catch (e) {
-      process.stderr.write(`pensmith add: could not read local ${ext === '.pdf' ? 'PDF' : 'file'} "${source}": ${(e as Error).message}\n`);
-      return { kind: 'refused', result: refuse() };
-    }
-    if (ext === '.bib') return { kind: 'bibtex', text: bytes.toString('utf8'), file: source };
-    if (ext === '.json') {
-      try {
-        const parsed = JSON.parse(bytes.toString('utf8')) as unknown;
-        const items = Array.isArray(parsed) ? parsed : (parsed as { items?: unknown })?.items;
-        if (Array.isArray(items)) return { kind: 'csl', items, file: source };
-      } catch {
-        // reported below
-      }
-      process.stderr.write(`pensmith add: "${source}" is not a CSL-JSON list of items. Source NOT added.\n`);
-      return { kind: 'refused', result: refuse() };
-    }
-    try {
-      return await fromPdf(bytes, source);
-    } catch (e) {
-      process.stderr.write(`pensmith add: could not read local PDF "${source}": ${(e as Error).message}\n`);
-      return { kind: 'refused', result: refuse() };
-    }
+  let bytes: Buffer;
+  try {
+    bytes = await readFileGuarded(path.resolve(source));
+  } catch (e) {
+    return {
+      kind: 'refused',
+      result: refuseNaming(process.stderr, source, `pensmith add: could not read local ${ext === '.pdf' ? 'PDF' : 'file'} ${quoted(source)}: ${printableLine((e as Error).message)}\n`),
+    };
   }
+  if (kind === 'bib') return { kind: 'bibtex', text: bytes.toString('utf8'), file: source };
+  if (kind === 'csl') {
+    try {
+      const parsed = JSON.parse(bytes.toString('utf8')) as unknown;
+      const items = Array.isArray(parsed) ? parsed : (parsed as { items?: unknown })?.items;
+      if (Array.isArray(items)) return { kind: 'csl', items, file: source };
+    } catch {
+      // reported below
+    }
+    return { kind: 'refused', result: refuseNaming(process.stderr, source, `pensmith add: ${quoted(source)} is not a CSL-JSON list of items. Source NOT added.\n`) };
+  }
+  try {
+    return await fromPdf(bytes, source);
+  } catch (e) {
+    return {
+      kind: 'refused',
+      result: refuseNaming(process.stderr, source, `pensmith add: could not read local PDF ${quoted(source)}: ${printableLine((e as Error).message)}\n`),
+    };
+  }
+}
 
-  if (bareArxivId(source)) {
-    if (isOfflineMode()) return { kind: 'refused', result: reportOffline('arXiv lookup') };
-    return { kind: 'work', hydration: await hydrateArxiv(source) };
+async function ingest(source: string): Promise<Ingested> {
+  // What the source is is decided by classifySource, which the dry run reads too.
+  const what = classifySource(source);
+  switch (what.kind) {
+    case 'doi':
+      if (isOfflineMode()) return { kind: 'refused', result: reportOffline('DOI lookup') };
+      return { kind: 'work', hydration: await hydrateDoi(what.doi) };
+    case 'arxiv':
+      if (isOfflineMode()) return { kind: 'refused', result: reportOffline(what.link ? 'URL ingestion' : 'arXiv lookup') };
+      return { kind: 'work', hydration: await hydrateArxiv(what.id) };
+    case 'url':
+      if (isOfflineMode()) return { kind: 'refused', result: reportOffline('URL ingestion') };
+      return fromLink(source);
+    case 'bib':
+    case 'csl':
+    case 'pdf':
+      return fromFile(source, what.kind);
+    case 'unknown':
+      return { kind: 'work', hydration: { kind: 'none', reason: 'it is not a DOI, an arXiv ID, a URL or a readable file' } };
   }
-  return { kind: 'work', hydration: { kind: 'none', reason: 'it is not a DOI, an arXiv ID, a URL or a readable file' } };
 }
 
 /** Store one hydrated work, keeping a PDF's text beside it; the library's result. */
@@ -180,7 +232,7 @@ async function storeWork(root: string, ing: Extract<Ingested, { kind: 'work' }> 
         item.custom.local_text = rel;
       }
     }
-    return { works: r.works, unidentified: [] };
+    return { works: r.works, unidentified: [], invalidDoi: [] };
   });
 }
 
@@ -245,19 +297,19 @@ export const addCommand = defineCommand({
     if (ing.kind === 'work') {
       const h = ing.hydration;
       if (h.kind === 'mismatch') {
-        process.stdout.write(
-          `pensmith add: the registry answered ${h.requested} with a different work (${h.returned}). ` +
-          `Source NOT added. If ${h.returned} is the work you meant, add that DOI directly.\n`,
+        say(
+          process.stdout,
+          `pensmith add: the registry answered ${printableLine(h.requested)} with a different work (${printableLine(h.returned)}). ` +
+          `Source NOT added. If ${printableLine(h.returned)} is the work you meant, add that DOI directly.\n`,
         );
         return refuse();
       }
       if (h.kind === 'none') {
-        process.stdout.write(`pensmith add: could not hydrate "${source}": ${h.reason}. Source NOT added.\n`);
-        return refuse();
+        return refuseNaming(process.stdout, source, `pensmith add: could not hydrate ${quoted(source)}: ${h.reason}. Source NOT added.\n`);
       }
       result = await storeWork(paperRoot, { ...ing, hydration: h });
       if (result.works[0]?.status === 'added') {
-        process.stdout.write(`pensmith add: found ${h.candidate.title} through ${h.via}.\n`);
+        say(process.stdout, `pensmith add: found ${printableLine(h.candidate.title)} through ${h.via}.\n`);
       }
     } else {
       try {
@@ -266,34 +318,42 @@ export const addCommand = defineCommand({
       } catch (e) {
         if (e instanceof PaperLinkError) throw e;
         if (e instanceof DuplicateKeyError) {
-          process.stderr.write(`pensmith add: ${e.message}. Nothing added.\n`);
+          say(process.stderr, `pensmith add: ${e.message}. Nothing added.\n`);
           return refuse();
         }
-        process.stdout.write(
+        // A macro's message is built of pieces already cut, so it is shown whole: the advice that
+        // ends it is never cut. A parser's message keeps its lines, since its code frame points at
+        // the place it stopped.
+        return refuseNaming(
+          process.stdout,
+          source,
           e instanceof MacroConflictError
             ? `pensmith add: ${e.message}. Nothing added.\n`
-            : `pensmith add: could not read "${source}": ${(e as Error).message}. Nothing added.\n`,
+            : `pensmith add: could not read ${quoted(source)}: ${printable((e as Error).message, PARSE_MESSAGE_MAX)}. Nothing added.\n`,
         );
-        return refuse();
       }
       if (result.works.length === 0) {
-        process.stdout.write(`pensmith add: "${source}" has no entries. Nothing added.\n`);
-        return refuse();
+        return refuseNaming(process.stdout, source, `pensmith add: ${quoted(source)} has no entries. Nothing added.\n`);
       }
     }
 
     // (2) Say what happened to each work, by the key it is filed under.
     for (const w of result.works) {
-      process.stdout.write(
+      say(
+        process.stdout,
         w.status === 'added'
-          ? `pensmith add: added ${w.citekey}.\n`
-          : `pensmith add: "${w.title}" is already in the library as ${w.citekey}; nothing added.\n`,
+          ? `pensmith add: added ${printableLine(w.citekey)}.\n`
+          : `pensmith add: "${printableLine(w.title)}" is already in the library as ${printableLine(w.citekey)}; nothing added.\n`,
       );
     }
     for (const key of result.unidentified) {
-      process.stderr.write(
-        `pensmith add: WARN — ${key} has no DOI, arXiv ID or PubMed ID of its own, nor, as a whole book, an ISBN ` +
-        `(a chapter's ISBN is its book's); verify cannot confirm it and will block it as UNRESOLVED.\n`,
+      // The DOI is not printed back: with its invisible character cut it would read as a valid one.
+      say(
+        process.stderr,
+        result.invalidDoi.includes(key)
+          ? `pensmith add: WARN — ${printableLine(key)} prints a DOI that is not valid; verify cannot look it up and will block it as MIS-CITED until the DOI is corrected.\n`
+          : `pensmith add: WARN — ${printableLine(key)} has no DOI, arXiv ID or PubMed ID of its own, nor, as a whole book, an ISBN ` +
+            `(a chapter's ISBN is its book's); verify cannot confirm it and will block it as UNRESOLVED.\n`,
       );
     }
     const keys = [...new Set(result.works.map((w) => w.citekey))];
@@ -313,10 +373,13 @@ export const addCommand = defineCommand({
           default: false,
         });
       } else {
-        // A path with spaces or shell characters is quoted, so the command runs as printed.
+        // A name with spaces or shell characters is in single quotes, so the command runs as printed
+        // and runs nothing in the name. A name that holds a character that is not text (a line break
+        // too) is not printed at all: a command that names another file would not do what it says.
         const source = String(args.source);
-        const shown = /^[\w@%+=:,./-]+$/.test(source) ? source : JSON.stringify(source);
-        process.stdout.write(
+        const shown = holdsNonText(source) ? '<the same source>' : shellQuote(source);
+        say(
+          process.stdout,
           `pensmith add: not remapped onto any section. To have sections cite it, run ` +
           `\`pensmith add ${shown} --remap\` (add \`--section <N>\` for one section); the source is not added twice.\n`,
         );
@@ -332,7 +395,7 @@ export const addCommand = defineCommand({
       // remaps every section, by design.
       if (secRaw !== undefined) {
         const unresolved = (why: string): ReturnType<typeof addedResult> => {
-          process.stdout.write(`pensmith add: --section ${String(secRaw)}: ${why}. No sections remapped.\n`);
+          say(process.stdout, `pensmith add: --section ${printableLine(String(secRaw))}: ${why}. No sections remapped.\n`);
           return addedResult(keys);
         };
         const n = parseSectionNumber(secRaw);
@@ -342,7 +405,7 @@ export const addCommand = defineCommand({
         only = { n, slug: found.slug };
       }
       const count = await remapSections(paperRoot, keys, only);
-      process.stdout.write(`pensmith add: remapped ${keys.join(', ')} onto ${count} section(s) (assigned_sources only).\n`);
+      say(process.stdout, `pensmith add: remapped ${printableLine(keys.join(', '))} onto ${count} section(s) (assigned_sources only).\n`);
     }
 
     return addedResult(keys);

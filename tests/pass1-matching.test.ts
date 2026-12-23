@@ -495,6 +495,16 @@ test('matchWork: a record title labelled "RETRACTED:" does not match the title a
   assert.match(m.problems.join('; '), /the title is not the one Crossref gives \("RETRACTED: Tidal Heating in Icy Moons"\)/);
 });
 
+test('an entry whose DOI holds a control or format character is MIS-CITED, never looked up, and never OK', async () => {
+  // The DOI is not well formed, so no registry is asked for it: the entry
+  // is wrong, and nothing says that the work is invented.
+  for (const typed of ['10.1109/mcse.2011.\u001b[2J37', '10.1109/mcse.2011.\u200b37', '10.1109/mcse.2011.37\u202e']) {
+    const r = await verdict(entry('article', 'walt2011', { ...NUMPY, doi: typed }));
+    assert.equal(r.verdict, 'MIS-CITED', `${JSON.stringify(typed)}: ${r.reason}`);
+    assert.match(r.reason, /is not a valid DOI/);
+  }
+});
+
 // BibTeX sets an accent over an i with {\'\i}, and citation-js reads that as
 // the dotless i (U+0131) followed by the combining acute. A registry prints the
 // accented letter, which loses its mark when the two are compared, so the

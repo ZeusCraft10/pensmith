@@ -156,7 +156,7 @@ export async function checkCitationsAndQuotes(text: string, opts: CheckTextOptio
     ...(opts.section !== undefined ? { section: opts.section } : {}),
     extraKeys: cross.pandocOnlyKeys,
     unconvertedMath: await unconverted,
-    ...(reading.status === 'read' ? { pandocProse: reading.prose } : {}),
+    ...(reading.status === 'read' ? { pandocProse: reading.prose, pandocLinks: [...reading.links, ...reading.images] } : {}),
   });
   pass1.push(...cross.rows, ...citedWithinRows(text, reading, cites), ...metadataBlockRows(text), ...refsContainerRows(text, reading));
   const pass3 = opts.pass3 === false
