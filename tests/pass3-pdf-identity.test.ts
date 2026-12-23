@@ -291,6 +291,29 @@ test('pass 3: a peer review file\'s heading above the work\'s title is a heading
   assert.match((identity as { why: string }).why, /"Peer Review File" above its title is a peer review file's heading/);
 });
 
+// "Response to Reviewers" opens a notice (NOTICE) as well as labelling a peer
+// review file: above the title it is called a notice's heading, as it was
+// before the heading kinds were read from one function; under the title it is
+// a peer review file's (UNDER_LABELS). The verdict is the same either way.
+test('pass 3: "Response to Reviewers" above the work\'s title is a notice\'s heading, and refuses the PDF', () => {
+  for (const line of ['Response to Reviewers', 'Response to Reviewers:', 'Response to Reviewer']) {
+    const identity = islands(line, ISLANDS_TITLE, ISLANDS_BYLINE, 'Abstract', 'Text follows.');
+    expectKind(identity, 'refuted', line);
+    assert.match((identity as { why: string }).why, new RegExp(`not the cited work: "${escapeRe(line)}" above its title is a notice's heading`), line);
+  }
+});
+
+// What a title's line goes on with inside angle brackets is no letters to the
+// reading of titles (the `<i>` of a registry's title is dropped), but a label
+// there is still read as one after a colon or a dash on the title's line.
+test('pass 3: a peer review file\'s label inside angle brackets after the title\'s own line shows the PDF is no article', () => {
+  for (const tail of ['<- Peer Review File>', '<: Peer Review File>']) {
+    const identity = islands(`${ISLANDS_TITLE} ${tail}`, ISLANDS_BYLINE, 'Abstract', 'Text follows.');
+    expectKind(identity, 'refuted', tail);
+    assert.match((identity as { why: string }).why, /not the cited work: it prints its title followed by ".*Peer Review File.*", a peer review file's heading/, tail);
+  }
+});
+
 // A heading that ends its line in "to" is one under the title too, unless the
 // line only breaks a footnote ("Supplementary data to" / "this article can be
 // found online at ...").
@@ -455,10 +478,28 @@ test('pass 3: a title line that goes on with a part and then a label is a label 
   assert.match((identity as { why: string }).why, /it prints its title followed by "Supplementary Material"/);
 });
 
-// Through Pass 3: with a supplement the only copy, the quotation is unverifiable. The
-// supplement listed beside the article is passed over for it in pass3-pdf-fetch.test.ts.
+// Through Pass 3: the cited work's real quotation is found in the article
+// whichever copy OpenAlex lists first, and a supplement is not read as it. The
+// supplement-first order is also run on the visible-islands work in
+// pass3-pdf-fetch.test.ts; here it is the review's own probe (Aragón 2022,
+// finding 40), whose BibTeX author is TeX-escaped and whose title ends in "?".
+const ARAGON_QUOTE = 'yields pick up size-dependent market distortions and decreasing returns to scale';
 const aragonSupplement = (label: string): Buffer =>
   textPdf([ARAGON_TITLE, ARAGON_BYLINE, label, 'Table S1: Sample coverage', 'Notes: counts of households per county.']);
+const ARAGON_ARTICLE = textPdf([ARAGON_TITLE, ARAGON_BYLINE, 'Abstract', `We find that ${ARAGON_QUOTE}.`]);
+
+for (const label of ['Supplementary Material', 'Online Appendix', 'Supporting Information', 'Peer Review File']) {
+  test(`pass 3: a supplement with "${label}" under its title, listed before the article, is passed over for the article`, async () => {
+    const results = await pass3(ARAGON_DRAFT, ARAGON_BIB, { '/supp.pdf': aragonSupplement(label), '/article.pdf': ARAGON_ARTICLE });
+    assert.deepEqual(results.map((r) => r.verdict), ['OK'], showPass3(results));
+    assert.match(results[0]!.reason, /article\.pdf/);
+  });
+}
+
+test('pass 3: the article listed before its supplement is read, as before', async () => {
+  const results = await pass3(ARAGON_DRAFT, ARAGON_BIB, { '/article.pdf': ARAGON_ARTICLE, '/supp.pdf': aragonSupplement('Online Appendix') });
+  assert.deepEqual(results.map((r) => r.verdict), ['OK'], showPass3(results));
+});
 
 test('pass 3: a supplement with its label under its title, and no article to read, leaves the quotation unverifiable, not NOT_FOUND', async () => {
   const results = await pass3(ARAGON_DRAFT, ARAGON_BIB, { '/supp.pdf': aragonSupplement('Supplementary Material') });

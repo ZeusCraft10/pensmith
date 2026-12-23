@@ -1229,28 +1229,29 @@ function notALabel(opening: readonly string[], i: number, last: number, limit: n
  * or contents entry's (notALabel), or what the title's own line goes on with
  * after a colon or a dash, any one of them in it: a part number or a subtitle
  * can stand between. `titleEnd` is the count of that line's letters the title
- * ends at, left out where the title ends its line, with nothing after it to
- * read. A supplement or a peer review file reprints the work's title and
- * byline, and its label can come after them, where a notice's word
- * ("Correction", "Comment") is no label: article titles carry those in other
- * senses. Where the block ends at the abstract's label
- * (`atAbstract`) its lines are front matter; where it does not, it runs into
- * the article's text, where a line like a label is a section's heading, so
- * the scan stops at the first line of running text.
+ * ends at. What follows it is read even where the title ends the line's
+ * letters: a `<...>` span has none (`letters` drops it), and one that holds
+ * the label ("Title <- Peer Review File>") is a label under the title. A
+ * supplement or a peer review file reprints the work's title and byline, and
+ * its label can come after them, where a notice's word ("Correction",
+ * "Comment") is no label: article titles carry those in other senses. Where
+ * the block ends at the abstract's label (`atAbstract`) its lines are front
+ * matter; where it does not, it runs into the article's text, where a line
+ * like a label is a section's heading, so the scan stops at the first line of
+ * running text.
  */
 function labelUnderTitle(
   opening: readonly string[],
   last: number,
   blockEnd: number,
   atAbstract: boolean,
-  titleEnd: number | undefined,
+  titleEnd: number,
 ): { label: string; sameLine: boolean } | undefined {
   for (let i = last + 1; i < blockEnd; i++) {
     const line = opening[i]!;
     if (!atAbstract && runningText(line)) break;
     if (underLabel(line, true) && !notALabel(opening, i, last, atAbstract ? blockEnd : opening.length)) return { label: line, sameLine: false };
   }
-  if (titleEnd === undefined) return undefined;
   const lastLine = opening[last]!;
   const rest = lastLine.slice(beforeLetters(lastLine, titleEnd).length);
   for (const m of rest.matchAll(/[:–—-]\s*/gu)) {
@@ -1314,8 +1315,7 @@ function identityByTitle(text: string, work: NamedWork, printed: string): PdfIde
     const last = lineAt(p + title.length - 1);
     const above = opening.slice(0, first);
     const startsLine = p === starts[first];
-    const endsLine = p + title.length === starts[last]! + folded[last]!.length;
-    const whole = startsLine && endsLine;
+    const whole = startsLine && p + title.length === starts[last]! + folded[last]!.length;
     // A notice's or a supplement's heading above the title, or one that the
     // title is printed within ("Commentary: <title>", "Supplement to: <citation>").
     // One that ends its line in "to" heads the title only when it goes on to the title, which starts its line.
@@ -1325,13 +1325,16 @@ function identityByTitle(text: string, work: NamedWork, printed: string): PdfIde
     const holds = !startsLine && first < blockEnd && notTheWorkHeading(opening[first]!);
     if (marked !== undefined || holds) {
       const line = marked ?? opening[first]!;
-      const what = headingKind(line)!;
+      // "Response to Reviewers" is both a notice's opening (NOTICE) and a peer
+      // review file's label (PEER_REVIEW): above or around a title it is
+      // called a notice's heading, under one (below) a peer review file's.
+      const what = NOTICE.test(line) ? 'a notice\'s heading' : headingKind(line)!;
       refutedBy ??= marked !== undefined ? `"${line}" above its title is ${what}` : `it prints its title within "${line}", ${what}`;
       continue;
     }
     // A supplement's or a peer review file's label printed under the title.
     const under = first < blockEnd
-      ? labelUnderTitle(opening, last, blockEnd, atAbstract, endsLine ? undefined : p + title.length - starts[last]!)
+      ? labelUnderTitle(opening, last, blockEnd, atAbstract, p + title.length - starts[last]!)
       : undefined;
     if (under !== undefined) {
       const what = headingKind(under.label)!;
