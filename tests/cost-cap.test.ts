@@ -505,18 +505,22 @@ test('calls running at the same time each hold their output limit against the ca
   assert.deepEqual(results.map((r) => r.status), Array(5).fill('fulfilled'), 'the calls that waited ran once there was room, and none was refused');
   assert.equal(count.started, 5);
   assert.equal(count.mostInFlight, 2, 'never more than two at once');
-  assert.equal(costRows(root).length, 5, 'every call is in the ledger');
+  const rows = costRows(root);
+  assert.equal(rows.length, 5, 'every call is in the ledger');
+  const total = rows.reduce((n, row) => n + Number(row['costUsd']), 0);
+  assert.ok(total <= 2 * limit + (limit - estimate), `the ledger holds ${total}, more than the cap and one call's limit less its estimate`);
 
-  // Once those calls are in the ledger, what they held is free again.
+  // Once those calls are in the ledger, what they held is free again. A hold that was
+  // never given back would make these calls wait for ever, so each is bounded.
   _setGeneratorForTest(echo);
-  await complete(ASK);
+  await within(complete(ASK), 'a call after the five');
   assert.equal(calls, 1);
   // A call that fails gives its share back too.
   _setGeneratorForTest({ async generate() { throw new GenerationError('LLM_EMPTY', 'no answer'); } });
-  await assert.rejects(complete(ASK), GenerationError);
-  await assert.rejects(complete(ASK), GenerationError);
+  await assert.rejects(within(complete(ASK), 'a failing call'), GenerationError);
+  await assert.rejects(within(complete(ASK), 'a second failing call'), GenerationError);
   _setGeneratorForTest(echo);
-  await complete(ASK);
+  await within(complete(ASK), 'a call after the failures');
   assert.equal(calls, 2);
 });
 
