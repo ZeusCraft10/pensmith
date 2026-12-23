@@ -245,6 +245,16 @@
   {
     "scope": "https://api.crossref.org",
     "method": "GET",
+    "path": "/works/10.1109/mcse.2011.37www.example.org/journal/cise",
+    "status": 404,
+    "response": "Resource not found.",
+    "responseHeaders": {
+      "content-type": "text/plain"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
     "path": "/works?query=BERT%3A%20Pre-training%20of%20Deep%20Bidirectional%20Transformers%20for%20Language%20Understanding&rows=5",
     "status": 200,
     "response": {

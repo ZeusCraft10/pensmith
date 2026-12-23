@@ -28,5 +28,15 @@
     "responseHeaders": {
       "content-type": "text/html;charset=utf-8"
     }
+  },
+  {
+    "scope": "https://doi.org",
+    "method": "GET",
+    "path": "/10.1109/mcse.2011.37www.example.org/journal/cise",
+    "status": 404,
+    "response": "<!DOCTYPE html>\n<html lang=\"en-us\">\n<head>\n<meta charset=\"UTF-8\">\n<title>Error: DOI Not Found</title>\n</head>\n<body><h1>DOI Not Found</h1><p>10.1109/mcse.2011.37www.example.org/journal/cise</p></body>\n</html>\n",
+    "responseHeaders": {
+      "content-type": "text/html;charset=utf-8"
+    }
   }
 ]

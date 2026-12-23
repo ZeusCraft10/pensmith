@@ -610,6 +610,19 @@ test('a wrapped title is asked about as one line, and a PDF with no identifier t
   assert.doesNotMatch(reason, /could not be searched/, reason);
 });
 
+test('a DOI no registry could be asked about is not asked again as a shorter one, and a cut that names another work is refused', async () => {
+  const own = ['Some Remarks on Array Computing in Python', 'J. Roe', 'Abstract We study arrays.'];
+  // Registries that cannot say whether the DOI exists end the matter: nothing is asked about its cuts, which would be a different DOI.
+  const unasked = await reasonOf([...own, 'doi:10.0000/pensmith.unrecorded.0099999march3,20221']);
+  assert.match(unasked, /could not be looked up/, unasked);
+  assert.doesNotMatch(unasked, /0099999(?!march)/, unasked);
+  // The DOI before a link run into it is another paper's: its title is not the PDF's.
+  const other = await reasonOf([...own, 'doi:10.1109/MCSE.2011.37www.example.org/journal/cise']);
+  assert.match(other, /DOI 10\.1109\/mcse\.2011\.37 names another work, "The NumPy Array/, other);
+  // A DOI that is whole and held is taken as printed, with nothing cut from it.
+  assert.equal((await foundOf([CITED, OWN_BYLINE, NUMPY_DOI])).doi, '10.1109/mcse.2011.37');
+});
+
 // The letters of two titles that differ in a number are not the same title. A
 // printed DOI is that of the work whose title the PDF prints as its own, so a
 // sibling's (the same authors, a year later) is not taken for it.
