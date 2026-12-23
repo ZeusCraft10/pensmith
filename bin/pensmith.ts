@@ -639,7 +639,10 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: rea
     process.stdout.write(`${next.lead}\n${DRY_RUN_TRAILER}\n`);
     return EXIT_OK;
   }
-  const args = parseArgs(next.step.args, await verbArgsDef(stepVerb)) as Record<string, unknown>;
+  const def = await verbArgsDef(stepVerb);
+  const args = parseArgs(next.step.args, def) as Record<string, unknown>;
+  // A bare `pensmith --yolo` runs the step with --yolo, as the run hands it on (dispatchVerb).
+  if (hasFlag(argv, 'yolo') && 'yolo' in def) args['yolo'] = true;
   process.stdout.write(renderDryRun(next.lead, describeStep({ verb: stepVerb, args }, paperRoot, tier)));
   return EXIT_OK;
 }

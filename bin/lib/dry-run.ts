@@ -42,7 +42,9 @@ import { isEngineSlug, workWhere } from './actions/attention.js';
 import { actionStep, modelWork, stepOf, stepOfResolved, type EngineStep, type Resolved } from './actions/resolve.js';
 import type { Envelope } from './actions/types.js';
 import { styleProfileFile } from './drafter-request.js';
+import { readGptzeroConsent } from './honesty.js';
 import { intakeFile } from './intake-record.js';
+import { realRunNetworkMode } from './network-mode.js';
 import { tableKind } from './outline-gate.js';
 import { lastCheckedOutline, outlineListFile, readOutline } from './outline-read.js';
 import { outlineInputs } from './outline-request.js';
@@ -274,6 +276,25 @@ export function describeStep(target: DryRunTarget, paperRoot: string, tier: Tier
   };
 }
 
+/**
+ * What `done` asks of the person: whether to send the paper text to GPTZero,
+ * when a key is set and no answer is kept (a terminal asks, once per paper;
+ * `--score` is the answer and `--no-score` skips the score; nothing is asked
+ * offline), and then to confirm the export. A `--yolo` the user typed skips the
+ * confirmation and never answers the consent question. Inside Claude Code a
+ * `--yolo` is not the user's and no terminal asks anything, so the
+ * confirmation is kept for a terminal.
+ */
+function doneAsks(args: Record<string, unknown>, paperRoot: string, tier: Tier): { asks: string } | Record<string, never> {
+  const asksConsent = tier === 2 && process.env['GPTZERO_API_KEY'] !== undefined && process.env['GPTZERO_API_KEY'] !== '' &&
+    typeof args['score'] !== 'boolean' && realRunNetworkMode() !== 'offline' && readGptzeroConsent(paperRoot) === undefined;
+  const asks = [
+    ...(asksConsent ? ['whether to send the paper text to GPTZero (asked once per paper; --score gives it and --no-score skips the score)'] : []),
+    ...(tier === 2 && args['yolo'] === true ? [] : ['confirm the export']),
+  ];
+  return asks.length === 0 ? {} : { asks: asks.join('; then ') };
+}
+
 function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAccount {
   // Paths are shown relative to the paper folder, with forward slashes on every OS.
   const rel = (p: string): string => (relative(paperRoot, p) || p).split(sep).join('/');
@@ -479,7 +500,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
           'Crossref and the other registries (every citation is checked again)', 'open-access PDFs for quotes', MODEL_PROVIDER,
           'DuckDuckGo phrase search', 'GPTZero only with a key and your consent',
         ],
-        asks: 'confirm the export',
+        ...doneAsks(args, paperRoot, tier),
       };
     case 'add': {
       const source = typeof args['source'] === 'string' ? args['source'] : undefined;

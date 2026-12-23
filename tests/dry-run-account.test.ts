@@ -9,11 +9,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { REGISTRY_NAMES } from '../bin/lib/dry-run.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
-import { runCli } from './lib/export-fixture.js';
+import { compiledPaper, runCli } from './lib/export-fixture.js';
 import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
+import { compiled, paper } from './lib/paper-stages.js';
 import { citingDraft, corpusEntries, verifySection } from './lib/verify-cli.js';
 
 /** The text of the line `label` ("Reads", "Writes", "Model", "Network", "Asks") of a dry-run report; null when it has none. */
@@ -56,4 +58,62 @@ test('`verify --dry-run` names every registry the real verify asked, and Unpaywa
 test('each name verify\'s account prints is a name of a host PRIVACY.md lists', () => {
   const privacy = readFileSync(new URL('../PRIVACY.md', import.meta.url), 'utf8');
   for (const host of Object.keys(REGISTRY_NAMES)) assert.ok(privacy.includes(`\`${host}\``), `PRIVACY.md names ${host}`);
+});
+
+// ---- done's Asks line ----
+
+const GPTZERO_KEY = { GPTZERO_API_KEY: 'fake-gptzero-dry-run-test' };
+
+/** The dry run of `done` with `args` in `root`: its Asks line (null when there is none). */
+function doneAsks(root: string, args: readonly string[], env: Record<string, string> = {}): string | null {
+  const dry = runCli(['done', '--dry-run', ...args], root, env);
+  assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+  assert.match(dry.stdout, /^pensmith --dry-run: would run `pensmith done`\./m, dry.stdout);
+  return reportLine(dry.stdout, 'Asks');
+}
+
+test('`done --dry-run --yolo` does not say it asks for the export confirmation, where --yolo is the user\'s word', async () => {
+  const root = await compiledPaper({ bib: '', sections: [{ slug: 'intro', title: 'Intro', draft: 'A plain sentence that cites nothing.\n' }] });
+  assert.equal(doneAsks(root, []), 'confirm the export', 'without --yolo the confirmation is asked');
+  assert.equal(doneAsks(root, ['--yolo']), null, 'a terminal\'s --yolo skips it');
+  // Inside Claude Code a --yolo is not the user's, so the real done still keeps the confirmation for a terminal.
+  assert.equal(doneAsks(root, ['--yolo'], INSIDE_CLAUDE_CODE), 'confirm the export');
+  // The real done agrees. With no terminal the confirmation is kept and done stops with the question (exit 3); --yolo exports.
+  const asked = runCli(['done', '--format', 'md'], root);
+  assert.equal(asked.status, 3, asked.stdout + asked.stderr);
+  assert.match(asked.stdout, /"pending":/, asked.stdout);
+  const yolo = runCli(['done', '--format', 'md', '--yolo'], root);
+  assert.equal(yolo.status, 0, yolo.stdout + yolo.stderr);
+  assert.doesNotMatch(yolo.stdout, /"pending":/, yolo.stdout);
+});
+
+test('`done --dry-run` names the GPTZero consent question whenever the real done would ask it, even under --yolo', () => {
+  const root = paper();
+  const consent = /GPTZero/;
+  // A key, no answer kept: the question is asked, and --yolo never answers it.
+  assert.match(doneAsks(root, ['--yolo'], GPTZERO_KEY) ?? '', consent);
+  assert.match(doneAsks(root, [], GPTZERO_KEY) ?? '', /confirm the export/);
+  assert.match(doneAsks(root, [], GPTZERO_KEY) ?? '', consent);
+  // No key, --no-score, --score (which is the consent), offline, or an answer already kept: no question.
+  assert.equal(doneAsks(root, ['--yolo']), null, 'no key');
+  assert.equal(doneAsks(root, ['--yolo', '--no-score'], GPTZERO_KEY), null, '--no-score');
+  assert.equal(doneAsks(root, ['--yolo', '--score'], GPTZERO_KEY), null, '--score');
+  assert.equal(doneAsks(root, ['--yolo', '--offline'], GPTZERO_KEY), null, '--offline');
+  for (const answer of ['true', 'false']) {
+    const kept = paper();
+    writeFileSync(join(kept, '.paper', 'config.toml'), `[honesty]\ngptzero_consent = ${answer}\n`);
+    assert.equal(doneAsks(kept, ['--yolo'], GPTZERO_KEY), null, `an answer of ${answer} is kept`);
+  }
+  // Inside Claude Code nothing is asked of a terminal: the consent is skipped, with the way to give it.
+  assert.equal(doneAsks(root, ['--yolo'], { ...INSIDE_CLAUDE_CODE, ...GPTZERO_KEY }), 'confirm the export');
+});
+
+test('a bare `pensmith --dry-run --yolo` at the export step says what `pensmith --yolo` does', async () => {
+  const root = await compiled(paper());
+  const bare = runCli(['--dry-run'], root);
+  assert.match(bare.stdout, /the next step is `pensmith done`/, bare.stdout);
+  assert.equal(reportLine(bare.stdout, 'Asks'), 'confirm the export');
+  const yolo = runCli(['--dry-run', '--yolo'], root);
+  assert.match(yolo.stdout, /the next step is `pensmith done`/, yolo.stdout);
+  assert.equal(reportLine(yolo.stdout, 'Asks'), null, yolo.stdout);
 });
