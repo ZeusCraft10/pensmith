@@ -96,15 +96,39 @@ config to see whether a Zotero MCP server is set up there.
 
 - Text you give pensmith (the assignment, your answers, your notes and drafts)
   is sent to the model provider as part of the prompts above.
-- Intake has an opt-in `--pii-redact` flag. With it, personal details pensmith
-  recognises (emails, phone numbers, ID numbers and similar) are redacted in
-  the saved intake answers, and the unredacted answers are kept in
-  `.paper/INTAKE.raw.local`, which the repository's `.gitignore` excludes.
-  Intake reports what it redacted by kind and count only, never the values,
-  since in Claude Code the command's output is read by the model.
-  It is not a filter on every later prompt.
-- The session log (`.paper/SESSION.log`) redacts API keys and the same
-  personal-detail patterns before anything is written.
+- Intake has an opt-in `--pii-redact` flag. With it, pensmith redacts these
+  kinds of personal detail in the assignment and in the saved intake answers:
+  email addresses, phone numbers, US social security numbers, labelled ID
+  numbers, personal names, full dates, IP addresses and IBAN bank account
+  numbers. Anything else is stored and sent as written. The unredacted
+  assignment is kept in `.paper/INTAKE.raw.local`, which the repository's
+  `.gitignore` excludes. Intake reports what it redacted by kind and count
+  only, never the values, since in Claude Code the command's output is read by
+  the model. It is not a filter on every later prompt.
+  What each kind covers, and what it does not:
+  - Phone numbers: North American numbers, and numbers written with a `+` and
+    a country code or with a leading `0`, of 10 to 15 digits in groups split
+    by spaces or dashes (`020 7946 0958`, `+44 20 7946 0958`). A number with
+    dots in it is not read as one unless it is North American.
+  - Labelled ID numbers: a number of 6 to 12 letters and digits (with at least
+    one digit), or digits in groups such as `943 476 5919`, right after
+    `student`, `ID`, `passport` or `NHS`, with or without `number`, `no.` or
+    `#`. The number is redacted and the label stays. A student, passport or
+    account number with no such label is not recognised.
+  - Personal names: two or three capitalised words, in any script that has
+    capitals, with accents, an apostrophe (`O'Brien`), a prefixed capital
+    (`McDonald`) or a middle initial (`Jane Q. Smith`); two or three words in
+    capitals (`JANE SMITH`); or a title (`Prof.`, `Dr`, `Mr`, `Mrs`, `Ms`) and
+    one to three names. A first name or a surname on its own, a name with a
+    lowercase particle between its words (`van`, `de`), and a name in a script
+    without capitals are not recognised. Other capitalised words that sit
+    together, a street name for one, can be redacted as a name.
+  - Full dates: `2024-03-15`, `03/15/2024`, `15.03.2024`, `12 March 2004` and
+    `March 12, 2004`. A month and a year with no day is not redacted.
+  - Social security numbers are the dashed form `123-45-6789`, and IP
+    addresses are IPv4 only.
+- The session log (`.paper/SESSION.log`) redacts API keys and the same kinds
+  of personal detail, by the same rules, before anything is written.
 - API keys are read from environment variables. Pensmith never writes their
   values to disk or to logs; config files store only the variable names.
 
