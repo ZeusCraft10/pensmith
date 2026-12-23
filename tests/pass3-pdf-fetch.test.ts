@@ -292,6 +292,37 @@ test('pass 3: a link that failed for one quotation is asked again for the next q
   assert.equal(hits[`${OA}/preprint.pdf`], 1);
 });
 
+// A supplement that prints the work's title and byline and sets its own label
+// under them is not the work, whichever copy the registry lists first: the
+// work's real sentence is found in the article, and not refused against the
+// supplement (nor the sentence the supplement does not print passed on it).
+const ISLANDS_SENTENCE = 'In this paper, we study a relaxed version of this question by replacing holes with visible islands';
+const ISLANDS_DRAFT = `# Results\n\nThe authors write "${ISLANDS_SENTENCE}" [@k, p. 1].\n`;
+const ISLANDS_ARTICLE = textPdf([...COPY_HEAD, `${ISLANDS_SENTENCE}.`]);
+const ISLANDS_SUPPLEMENT = (label: string): Buffer =>
+  textPdf([COPY_HEAD[0]!, COPY_HEAD[1]!, label, COPY_HEAD[2]!, 'Table S1 lists the sample coverage for each county in the study.']);
+const pdfRoute = (body: Buffer) => () => ({ statusCode: 200, data: body, headers: { 'content-type': 'application/pdf' } });
+
+for (const label of ['Supplementary Material', 'Online Appendix', 'Supporting Information', 'Peer Review File', 'Response to Reviewers']) {
+  for (const [order, urls] of [['first', ['supp', 'article']], ['second', ['article', 'supp']]] as const) {
+    test(`pass 3: a supplement headed "${label}" under its title and byline, listed ${order}, does not stand for the article`, async () => {
+      const { results, hits } = await pass3With({
+        pdfUrl: `${OA}/${urls[0]}.pdf`,
+        morePdfUrls: [`${OA}/${urls[1]}.pdf`],
+        email: null,
+        draft: ISLANDS_DRAFT,
+        routes: {
+          [`${OA}/supp.pdf`]: pdfRoute(ISLANDS_SUPPLEMENT(label)),
+          [`${OA}/article.pdf`]: pdfRoute(ISLANDS_ARTICLE),
+        },
+      });
+      assert.deepEqual(results.map((r) => r.verdict), ['OK'], showPass3(results));
+      assert.match(results[0]!.reason, /article\.pdf$/);
+      assert.ok(hits[`${OA}/article.pdf`]! >= 1, 'the article was read');
+    });
+  }
+}
+
 // A PDF that reads as scanned images, with no text to check, is a failure
 // like any other: it is not kept for the run, so the next quotation of the
 // same work fetches the link again. When the host then serves the work's text

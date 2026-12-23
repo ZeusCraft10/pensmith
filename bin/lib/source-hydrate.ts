@@ -435,6 +435,18 @@ const SUPPLEMENT_HEADING = new RegExp(
 const SUPPLEMENT_TO = new RegExp(`${SUPPLEMENT_WORDS}\\s+to\\s*$`, 'i');
 // The same footnote broken after "to".
 const SUPPLEMENT_NOTE = new RegExp(`\\b(?:${FOOTNOTE_WORDS})\\b`, 'i');
+// The label of a peer review file, which prints the work's title and byline
+// above a reviewers' correspondence: "Peer Review File", "Response to
+// Reviewers", "Reviewer comments". The whole line, as "Peer review information:
+// <journal> thanks ..." is a sentence in the end matter of a published article.
+const PEER_REVIEW =
+  /^\W*(?:peer\s+review\s+(?:files?|information)|response\s+to\s+reviewers?(?:\s+comments)?|reviewers?(?:['’]s?)?\s+comments)\W*$/i;
+// A supplement's label and nothing else on its line: what a supplement sets
+// under the work's title it reprints. The same words start a first page's
+// footnote, its contents list and its abstract, so no more than a label ends
+// a line here ("Supplementary Material 45" and "Appendix A: Proofs" are not
+// one), unlike SUPPLEMENT_HEADING, which is read above a title.
+const SUPPLEMENT_LABEL = new RegExp(`${SUPPLEMENT_WORDS}\\s*[.:]?\\s*$`, 'i');
 
 /**
  * Whether `line` is a notice's or a supplement's heading: the work under it
@@ -442,7 +454,17 @@ const SUPPLEMENT_NOTE = new RegExp(`\\b(?:${FOOTNOTE_WORDS})\\b`, 'i');
  * taken for one, as the title may start the next line.
  */
 function notTheWorkHeading(line: string): boolean {
-  return NOTICE.test(line) || SUPPLEMENT_HEADING.test(line) || SUPPLEMENT_TO.test(line);
+  return NOTICE.test(line) || SUPPLEMENT_HEADING.test(line) || SUPPLEMENT_TO.test(line) || PEER_REVIEW.test(line);
+}
+
+/** What a heading that is no notice's is, for the reason a PDF is passed over. */
+function headingKind(line: string): string {
+  return PEER_REVIEW.test(line) ? 'a peer review file\'s heading' : 'a supplement\'s or an appendix\'s heading';
+}
+
+/** Whether `text` is a supplement's or a peer review file's label and nothing else. */
+function labelOnly(text: string): boolean {
+  return SUPPLEMENT_LABEL.test(text) || PEER_REVIEW.test(text);
 }
 
 /**
@@ -1143,6 +1165,28 @@ function supplementToHeads(work: NamedWork, opening: readonly string[], i: numbe
   return !SUPPLEMENT_NOTE.test(mid) && (namedIn(work, [mid]) || THE_WORK.test(mid));
 }
 
+/**
+ * The label of a supplement or a peer review file printed under the title
+ * that ends in line `last` of `opening`: a line of its own before line
+ * `blockEnd` (the abstract) that is nothing but the label, or one that ends
+ * in "to" (SUPPLEMENT_TO) unless it only breaks a footnote (footnoteRest); or
+ * what the title's own line goes on with, `rest`, after a colon or a dash.
+ * A supplement or a peer review file reprints the work's title and byline,
+ * and its label can come after them, where a notice's word ("Correction",
+ * "Comment") is no label: article titles carry those in other senses.
+ */
+function labelUnderTitle(opening: readonly string[], last: number, blockEnd: number, rest: string): { label: string; sameLine: boolean } | undefined {
+  for (let i = last + 1; i < blockEnd; i++) {
+    const line = opening[i]!;
+    if (labelOnly(line) || (SUPPLEMENT_TO.test(line) && !footnoteRest(opening, i + 1))) return { label: line, sameLine: false };
+  }
+  for (const m of rest.matchAll(/[:–—-]\s*/gu)) {
+    const after = rest.slice(m.index + m[0].length);
+    if (labelOnly(after)) return { label: after.trim(), sameLine: true };
+  }
+  return undefined;
+}
+
 const IDENTITY_RANK: Readonly<Record<PdfIdentity['kind'], number>> = { refuted: 0, uncertain: 1, confirmed: 2 };
 
 /**
@@ -1205,8 +1249,17 @@ function identityByTitle(text: string, work: NamedWork, printed: string): PdfIde
     const holds = !startsLine && first < blockEnd && notTheWorkHeading(opening[first]!);
     if (marked !== undefined || holds) {
       const line = marked ?? opening[first]!;
-      const what = NOTICE.test(line) ? 'a notice\'s heading' : 'a supplement\'s or an appendix\'s heading';
+      const what = NOTICE.test(line) ? 'a notice\'s heading' : headingKind(line);
       refutedBy ??= marked !== undefined ? `"${line}" above its title is ${what}` : `it prints its title within "${line}", ${what}`;
+      continue;
+    }
+    // A supplement's or a peer review file's label printed under the title.
+    const under = first < blockEnd
+      ? labelUnderTitle(opening, last, blockEnd, opening[last]!.slice(beforeLetters(opening[last]!, p + title.length - starts[last]!).length))
+      : undefined;
+    if (under !== undefined) {
+      const what = headingKind(under.label);
+      refutedBy ??= under.sameLine ? `it prints its title followed by "${under.label}", ${what}` : `"${under.label}" under its title is ${what}`;
       continue;
     }
     // A title within a longer line is the work's own citation line, or a line
