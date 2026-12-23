@@ -347,7 +347,11 @@ Read the exit status of every pensmith command.
   UNATTRIBUTED quotation (ten or more words with no citation), tell the
   user: they either cite its source or confirm it is their own data or an
   epigraph. If it warned about a work under an expression of concern, or a
-  retracted work the user acknowledged, tell the user that too.
+  retracted work the user acknowledged, tell the user that too. So too for a
+  warning that a quotation could not be checked against the source text (its
+  source has no readable text, so nothing checked it) and for the notice that
+  Pandoc is not installed, so the full check did not run: the paper goes on,
+  and the export question names both again.
 - **Exit 1**: unexpected error. Show the user the error text and stop. The one
   exception is a `submit` that printed a line of JSON with a `next` in it: that
   is a refused answer, judged and not unexpected, so go on as step 4 of the
@@ -389,7 +393,12 @@ Read the exit status of every pensmith command.
   ignore: ask for the next action, which is a `gate` action, or a stop that
   sends the user to a terminal. Answering a `gate` asks the user to allow the
   command (see the `gate` section). Never choose for the user, and never use
-  `--yolo` to get past a gate.
+  `--yolo` to get past a gate. For the export confirmation, the line's
+  `warnings` and the counts under its `issues` (a quotation no source text could
+  check, the Pandoc notice, an advisory check that did not finish) are also in
+  the text the gate's `show` names: show every item of `warnings` and each count
+  before you ask, and never call the paper clean, or say that no issues were
+  found, while `warnings` or a count is not empty.
 
 ## Flags
 
