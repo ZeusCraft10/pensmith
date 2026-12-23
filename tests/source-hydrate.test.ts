@@ -20,6 +20,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { hydrateFromPage, hydrateFromText } from '../bin/lib/source-hydrate.js';
 import { notText } from './lib/not-text.js';
+import { opening } from './lib/pdf-openings.js';
 
 const TITLE = 'Attention Is All You Need';
 const AUTHORS = 'Ashish Vaswani, Noam Shazeer, Niki Parmar';
@@ -522,4 +523,138 @@ test('a page that names many DOIs, or long ones, gives a reason of a bounded len
   const reason = r.kind === 'none' ? r.reason : '';
   assert.match(reason, /names more than one DOI \(10\.1000\/000x+, 10\.1000\/001/, reason);
   assert.ok(reason.length < 700, `${reason.length} characters`);
+});
+
+// Identifiers and titles as a PDF's text extraction gives them. pdf.js runs a
+// title's words, and the names under it, together ("ADAM: A METHOD
+// FORSTOCHASTICOPTIMIZATION", "AnnaLindqvist"), prints a journal's citation
+// line, a banner or the place and date of a conference above the title, and
+// runs a date into the DOI that stands before it ("...0262768January21,20221").
+// Each of those used to refuse a PDF whose printed DOI or arXiv ID names it, and
+// to say that the identifier "names another work". The openings are written for
+// these tests from the shapes of real first pages (tests/fixtures/pdf-openings,
+// the files that begin "synthetic-"), and the registries' answers are recorded
+// beside them.
+
+const shape = (name: string): string[] => opening(name).lines;
+const foundOf = async (lines: string[]): Promise<{ title: string; doi: string | undefined; via: string }> => {
+  const r = await hydrateFromText(lines.join('\n'));
+  assert.equal(r.kind, 'found', r.kind === 'none' ? r.reason : r.kind);
+  return { title: r.candidate.title, doi: r.candidate.doi, via: r.via };
+};
+const reasonOf = async (lines: string[]): Promise<string> => {
+  const r = await hydrateFromText(lines.join('\n'));
+  assert.equal(r.kind, 'none', r.kind === 'found' ? `found ${r.candidate.title}` : '');
+  return r.kind === 'none' ? r.reason : '';
+};
+
+test('an arXiv paper whose title the PDF runs together is the work its printed arXiv ID names', async () => {
+  const r = await foundOf(shape('synthetic-arxiv-adam'));
+  assert.equal(r.title, 'Adam: A Method for Stochastic Optimization');
+  assert.match(r.via, /arXiv ID printed in the PDF \(1412\.6980\)/);
+});
+
+test('a PLOS paper whose title, names and DOI the PDF runs together is the work its printed DOI names', async () => {
+  const lines = shape('synthetic-plos-glued-doi');
+  const r = await foundOf(lines);
+  assert.equal(r.doi, '10.0000/pensmith.pone.0262768', 'the DOI of the work, not the one with a date run into it');
+  // With only the glued DOI printed, the cut one is asked for.
+  for (const stamp of ['January21,20221', 'October18,20171']) {
+    const glued = lines.filter((l) => !l.startsWith('Citation:')).map((l) => l.replace('January21,20221', stamp));
+    const cut = await foundOf(glued);
+    assert.equal(cut.doi, '10.0000/pensmith.pone.0262768', stamp);
+    assert.match(cut.via, /DOI printed in the PDF \(10\.0000\/pensmith\.pone\.0262768\)/);
+  }
+});
+
+test('a PLOS Medicine essay under an "Open access, freely available online" banner is the work its printed DOI names', async () => {
+  const r = await foundOf(shape('synthetic-plos-medicine-banner'));
+  assert.equal(r.title, 'Why Most Published Research Findings Are False');
+});
+
+test('an MDPI paper whose DOI the PDF runs into its journal\'s address is the work the DOI before the address names', async () => {
+  const r = await foundOf(shape('synthetic-mdpi-glued-doi'));
+  assert.equal(r.doi, '10.0000/pensmith-su12010001');
+  assert.match(r.via, /DOI printed in the PDF \(10\.0000\/pensmith-su12010001\)/);
+});
+
+test('a Copernicus paper with its journal\'s citation line above the title, and the real first pages of two others, are the works their DOIs name', async () => {
+  // The citation line ("Atmos. Chem. Phys., 20, 1–13, 2020") is no other work's title, and the title's formula sits on lines of its own.
+  assert.equal((await foundOf(shape('synthetic-copernicus-citation-line'))).doi, '10.0000/pensmith-acp-20-1-2020');
+  // Real first pages, as pdf.js reads them, with the registries' records of the works.
+  assert.equal((await foundOf(shape('acp-19-3515-2019'))).doi, '10.5194/acp-19-3515-2019');
+  assert.equal((await foundOf(shape('se-10-1685-2019'))).doi, '10.5194/se-10-1685-2019');
+});
+
+test('an ACL paper with the conference\'s place and dates above its wrapped title is found by the title, and the footer is not asked about', async () => {
+  const r = await foundOf(shape('synthetic-acl-footer'));
+  assert.equal(r.doi, '10.18653/v1/N19-1423');
+  assert.match(r.via, /a Crossref title search for "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"/);
+});
+
+test('the line that is asked about is the next one that can be a title, when the first finds nothing', async () => {
+  // The authors' line is set above the title, so it is the first line that can be one: it is asked about first...
+  const byline = 'Jacob Devlin, Ming-Wei Chang, Kenton Lee, Kristina Toutanova';
+  const below = shape('synthetic-acl-footer').slice(4);
+  assert.match(await reasonOf([byline.replace(/, /g, '; '), ...below]), /could not be searched .* for the title "Jacob Devlin; Ming-Wei Chang/);
+  // ...and when Crossref has no work by that name, the title under it is asked about, and is the work.
+  assert.equal((await foundOf([byline, ...below])).doi, '10.18653/v1/N19-1423');
+});
+
+test('a wrapped title is asked about as one line, and a PDF with no identifier that nothing finds is sent to a .bib import, not to a DOI it does not print', async () => {
+  const reason = await reasonOf(shape('synthetic-jmlr-wrapped'));
+  assert.match(reason, /Crossref has no work titled "Dropout: A Simple Way to Prevent Neural Networks from Overfitting" by an author the PDF names/, reason);
+  assert.match(reason, /pensmith add refs\.bib/, reason);
+  assert.doesNotMatch(reason, /add it by its DOI|pensmith add <doi>/, reason);
+  // The authors and their department are no title: nothing but that one line was asked (a request with no recording would say so).
+  assert.doesNotMatch(reason, /could not be searched/, reason);
+});
+
+// The letters of two titles that differ in a number are not the same title. A
+// printed DOI is that of the work whose title the PDF prints as its own, so a
+// sibling's (the same authors, a year later) is not taken for it.
+test('a printed DOI of a sibling whose title differs in a year only is not the PDF\'s own work', async () => {
+  const lines = (year: number): string[] => [
+    `Graph signals on sensor networks: a survey for ${year}`,
+    'Wei Cheng, Ana Ruiz',
+    'Abstract We survey graph signals.',
+    'See also doi:10.0000/pensmith-twin-2020',
+  ];
+  const reason = await reasonOf(lines(2019));
+  assert.match(reason, /DOI 10\.0000\/pensmith-twin-2020 names "Graph signals on sensor networks: a survey for 2020"/, reason);
+  assert.equal((await foundOf(lines(2020))).doi, '10.0000/pensmith-twin-2020');
+});
+
+test('a printed DOI whose title the PDF does not print anywhere is said to name another work', async () => {
+  const reason = await reasonOf([OWN_TITLE, 'J. Roe', 'Abstract We study arrays.', NUMPY_DOI]);
+  assert.match(reason, /DOI 10\.1109\/mcse\.2011\.37 names another work, "The NumPy Array/, reason);
+  assert.doesNotMatch(reason, /whose title the PDF prints/, reason);
+});
+
+// Lines that only look like the furniture the new patterns name are still lines
+// that can be another work's title above the one a printed DOI names.
+test('a line that holds a banner, a citation or a conference place only within a title is still another work\'s title', async () => {
+  for (const above of [
+    'Open access, freely available online data and their users',
+    'Research articles that nobody reads',
+    'Chem. Phys., 20, 1–13, 2020 and what came after',
+    'Minneapolis, Minnesota, June 2 - June 7, 2019 and the Trouble with Footers',
+    'Reconsidered',
+  ]) {
+    assert.doesNotMatch(await workOf([above, 'Jane Roe', CITED, CITED_AUTHORS, NUMPY_DOI]), /NumPy/, above);
+  }
+});
+
+test('a PDF that prints a banner and its journal\'s citation line above the work\'s title and byline is still read as that work', async () => {
+  for (const above of [
+    ['RESEARCH ARTICLE'],
+    ['Open access, freely available online'],
+    ['Atmos. Chem. Phys., 20, 1–13, 2020'],
+    ['Solid Earth, 10, 1685–1705, 2019'],
+    ['Minneapolis, Minnesota, June 2 - June 7, 2019.'],
+    ['Florence, Italy, July 28 - August 2, 2019.'],
+    ['sustainability'],
+  ]) {
+    assert.match(await workOf([...above, CITED, OWN_BYLINE, NUMPY_DOI]), /NumPy/, above.join(' / '));
+  }
 });

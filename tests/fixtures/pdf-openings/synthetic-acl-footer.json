@@ -1,0 +1,29 @@
+{
+  "work": {
+    "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+    "families": [
+      "Devlin",
+      "Chang",
+      "Lee",
+      "Toutanova"
+    ],
+    "doi": "10.18653/v1/N19-1423"
+  },
+  "source": "synthetic",
+  "cites": "J. Devlin, M.-W. Chang, K. Lee and K. Toutanova, NAACL-HLT 2019, pp. 4171-4186",
+  "licence": "none (synthetic)",
+  "synthetic": true,
+  "note": "synthetic: written for the tests from the shape of the real first page; no text of any paper is copied",
+  "lines": [
+    "Proceedings of NAACL-HLT 2019, pages 4171–4186",
+    "Minneapolis, Minnesota, June 2 - June 7, 2019.",
+    "© 2019 Association for Computational Linguistics",
+    "4171",
+    "BERT: Pre-training of Deep Bidirectional Transformers for",
+    "Language Understanding",
+    "Jacob Devlin Ming-Wei Chang Kenton Lee Kristina Toutanova",
+    "Google AI Language",
+    "Abstract",
+    "We study a stand-in for a language representation model. This sentence is written for a test."
+  ]
+}

@@ -18,23 +18,28 @@
 //     prints those of the work it is about. Only what is recognisably page
 //     furniture, a label or prose may sit above the title, since many real
 //     bylines read as no names at all, and an unread byline is no evidence
-//     that no other work is there;
+//     that no other work is there. A title the text runs together ("ADAM: A
+//     METHOD FORSTOCHASTICOPTIMIZATION") is read by its letters and digits
+//     over whole lines, only when it cannot be read as words;
+//     a DOI that no registry holds is asked again without the link or date
+//     the text ran into it (gluedDoiCuts);
 //   - failing that, by a Crossref title search, whose hit is accepted only
 //     when its whole title heads the PDF in the same way, word for word, and
 //     one of its authors is named in the opening; of several such hits, the
 //     one with most of its authors named, and none when two tie.
 // Whenever the identity is in doubt the PDF is refused, and the user adds the
-// work by its DOI.
+// work by its DOI, or from a .bib entry when the PDF prints no identifier.
 // Jaro-Winkler on titles is not used: it scores "Climate change and mental
 // health" 0.93 against "Climate change and human health".
-// Only the title line leaves the machine for that search; the PDF's text stays
-// local.
+// Only a line that can be the title leaves the machine for that search (a
+// title that wraps is one line; when no work answers to it, the next line that
+// can be a title, three searches at most); the PDF's text stays local.
 
 import { search as crossrefSearch } from './sources/crossref.js';
 import { candidateFromRecord } from './sources/record-candidate.js';
 import { failureList, LISTED_EDITION_ADVICE, registryList, resolveId } from './verify/resolve.js';
 import { escapeRe, upperBound } from './citation-grammar.js';
-import { arxivFromDoi, arxivIdsIn, bareArxivId, doisIn, normalizeDoi, sameDoi } from './doi.js';
+import { arxivFromDoi, arxivIdsIn, bareArxivId, doisIn, gluedDoiCuts, normalizeDoi, sameDoi } from './doi.js';
 import { normalizeForFuzzy } from './fuzzy.js';
 import { nfkcNormalize } from './normalize.js';
 import { firstString, SearchUnavailableError } from './sources/work-record.js';
@@ -57,7 +62,8 @@ export type Hydration =
   | { kind: 'found'; candidate: SourceCandidate; via: string }
   /** The registry answered the DOI with a different work's record. */
   | { kind: 'mismatch'; requested: string; returned: string }
-  | { kind: 'none'; reason: string };
+  /** `unregistered`: every registry asked says it holds no such DOI (not that it could not say, or has nothing to read). */
+  | { kind: 'none'; reason: string; unregistered?: true };
 
 /**
  * The record for `doi` from the registries Pass 1 asks, accepted only when it
@@ -75,7 +81,7 @@ export async function hydrateDoi(doi: string): Promise<Hydration> {
   }
   const r = await resolveId({ kind: 'doi', raw: norm, value: norm, shown: `DOI ${norm}` });
   if (r.kind === 'not_found') {
-    return { kind: 'none', reason: `no registry holds DOI ${norm} (${registryList(r.registries)} have no record of it)` };
+    return { kind: 'none', reason: `no registry holds DOI ${norm} (${registryList(r.registries)} have no record of it)`, unregistered: true };
   }
   if (r.kind === 'no_metadata') {
     return {
@@ -239,6 +245,57 @@ function titleSpans(title: string, block: readonly string[]): Array<[number, num
 }
 
 /**
+ * Where `title` is printed as whole lines of the title block, read by its
+ * letters and digits alone: titleSpans, for a PDF whose text runs the title's
+ * words together ("ADAM: A METHOD FORSTOCHASTICOPTIMIZATION", "Multiplescl
+ * erosispatients...") or sets a formula's numbers on lines of their own. The
+ * lines are whole and in order and every character of the title is printed, so
+ * a title that prints another number is another title, and one quoted inside
+ * another is not this paper's. A title that wraps over any number of lines
+ * counts: the block is TITLE_BLOCK_LINES long.
+ */
+function titleRunSpans(title: string, block: readonly string[]): Array<[number, number]> {
+  const want = runKey(title);
+  const spans: Array<[number, number]> = [];
+  if (!want) return spans;
+  for (let i = 0; i < block.length; i++) {
+    if (!runKey(block[i]!)) continue;
+    let got = '';
+    for (let k = i; k < block.length; k++) {
+      got += runKey(block[k]!);
+      if (got === want) {
+        spans.push([i, k]);
+        break;
+      }
+      if (!want.startsWith(got)) break;
+    }
+  }
+  return spans;
+}
+
+/**
+ * Where `title` is printed in the title block, and whether it is read by its
+ * letters and digits (titleRunSpans) rather than as words on lines
+ * (titleSpans): only a title that is not printed as lines is read the second
+ * way, so a PDF whose words can be read is judged as it always was.
+ */
+function printedTitle(title: string, block: readonly string[]): { spans: Array<[number, number]>; glued: boolean } {
+  const spans = titleSpans(title, block);
+  return spans.length > 0 ? { spans, glued: false } : { spans: titleRunSpans(title, block), glued: true };
+}
+
+/**
+ * Whether `c`'s whole title heads the PDF's title block (printedTitle), with
+ * its byline and nothing above it that could be another work's (titleHeadsPdf).
+ * A byline the PDF runs together ("AnnaLindqvist") is read by the change of
+ * case that parts its names, where the title was read by its letters.
+ */
+function headsPdf(c: NamedWork & { title: string }, block: readonly string[], opening: readonly string[]): boolean {
+  const { spans, glued } = printedTitle(c.title, block);
+  return titleHeadsPdf(c, spans, block, opening, glued);
+}
+
+/**
  * Whether `c` is the work whose title and byline head the PDF: its whole
  * title is printed as whole lines of the title block (`spans`, titleSpans of
  * its title), and either one of its authors is named in the BYLINE_LINES
@@ -252,13 +309,21 @@ function titleHeadsPdf(
   spans: ReadonlyArray<readonly [number, number]>,
   block: readonly string[],
   opening: readonly string[],
+  gluedNames = false,
 ): boolean {
   const hasAuthors = (c.names ?? []).some((n) => n.family);
   return spans.some(([first, last]) => {
     if (!hasAuthors) return titleLike(block[first]!) && block.slice(0, first).every(furniture);
-    if (shareNamed(c, wordsAfter(block, opening, last)) > 0) return !anotherWorkAbove(c, block, first);
+    if (shareNamed(c, wordsAfter(block, opening, last)) > 0 || (gluedNames && namedIn(c, bylineLinesAfter(opening, last)))) {
+      return !anotherWorkAbove(c, block, first);
+    }
     return bylineAbove(c, block, first, opening[last + 1]);
   });
+}
+
+/** The BYLINE_LINES opening lines after line `last`, where the byline of a title printed on lines up to `last` is. */
+function bylineLinesAfter(opening: readonly string[], last: number): string[] {
+  return opening.slice(last + 1, last + 1 + BYLINE_LINES);
 }
 
 /**
@@ -571,9 +636,14 @@ function bylineNames(line: string): string[] | undefined {
 // 36(1), 2020", "Advance Access Publication Date"), templates' headers
 // ("Noname manuscript No.", "Typeset using LATEX"), a permission notice, the
 // editor who handled the paper (EDITED_BY, "... handled this article"),
-// identifiers, a manuscript's running head ("Running head: DEEP LEARNING").
+// identifiers, a manuscript's running head ("Running head: DEEP LEARNING"), and,
+// each as a whole line, a journal's citation line ("Atmos. Chem. Phys., 20,
+// 1–13, 2020"), the place and dates of a conference ("Minneapolis, Minnesota,
+// June 2 - June 7, 2019."), and the banners "RESEARCH ARTICLE" and "Open
+// access, freely available online". A title that holds such words is not one:
+// each pattern runs from the start of its line to the end.
 const NOT_A_TITLE =
-  /^\W*(?:running (?:head|title)|short title)\s*:|https?:\/\/|www\.|©|\bcopyright\b|\blicen[cs]e|\bdoi\b|\barxiv\b|\bissn\b|\bpreprint\b|\bjournal of\b|\bproceedings\b|\bvol(?:ume)?\.?\s*\d|\bpp\.\s*\d|\d\s*\((?:1[89]|20)\d\d\)|\((?:1[89]|20)\d\d\)[\s,.:;]*\d|\breceived\b|\baccepted\b|\bsciencedirect\b|\bcontents lists available\b|\bpublished (?:as|in|online|by)\b|\bunder review\b|\bto appear in\b|\bpage \d+ of \d+\b|\bnoname manuscript\b|\bwill be inserted by the editor\b|\btypeset using\b|^\W*draft version\b|\bauthor manuscript\b|\bhereby grants?\b|\bgrants? permission\b|\bproper attribution\b|^\W*special (?:issue|section)\b|\bthis (?:article|paper) is part of\b|^\W*retracted article\W*$|^\W*\d+\W*$|\bhandled (?:this|the) (?:article|paper|manuscript)\b|\b\d+\s*\(\s*\d+(?:\s*[-–]\s*\d+)?\s*\)\s*[,:]|\bpublication date\b|\badvance access\b|\b[a-z0-9-]+\.(?:com|org|net|edu|gov)\//i;
+  /^\W*(?:running (?:head|title)|short title)\s*:|https?:\/\/|www\.|©|\bcopyright\b|\blicen[cs]e|\bdoi\b|\barxiv\b|\bissn\b|\bpreprint\b|\bjournal of\b|\bproceedings\b|\bvol(?:ume)?\.?\s*\d|\bpp\.\s*\d|\d\s*\((?:1[89]|20)\d\d\)|\((?:1[89]|20)\d\d\)[\s,.:;]*\d|\breceived\b|\baccepted\b|\bsciencedirect\b|\bcontents lists available\b|\bpublished (?:as|in|online|by)\b|\bunder review\b|\bto appear in\b|\bpage \d+ of \d+\b|\bnoname manuscript\b|\bwill be inserted by the editor\b|\btypeset using\b|^\W*draft version\b|\bauthor manuscript\b|\bhereby grants?\b|\bgrants? permission\b|\bproper attribution\b|^\W*special (?:issue|section)\b|\bthis (?:article|paper) is part of\b|^\W*retracted article\W*$|^\W*\d+\W*$|\bhandled (?:this|the) (?:article|paper|manuscript)\b|\b\d+\s*\(\s*\d+(?:\s*[-–]\s*\d+)?\s*\)\s*[,:]|\bpublication date\b|\badvance access\b|\b[a-z0-9-]+\.(?:com|org|net|edu|gov)\/|^[^\s,\d][^,\d]{1,60},\s*\d{1,4}(?:\s*\(\d+\))?,\s*[a-z]?\d+(?:\s*[-–—]\s*[a-z]?\d+)?,\s*(?:1[5-9]|20)\d\d\W*$|^[^\s,\d][^,\d]{1,40},\s*[^\s,\d][^,\d]{1,40},\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:\s*[-–—]\s*(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+)?\d{1,2})?,\s*(?:1[5-9]|20)\d\d\W*$|^\W*research\s*article\W*$|^\W*open access\b[^.]*\bfreely available online\W*$/i;
 
 // The verbs of the editor who handled a paper ("Communicated by ...", "Edited
 // by ..."), and the labels of a journal's editors and reviewers ("Editor",
@@ -588,9 +658,38 @@ function titleLike(line: string): boolean {
   return line.length >= 8 && line.length <= 300 && !NOT_A_TITLE.test(line) && !EDITED_BY.test(line);
 }
 
-/** The PDF's likely title line, if any: the first line in `lines` that can be a title. */
-function titleLine(lines: readonly string[]): string | undefined {
-  return lines.find(titleLike);
+// A line of one short word is a journal's name ("sustainability") or a label, not a title.
+const ONE_SHORT_WORD = /^\S{1,20}$/;
+/** How many lines of a PDF are asked about as its title. */
+const TITLE_SEARCHES = 3;
+
+/**
+ * The lines of `block` that are asked about as the PDF's title, the first
+ * TITLE_SEARCHES in all, each one with the lines it wraps onto: a line that
+ * ends in a comma or a function word ("... Neural Networks from") goes on to
+ * the next. What leaves the machine is a would-be title, never a byline, an
+ * affiliation, a label, a notice's or a field's heading, a link or a line of
+ * one short word. The first such line is asked about whatever it reads like,
+ * since a short title in title case reads as a name; one after it is not asked
+ * about if it reads as a byline, which is where a title's authors come next.
+ */
+function searchTitles(block: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < block.length && out.length < TITLE_SEARCHES; i++) {
+    const line = block[i]!;
+    const may =
+      titleLike(line) && !ONE_SHORT_WORD.test(line) && !label(line) && !notTheWorkHeading(line) && !AFFILIATION.test(line) &&
+      !NAME_FIELD.test(line) && !SIDEBAR_FIELD.test(line) && (out.length === 0 || bylineOf(line) === undefined);
+    if (!may) continue;
+    let title = line;
+    let last = i;
+    while (RUNS_ON.test(block[last]!) && last + 1 < block.length && last - i + 1 < TITLE_MAX_LINES && title.length + block[last + 1]!.length < 300) {
+      title = `${title} ${block[++last]!}`;
+    }
+    out.push(title);
+    i = last;
+  }
+  return out;
 }
 
 /**
@@ -655,8 +754,9 @@ function shareNamed(c: NamedWork, inText: ReadonlySet<string>): number {
 
 /**
  * Why the work an identifier printed in the PDF names is not taken for it.
- * `titlePrinted`: the found work's title is printed as whole lines of the
- * title block.
+ * `titlePrinted`: the found work's title is printed in the opening (its
+ * letters run together occur there), though not as the PDF's own; when its
+ * letters occur nowhere in the opening, the identifier names another work.
  */
 function whyNot(shown: string, r: Hydration, titlePrinted: boolean): string {
   if (r.kind === 'none') return r.reason;
@@ -700,7 +800,16 @@ export type PdfIdentity =
  * number, so a title is found in a PDF by its letters alone.
  */
 function letters(s: string): string {
-  return normalizeForFuzzy(s.replace(/<[^>]+>/g, ' ').replace(/&/g, ' and ')).replace(/[^\p{L}]+/gu, '');
+  return runKey(s).replace(/\p{N}+/gu, '');
+}
+
+/**
+ * `s` as its letters and digits run together, as letters() reads it but with
+ * its numbers: two titles that differ in a number ("Part 1" and "Part 2", a
+ * survey for 2019 and one for 2020) are two works.
+ */
+function runKey(s: string): string {
+  return normalizeForFuzzy(s.replace(/<[^>]+>/g, ' ').replace(/&/g, ' and ')).replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
 // A signature that bylineNames does not read, as letters to a journal end:
@@ -1088,12 +1197,18 @@ function runningText(line: string): boolean {
  * together ("MeetaYadav", "KyungHyun ChoYoshua Bengio").
  */
 function namedIn(c: NamedWork, lines: readonly string[]): boolean {
+  return namedKeys(c, lines).length > 0;
+}
+
+/** The family keys of `c`'s authors that `lines` name, each as namedIn reads one. */
+function namedKeys(c: NamedWork, lines: readonly string[]): string[] {
   const keys = familyKeys(c).filter((k) => k.length >= 2);
-  if (keys.length === 0) return false;
+  if (keys.length === 0) return [];
   const text = lines.join('\n');
-  if (shareNamed(c, bylineWords(text)) > 0) return true;
+  const words = bylineWords(text);
   const cased = nfkcNormalize(text);
-  return keys.some((k) => {
+  return keys.filter((k) => {
+    if (words.has(k)) return true;
     for (const m of cased.matchAll(new RegExp(escapeRe(k), 'giu'))) {
       const before = cased[m.index - 1];
       const after = cased[m.index + m[0].length];
@@ -1239,44 +1354,92 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
 
 /**
  * The work a PDF's `text` is: the work an identifier printed in its opening
- * names, when that work's title and byline head the PDF; else the Crossref hit for
- * its title line whose whole title is the PDF's and whose authors the opening
- * names, the one with most of them named.
+ * names, when that work's title and byline head the PDF; else the Crossref hit
+ * for one of its title lines (searchTitles) whose whole title is the PDF's and
+ * whose authors the opening names, the one with most of them named.
+ *
+ * A DOI that no registry holds is asked again as the shorter DOIs it may be
+ * (gluedDoiCuts) where a text extraction ran a link or a date into it; a DOI
+ * that is whole is never cut, since a cut is tried only after the whole one is
+ * known to be unregistered.
  */
 export async function hydrateFromText(text: string): Promise<Hydration> {
   const opening = openingLines(text);
   const block = titleBlock(opening);
   const openingText = opening.join('\n');
+  const printedDois = doisIn(openingText).slice(0, MAX_TRIED);
+  const printedIds = arxivIdsIn(openingText).slice(0, MAX_TRIED);
   const printed = [
-    ...doisIn(openingText).slice(0, MAX_TRIED).map((doi) => ({ look: () => hydrateDoi(doi), shown: `DOI ${doi}`, via: `the DOI printed in the PDF (${doi})` })),
-    ...arxivIdsIn(openingText).slice(0, MAX_TRIED).map((id) => ({ look: () => hydrateArxiv(id), shown: `arXiv:${id}`, via: `the arXiv ID printed in the PDF (${id})` })),
+    ...printedDois.map((doi) => ({ look: () => hydrateDoi(doi), shown: `DOI ${doi}`, via: `the DOI printed in the PDF (${doi})`, doi })),
+    ...printedIds.map((id) => ({ look: () => hydrateArxiv(id), shown: `arXiv:${id}`, via: `the arXiv ID printed in the PDF (${id})`, doi: undefined })),
   ];
+  // What the opening prints, as letters run together: a work whose title is in it somewhere is printed there, if not as the PDF's own.
+  const printedText = opening.map(letters).join('');
+  const prints = (title: string): boolean => letters(title) !== '' && printedText.includes(letters(title));
   const notes: string[] = [];
+  const takes = (r: Hydration, shown: string, cut = false): r is Hydration & { kind: 'found' } => {
+    if (r.kind === 'found' && headsPdf(r.candidate, block, opening)) return true;
+    // A cut that no registry holds either is not worth a note: the whole DOI's says so.
+    if (!(cut && r.kind === 'none' && r.unregistered)) notes.push(whyNot(shown, r, r.kind === 'found' && prints(r.candidate.title)));
+    return false;
+  };
   for (const p of printed) {
     const r = await p.look();
-    const spans = r.kind === 'found' ? titleSpans(r.candidate.title, block) : [];
-    if (r.kind === 'found' && titleHeadsPdf(r.candidate, spans, block, opening)) return { ...r, via: p.via };
-    notes.push(whyNot(p.shown, r, spans.length > 0));
+    if (takes(r, p.shown)) return { ...r, via: p.via };
+    if (r.kind !== 'none' || !r.unregistered || p.doi === undefined) continue;
+    // A DOI no registry holds may be a longer reading of one they do; a cut the PDF prints on its own gets its turn there.
+    for (const cut of gluedDoiCuts(p.doi).filter((c) => !printedDois.includes(c))) {
+      const again = await hydrateDoi(cut);
+      if (takes(again, `DOI ${cut}`, true)) return { ...again, via: `the DOI printed in the PDF (${cut})` };
+      // A registered record that is not this PDF's, or a registry that could not say, ends the cuts.
+      if (!(again.kind === 'none' && again.unregistered)) break;
+    }
   }
   const others = notes.length ? `, and ${notes.join('; ')}` : '';
-  const refused = (why: string): Hydration => ({ kind: 'none', reason: `${why}${others}${ADD_BY_ID}` });
-  const title = titleLine(block);
-  if (!title) return refused('no title line could be read from the PDF');
-  // The title line is the PDF's own text: the search is asked for it as it is,
-  // and every message names it as one plain line.
-  const shownTitle = printableLine(title);
-  let hits: SourceCandidate[];
-  try {
-    hits = await crossrefSearch(title, { limit: 5 });
-  } catch (err) {
-    if (!(err instanceof SearchUnavailableError)) throw err;
-    return refused(`${printableLine(err.message)} for the title "${shownTitle}", so nothing says which work the PDF is`);
-  }
+  const refused = (why: string, plain = false): Hydration => ({
+    kind: 'none',
+    // A PDF that prints no identifier has none to add the work by.
+    reason: `${why}${others}${plain && printed.length === 0 ? ADD_BY_BIB : ADD_BY_ID}`,
+  });
+  const titles = searchTitles(block);
+  if (titles.length === 0) return refused('no title line could be read from the PDF', true);
   const openingNames = nameWords(openingText);
+  for (const title of titles) {
+    // The title line is the PDF's own text: the search is asked for it as it
+    // is, and every message names it as one plain line.
+    const shownTitle = printableLine(title);
+    let hits: SourceCandidate[];
+    try {
+      hits = await crossrefSearch(title, { limit: 5 });
+    } catch (err) {
+      if (!(err instanceof SearchUnavailableError)) throw err;
+      return refused(`${printableLine(err.message)} for the title "${shownTitle}", so nothing says which work the PDF is`);
+    }
+    const [best, next] = rankedHits(hits, block, opening, openingNames);
+    if (best && next && rankHits(best, next) === 0) {
+      return refused(
+        `Crossref has several works titled "${shownTitle}" whose authors the PDF names alike ` +
+          `(${[best, next].map((r) => printableLine(r.hit.doi ?? r.hit.title)).join(', ')})`,
+      );
+    }
+    if (best) return { kind: 'found', candidate: best.hit, via: `a Crossref title search for "${shownTitle}"` };
+  }
+  const [first, ...rest] = titles.map((t) => `"${printableLine(t)}"`);
+  return refused(`Crossref has no work titled ${first} by an author the PDF names${rest.map((t) => `, nor ${t}`).join('')}`, true);
+}
+
+/**
+ * The hits among `hits` whose whole title heads the PDF, with one of their
+ * authors named in it, best first: the title is printed as lines, or, where
+ * the text runs it together, as the letters and digits of lines.
+ */
+function rankedHits(hits: readonly SourceCandidate[], block: readonly string[], opening: readonly string[], openingNames: ReadonlySet<string>): RankedHit[] {
   const ranked: RankedHit[] = [];
   for (const hit of hits) {
-    const heads = titleSpans(hit.title, block).filter(
-      ([first, last]) => !anotherWorkAbove(hit, block, first) || bylineAbove(hit, block, first, opening[last + 1]),
+    const { spans, glued } = printedTitle(hit.title, block);
+    // A notice's heading above the title is no byline, whatever authors it names ("Comment on Roe et al."): the work under it is the notice's subject.
+    const heads = spans.filter(
+      ([first, last]) => !block.slice(0, first).some(notTheWorkHeading) && (!anotherWorkAbove(hit, block, first) || bylineAbove(hit, block, first, opening[last + 1])),
     );
     if (heads.length === 0) continue;
     // The whole opening may name an author, but only a byline next to the
@@ -1285,23 +1448,18 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
     for (const [first, last] of heads) {
       for (const w of bylineWords(linesAbove(block, first).join('\n'))) inText.add(w);
       for (const w of wordsAfter(block, opening, last)) inText.add(w);
+      if (glued) for (const k of namedKeys(hit, bylineLinesAfter(opening, last))) inText.add(k);
     }
     const named = shareNamed(hit, inText);
     if (named > 0) ranked.push({ hit, named, whole: shareNamed(hit, openingNames) });
   }
-  const [best, next] = ranked.sort(rankHits);
-  if (best && next && rankHits(best, next) === 0) {
-    return refused(
-      `Crossref has several works titled "${shownTitle}" whose authors the PDF names alike ` +
-        `(${[best, next].map((r) => printableLine(r.hit.doi ?? r.hit.title)).join(', ')})`,
-    );
-  }
-  if (best) return { kind: 'found', candidate: best.hit, via: `a Crossref title search for "${shownTitle}"` };
-  return refused(`Crossref has no work titled "${shownTitle}" by an author the PDF names`);
+  return ranked.sort(rankHits);
 }
 
 // What a refused PDF's reason ends with: the way to add the work anyway.
 const ADD_BY_ID = ' — add it by its DOI instead: `pensmith add <doi>` (or `pensmith add <arXiv ID>`)';
+// A PDF that prints no DOI or arXiv ID has none to add it by: a .bib entry for the work carries its own.
+const ADD_BY_BIB = ' — add the work from a `.bib` entry instead: `pensmith add refs.bib`';
 
 /** A Crossref hit whose title heads the PDF: the share of its authors named (`named`), and of those printed whole, not read without an affiliation letter (`whole`). */
 interface RankedHit {
