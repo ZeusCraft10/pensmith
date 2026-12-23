@@ -457,13 +457,11 @@ test('pass 3: a title line that goes on with a part and then a label is a label 
 
 // Through Pass 3: with a supplement the only copy, the quotation is unverifiable. The
 // supplement listed beside the article is passed over for it in pass3-pdf-fetch.test.ts.
-const ARAGON_QUOTE = 'yields pick up size-dependent market distortions and decreasing returns to scale';
-const ARAGON_QUOTE_DRAFT = `Aragón and colleagues note that "${ARAGON_QUOTE}" [@aragon2022, p. 1].\n`;
 const aragonSupplement = (label: string): Buffer =>
   textPdf([ARAGON_TITLE, ARAGON_BYLINE, label, 'Table S1: Sample coverage', 'Notes: counts of households per county.']);
 
 test('pass 3: a supplement with its label under its title, and no article to read, leaves the quotation unverifiable, not NOT_FOUND', async () => {
-  const results = await pass3(ARAGON_QUOTE_DRAFT, ARAGON_BIB, { '/supp.pdf': aragonSupplement('Supplementary Material') });
+  const results = await pass3(ARAGON_DRAFT, ARAGON_BIB, { '/supp.pdf': aragonSupplement('Supplementary Material') });
   assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
   assert.match(results[0]!.reason, /supp\.pdf: not the cited work: "Supplementary Material" under its title is a supplement's or an appendix's heading/);
 });
