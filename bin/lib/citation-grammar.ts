@@ -1813,6 +1813,95 @@ export function nonProseRanges(md: string): Array<[number, number]> {
   return mergeRanges([...s.notProse, ...s.pandocNotProse]).map(([a, b]): [number, number] => [a, b]);
 }
 
+/** A note the author wrote: where its text stands in a draft and where the draft refers to it. */
+export interface NoteBody {
+  /** A footnote's label (`a` for `[^a]:`); null for an inline note, which has none. */
+  label: string | null;
+  /** Where its text starts: after the `:` of a definition, after the `^[` of an inline note. */
+  start: number;
+  /** Where its text ends: with the last line of a definition, before the `]` that closes an inline note. */
+  end: number;
+  /**
+   * Where Pandoc reads it: at the first mark that refers to a footnote (-1
+   * where none does, and Pandoc leaves the note out), at the `^` of an
+   * inline note.
+   */
+  at: number;
+}
+
+// A footnote's definition at the margin of the text (a definition in a list
+// item or a block quote is not read): up to three spaces, `[^label]:`.
+const NOTE_DEFINITION_LINE = /^ {0,3}\[\^([^\]\s]+)\]:/;
+
+/**
+ * The offset of the `]` that closes the bracket opened at `open`, or -1 where
+ * none does before the paragraph ends or within INLINE_NOTE_LIMIT characters.
+ */
+function closingBracket(md: string, open: number, skip: readonly Range[]): number {
+  let depth = 0;
+  for (let i = open; i < md.length && i < open + INLINE_NOTE_LIMIT; i += 1) {
+    const ch = md[i]!;
+    if (ch === '\n' && blankLineAt(md, i)) return -1;
+    if ((ch !== '\\' && ch !== '[' && ch !== ']') || inSorted(skip, i)) continue;
+    if (ch === '\\') i += 1;
+    else if (ch === '[') depth += 1;
+    else if (--depth === 0) return i;
+  }
+  return -1;
+}
+
+/**
+ * The notes of `md` in the order they stand: each footnote's definition, with
+ * the lines that continue it, and each inline note, with the offset where
+ * Pandoc reads it. A definition holds the lines after its label that are
+ * indented four columns or more, on after blank lines too, and the lines that
+ * run on from its paragraph with no blank line between. A note in code, math
+ * or markup is none, nor is a superscript around brackets (opensInlineNote).
+ * The text of a note is read as the rest of the draft is: a citation in it
+ * stands where `findCitations` finds it.
+ */
+export function noteBodies(md: string): NoteBody[] {
+  const skip = structureOf(md).notProse;
+  const lines = mdLines(md);
+  const out: NoteBody[] = [];
+  // The offsets of the labels that open a definition, which refer to nothing.
+  const defined = new Set<number>();
+  for (let i = 0; i < lines.length; i += 1) {
+    const open = NOTE_DEFINITION_LINE.exec(lines[i]!.text);
+    if (!open) continue;
+    const label = lines[i]!.start + open[0].indexOf('[');
+    if (inSorted(skip, label)) continue;
+    defined.add(label);
+    let end = lines[i]!.end;
+    let blank = false;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const { indent, t } = indentAndText(lines[j]!.text);
+      if (t === '') {
+        blank = true;
+        continue;
+      }
+      // An indented line goes on with the note, after a blank line too; one
+      // that is not runs on only from the paragraph above it.
+      if (indent < 4 && (blank || !paragraphLine(indent, t))) break;
+      end = lines[j]!.end;
+      blank = false;
+    }
+    out.push({ label: open[1]!, start: lines[i]!.start + open[0].length, end, at: -1 });
+  }
+  // A footnote is read at the first mark that refers to it.
+  const marks = new Map<string, number>();
+  for (const m of md.matchAll(/\[\^([^\]\s]+)\]/g)) {
+    if (!defined.has(m.index) && !inSorted(skip, m.index) && !escapedAt(md, m.index) && !marks.has(m[1]!)) marks.set(m[1]!, m.index);
+  }
+  for (const note of out) note.at = marks.get(note.label!) ?? -1;
+  for (let i = md.indexOf('^[', 0); i !== -1; i = md.indexOf('^[', i + 2)) {
+    if (inSorted(skip, i) || escapedAt(md, i)) continue;
+    const close = closingBracket(md, i + 1, skip);
+    if (close !== -1 && opensInlineNote(md, i + 1, close + 1, skip)) out.push({ label: null, start: i + 2, end: close, at: i });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
 /**
  * Whether the brackets `[start, end)` of `md` are an inline note's
  * (`^[...]`). Pandoc tries a `^` as a superscript before it tries it as a
