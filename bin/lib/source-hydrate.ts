@@ -1178,7 +1178,9 @@ function supplementToHeads(work: NamedWork, opening: readonly string[], i: numbe
 function labelUnderTitle(opening: readonly string[], last: number, blockEnd: number, rest: string): { label: string; sameLine: boolean } | undefined {
   for (let i = last + 1; i < blockEnd; i++) {
     const line = opening[i]!;
-    if (labelOnly(line) || (SUPPLEMENT_TO.test(line) && !footnoteRest(opening, i + 1))) return { label: line, sameLine: false };
+    // A footnote's bold label ("Supplementary Information") can end a line, with the footnote's words on the next.
+    const noteFollows = i + 1 < opening.length && SUPPLEMENT_NOTE.test(opening[i + 1]!);
+    if ((labelOnly(line) && !noteFollows) || (SUPPLEMENT_TO.test(line) && !footnoteRest(opening, i + 1))) return { label: line, sameLine: false };
   }
   for (const m of rest.matchAll(/[:–—-]\s*/gu)) {
     const after = rest.slice(m.index + m[0].length);
@@ -1260,6 +1262,8 @@ function identityByTitle(text: string, work: NamedWork, printed: string): PdfIde
     if (under !== undefined) {
       const what = headingKind(under.label);
       refutedBy ??= under.sameLine ? `it prints its title followed by "${under.label}", ${what}` : `"${under.label}" under its title is ${what}`;
+      // A line that prints the title and then a label is a line that prints it within longer text: no title below it is confirmed.
+      if (under.sameLine) within ??= first;
       continue;
     }
     // A title within a longer line is the work's own citation line, or a line

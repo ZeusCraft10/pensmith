@@ -269,6 +269,17 @@ for (const [sep, label] of [[': ', 'Supplementary Material'], [' – ', 'Online 
   });
 }
 
+// A line that prints the title and then a label is not the work's own title
+// line, and the title printed again below it is not confirmed as the work's
+// either: the page may be another work's.
+test('pass 3: a title line that goes on with a label, over the title printed again, is not confirmed as the work', () => {
+  const longer = 'A note on visible islands in the plane and their relation to lattice points';
+  for (const line of [`${ISLANDS_TITLE}: Supplementary Material`, `${ISLANDS_TITLE} - Peer Review File`, `${longer}: Online Appendix`]) {
+    const identity = pdfIdentity(labelledIslands(line, ISLANDS_TITLE, ISLANDS_BYLINE, 'Abstract', 'Text follows.'), ISLANDS_WORK);
+    assert.notEqual(identity.kind, 'confirmed', `${line}: ${JSON.stringify(identity)}`);
+  }
+});
+
 test('pass 3: a peer review file\'s heading above the work\'s title is a heading too', () => {
   const identity = pdfIdentity(labelledIslands('Peer Review File', ISLANDS_TITLE, ISLANDS_BYLINE, 'Abstract', 'Text follows.'), ISLANDS_WORK);
   assert.equal(identity.kind, 'refuted', JSON.stringify(identity));
@@ -298,6 +309,9 @@ test('pass 3: a first page\'s footnote about its supplement, under the byline, d
     ['two lines', ['Supplementary Information The online version contains', 'supplementary material available at https://doi.org/10.1007/s00000-021-00000-0.', 'Abstract', 'Text follows.']],
     ['Elsevier\'s', ['Supplementary data to this article can be found online at https://doi.org/10.1016/j.example.2020.1.', 'Abstract', 'Text follows.']],
     ['a first page\'s own words', ['Electronic supplementary material: The online version of this article contains supplementary material.', 'Abstract', 'Text follows.']],
+    // The footnote's bold label can end a line of its own, with the footnote's words on the next.
+    ['Springer\'s broken after its label', ['Supplementary Information', 'The online version contains supplementary material available at https://doi.org/10.1007/s00000-021-00000-0.', 'Abstract', 'Text follows.']],
+    ['Elsevier\'s broken after "data"', ['Supplementary data', 'to this article can be found online at https://doi.org/10.1016/j.example.2020.1.', 'Abstract', 'Text follows.']],
   ];
   for (const [what, under] of cases) {
     const identity = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, ...under), ISLANDS_WORK);
