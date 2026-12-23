@@ -209,14 +209,16 @@ export const PLACE_AUTHOR_ENTRIES: ReadonlyArray<{ md: string; row: string }> = 
 
 /**
  * What follows a thematic break typed with spaces (`- - -`), which opens no
- * table: the draft reads a cell's gap of two spaces or a tab only in a table,
- * so after a rule the text is read as it is in Pandoc's prose, and the
- * reading is the same one.
+ * table: the draft splits a cell at a gap of two spaces or a tab, and reads no
+ * math, only where it may be a table, so after a rule the text is read as it
+ * is anywhere else, and as Pandoc's prose reads it.
  */
 export const AFTER_A_RULE: ReadonlyArray<{ md: string; rows: readonly string[] }> = [
   { md: 'A rule follows.\n\n- - -\n\nIt appeared in Ghost Monthly  12(3), 45-67.', rows: ['12(3), 45-67'] },
   { md: 'A rule follows.\n\n- - -\n\nIt appeared in Ghost Monthly\t13(4), 55-67.', rows: ['13(4), 55-67'] },
   { md: 'A rule follows.\n\n- - -\n\nMean Age    54 (12), 21-80', rows: ['54 (12), 21-80'] },
+  // Math after it is math, as it is anywhere else in the draft.
+  { md: 'A rule follows.\n\n- - -\n\nA set $[1, 2]$ and a formula $10.1234/abc$ here.', rows: [] },
   // A table after the rule is a table, with its own rule: its cell is read as a cell.
   { md: 'A rule follows.\n\n- - -\n\nMeasure       Value\n-----------   --------------\nMean Age      54 (12), 21-80', rows: [] },
   { md: 'A rule follows.\n\n- - -\n\n| Measure | Value |\n|---|---|\n| Mean Age | 54 (12), 21-80 |', rows: [] },

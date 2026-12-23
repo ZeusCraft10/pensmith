@@ -668,19 +668,25 @@ function escapedStops(md: string): (printed: string) => boolean {
 
 /**
  * The rows of Pandoc's prose that head a list of sources that may name
- * something else (`Sources`) and have no entry to head once the full stops
- * `md` escapes are read: Pandoc prints an escaped entry whole, so it reads
- * the heading for it, where the draft's own reading finds neither. The
- * heading passes when each whole row in the lines it is read for (the
- * entries) passes by a full stop of its own (escapedStops).
+ * something else (`Sources`) and have no entry to head once the escapes `md`
+ * holds are read: Pandoc prints an entry the draft escapes (`Group A\.`, `\(2021)`)
+ * with the backslash dropped and reads the heading for it, where the draft's
+ * own reading finds neither. The heading passes when every row of the lines it
+ * is read for passes by an escape of its own: an entry read whole by a full
+ * stop (escapedStops), any other by a bracket (escapedBrackets).
  */
 function headingsOfEscapedEntries(rows: readonly RawCitation[], md: string): ReadonlySet<RawCitation> {
   const out = new Set<RawCitation>();
   const stopped = escapedStops(md);
+  const bracketed = escapedBrackets(md);
   for (const row of rows) {
     if (row.scopeEnd === undefined) continue;
-    const entries = rows.filter((r) => r.whole === true && r.start >= row.end && r.start < row.scopeEnd!);
-    if (entries.length > 0 && entries.every((entry) => stopped(asPrinted(oneLine(entry.raw))))) out.add(row);
+    const entries = rows.filter((r) => r.start >= row.end && r.start < row.scopeEnd!);
+    const escapedEntry = (entry: RawCitation): boolean => {
+      const printed = asPrinted(oneLine(entry.raw));
+      return entry.whole === true ? entry.kind === 'reference' && stopped(printed) : !isIdentifierKind(entry.kind) && bracketed(printed);
+    };
+    if (entries.length > 0 && entries.every(escapedEntry)) out.add(row);
   }
   return out;
 }

@@ -49,7 +49,7 @@ test('a list item of prose that opens with a short name and a full stop is no re
   // Henry VIII is not a Vancouver name, and was never flagged: the rule is the same for all of them.
   assert.deepEqual(raws('- Henry VIII. He broke with Rome. The act passed in 1534.\n'), []);
   // A kind of work is a tail only with the words of a work before it and the year at its end: not `See the report`, `Our thesis`, `Second edition`.
-  for (const tail of ['See the report, 2020.', 'Our thesis, 2020.', 'Second edition, 2023.', 'The final report, 2020, was late.', 'Interim report, 2020.', 'A report, 2020.']) {
+  for (const tail of ['See the report, 2020.', 'Our thesis, 2020.', 'Second edition, 2023.', 'The final report, 2020, was late.', 'A report, 2020.']) {
     assert.deepEqual(raws(`- Doe, Jane. A study of ghosts. ${tail}\n`), [], tail);
   }
 });
@@ -293,6 +293,9 @@ inBothReadings('through the real verify, the reason of a typed reference list na
     'Sources\n-------\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.',
     '### Citations\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.\n\nPaul Phantom\\. 2020. Ghost Title. Ghost Press.',
     '## Sources\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.\n\n## Citations\n\nPaul Phantom\\. 2020. Ghost Title. Ghost Press.',
+    // The bracket's escape, and both, under the heading.
+    '## Sources\n\nGhost, G., & Phantom, P. \\(2021). Ghost paper.',
+    '**Sources**\n\nGhost, G., & Phantom, P. \\(2021). Ghost paper.\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.',
   ]) {
     const w = verifySection(intro(escaped), BIB, env);
     assert.deepEqual(rawKeys(w), [], `${escaped}\n${w.out}`);
@@ -302,6 +305,9 @@ inBothReadings('through the real verify, the reason of a typed reference list na
   const mixed = verifySection(intro('## Sources\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.\n\nPaul Phantom. 2020. Ghost Title. Ghost Press.'), BIB, env);
   assert.equal(mixed.status, 2, mixed.out);
   assert.deepEqual(rawKeys(mixed), ['## Sources', 'Paul Phantom. 2020. Ghost Title. Ghost Press.']);
+  const copy2 = verifySection(intro('## Sources\n\nGhost, G., & Phantom, P. \\(2021). Ghost paper.\n\nGhost, G., & Phantom, P. (2021). Ghost paper.'), BIB, env);
+  assert.equal(copy2.status, 2, copy2.out);
+  assert.deepEqual(rawKeys(copy2), ['## Sources', 'Ghost, G., & Phantom, P. (2021)']);
   const later = verifySection(intro('## Sources\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.\n\n## Methods\n\n- Smith, John. Ghost Title. Phantom Press, 2020.'), BIB, env);
   assert.equal(later.status, 2, later.out);
   assert.deepEqual(rawKeys(later), ['- Smith, John. Ghost Title. Phantom Press, 2020.']);

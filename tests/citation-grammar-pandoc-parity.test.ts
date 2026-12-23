@@ -718,7 +718,7 @@ test("pandoc parity: text that only looks like a reference list gets no row from
     '## Sources\n\nThe following were consulted.\n\nGerald Ghost. 2021. Phantom Title. Phantom Press.\nThe harbour minutes of 1851.',
     // The escape of an entry under a heading that may name something else clears the heading Pandoc's prose reads for it.
     '## Sources\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.', '**Sources**\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.',
-    'Sources\n-------\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.',
+    'Sources\n-------\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.', '## Sources\n\nGhost, G., & Phantom, P. \\(2021). Ghost paper.',
     ...PLACE_AUTHOR_ENTRIES.map((p) => p.md), ...AFTER_A_RULE.map((a) => a.md),
   ].map((d) => `Text [@k].\n\n${d}\n`);
   const extra = await Promise.all(drafts.map(typedOnlyPandocPrints));
