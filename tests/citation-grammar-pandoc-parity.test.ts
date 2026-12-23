@@ -31,6 +31,9 @@ import { withOwnLabels } from '../bin/lib/section-labels.js';
 import { decodeEntities } from '../bin/lib/csl-html.js';
 import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
+import {
+  CITATION_COUNTS, PLACES, PROSE_LIST_ITEMS, PROSE_LISTS_DRAFT, REFERENCE_LIST_ITEMS, SOURCES_THEN_FINDINGS, SOURCES_THEN_FINDINGS_SETEXT, STATISTICS, STATISTICS_DRAFT,
+} from './lib/typed-reference-forms.js';
 import { pandocAst, pandocRead } from './lib/pandoc-ast.js';
 import {
   DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, LAZY_ITEM_IN_NOTE, MATH_ENDS, MATH_RUNS_ON,
@@ -701,6 +704,15 @@ const TYPED_CORPUS = [
 test('pandoc parity: every typed citation Pandoc prints is one the grammar reports', needsTool('pandoc'), async () => {
   const extra = await Promise.all(TYPED_CORPUS.map(typedOnlyPandocPrints));
   TYPED_CORPUS.forEach((md, k) => assert.deepEqual(extra[k], [], md));
+});
+
+test("pandoc parity: text that only looks like a reference list gets no row from Pandoc's prose that the draft's own reading lacks", needsTool('pandoc'), async () => {
+  const drafts = [
+    PROSE_LISTS_DRAFT('k'), STATISTICS_DRAFT('k'), SOURCES_THEN_FINDINGS('k'), SOURCES_THEN_FINDINGS_SETEXT('k'), CITATION_COUNTS('k'),
+    ...PROSE_LIST_ITEMS, ...STATISTICS, ...PLACES, ...REFERENCE_LIST_ITEMS,
+  ].map((d) => `Text [@k].\n\n${d}\n`);
+  const extra = await Promise.all(drafts.map(typedOnlyPandocPrints));
+  drafts.forEach((md, k) => assert.deepEqual(extra[k], [], md));
 });
 
 // Drafts the grammar still reads differently from Pandoc: typed citations

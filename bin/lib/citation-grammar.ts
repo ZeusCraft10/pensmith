@@ -2489,6 +2489,14 @@ export interface RawCitationOptions {
   unconvertedMath?: ReadonlySet<string>;
 }
 
+/**
+ * How to write text that only looks like a reference list (a list item that
+ * opens with a name and a full stop, a statistic, a place and a year): both
+ * escapes already make the reader pass it over.
+ */
+export const NOT_A_REFERENCE_LIST =
+  'if it is not a reference list, write a backslash before its opening bracket, `\\(`, or before the full stop after the first words of the item, `Group A\\.`';
+
 // The months, and their abbreviations before a full stop.
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const MONTH_ABBREVIATIONS = ['Jan', 'Feb', 'Mar', 'Apr', 'Jun', 'Jul', 'Aug', 'Sep', 'Sept', 'Oct', 'Nov', 'Dec'];
@@ -2588,7 +2596,14 @@ const MAYBE_REFERENCE_HEADING = new RegExp(headingLine(MAYBE_REFERENCE_HEADING_N
 //  - APA or Harvard authors with initials before the year: `Ghost, G., & Phantom, P. (2021)`;
 const INITIALS = String.raw`\p{Lu}\.(?:[ -]?\p{Lu}\.)*`;
 const INITIALED = String.raw`${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s*${INITIALS}`;
-const APA_ENTRY = String.raw`(?<![\p{L}\p{N}])${INITIALED}(?:,?\s*(?:&|and)\s+${INITIALED}|,\s*${INITIALED}|,?\s*(?:\.\.\.|…)\s*${INITIALED}|,?\s+et\s+al\.)*,?\s*\(\s*(?:(?:1[5-9]\d\d|20\d\d)[a-z]?|n\.\s?d\.)(?:,\s*[^()\n]{1,30})?\s*\)`;
+// A place and the abbreviation that follows it (`Washington, D.C.`, `Albany,
+// N.Y.`) reads as a surname and its initials. In running text it is a place,
+// so it begins an APA entry only at the start of a line, where an entry does
+// (after a list marker or an emphasis mark too).
+const PLACE_ABBREVIATION = String.raw`(?:D\.C|N\.Y|L\.A|U\.K|U\.S(?:\.A)?)\.(?![ \t-]?\p{Lu}\.)`;
+const PLACE_WITH_ABBREVIATION = String.raw`${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s*${PLACE_ABBREVIATION}`;
+const AT_LINE_START = String.raw`(?<=(?:^|\n)[ \t]*(?:(?:[-*+]|\d{1,3}[.)])[ \t]+)?[*_]*)`;
+const APA_ENTRY = String.raw`(?<![\p{L}\p{N}])(?:(?!${PLACE_WITH_ABBREVIATION})|${AT_LINE_START})${INITIALED}(?:,?\s*(?:&|and)\s+${INITIALED}|,\s*${INITIALED}|,?\s*(?:\.\.\.|…)\s*${INITIALED}|,?\s+et\s+al\.)*,?\s*\(\s*(?:(?:1[5-9]\d\d|20\d\d)[a-z]?|n\.\s?d\.)(?:,\s*[^()\n]{1,30})?\s*\)`;
 //  - Vancouver year;volume(issue):pages: `2020;4(1):11-20`;
 const VANCOUVER_ENTRY = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)(?:\s+\p{Lu}\p{Ll}{2}(?:\s+\d{1,2})?)?;\s*\d{1,4}(?:\s*\(\s*[\w-]{1,8}\s*\))?:\s*[A-Za-z]?\d+(?:\s*[-–]\s*[A-Za-z]?\d+)?/gu;
 //  - a journal's volume(issue), pages: `3(2), 1-10`;
@@ -2618,7 +2633,8 @@ const LIST_MARKER = String.raw`^ {0,3}(?:${BULLET_OR_NUMBER}|\[\d{1,3}\])[ \t]+`
 export const LINE_MARKER = new RegExp(String.raw`^(?:#{1,6}|${BULLET_OR_NUMBER})[ \t]+`);
 // The end of an entry's segment: `.`, `?` or `!`, maybe inside closing quotes or emphasis.
 const SEGMENT_END = String.raw`[.?!]["”’*_]*[ \t]+`;
-const ENTRY_BODY = String.raw`${ENTRY_AUTHORS}\.?(?<=\.)[ \t]+[^\n]{0,300}?${SEGMENT_END}[^\n]{0,300}?(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])[^\n]*`;
+const ENTRY_TAIL = String.raw`\.?(?<=\.)[ \t]+[^\n]{0,300}?${SEGMENT_END}[^\n]{0,300}?(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])[^\n]*`;
+const ENTRY_BODY = String.raw`${ENTRY_AUTHORS}${ENTRY_TAIL}`;
 //  - an author-date entry, the names and then the year as its own segment
 //    (`Ghost, G. 2021.`, `Gerald Ghost. 2021.`);
 const NAMES_FIRST = String.raw`(?:${ENTRY_AUTHORS}|${GIVEN_FIRST}(?:,?[ \t]+(?:and|&)[ \t]+${GIVEN_FIRST})*)`;
@@ -2631,6 +2647,8 @@ const NOTE_BODY = String.raw`${NAMES_FIRST},[ \t]+(?:[*_]{1,2}|["“])[^\n]*?(?<
 // shaped like an entry (`Smith, John. Ghost Title. Phantom Press, 2020.`),
 // and once one is, every line with a year.
 const LIST_ITEM_LINE = new RegExp(LIST_MARKER, 'u');
+// The marker of a list item whose line has its indentation off.
+const ENTRY_LIST_MARKER = new RegExp(String.raw`^(?:${BULLET_OR_NUMBER}|\[\d{1,3}\])[ \t]+`, 'u');
 const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])|\bn\.\s?d\./u;
 
 // A numeric citation marker: `[1]`, `[2-4]`, `[1, 4]`, `[8–10; 12]`. Numbering
@@ -2657,8 +2675,8 @@ interface RawPattern {
    * Pandoc prints a prefixed identifier or an author and year there too.
    */
   mathlike?: true;
-  /** Whether a match from `start` to `end` counts. */
-  accept?: (md: string, start: number, end: number) => boolean;
+  /** Whether a match from `start` to `end` counts, in the reading `r` (a formula Pandoc prints as typed). */
+  accept?: (md: string, start: number, end: number, r: TypedReading) => boolean;
   /** Whether a match is a reference list's heading, read only where a line may be one (TypedReading's `mayHead`). */
   heading?: true;
 }
@@ -2671,8 +2689,10 @@ interface TypedPatterns {
    * escaped as `\(` or `\[` says the text is not a citation.
    */
   raw: readonly RawPattern[];
-  /** A list item that leads with its authors, then a title and a year. */
+  /** A list item that leads with its authors, then a title and a year: the authors are its `authors` group. */
   listEntry: RegExp;
+  /** One author as an entry names them: `Smith, John` or `Smith JA`. */
+  authorUnit: RegExp;
   /** A line shaped like an entry: title then year, author-date, or note style. */
   entryLine: RegExp;
   /** An author and year with no bracket. */
@@ -2740,7 +2760,7 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'reference', re: REFERENCE_HEADING, insideCitation: 'author-year', accept: surelyReferenceHeading, heading: true },
       { kind: 'reference', re: new RegExp(APA_ENTRY, 'gu'), insideCitation: 'author-year' },
       { kind: 'reference', re: VANCOUVER_ENTRY, insideCitation: 'skip', mathlike: true },
-      { kind: 'reference', re: VOLUME_ISSUE_PAGES, insideCitation: 'skip', mathlike: true },
+      { kind: 'reference', re: VOLUME_ISSUE_PAGES, insideCitation: 'skip', mathlike: true, accept: volumeIssueInEntry },
       { kind: 'reference', re: VOLUME_PAGES, insideCitation: 'skip', mathlike: true, accept: inEntry },
       { kind: 'reference', re: new RegExp(CHICAGO_ENTRY, 'gu'), insideCitation: 'author-year' },
       { kind: 'author-year', re: new RegExp(String.raw`\(\s*${ONE_WORK}(?:\s*;\s*${ONE_WORK})*\s*\)`, 'gu') },
@@ -2749,7 +2769,8 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'author-year', re: new RegExp(String.raw`(?<![\p{L}\p{N}])${NOT_AFTER}${authors(SURNAME_PROSE)}\s+\(\s*${PROSE_YEARS}${PAGES}\s*\)`, 'gu') },
       { kind: 'numeric', re: NUMERIC_MARKER },
     ],
-    listEntry: new RegExp(String.raw`${LIST_MARKER}${ENTRY_BODY}`, 'gmu'),
+    listEntry: new RegExp(String.raw`${LIST_MARKER}(?<authors>${ENTRY_AUTHORS})${ENTRY_TAIL}`, 'gmu'),
+    authorUnit: new RegExp(String.raw`${NAME_FIRST}|${VANCOUVER_NAME}`, 'gu'),
     entryLine: new RegExp(String.raw`^(?:${ENTRY_BODY}|${AUTHOR_DATE_BODY}|${NOTE_BODY})`, 'u'),
     bareWork: new RegExp(BARE_WORK, 'gu'),
   };
@@ -2808,6 +2829,169 @@ function inEntry(md: string, start: number, end: number): boolean {
   const m = /(^|[,;:([]|\.\s)([^,;:([]*)[,.]$/.exec(lead);
   const lineStart = start - before.length;
   return titleLike(m?.[2] ?? '', m?.[1] === ':' ? 'colon' : m?.[1] === '' ? sentenceOpensAt(md, lineStart) : undefined);
+}
+
+// What follows a range of pages that is no part of an entry: a percent sign,
+// a month, or a unit or a count's noun (`5-15 mg`, `21-80 years`, `1-10 per
+// cent`). An entry's pages end its line, or a stop, a bracket, a year, or a
+// word that carries on a sentence (`12(3), 45-67 shows`), so only the words
+// that name what was counted stand for a statistic. The test that decides is
+// the context before the volume (volumeIssueInEntry); this one keeps a
+// statistic out even where a list marker or a title-like word precedes it.
+const UNIT_WORDS: ReadonlySet<string> = new Set([
+  'mg', 'g', 'kg', 'µg', 'ug', 'ml', 'l', 'dl', 'mm', 'cm', 'm', 'km', 'mmol', 'mmhg', 'bpm', 'kcal', 'hz', 'khz', 'ms',
+  's', 'sec', 'secs', 'second', 'seconds', 'min', 'mins', 'minute', 'minutes', 'h', 'hr', 'hrs', 'hour', 'hours',
+  'day', 'days', 'week', 'weeks', 'month', 'months', 'yr', 'yrs', 'year', 'years', 'old', 'percent', 'percentage',
+  'point', 'points', 'pts', 'item', 'items', 'unit', 'units', 'time', 'times', 'case', 'cases', 'patient', 'patients',
+  'participant', 'participants', 'subject', 'subjects', 'respondent', 'respondents', 'person', 'persons', 'people',
+  'child', 'children', 'adult', 'adults', 'woman', 'women', 'man', 'men', 'student', 'students', 'event', 'events',
+]);
+const MONTH_WORDS: ReadonlySet<string> = new Set([...MONTHS, ...MONTH_ABBREVIATIONS].map((m) => m.toLowerCase()));
+
+/** Whether `after`, what stands after a range, starts with a percent sign, `per cent`, a month, or a unit. */
+function unitFollows(after: string): boolean {
+  const m = /^[ \t]*(?:(%)|(\p{L}+))/u.exec(after);
+  if (!m) return false;
+  if (m[1] !== undefined) return true;
+  const word = m[2]!;
+  if (/^\p{Lu}/u.test(word)) return MONTH_WORDS.has(word.toLowerCase());
+  return UNIT_WORDS.has(word) || (word === 'per' && /^[ \t]*per[ \t]+cent\b/u.test(after));
+}
+
+// An emphasised or a quoted title that ends right before what follows it: `*Phantom Letters*, `.
+const TITLE_BEFORE = /(?:\*{1,2}[^*\n]{2,}\*{1,2}|_{1,2}[^_\n]{2,}_{1,2}|["“][^"“”\n]{2,}["”])[ \t]*[,.;:]?[ \t]*$/u;
+
+// What introduces a source in a sentence, right before a volume: `See`,
+// `as`, `in`, `and`, a DOI or a link, or a typed locator (`vol. 2, pp. 4-5,`).
+// A statistic's lead is a verb or a noun (`was`, `grew`, `range:`).
+const SOURCE_LEAD = /(?<![\p{L}\p{N}])(?:see(?:[ \t]+also)?|cf\.?|compare|in|as|and|or|also|per|ibid\.?)[ \t]*[,:]?[ \t]*$/iu;
+const IDENTIFIER_BEFORE = /(?:\b10\.\d{4,9}\/\S+|https?:\/\/\S+|\bwww\.\S+)[ \t]*[,;]?[ \t]*$/u;
+const LOCATOR_BEFORE = /\b(?:vol|no|pp?)\.[ \t]*[\w–-]+[ \t]*[,;][ \t]*$/iu;
+
+let authorAndYear: RegExp | undefined;
+/** An author and a year before a volume on the line: `Smith (2019)`, `Smith, J. (2019)`, `Smith, 2019`. */
+const authorAndYearBefore = (): RegExp =>
+  authorAndYear ??= new RegExp(String.raw`(?<![\p{L}\p{N}])${SURNAME_ANY},?[ \t]+(?:(?:\p{Lu}\.|&|and)[ \t]*)*\(?(?:1[5-9]\d\d|20\d\d)[a-z]?\)?`, 'u');
+
+/**
+ * Whether the words right before a volume are a title: a run of capitalised
+ * words (`Ghost Monthly`, `See Phantom Letters`), the words a title holds in
+ * lower case among them, ending where `before`, the line up to the volume,
+ * ends. One capitalised word stands for a title only after something else on
+ * the line: a name at the start of a sentence (`Session 3 (2021), 10-12`)
+ * may be any word.
+ */
+function afterTitleWords(before: string): boolean {
+  const words = before.trimEnd().replace(/[,;]$/, '').split(/[ \t]+/).filter(Boolean);
+  let i = words.length;
+  while (i > 0 && (/^[*_"“'‘([]*\p{Lu}/u.test(words[i - 1]!) || TITLE_SMALL_WORDS.has(words[i - 1]!))) i -= 1;
+  // A small word that opens the run belongs to the sentence, not to the title.
+  const first = words.findIndex((w, k) => k >= i && !TITLE_SMALL_WORDS.has(w));
+  return first !== -1 && (words.length - first > 1 || first > 0);
+}
+
+/**
+ * Whether the volume, issue and pages from `start` to `end` stand in an
+ * entry, not in a statistic (`mean (SD), range: 34 (8), 21-60 years`): on a
+ * list item's line, after a title in emphasis or in quotes, after the
+ * title-like words of a journal (`Ghost Monthly 12(3)`), after an author
+ * and year on the line, or after what introduces a source (SOURCE_LEAD, a
+ * DOI, a typed locator). Never before a unit, a month or a percent sign. A
+ * formula Pandoc prints as typed is typed text, whatever stands before it. A
+ * statistic in a table's cell has none of that context before it, so a table
+ * needs no rule of its own, and a one-column table that Pandoc prints around
+ * a formula the grammar misread still holds a typed entry.
+ */
+function volumeIssueInEntry(md: string, start: number, end: number, r: TypedReading): boolean {
+  if (r.numericInMath(start)) return true;
+  if (unitFollows(md.slice(end, end + 40))) return false;
+  const before = md.slice(md.lastIndexOf('\n', start - 1) + 1, start);
+  return (
+    LIST_ITEM_LINE.test(before) || TITLE_BEFORE.test(before) || afterTitleWords(before) || authorAndYearBefore().test(before) ||
+    SOURCE_LEAD.test(before) || IDENTIFIER_BEFORE.test(before) || LOCATOR_BEFORE.test(before)
+  );
+}
+
+// The year of an entry that stands right after its authors: `Doe J. (2020).`, `Doe, J. 2020.`
+const YEAR_AFTER_AUTHORS = /^\.?[ \t]*\(?(?:(?:1[5-9]\d\d|20\d\d)[a-z]?|n\.[ \t]?d\.)\)?[.,]/u;
+// What marks the segment that holds a year as a publication's own: a volume,
+// an issue or pages (a range of years is none), `pp.`, a DOI or a link, or
+// `Place: Publisher`.
+const PUBLICATION_MARK = new RegExp([
+  String.raw`\b(?:vol|no|pp?)\.[ \t]*\d`,
+  String.raw`(?<![\p{L}\p{N}])(?!(?:1[5-9]|20)\d\d\b)\d{1,4}[ \t]*\([ \t]*[\w-]{1,8}[ \t]*\)`,
+  String.raw`(?<![\p{L}\p{N}/])(?!(?:1[5-9]|20)\d\d[ \t]*[-–—][ \t]*(?:\d{4}|\d\d)\b)[A-Za-z]?\d{1,5}[ \t]*[-–—][ \t]*[A-Za-z]?\d{1,5}(?![\p{L}\p{N}])`,
+  String.raw`\b10\.\d{4,9}\/\S+`,
+  String.raw`https?:\/\/|\bwww\.`,
+  String.raw`\p{Lu}[\p{L}.'’-]*(?:[ \t]+\p{Lu}[\p{L}.'’-]*)*[ \t]*:[ \t]*\p{Lu}`,
+].join('|'), 'u');
+// The segments of an entry: each ends in a stop, maybe inside closing marks.
+const SEGMENT_BREAK = /(?<=[.?!]["”’*_]*)[ \t]+/u;
+
+/**
+ * Whether a segment of `rest`, what a list item holds after its authors,
+ * that holds a year is the tail of a publication: a mark of one
+ * (PUBLICATION_MARK), or words before the year that read as a title or a
+ * name (`Phantom Press, 2020`, `Nature, 2019`, and `Phantom Lett. 2021`,
+ * where the year opens its segment and the segment before it is the
+ * journal's). The year of a later sentence of prose is none.
+ */
+function publicationTail(rest: string): boolean {
+  const segments = rest.replace(/^\./, '').trim().split(SEGMENT_BREAK);
+  return segments.some((segment, k) => {
+    const year = YEAR_IN_LINE.exec(segment);
+    if (!year) return false;
+    if (PUBLICATION_MARK.test(segment)) return true;
+    const lead = segment.slice(0, year.index).trim().replace(/^[([]+/, '').replace(/[\s,;:([]+$/, '');
+    const words = lead === '' ? (segments[k - 1] ?? '').replace(/[.?!*_"”’]+$/, '') : lead;
+    return words !== '' && titleLike(words);
+  });
+}
+
+/**
+ * Whether a list item outside a reference list's heading, read as its
+ * `authors` and the `rest` after them (ENTRY_BODY), is an entry of one and not
+ * prose that opens with a name and a full stop (`Group A. ...`, `Edward VI.
+ * ...`) and holds a year in a later sentence. It needs evidence of a
+ * bibliography: two authors or `et al.`, the year right after the authors, or
+ * a year segment that is a publication's tail (publicationTail).
+ */
+function isReferenceItem(authorUnit: RegExp, authors: string, rest: string): boolean {
+  return /\bet[ \t]+al\b/.test(authors) || [...authors.matchAll(authorUnit)].length >= 2 || YEAR_AFTER_AUTHORS.test(rest) || publicationTail(rest);
+}
+
+// An item of a list of sources that ends in a year or a range of years after
+// a comma, with up to three words of its own: `, 1840-1855`, `, minutes 1851-1880.`
+const SOURCE_TAIL = /,[ \t]*(?:\p{Ll}[\p{L}.]*[ \t]+){0,3}(?:1[5-9]\d\d|20\d\d)(?:[ \t]*[-–—][ \t]*(?:\d{4}|\d\d))?[a-z]?\.?[ \t]*$/u;
+
+/**
+ * Whether `item`, a list item under a heading that may name something else
+ * (Sources, Citations), with its marker off and when no pattern read it as an
+ * entry, is a source: it ends in a year or years after a comma (SOURCE_TAIL),
+ * or its first words are a title or a name (`Parish Registers`).
+ */
+function isSourceItem(item: string): boolean {
+  return SOURCE_TAIL.test(item) || titleLike(item.split(/[.:][ \t]|[ \t][-–—][ \t]/, 1)[0]!);
+}
+
+// The underline of a setext heading.
+const SETEXT_UNDERLINE_LINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
+
+/**
+ * Whether the line `i` of `rows`, which opens a block, is a heading that ends
+ * the scope of a reference list's heading as an ATX heading does: a line with
+ * an underline of its own (a setext heading), or a block of that one short
+ * line of title-like words with no final stop, which is how Pandoc prints a
+ * heading in bold (`**Findings**`) and how a draft writes it.
+ */
+function endsHeadingScope(rows: readonly MdLine[], i: number): boolean {
+  const line = rows[i]!.text;
+  if (LIST_ITEM_LINE.test(line)) return false;
+  const next = rows[i + 1]?.text ?? '';
+  if (SETEXT_UNDERLINE_LINE.test(next)) return true;
+  if (next.trim() !== '') return false;
+  const text = line.trim();
+  return text.length <= 80 && text.split(/\s+/).length <= 10 && !/[.?!;,]["”’*_)]*$/u.test(text) && titleLike(text);
 }
 
 // A capitalised word, an initial with its full stop, or joined initials
@@ -3116,7 +3300,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       const within = r.inCitation(m.index);
       if (within && p.insideCitation === 'skip') continue;
       if (p.heading && !r.mayHead(m.index)) continue;
-      if (p.accept && !p.accept(text, m.index, m.index + m[0].length)) continue;
+      if (p.accept && !p.accept(text, m.index, m.index + m[0].length, r)) continue;
       const kind = within && p.insideCitation === 'author-year' ? 'author-year' : p.kind;
       add(kind, m.index, matchedText(p.kind, m[0]), p.mathlike ? { mathlike: true } : {});
     }
@@ -3132,23 +3316,59 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   for (const [hi, h] of headings.entries()) {
     const from = h.start + h.raw.length;
     // Up to the next heading, or the next reference list's heading, whose
-    // own lines those are (a reference list may hold a "Sources" part).
+    // own lines those are (a reference list may hold a "Sources" part). Any
+    // heading ends it, as it ends the section it heads: a `#` heading, a
+    // setext one, or a bold line of title-like words (endsHeadingScope).
     const until = headings.slice(hi + 1).find((n) => n.sure || !h.sure)?.start ?? text.length;
-    const lines: Array<{ at: number; text: string; entry: boolean }> = [];
-    for (const line of mdLines(text.slice(from, until)).slice(1)) {
+    const rows = mdLines(text.slice(from, until)).slice(1);
+    const lines: Array<{ at: number; text: string; entry: boolean; paragraph: number }> = [];
+    let paragraph = 0;
+    let blockStart = true;
+    for (const [i, line] of rows.entries()) {
       if (ATX_HEADING.test(line.text)) break;
       const trimmed = line.text.trim();
-      if (trimmed === '') continue;
+      if (trimmed === '') {
+        blockStart = true;
+        continue;
+      }
+      if (blockStart && endsHeadingScope(rows, i)) break;
+      if (blockStart) paragraph += 1;
+      blockStart = false;
       const at = from + line.start + line.text.indexOf(trimmed);
-      const shaped = (): boolean => patterns.entryLine.test(trimmed) || out.some((o) => o.kind === 'reference' && o.start >= at && o.start < from + line.end);
-      lines.push({ at, text: trimmed, entry: LIST_ITEM_LINE.test(line.text) || (h.sure ? YEAR_IN_LINE.test(trimmed) : shaped()) });
+      const item = ENTRY_LIST_MARKER.exec(trimmed);
+      const shaped = (): boolean =>
+        patterns.entryLine.test(item ? trimmed.slice(item[0].length) : trimmed) || out.some((o) => o.kind === 'reference' && o.start >= at && o.start < from + line.end);
+      // Under a heading that surely heads a reference list every list item
+      // and every line with a year is an entry. Under one that may name
+      // something else, a list item is one only when it is shaped like one
+      // or is a source (isSourceItem), and a line when it is shaped like one.
+      const entry = h.sure
+        ? item !== null || YEAR_IN_LINE.test(trimmed)
+        : item !== null ? shaped() || isSourceItem(trimmed.slice(item[0].length)) : shaped();
+      lines.push({ at, text: trimmed, entry, paragraph });
     }
     const listed = lines.some((l) => l.entry);
     if (!h.sure && listed) add('reference', h.start, h.raw, { whole: true });
-    for (const l of lines) if (l.entry || (listed && YEAR_IN_LINE.test(l.text))) add('reference', l.at, l.text, { whole: true });
+    // Under a heading that may name something else, the lines with a year
+    // that are no entry count only in a paragraph that holds an entry, and
+    // only until the first paragraph that holds none: prose that follows the
+    // list is about something else.
+    let sweeping = true;
+    for (let k = 0; k < lines.length;) {
+      const end = lines.findIndex((l, j) => j >= k && l.paragraph !== lines[k]!.paragraph);
+      const group = lines.slice(k, end === -1 ? lines.length : end);
+      k += group.length;
+      if (!h.sure && !group.some((l) => l.entry)) {
+        sweeping = false;
+        continue;
+      }
+      for (const l of group) if (l.entry || (listed && (h.sure || sweeping) && YEAR_IN_LINE.test(l.text))) add('reference', l.at, l.text, { whole: true });
+    }
   }
   for (const m of text.matchAll(patterns.listEntry)) {
     const entry = m[0].trim();
+    const authors = m.groups!['authors']!;
+    if (!isReferenceItem(patterns.authorUnit, authors, m[0].slice(m[0].indexOf(authors) + authors.length))) continue;
     add('reference', m.index + m[0].indexOf(entry), entry, { whole: true });
   }
   // An author and year written in a citation's own text, between its keys.

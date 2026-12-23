@@ -58,6 +58,7 @@ import {
   inSorted,
   isIdentifierKind,
   LINE_MARKER,
+  NOT_A_REFERENCE_LIST,
   OBJECT_MARK,
   QUOTE_MARKERS,
   rawCitationsInProse,
@@ -515,7 +516,7 @@ const RAW_REASON: Readonly<Record<RawCitationKind, string>> = {
   'author-year': typedReason('an author-year citation typed as text', 'write its bracket as \\('),
   'numeric': typedReason('a numeric citation marker typed as text', 'write its bracket as \\['),
   'reference': `a reference list typed into the draft, which nothing checks — cite each work it lists as [@key] ${FROM_BIB} ` +
-    'and leave it out: pensmith writes the reference list from CITATIONS.bib',
+    `and leave it out: pensmith writes the reference list from CITATIONS.bib; ${NOT_A_REFERENCE_LIST}`,
 };
 
 /**
