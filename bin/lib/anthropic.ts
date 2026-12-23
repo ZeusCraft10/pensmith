@@ -326,10 +326,10 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
   };
   const scope = opts.scope ?? 'task';
   const scopeId = opts.scopeId ?? call.role;
-  // The hold ends once the call's cost is in the ledger, where the next check sees it.
   // A call checked alone is priced at what it is expected to use. The calls
   // running beside it are held at their output limit, which each may use all of.
   const limit = callCost(call, { ...expected, outputTokens: call.maxTokens });
+  // The hold ends once the call's cost is in the ledger, where the next check sees it.
   const { result, costUsd } = await withinCostCap(callCost(call, expected), opts.paperRoot, async () => {
     // --show-prompts: what is about to leave the machine, shown before it is sent.
     mirrorPrompt(call.role, call.model, opts.system, opts.messages);

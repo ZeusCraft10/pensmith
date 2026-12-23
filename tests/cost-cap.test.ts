@@ -18,24 +18,31 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { complete, GenerationError, _setGeneratorForTest, type Generator } from '../bin/lib/anthropic.js';
 import { CostCapConfigError, CostCapExceededError, reserveWithinCostCap, resolveCostCap, type CostCapHold } from '../bin/lib/budget.js';
-import { CHARS_PER_TOKEN, type UsageRow } from '../bin/lib/generator.js';
+import { CHARS_PER_TOKEN } from '../bin/lib/generator.js';
 import { callCost, resolveCall } from '../bin/lib/llm-config.js';
 import { scoreHonestyWithOptions } from '../bin/lib/honesty.js';
 import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
 import { pensmithDataDir } from '../bin/lib/paths.js';
-import { isolatedCliEnv, scriptedCli } from './lib/cli-env.js';
-import { costRows } from './lib/cost-ledger.js';
+import { isolatedCliEnv, scriptedCli, type Cli } from './lib/cli-env.js';
+import { costRows, costTotal } from './lib/cost-ledger.js';
+import { gatedGenerator, untilStarted } from './lib/gated-generator.js';
 
 /** The scripted drafter that takes its time and reports a heavy usage (tests/lib/costly-drafter.ts). */
 const COSTLY_DRAFTER = fileURLToPath(new URL('./lib/costly-drafter.ts', import.meta.url));
 
+/** The real CLI with that drafter, under the default cap. */
+const costlyCli = (): Cli => scriptedCli(COSTLY_DRAFTER, { PENSMITH_COST_CAP_USD: undefined });
+
+/** The variables that say where the data folder is, pointed at a folder of this file's own. */
+const HOME_VARS = ['XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'LOCALAPPDATA', 'HOME', 'USERPROFILE'];
 const ENV_KEYS = [
   'PENSMITH_NO_LLM', 'PENSMITH_COST_CAP_USD', 'PENSMITH_OFFLINE', 'GPTZERO_API_KEY', 'PENSMITH_TEST_CASSETTES',
-  'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'LOCALAPPDATA', 'HOME', 'USERPROFILE',
+  ...HOME_VARS,
 ];
 let saved: Record<string, string | undefined> = {};
 let root: string;
+let home: string;
 let origCwd: string;
 let calls = 0;
 
@@ -53,8 +60,8 @@ beforeEach(() => {
   mkdirSync(path.join(root, '.paper'), { recursive: true });
   // The model's price comes from runtime.json in the data folder, which other test files
   // running at the same time write; a folder of this file's own keeps their prices out.
-  const home = mkdtempSync(path.join(tmpdir(), 'pensmith-cost-cap-home-'));
-  for (const k of ['XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'LOCALAPPDATA', 'HOME', 'USERPROFILE']) process.env[k] = home;
+  home = mkdtempSync(path.join(tmpdir(), 'pensmith-cost-cap-home-'));
+  for (const k of HOME_VARS) process.env[k] = home;
   origCwd = process.cwd();
   process.chdir(root);
   calls = 0;
@@ -69,6 +76,7 @@ afterEach(() => {
     else process.env[k] = saved[k];
   }
   rmSync(root, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
 });
 
 /** Seed the ledger with `rows` of [scopeId, costUsd]. */
@@ -447,39 +455,6 @@ async function askPrices(): Promise<{ estimate: number; limit: number }> {
   };
 }
 
-/** A generator that holds every call until `open()`, and counts how many were started and how many were in flight at once. */
-function gatedGenerator(usage: (model: string) => UsageRow): { generator: Generator; open: () => void; count: { started: number; inFlight: number; mostInFlight: number } } {
-  let open!: () => void;
-  const gate = new Promise<void>((resolve) => { open = resolve; });
-  const count = { started: 0, inFlight: 0, mostInFlight: 0 };
-  const generator: Generator = {
-    async generate(req) {
-      count.started += 1;
-      count.inFlight += 1;
-      count.mostInFlight = Math.max(count.mostInFlight, count.inFlight);
-      try {
-        await gate;
-      } finally {
-        count.inFlight -= 1;
-      }
-      return { text: 'An answer.', model: req.model, stop: 'complete', stopReason: 'end_turn', usage: [usage(req.model)] };
-    },
-  };
-  return { generator, open, count };
-}
-
-/**
- * Wait until `n` calls have reached the provider, then a while longer: the
- * checks that come before a call is sent take turns and each reads the ledger,
- * so a call that is let through wrongly can be a few tens of milliseconds
- * behind the one before it.
- */
-async function untilStarted(count: { started: number }, n: number): Promise<void> {
-  const giveUpAt = Date.now() + 30_000;
-  while (count.started < n && Date.now() < giveUpAt) await new Promise((r) => setTimeout(r, 2));
-  await new Promise((r) => setTimeout(r, 250));
-}
-
 // A wave write drafts up to five sections at once. Each call used to compare
 // the ledger with the cap on its own, and the ledger row is written only when
 // a call returns, so every section of the wave passed against the same total
@@ -505,9 +480,8 @@ test('calls running at the same time each hold their output limit against the ca
   assert.deepEqual(results.map((r) => r.status), Array(5).fill('fulfilled'), 'the calls that waited ran once there was room, and none was refused');
   assert.equal(count.started, 5);
   assert.equal(count.mostInFlight, 2, 'never more than two at once');
-  const rows = costRows(root);
-  assert.equal(rows.length, 5, 'every call is in the ledger');
-  const total = rows.reduce((n, row) => n + Number(row['costUsd']), 0);
+  assert.equal(costRows(root).length, 5, 'every call is in the ledger');
+  const total = costTotal(root);
   assert.ok(total <= 2 * limit + (limit - estimate), `the ledger holds ${total}, more than the cap and one call's limit less its estimate`);
 
   // Once those calls are in the ledger, what they held is free again. A hold that was
@@ -543,7 +517,7 @@ test('calls that use all of their output limit take the paper at most one call\'
   open();
   assert.deepEqual((await within(Promise.all(runs), 'the five calls')).sort(), ['ran', 'ran', 'refused', 'refused', 'refused']);
   assert.equal(count.started, 2, 'the refused calls never reached the provider');
-  const total = costRows(root).reduce((n, row) => n + Number(row['costUsd']), 0);
+  const total = costTotal(root);
   assert.ok(total <= cap + (limit - estimate) + 1e-9, `the ledger holds ${total}, past the cap ${cap} by more than one call's limit less its estimate`);
 });
 
@@ -572,7 +546,7 @@ test('five write calls started together on a paper with $4.00 spent of the $5 ca
   assert.equal(count.mostInFlight, 1, 'one call at a time');
   const rows = costRows(root);
   assert.equal(rows.length, 2, 'the seed row and the one call');
-  assert.ok(Math.abs(rows.reduce((n, row) => n + Number(row['costUsd']), 0) - (4 + ran[0]!.value.costUsd!)) < 1e-9);
+  assert.ok(Math.abs(costTotal(root) - (4 + ran[0]!.value.costUsd!)) < 1e-9);
   assert.ok(Math.abs(ran[0]!.value.costUsd! - 0.808) < 1e-9, `the call cost ${ran[0]!.value.costUsd}`);
 });
 
@@ -742,13 +716,13 @@ test('a wave write of five sections on a paper with $4.00 spent of the $5 cap dr
   const slugs = ['s1', 's2', 's3', 's4', 's5'] as const;
   const dir = wavePaper('pensmith-cap-wave-', slugs);
   spent(dir, [['write-1', 4.00]]);
-  const run = scriptedCli(COSTLY_DRAFTER, { PENSMITH_COST_CAP_USD: undefined, COSTLY_IN: '2000', COSTLY_OUT: '40000' });
+  const run = costlyCli();
   const r = run(dir, ['write']);
   try {
     assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
     const rows = costRows(dir);
     assert.equal(rows.length, 2, `the seed row and one call: ${JSON.stringify(rows)}`);
-    assert.ok(Math.abs(rows.reduce((n, row) => n + Number(row['costUsd']), 0) - 4.808) < 1e-9, 'the paper spent $4.808');
+    assert.ok(Math.abs(costTotal(dir) - 4.808) < 1e-9, 'the paper spent $4.808');
     const drafted = draftedSections(dir, slugs);
     assert.equal(drafted.length, 1, `one section was drafted: ${drafted.join(', ')}`);
     for (const slug of slugs.filter((s) => !drafted.includes(s))) {
@@ -770,7 +744,7 @@ test('a wave write one section at a time on a paper with $4.00 spent of the $5 c
   const slugs = ['s1', 's2', 's3', 's4', 's5'] as const;
   const dir = wavePaper('pensmith-cap-wave-serial-', slugs);
   spent(dir, [['write-1', 4.00]]);
-  const run = scriptedCli(COSTLY_DRAFTER, { PENSMITH_COST_CAP_USD: undefined, COSTLY_IN: '2000', COSTLY_OUT: '40000' });
+  const run = costlyCli();
   const r = run(dir, ['write', '--max-parallel', '1']);
   try {
     assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
@@ -789,14 +763,14 @@ test('a wave write one section at a time on a paper with $4.00 spent of the $5 c
 test('a wave write of five sections on a fresh paper drafts all five under the default cap', () => {
   const slugs = ['s1', 's2', 's3', 's4', 's5'] as const;
   const dir = wavePaper('pensmith-cap-wave-fresh-', slugs);
-  const run = scriptedCli(COSTLY_DRAFTER, { PENSMITH_COST_CAP_USD: undefined, COSTLY_IN: '2000', COSTLY_OUT: '40000' });
+  const run = costlyCli();
   const r = run(dir, ['write']);
   try {
     assert.equal(r.status, 0, `stdout=${r.stdout} stderr=${r.stderr}`);
     assert.deepEqual(draftedSections(dir, slugs), [...slugs], 'every section was drafted');
     const rows = costRows(dir);
     assert.equal(rows.length, 5);
-    assert.ok(Math.abs(rows.reduce((n, row) => n + Number(row['costUsd']), 0) - 5 * 0.808) < 1e-9, 'five calls of $0.808');
+    assert.ok(Math.abs(costTotal(dir) - 5 * 0.808) < 1e-9, 'five calls of $0.808');
     assert.doesNotMatch(r.stderr, /cost cap/, r.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
