@@ -44,8 +44,11 @@
 // iD, an address or a funding line in the form of a field, and a masked e-mail
 // address ("jane.roe at example.org") end the list as an e-mail address does,
 // and none of them, a name after an honorific ("Dr. Jane Roe") or a name with
-// an affiliation's number after it ("Jane Roe 1") is joined to a title. As the
-// first line, any of them is asked about, as any first line is.
+// an affiliation's number after it ("Jane Roe 1") is joined to a title. A
+// title's own last line that holds the same words is ("Funding: A Review",
+// "Type 2 Diabetes", "Dr. Strangelove Revisited"); one that cannot be told from
+// them is not, so less is sent. As the first line, any of them is asked about,
+// as any first line is.
 // The PDF's text stays local.
 
 import { search as crossrefSearch } from './sources/crossref.js';
@@ -430,8 +433,10 @@ const NAME_JOINERS = new Set(['and', 'by', 'et', 'al']);
  * line that names one of `c`'s authors by a change of case or as a word
  * (namedIn) and holds nothing a title does: no word of a title (TITLE_WORDS),
  * no lower case word but a particle or a joiner of names, and, past four
- * words, the names of two of `c`'s authors. A line that only names an author
- * ("A reply to Roe", "Comment on Roe et al.") is a title's own.
+ * words, the names of two of `c`'s authors; or names followed by what a byline
+ * prints after them, or joined by another language's "and" (bylineWithMore). A
+ * line that only names an author ("A reply to Roe", "Comment on Roe et al.") is
+ * a title's own.
  */
 function namesItsAuthors(c: NamedWork, line: string): boolean {
   const byline = bylineOf(line);
@@ -441,7 +446,69 @@ function namesItsAuthors(c: NamedWork, line: string): boolean {
     const lower = w.toLowerCase();
     return NAME_JOINERS.has(lower) || (/^\p{Ll}/u.test(w) ? PARTICLE.test(w) : !TITLE_WORDS.has(lower));
   };
-  return words.every(isName) && (words.length <= 4 ? namedIn(c, [line]) : namedKeys(c, [line]).length >= 2);
+  if (words.every(isName) && (words.length <= 4 ? namedIn(c, [line]) : namedKeys(c, [line]).length >= 2)) return true;
+  return bylineWithMore(c, line);
+}
+
+// What a byline sets before its names, besides "by".
+const BYLINE_LEAD = /^\W*(?:[Ww]ritten\s+by|[Bb]y|[Pp]ar|[Pp]or)\s+/u;
+// The words that join two names as "and" does, in the languages bylines are set in, and "with".
+const JOINED_BY = /\s(?:und|en|och|og|ve|et|with)(?=\s)/gu;
+// The kinds of group that authors write for, or that a paper is signed by.
+const GROUP = '(?:[Cc]ollaborations?|[Cc]onsortium|[Tt]eam)';
+const WRITTEN_FOR = `(?:${GROUP}|(?:[Ww]orking\\s+|[Ss]tudy\\s+)?[Gg]roup|[Ii]nvestigators|[Cc]ommittee|[Ss]ociety)`;
+// What a byline prints after its names, to the line's end: "on behalf of the
+// ATLAS Collaboration", "for the XYZ Collaboration", "and the XYZ team",
+// "(eds.)", "corresponding author", "supervised by John Doe". A group is named
+// in capitals, so "and the history of the XYZ team" is none of them.
+const BYLINE_TAIL = new RegExp(
+  String.raw`[\s,;(]+(?:` +
+    [
+      String.raw`on\s+behalf\s+of(?:\s.*)?`,
+      String.raw`(?:(?:for|and|with)\s+)?the\s+(?:(?:[^\s\p{Ll}]\S*|of|for|and)\s+){0,8}${WRITTEN_FOR}`,
+      String.raw`(?:[Ee]ds?|[Ee]ditors?)`,
+      String.raw`(?:the\s+)?corresponding\s+authors?`,
+      String.raw`supervised\s+by\s+\p{Lu}.*`,
+    ].join('|') +
+    String.raw`)\W*$`,
+  'u',
+);
+// The tail that stands for names the byline leaves out: "and others", "and colleagues".
+const OTHERS_TAIL = /[\s,;]+(?:and|&)\s+(?:others|colleagues)\W*$/u;
+// The lower-case words of those patterns, for a byline set in capitals.
+const CAPITAL_BYLINE_WORDS = /\b(?:written by|by|par|por|und|en|och|og|ve|et|and|with|on behalf of|for|of|the|others|colleagues|corresponding authors?|supervised by)\b/giu;
+// A paper signed by a group called after one person: "The Roe Collaboration".
+const GROUP_BYLINE = new RegExp(String.raw`^\W*[Tt]he\s+([^\s\p{Ll}]\S*)\s+${GROUP}\W*$`, 'u');
+
+/**
+ * Whether `line` starts with names, one of them an author of `c`, and prints
+ * nothing else but what a byline does: a lead before them (BYLINE_LEAD),
+ * another language's "and" between them (JOINED_BY), and a tail after them
+ * (BYLINE_TAIL, OTHERS_TAIL); or is the name of a group called after an author
+ * (GROUP_BYLINE). A title can start with an author's name too ("Roe and Doe
+ * revisited", "Roe with Applications", "Roe Theorem for the Plane"), so any
+ * other words after the names make the line a title's, each name must be set
+ * with a given name or initials, and the author's is a name's last word.
+ * "Jane Roe with Deep Graphs" and "Jane Roe en Nueva York" read as two names
+ * do, so names joined by such a word must hold two of `c`'s authors, and
+ * "Revisiting Roe and others" reads as "Jane Roe and others" does, so before
+ * "and others" one name counts only with initials.
+ */
+function bylineWithMore(c: NamedWork, line: string): boolean {
+  const cased = /\p{Ll}/u.test(line) ? line : line.replace(CAPITAL_BYLINE_WORDS, (w) => w.toLowerCase());
+  const group = GROUP_BYLINE.exec(cased)?.[1];
+  if (group !== undefined) return shareNamed(c, bylineWords(group)) > 0;
+  const more = cased.replace(BYLINE_LEAD, '').replace(BYLINE_TAIL, '');
+  const run = more.replace(OTHERS_TAIL, '');
+  const listed = run.replace(/\s+et al\b\.?/iu, '');
+  const text = listed.replace(JOINED_BY, ' and');
+  const names = bylineOf(text)?.names ?? (signature(text) ? [text] : undefined);
+  if (names === undefined || !surelyNamesOf(names)) return false;
+  const parts = names.map((n) => n.split(/\s+/).filter((t) => !/^\p{Ll}$/u.test(t)));
+  if (run !== more && names.length < 2 && !parts[0]!.some((t) => INITIALS.test(t))) return false;
+  const family = (tokens: readonly string[]): string => tokens.filter((t) => !INITIALS.test(t)).at(-1) ?? '';
+  const authors = parts.filter((tokens) => shareNamed(c, bylineWords(family(tokens))) > 0).length;
+  return parts.every((tokens) => tokens.length >= 2) && authors >= (text === listed ? 1 : 2);
 }
 
 /** The BYLINE_LINES opening lines after line `last`, where the byline of a title printed on lines up to `last` is. */
@@ -855,10 +922,23 @@ const CONTACT_FIELD = new RegExp(
 // letters: "jane.roe at example.org", "jane.roe [at] example.org", "roe (at) example (dot) org". A number is none
 // ("collisions at 5.02 TeV"), nor is a capitalised word ("A Look at Node.js").
 const MASKED_EMAIL = /(?<![\p{L}\p{N}._-])[\p{Ll}\p{N}._-]+\s*(?:[(\[{]at[)\]}]|\s+at\s+)\s*(?:[\p{Ll}\p{N}-]+\s*(?:[(\[{]dot[)\]}]|\s+dot\s+|\.)\s*)+\p{Ll}{2,24}(?![\p{L}\p{N}])/u;
-// An honorific before a name ("Dr. Jane Roe"): a byline's, not a title's words.
-const HONORIFIC = /^\W*(?:Dr|Prof|Mr|Mrs|Ms|Mx)\.\s+\p{Lu}/u;
-// An affiliation's number after a word ("Jane Roe 1", "Jane Roe1,2", "Roe²").
-const NUMBER_AFTER_WORD = /\p{L}[\s,]*[\p{N}⁰¹²³⁴⁵⁶⁷⁸⁹]/u;
+// "look at" before a site that a lower-case word follows ("users look at example.org pages"): a sentence's, where MASKED_EMAIL reads an address.
+const LOOK_AT = /(?<![\p{L}\p{N}._-])look(?:s|ed|ing)?\s+at\s+(?=[\p{Ll}\p{N}-]+(?:\.[\p{Ll}\p{N}-]+)+\s+\p{Ll})/gu;
+// A field whose word also starts a title with a subtitle ("Funding: A Review"), with what it holds.
+const WORDED_FIELD = /^\W*(?:address|funding|affiliations?|acknowledg(?:e)?ments?)\s*:\s*(.*)$/iu;
+// What such a field holds and a title's words do not: a number, a comma or a semicolon (an address, a list), a funder or another body, thanks.
+const FIELD_VALUE =
+  /[\p{N},;]|\b(?:grants?|gifts?|awards?|fund(?:s|ed|ing)?|fellowships?|scholarships?|support(?:s|ed)?|foundations?|council|ministry|agency|trust|company|group|office|society|association|network|program(?:me)?|project|commission|board|bank|union|organi[sz]ation|national|inc|ltd|gmbh|none|thanks?|grateful|we|authors?)\b/iu;
+// The words that make what follows a field's colon a title: a question, or a word titles end a phrase with ("A Review", "A History of Streets", "Forms and Functions").
+const SUBTITLE =
+  /^(?:how|why|what|when|where|does|do|is|are|can|should)\s|\?\W*$|\b(?:reviews?|surveys?|theor(?:y|ies)|stud(?:y|ies)|histor(?:y|ies)|overview|analysis|introduction|perspectives?|framework|models?|guide|primer|approach|comparison|critique|synthesis|taxonomy|typology|practices?|forms?|functions?|causes|consequences|patterns|trends)(?=\W*$|\s+(?:of|in|for|on|and|from|to)\s)/iu;
+// An honorific before a name ("Dr. Jane Roe"), one that a byline sets ("Dr.", "Prof.") or another.
+const HONORIFIC = /^\W*(?:(Dr|Prof)|Mr|Mrs|Ms|Mx)\.\s+(?=\p{Lu})/u;
+// The words of a title after a name in it ("Dr. Strangelove Revisited").
+const NAMED_TITLE_END = /\s(?:Revisited|Reconsidered|Reloaded|Redux|Returns|Explained)\b/u;
+// The affiliation marks that end a name: a number set against it ("Jane Roe1", "Roe²"), a list of them ("Jane Roe 1,2"), one with a mark or a
+// comma after it, or a lone one that a list of affiliations starts with ("Jane Roe 1"). Any other lone number is a title's ("World War 2").
+const NAME_MARKS = /\p{L}(?:\p{No}|\s*\d{1,2}(?!\d)(?=\s*[,;*∗†‡§¶&\d]|\s+and\b)|\d{1,2}(?!\d)|\s+1\d?(?!\d))[\s,;*∗†‡§¶&\p{No}\d]*(?:\band\s*)?$/u;
 
 /** Whether `line` is a contact address (an e-mail address, masked or not) or a contact field (CONTACT_FIELD): none of it is part of a title. */
 function contactLine(line: string): boolean {
@@ -866,15 +946,70 @@ function contactLine(line: string): boolean {
 }
 
 /**
+ * Whether what `line` holds of a contact address or field (contactLine) is a
+ * title's words: "users look at example.org pages", or a field's word before
+ * a subtitle ("Funding: A Review", "Address: Forms and Functions"). A value
+ * that cannot be told from a subtitle ("Funding: Science Europe", "Address:
+ * The Old Rectory") is read as the field's: the title is then searched for
+ * without its last line, which can still find the work, and a field's value
+ * that was sent cannot be taken back.
+ */
+function titleOverContact(line: string): boolean {
+  const rest = line.replace(LOOK_AT, '');
+  if (!contactLine(rest)) return true;
+  const value = WORDED_FIELD.exec(rest)?.[1];
+  return value !== undefined && !contactLine(value) && !FIELD_VALUE.test(value) && !AFFILIATION.test(value) && SUBTITLE.test(value);
+}
+
+/**
+ * Whether `line` is a person's name after an honorific ("Dr. Jane Roe", "Dr.
+ * Roe", "Prof. Jane Roe, head of the group"), not a title that starts with one
+ * ("Dr. Strangelove Revisited", "Mr. Robot"). The capitalised words after it
+ * are a name unless a title's word is among them. One alone is a name after
+ * "Dr." or "Prof.", as a byline sets its authors, and after "Mr." and the like
+ * only where a comma, a bracket or a number follows it. "Dr. Strangelove" and
+ * "Dr. Strangelove in the Age of Networks" are thus read as names, and are not
+ * sent.
+ */
+function honouredName(line: string): boolean {
+  const honorific = HONORIFIC.exec(line);
+  if (!honorific) return false;
+  const tokens = line.slice(honorific[0].length).split(/\s+/);
+  const stop = tokens.findIndex((t) => !/^\p{Lu}/u.test(t) && !PARTICLE.test(t));
+  const run = tokens.slice(0, stop < 0 ? tokens.length : stop);
+  const comma = run.findIndex((t) => /[,;:]$/.test(t));
+  const name = comma < 0 ? run : run.slice(0, comma + 1);
+  if (NAMED_TITLE_END.test(name.join(' ')) || hasTitleWord(name.filter((t) => !/^and$/i.test(t)))) return false;
+  const set = /[,;]$/.test(name.at(-1) ?? '') || (comma < 0 && stop >= 0 && /^[^\p{L}]/u.test(tokens[stop]!));
+  return honorific[1] !== undefined || set || name.filter((t) => /^\p{Lu}/u.test(t)).length >= 2;
+}
+
+/**
+ * Whether `line` is a name with an affiliation's number after it (NAME_MARKS),
+ * or names set so with no comma between ("Jane Roe 1 John Doe 2"), or has the
+ * affiliation itself after them. "World War 1" reads as "Jane Roe 1" does, and
+ * is taken for one, so it is not sent; "World War 2" is a title's.
+ */
+function numberedName(line: string): boolean {
+  const byline = bylineOf(line);
+  if (byline === undefined || !surelyNamesOf(byline.names)) return false;
+  if (NAME_MARKS.test(line) || (byline.placed && /\p{L}[\s,]*\p{N}/u.test(byline.text))) return true;
+  const parts = line.split(/[\s,]*\p{N}+[\s,]*/u);
+  return parts.length > 2 && parts.at(-1) === '' && parts.slice(0, -1).every((p) => surelyNames(p));
+}
+
+/**
  * Whether `line`, under a line that runs on, can be the rest of that title: no
- * contact address or field (contactLine), and none of what a title candidate is
+ * contact address or field (contactLine, but for a title's own words:
+ * titleOverContact), and none of what a title candidate is
  * not (a notice's heading, a sidebar's field, page furniture: titleCandidate,
  * but for its length, since a title's last line can be one short word, and for
  * labels, which are no secret and are the words a title wraps onto: "Neural
  * Networks"), no affiliation (an affiliation word with no lower case word but
  * the ones an institution's name is set with) and no byline that is surely one
  * (certainNamesNoTitle: two names, or a name with initials; or a name set after
- * an honorific, or with an affiliation's number after it). A lone name of two
+ * an honorific, honouredName, or with an affiliation's number after it,
+ * numberedName). A lone name of two
  * words is not one, since a last line in title case reads the same ("Deep
  * Learning"), nor is a name with a star or a dagger ("Jane Roe*"), which reads
  * as a title's last line with a footnote mark. What follows a title is not
@@ -882,13 +1017,13 @@ function contactLine(line: string): boolean {
  */
 function wrapsOnto(line: string): boolean {
   return (
-    !contactLine(line) &&
+    (!contactLine(line) || titleOverContact(line)) &&
     titleLike(line, 0) &&
     !notTheWorkHeading(line) &&
     !sidebarField(line) &&
     !affiliationLine(line) &&
-    !HONORIFIC.test(line) &&
-    !(NUMBER_AFTER_WORD.test(line) && bylineOf(line) !== undefined) &&
+    !honouredName(line) &&
+    !numberedName(line) &&
     !certainNamesNoTitle(line)
   );
 }

@@ -1047,6 +1047,44 @@ test('a title is the first line alone when what follows is a mark, a byline, a l
   }
 });
 
+// A byline prints more than names: whom the authors write for, that others
+// wrote it too, who edited it, or another language's "and". Each of these is the
+// only line that names the authors, or is followed by a plain byline.
+const BYLINES = [
+  'J. Roe on behalf of the ATLAS Collaboration', 'J. Roe, J. Doe, for the XYZ Collaboration', 'J. ROE ON BEHALF OF THE ATLAS COLLABORATION',
+  'Jane Roe und John Doe', 'JANE ROE UND JOHN DOE', 'Jane Roe en John Doe', 'Jane Roe och John Doe', 'Jane Roe og John Doe', 'Jane Roe ve John Doe',
+  'Jane Roe with John Doe', 'J. Roe et al. on behalf of the ATLAS Collaboration', 'par Jane Roe', 'por Jane Roe', 'written by Jane Roe',
+  'Jane Roe and John Doe (eds.)', 'Jane Roe, John Doe (editors)', 'Jane Roe, John Doe, and others', 'Jane Roe, John Doe and colleagues',
+  'Jane Roe, corresponding author', 'Jane Roe, supervised by John Doe',
+  'Jane Roe 1, John Doe 2 and the XYZ team', 'The Roe Collaboration',
+];
+
+test('a byline that holds more than names is a byline, through a title search, a printed DOI and the reading of an open-access PDF', async () => {
+  for (const byline of BYLINES) {
+    for (const lines of [[WORK.title, byline, 'Abstract', 'We study.'], page(byline)]) {
+      assert.equal((await foundOf(lines)).doi, '10.0000/pensmith-two-line-short', lines.join(' / '));
+      const printed = await foundOf([...lines, SHORT_DOI_LINE]);
+      assert.equal(printed.via, 'the DOI printed in the PDF (10.0000/pensmith-two-line-short)', lines.join(' / '));
+      assert.equal(pdfIdentity(lines.join('\n'), WORK).kind, 'confirmed', lines.join(' / '));
+    }
+  }
+});
+
+// The names must be the line's subject and what follows them a byline's: words
+// of a title after an author's name, or before it, are the title's own.
+test('a line under the title that names an author and goes on in a title\'s words is its continuation', async () => {
+  for (const second of [
+    'Roe and Doe revisited', 'Jane Roe versus the world', 'Jane Roe and John Doe on graph signals', 'Roe with applications', 'Roe with Applications',
+    'Roe Theorem for the Plane', 'Roe Theorem for the Study Group', 'Roe and Doe for the win', 'Revisiting Roe and others', 'Revisiting Roe and colleagues',
+    'Jane Roe with Deep Graphs', 'Jane Roe en Nueva York', 'Jane Roe and the history of the XYZ team', 'Comment on Roe et al.', 'A note for the Roe Collaboration', 'The history of the Roe Collaboration', 'The Failed Roe Collaboration',
+    'Lessons from Jane Roe and others',
+  ]) {
+    const lines = page(second);
+    assert.equal(pdfIdentity(lines.join('\n'), WORK).kind, 'uncertain', lines.join(' / '));
+    for (const pdf of [lines, [...lines, SHORT_DOI_LINE]]) assert.doesNotMatch(await reasonOf(pdf), /could not be searched/, pdf.join(' / '));
+  }
+});
+
 // A line longer than a mark that goes on, or that is no label, still does.
 test('a subtitle, a longer edition or a version under the title is its continuation', async () => {
   for (const second of ['2020 Edition', 'Part II: Theory', 'A Survey', 'Extended Version', 'Revisited', 'A reply to Roe and Doe']) {
@@ -1113,6 +1151,28 @@ test('a title that runs on is not joined to a telephone number, an ORCID iD, an 
     'Dr. Jane Roe',
     'Jane Roe 1',
     'Jane Roe1,2',
+    'Jane Roe 1,2',
+    'Jane Roe 2,',
+    'Jane Roe²',
+    'Jane Roe 1 John Doe 2',
+    'Dr. Roe',
+    'Dr. Roe 1',
+    'Dr. Roe and Dr. Doe',
+    'Dr. Jane Roe Physics',
+    'Funding: Siemens and Philips',
+    'Funding: WHO Europe',
+    'Funding: Office for Policy Studies',
+    'Prof. Dr. Jane Roe',
+    'Mr. Jane Roe',
+    'Funding: Swiss National Science Foundation',
+    'Funding: A grant from the Swiss National Science Foundation',
+    'Funding: WHO',
+    'Address: Paris and London',
+    'Affiliation: Example Company',
+    'Acknowledgments: The authors thank Jane Roe',
+    'Acknowledgment: A Roe',
+    'please look at jane.roe at example.org',
+    'write to roe at example.org for the data',
     'Jane Roe (jane.roe at example.org)',
     'jane.roe [at] example.org',
   ]) {
@@ -1120,6 +1180,10 @@ test('a title that runs on is not joined to a telephone number, an ORCID iD, an 
     assert.equal(searched[0], 'A Careful Study of Methods for', `${under}: ${JSON.stringify(searched)}`);
     // Nor is the line asked about under the title, as a title of its own.
     assert.deepEqual(searched, ['A Careful Study of Methods for'], `${under}: ${JSON.stringify(searched)}`);
+  }
+  // A name after an honorific with other words after it is not joined either.
+  for (const under of ['Dr. Jane Roe, supervisor of the work', 'Dr. JANE ROE AND JOHN DOE, editors', 'Dr. Roe on behalf of the ATLAS Collaboration']) {
+    assert.equal(titleSearches(['A Careful Study of Methods for', under, 'Abstract'].join('\n'))[0], 'A Careful Study of Methods for', under);
   }
 });
 
@@ -1132,8 +1196,23 @@ test('a title that runs on is still joined to a last line that begins with the w
   assert.deepEqual(titleSearches(['Studies of heavy ion production in', 'Pb-Pb collisions at 5.02 TeV', 'Abstract'].join('\n')), ['Studies of heavy ion production in Pb-Pb collisions at 5.02 TeV']);
   assert.deepEqual(titleSearches(['Privacy and Security in', 'Mobile 5G Networks', 'Abstract'].join('\n')), ['Privacy and Security in Mobile 5G Networks']);
   assert.deepEqual(titleSearches(['Practical Debugging for', 'A Look at Node.js', 'Abstract'].join('\n')), ['Practical Debugging for A Look at Node.js']);
+  // A number with a word after it, or one that no affiliation list starts with, is the title's; so is an honorific or a field's word before a title's words.
+  for (const last of [
+    'Type 2 Diabetes', 'Windows 10 Users', 'Phase 3 Trials', 'World War 2', 'Sars Cov 2', 'Figure 1 Captions', 'Jane Austen 200 Years On',
+    'Dr. Strangelove Revisited', 'Mr. Robot',
+    'Funding: A Review', 'Address: Forms and Functions', 'Affiliation: Does It Matter?', 'Acknowledgment: A Theory',
+    'users look at example.org pages',
+  ]) {
+    assert.deepEqual(titleSearches(['A Careful Study of Methods for', last, 'Abstract'].join('\n')), [`A Careful Study of Methods for ${last}`]);
+  }
   // A name or a title with a star after it reads alike, and the last line is the title's.
   assert.deepEqual(titleSearches(['Efficient Methods for', 'Deep Learning*', 'Abstract'].join('\n')), ['Efficient Methods for Deep Learning*']);
+});
+
+// The whole wrapped title is what Crossref holds the work by: cut at its first line, it is another title and finds nothing.
+test('a work whose wrapped title ends in a number and a word is found by its whole title', async () => {
+  const found = await foundOf(['Effects of sleep loss in patients with', 'Type 2 Diabetes', SHORT_BYLINE, 'Abstract', 'We study.']);
+  assert.equal(found.doi, '10.0000/pensmith-wrapped-number');
 });
 
 test('a title that wraps is still one search, whatever its last line holds', () => {

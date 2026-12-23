@@ -236,6 +236,18 @@ test('add refuses a PDF whose title goes on in a part marker, a year or a line t
   }
 });
 
+// A byline can name whom the authors write for, or join them by another language's "and", and be the only line that names them.
+test('add takes a PDF whose only byline holds more than names', () => {
+  for (const byline of ['J. Roe on behalf of the ATLAS Collaboration', 'Jane Roe und John Doe', 'Jane Roe, John Doe, and others']) {
+    const lines = ['Graph signals on sensor networks', byline, 'Abstract', 'We study graph signals on sensor networks.'];
+    for (const pdf of [lines, [...lines, 'See also https://doi.org/10.0000/pensmith-two-line-short']]) {
+      const r = addPdf(pdf);
+      assert.equal(r.status, 0, `${byline}: ${r.out}`);
+      assert.equal(r.entries[0]!.DOI, '10.0000/pensmith-two-line-short', byline);
+    }
+  }
+});
+
 // What leaves the machine for a title search is the PDF's own text, and a
 // contact address under a line that runs on is not part of a title.
 test('the e-mail address under a byline that runs on is never sent to Crossref', () => {
