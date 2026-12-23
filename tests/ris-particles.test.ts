@@ -50,6 +50,22 @@ test('formatRis: the editors of a chapter keep their particles too', () => {
   assert.match(ris, /^AU {2}- von Luxburg, Ulrike$/m, ris);
 });
 
+// A list that holds something other than a name next to a name (a hand-edited
+// LIBRARY.json is the one way to get one: the library schema checks `author`
+// and `editor`) still keeps the particle of the name. Only the name is read
+// here; what the writer prints for the other element is citation-js's own.
+test('formatRis: a name list with an element that is not a name still keeps the particles of its names', () => {
+  const luxburg = { family: 'Luxburg', 'non-dropping-particle': 'von', given: 'Ulrike' };
+  for (const other of ['junk', null, ['x']]) {
+    const ris = formatRis([
+      entry({ author: [luxburg, other] }),
+      { ...entry({ type: 'chapter', editor: [luxburg, other] }), id: 'k2' },
+    ]);
+    assert.ok(authors(ris).includes('von Luxburg, Ulrike'), `author beside ${JSON.stringify(other)}: ${ris}`);
+    assert.match(ris, /^A2 {2}- von Luxburg, Ulrike$/m, `editor beside ${JSON.stringify(other)}: ${ris}`);
+  }
+});
+
 test('formatRis: the entries it is given are not changed', () => {
   const given = [entry({ author: [{ family: 'Luxburg', 'non-dropping-particle': 'von', given: 'Ulrike' }] })];
   const before = JSON.stringify(given);
