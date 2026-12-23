@@ -46,9 +46,11 @@
 // and none of them, a name after an honorific ("Dr. Jane Roe") or a name with
 // an affiliation's number after it ("Jane Roe 1") is joined to a title. A
 // title's own last line that holds the same words is ("Funding: A Review",
-// "Type 2 Diabetes", "Dr. Strangelove Revisited"); one that cannot be told from
-// them is not, so less is sent. As the first line, any of them is asked about,
-// as any first line is.
+// "Type 2 Diabetes", "Dr. Strangelove Revisited"). A field that cannot be told
+// from a title is not joined, so less is sent; a name can be, where a title
+// has its shape: "Jane Roe 2" reads as "World War 2" does, "Mr. Roe" as "Mr.
+// Robot", and "Jane Roe" as "Deep Learning". As the first line, any of them is
+// asked about, as any first line is.
 // The PDF's text stays local.
 
 import { search as crossrefSearch } from './sources/crossref.js';
@@ -968,8 +970,8 @@ function titleOverContact(line: string): boolean {
  * are a name unless a title's word is among them. One alone is a name after
  * "Dr." or "Prof.", as a byline sets its authors, and after "Mr." and the like
  * only where a comma, a bracket or a number follows it. "Dr. Strangelove" and
- * "Dr. Strangelove in the Age of Networks" are thus read as names, and are not
- * sent.
+ * "Dr. Strangelove in the Age of Networks" are thus read as names and are not
+ * sent, while "Mr. Roe" is read as "Mr. Robot" is, and is.
  */
 function honouredName(line: string): boolean {
   const honorific = HONORIFIC.exec(line);
@@ -988,7 +990,9 @@ function honouredName(line: string): boolean {
  * Whether `line` is a name with an affiliation's number after it (NAME_MARKS),
  * or names set so with no comma between ("Jane Roe 1 John Doe 2"), or has the
  * affiliation itself after them. "World War 1" reads as "Jane Roe 1" does, and
- * is taken for one, so it is not sent; "World War 2" is a title's.
+ * is taken for one, so it is not sent. Any other lone number is a title's
+ * ("World War 2"), so a byline that starts at another number ("Jane Roe 2") is
+ * joined to the title and sent with it.
  */
 function numberedName(line: string): boolean {
   const byline = bylineOf(line);
@@ -1009,7 +1013,7 @@ function numberedName(line: string): boolean {
  * the ones an institution's name is set with) and no byline that is surely one
  * (certainNamesNoTitle: two names, or a name with initials; or a name set after
  * an honorific, honouredName, or with an affiliation's number after it,
- * numberedName). A lone name of two
+ * numberedName, but for the few set as a title's words are). A lone name of two
  * words is not one, since a last line in title case reads the same ("Deep
  * Learning"), nor is a name with a star or a dagger ("Jane Roe*"), which reads
  * as a title's last line with a footnote mark. What follows a title is not
@@ -1033,7 +1037,7 @@ function wrapsOnto(line: string): boolean {
  * TITLE_SEARCHES in all, each one with the lines it wraps onto: a line that
  * ends in a comma or a function word ("... Neural Networks from") goes on to
  * the next, when that line could be the rest of a title (wrapsOnto: no contact
- * address or field, no honorific, no numbered name). What leaves the machine is
+ * address or field, no name that is surely one). What leaves the machine is
  * a would-be title: never a contact address, a line that
  * is only a label, a notice's heading, a sidebar's field ("Keywords: ...",
  * "Corresponding author: ..."), a link, a line of one short word or, as the
