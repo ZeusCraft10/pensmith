@@ -112,6 +112,17 @@ test('Google Scholar\'s arXiv entry (the ID only in its journal field) is compar
   assert.equal(v.status, 0, v.out);
   assert.match(v.record.citations[0]!.reason, /the arXiv record for arXiv:1412\.6980/);
   assert.doesNotMatch(v.record.citations[0]!.reason, /could not be asked/, 'OpenAlex was asked about the work\'s DOI');
+  assert.match(v.record.citations[0]!.reason, /arXiv:1412\.6980 was read from its journal field/);
+});
+
+test('a verdict on an entry whose arXiv ID was read from its text says which field, and one with an identifier field of its own does not', () => {
+  // A note that only mentions a preprint: the entry is compared with it, and the reason says where the ID came from.
+  const noted = verifySection(citingDraft(['kingma2014adam']), scholar({ journal: 'Physics Letters B', note: 'Extends arXiv:1412.6980', title: 'A theory of something else entirely' }));
+  assert.deepEqual(citationVerdicts(noted.record), { kingma2014adam: 'MIS-CITED' }, JSON.stringify(noted.record.citations, null, 1));
+  assert.match(noted.record.citations[0]!.reason, /arXiv:1412\.6980 was read from its note field/);
+  const own = verifySection(citingDraft(['kingma2014adam']), scholar({ eprint: '1412.6980', archiveprefix: 'arXiv' }));
+  assert.deepEqual(citationVerdicts(own.record), { kingma2014adam: 'OK' }, JSON.stringify(own.record.citations, null, 1));
+  assert.doesNotMatch(own.record.citations[0]!.reason, /was read from/);
 });
 
 test('an entry whose arXiv ID sits in its journal field is still compared: a wrong title or year is MIS-CITED', () => {
@@ -126,7 +137,7 @@ test('an entry whose arXiv ID sits in its journal field is still compared: a wro
 const idsOf = (fields: Record<string, string>, csl: Record<string, unknown> = {}): string[] =>
   workIdentifiers(csl, fields).map((i) => `${i.kind}:${i.value}`);
 
-test('workIdentifiers reads one arXiv ID from journal, note or howpublished, as its last arXiv fallback', () => {
+test('workIdentifiers reads one arXiv ID from journal, note or howpublished, only when the entry has no other identifier', () => {
   assert.deepEqual(idsOf({ journal: 'arXiv preprint arXiv:1412.6980' }), ['arxiv:1412.6980']);
   assert.deepEqual(idsOf({ note: 'arXiv:1412.6980' }), ['arxiv:1412.6980']);
   assert.deepEqual(idsOf({ howpublished: 'arXiv preprint arXiv:1412.6980v9' }), ['arxiv:1412.6980']);
@@ -134,6 +145,9 @@ test('workIdentifiers reads one arXiv ID from journal, note or howpublished, as 
   assert.deepEqual(idsOf({ journal: 'CoRR, abs/1412.6980' }), [], 'a bare new-style number is any number');
   // The same ID in two of the fields is one ID.
   assert.deepEqual(idsOf({ journal: 'arXiv preprint arXiv:1412.6980', note: 'arXiv:1412.6980v9' }), ['arxiv:1412.6980']);
+  // The ID says which fields printed it; one that came from an identifier field has none to say.
+  assert.deepEqual(workIdentifiers({}, { journal: 'arXiv preprint arXiv:1412.6980', note: 'arXiv:1412.6980v9' }).map((i) => i.printedIn), [['journal', 'note']]);
+  assert.deepEqual(workIdentifiers({}, { eprint: '1412.6980', archiveprefix: 'arXiv' }).map((i) => i.printedIn), [undefined]);
 });
 
 test('workIdentifiers: a field that names two arXiv IDs, or fields that name two, give none', () => {

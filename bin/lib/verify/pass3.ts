@@ -75,6 +75,7 @@ export async function printedWorkOf(entry: CitedEntry, fields?: Readonly<Record<
 interface BibLike extends CitedEntry {
   DOI?: string;
   URL?: string;
+  type?: string;
 }
 
 /**
@@ -129,7 +130,7 @@ export async function runPass3(
       continue;
     }
     const entry = bibByCitekey.get(q.citekey);
-    const ids = entry ? workIdentifiers({ DOI: entry.DOI, URL: entry.URL }, fieldsByCitekey.get(q.citekey) ?? {}) : [];
+    const ids = entry ? workIdentifiers({ DOI: entry.DOI, URL: entry.URL, type: entry.type }, fieldsByCitekey.get(q.citekey) ?? {}) : [];
     const doiId = ids.find((w) => w.kind === 'doi');
     const arxivId = ids.find((w) => w.kind === 'arxiv');
     const doi = doiId?.value ?? null;

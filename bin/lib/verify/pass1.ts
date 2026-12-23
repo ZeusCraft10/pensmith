@@ -67,7 +67,7 @@ import {
   type RawCitationOptions,
 } from '../citation-grammar.js';
 import { isOfflineMode } from '../network-mode.js';
-import { oneLine } from './verdict-rows.js';
+import { andList, oneLine } from './verdict-rows.js';
 import { arxivDoi, arxivFromDoi, normalizeDoi, sameDoi } from '../doi.js';
 import type { WorkRecord } from '../sources/work-record.js';
 import { listsNoAuthors, matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
@@ -380,15 +380,33 @@ async function verdictForCitekey(
   return r;
 }
 
-/** Look the entry up by its identifiers and compare it with the record found. */
+/**
+ * Look the entry up by its identifiers and compare it with the record found.
+ * An entry whose only identifier is an arXiv ID that its `journal`, `note` or
+ * `howpublished` text prints is compared with that preprint, and the verdict
+ * says so, so the user knows which field to correct.
+ */
 async function checkIdentifiers(
   ctx: CiteContext,
   claimed: BibEntry,
   fields: Record<string, string> | undefined,
   work: ClaimedWork,
 ): Promise<Pass1Result> {
-  const ck = ctx.ck;
   const ids = workIdentifiers(claimed, fields);
+  const r = await checkIds(ctx, claimed, fields, ids, work);
+  const printedIn = ids.length === 1 ? ids[0]!.printedIn : undefined;
+  if (!printedIn) return r;
+  return { ...r, reason: `${r.reason}; the entry has no identifier field of its own, so ${ids[0]!.shown} was read from its ${andList(printedIn)} ${printedIn.length > 1 ? 'fields' : 'field'}` };
+}
+
+async function checkIds(
+  ctx: CiteContext,
+  claimed: BibEntry,
+  fields: Record<string, string> | undefined,
+  ids: WorkId[],
+  work: ClaimedWork,
+): Promise<Pass1Result> {
+  const ck = ctx.ck;
   // Offline (--offline / --dry-run): nothing can be looked up. Saying OK would
   // pass an unchecked citation and FABRICATED would accuse a real one.
   if (isOfflineMode()) {
