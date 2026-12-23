@@ -2833,13 +2833,13 @@ function inEntry(md: string, start: number, end: number): boolean {
 
 // What follows a range of pages that is no part of an entry: a percent sign,
 // a month, or a unit or a count's noun (`5-15 mg`, `21-80 years`, `1-10 per
-// cent`). An entry's pages end its line, or a stop, a bracket, a year, or a
+// cent`, `2-40 ng/ml`). An entry's pages end its line, or a stop, a bracket, a year, or a
 // word that carries on a sentence (`12(3), 45-67 shows`), so only the words
 // that name what was counted stand for a statistic. The test that decides is
 // the context before the volume (volumeIssueInEntry); this one keeps a
 // statistic out even where a list marker or a title-like word precedes it.
 const UNIT_WORDS: ReadonlySet<string> = new Set([
-  'mg', 'g', 'kg', 'µg', 'ug', 'ml', 'l', 'dl', 'mm', 'cm', 'm', 'km', 'mmol', 'mmhg', 'bpm', 'kcal', 'hz', 'khz', 'ms',
+  'ng', 'pg', 'mol', 'nmol', 'iu', 'mg', 'g', 'kg', 'µg', 'ug', 'ml', 'l', 'dl', 'mm', 'cm', 'm', 'km', 'mmol', 'mmhg', 'bpm', 'kcal', 'hz', 'khz', 'ms',
   's', 'sec', 'secs', 'second', 'seconds', 'min', 'mins', 'minute', 'minutes', 'h', 'hr', 'hrs', 'hour', 'hours',
   'day', 'days', 'week', 'weeks', 'month', 'months', 'yr', 'yrs', 'year', 'years', 'old', 'percent', 'percentage',
   'point', 'points', 'pts', 'item', 'items', 'unit', 'units', 'time', 'times', 'case', 'cases', 'patient', 'patients',
@@ -2852,7 +2852,7 @@ const MONTH_WORDS: ReadonlySet<string> = new Set([...MONTHS, ...MONTH_ABBREVIATI
 function unitFollows(after: string): boolean {
   const m = /^[ \t]*(?:(%)|(\p{L}+))/u.exec(after);
   if (!m) return false;
-  if (m[1] !== undefined) return true;
+  if (m[1] !== undefined || /^[ \t]*\p{Ll}{1,4}\/\p{L}/u.test(after)) return true;
   const word = m[2]!;
   if (/^\p{Lu}/u.test(word)) return MONTH_WORDS.has(word.toLowerCase());
   return UNIT_WORDS.has(word) || (word === 'per' && /^[ \t]*per[ \t]+cent\b/u.test(after));
@@ -2861,10 +2861,12 @@ function unitFollows(after: string): boolean {
 // An emphasised or a quoted title that ends right before what follows it: `*Phantom Letters*, `.
 const TITLE_BEFORE = /(?:\*{1,2}[^*\n]{2,}\*{1,2}|_{1,2}[^_\n]{2,}_{1,2}|["“][^"“”\n]{2,}["”])[ \t]*[,.;:]?[ \t]*$/u;
 
-// What introduces a source in a sentence, right before a volume: `See`,
-// `as`, `in`, `and`, a DOI or a link, or a typed locator (`vol. 2, pp. 4-5,`).
-// A statistic's lead is a verb or a noun (`was`, `grew`, `range:`).
-const SOURCE_LEAD = /(?<![\p{L}\p{N}])(?:see(?:[ \t]+also)?|cf\.?|compare|in|as|and|or|also|per|ibid\.?)[ \t]*[,:]?[ \t]*$/iu;
+// What introduces a source right before a volume: `See`, `as`, a marker or a
+// bracket and `and` (`[2] and 12(3), 45-67`), a DOI or a link, or a typed
+// locator (`vol. 2, pp. 4-5,`). A statistic's lead is a verb, a noun or a
+// label (`was`, `grew`, `range:`, `Group A:`), and `and` after a word joins
+// two measures (`54 (12), 21-80 in group A and 51 (11), 20-79`).
+const SOURCE_LEAD = /(?<![\p{L}\p{N}])(?:see(?:[ \t]+also)?|as)[ \t]*[,:]?[ \t]*$|[\])][ \t,]*(?:and|or)[ \t]*$/iu;
 const IDENTIFIER_BEFORE = /(?:\b10\.\d{4,9}\/\S+|https?:\/\/\S+|\bwww\.\S+)[ \t]*[,;]?[ \t]*$/u;
 const LOCATOR_BEFORE = /\b(?:vol|no|pp?)\.[ \t]*[\w–-]+[ \t]*[,;][ \t]*$/iu;
 
@@ -2882,7 +2884,11 @@ const authorAndYearBefore = (): RegExp =>
  * may be any word.
  */
 function afterTitleWords(before: string): boolean {
+  // A label (`Group A:`, `Mean Age:`) names what a number measures.
+  if (/[:;][ \t]*$/.test(before)) return false;
   const words = before.trimEnd().replace(/[,;]$/, '').split(/[ \t]+/).filter(Boolean);
+  // A title never ends in a small word (`Group A and 51 (11), 20-79`).
+  if (TITLE_SMALL_WORDS.has(words.at(-1) ?? '')) return false;
   let i = words.length;
   while (i > 0 && (/^[*_"“'‘([]*\p{Lu}/u.test(words[i - 1]!) || TITLE_SMALL_WORDS.has(words[i - 1]!))) i -= 1;
   // A small word that opens the run belongs to the sentence, not to the title.
@@ -2892,22 +2898,31 @@ function afterTitleWords(before: string): boolean {
 
 /**
  * Whether the volume, issue and pages from `start` to `end` stand in an
- * entry, not in a statistic (`mean (SD), range: 34 (8), 21-60 years`): on a
- * list item's line, after a title in emphasis or in quotes, after the
- * title-like words of a journal (`Ghost Monthly 12(3)`), after an author
- * and year on the line, or after what introduces a source (SOURCE_LEAD, a
- * DOI, a typed locator). Never before a unit, a month or a percent sign. A
- * formula Pandoc prints as typed is typed text, whatever stands before it. A
- * statistic in a table's cell has none of that context before it, so a table
- * needs no rule of its own, and a one-column table that Pandoc prints around
- * a formula the grammar misread still holds a typed entry.
+ * entry, not in a statistic (`mean (SD), range: 34 (8), 21-60 years`): in a
+ * list item with a sentence before it, after a title in emphasis or in
+ * quotes, after the title-like words of a journal (`Ghost Monthly 12(3)`),
+ * after an author and year on the line, or after what introduces a source
+ * (SOURCE_LEAD, a DOI, a typed locator). Never before a unit, a month or a
+ * percent sign. A formula Pandoc prints as typed is typed text, whatever
+ * stands before it. A statistic in a table's cell has none of that context
+ * in its own cell, so a table needs no rule of its own, and a one-column
+ * table that Pandoc prints around a formula the grammar misread still holds
+ * a typed entry.
  */
 function volumeIssueInEntry(md: string, start: number, end: number, r: TypedReading): boolean {
   if (r.numericInMath(start)) return true;
   if (unitFollows(md.slice(end, end + 40))) return false;
-  const before = md.slice(md.lastIndexOf('\n', start - 1) + 1, start);
+  const line = md.slice(md.lastIndexOf('\n', start - 1) + 1, start);
+  // What stands before the volume in its own cell: a pipe, a tab or a gap of
+  // spaces ends the cell of a table, and a label in the cell before is no
+  // title of this one (`Mean Age    54 (12), 21-80`).
+  const before = line.split(/\||\t| {2,}/).pop()!;
+  // A list item whose text has ended a sentence before the volume (`Authors.
+  // Title. journal 12(3), 45-67`) is an entry; a bullet that names a measure
+  // and its value (`- Age, mean (SD), range: 34 (8), 21-60`) is none.
+  const itemWithSentence = LIST_ITEM_LINE.test(line) && /[.?!]["”’*_)]*[ \t]/.test(line.replace(LIST_ITEM_LINE, ''));
   return (
-    LIST_ITEM_LINE.test(before) || TITLE_BEFORE.test(before) || afterTitleWords(before) || authorAndYearBefore().test(before) ||
+    itemWithSentence || TITLE_BEFORE.test(before) || afterTitleWords(before) || authorAndYearBefore().test(before) ||
     SOURCE_LEAD.test(before) || IDENTIFIER_BEFORE.test(before) || LOCATOR_BEFORE.test(before)
   );
 }
@@ -3331,7 +3346,11 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
         blockStart = true;
         continue;
       }
-      if (blockStart && endsHeadingScope(rows, i)) break;
+      // Under a heading that may name something else, a heading-like line ends
+      // the scope once an entry has been read; before that it is a label of
+      // the list (`**Books**`, `Primary Sources`). A reference list's own
+      // heading is divided by such labels, so only a `#` heading ends it.
+      if (blockStart && !h.sure && lines.some((l) => l.entry) && endsHeadingScope(rows, i)) break;
       if (blockStart) paragraph += 1;
       blockStart = false;
       const at = from + line.start + line.text.indexOf(trimmed);

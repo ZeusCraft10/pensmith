@@ -58,6 +58,20 @@ test('a mean and its range typed like a volume, issue and pages is no reference'
   assert.deepEqual(raws('See [@k, 3(2), pp. 1-10].'), []);
 });
 
+test('a measure typed with a label, a rate, a second group or a bullet is no volume, issue and pages either', () => {
+  for (const s of [
+    'Age was 54 (12), 21-80 in group A and 51 (11), 20-79 in group B.',
+    'Group A: 34 (8), 21–60; Group B: 36 (9), 22–58.',
+    'Mean Age: 54 (12), 21-80.',
+    'median PSA 8 (5), 2-40 ng/ml.',
+    '- Age, mean (SD), range: 34 (8), 21–60.',
+    'Mean Age    54 (12), 21-80\n',
+    '| Measure | Value |\n|---|---|\n| Mean Age | 54 (12), 21-80 |',
+  ]) assert.deepEqual(raws(s), [], s);
+  // A bullet that is an entry (a sentence before the journal) still is one.
+  assert.deepEqual(raws('- Doe, Jane. A study of ghosts. ghost studies 12(3), 45-67.\n'), ['12(3), 45-67']);
+});
+
 test('a volume, issue and pages after a journal, a quoted or emphasised title or a list item is a reference', () => {
   assert.deepEqual(raws('Ghost Monthly 12(3), 45-67.'), ['12(3), 45-67']);
   assert.deepEqual(raws('See Ghost Monthly 12(3), 45-67.'), ['12(3), 45-67']);
@@ -83,6 +97,16 @@ test('the year-bearing lines under a bold or a setext "Sources" stop at the next
   // A heading in sentence case, bold or underlined, ends it as well.
   assert.deepEqual(raws(bold.replace('**Findings**', '**Key findings**\n')), SOURCES_ROWS);
   assert.deepEqual(raws(SOURCES_THEN_FINDINGS_SETEXT(KEY).replace('Findings\n--------', 'Key findings\n------------')), ['Sources', '- Parish registers, 1840-1855']);
+});
+
+test('a label before the first entry of a list of sources is no end of it, and a reference list is divided by labels', () => {
+  for (const label of ['Primary Sources', '**Books**']) {
+    assert.deepEqual(raws(`## Sources\n\n${label}\n\nGerald Ghost. 2021. Phantom Title. Phantom Press.\n`), ['## Sources', 'Gerald Ghost. 2021. Phantom Title. Phantom Press.'], label);
+  }
+  assert.deepEqual(
+    raws('Text.\n\n## References\n\n**Books**\n\nGhost, G. 2021. Title. Press.\n\n**Articles**\n\nPhantom, P. 2020. Title. J 3: 1-10.\n'),
+    ['## References', 'Ghost, G. 2021. Title. Press.', 'Phantom, P. 2020. Title. J 3: 1-10.'],
+  );
 });
 
 test('prose bullets about citation counts under "Citations" are no reference list', () => {
