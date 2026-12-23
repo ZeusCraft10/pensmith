@@ -476,9 +476,9 @@ const STAGED: AtomicWriteOptions = { fsync: false };
 const codePointLabel = (codePoint: number): string => `U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
 
 /**
- * pdflatex stopped at a character it has no definition for outside math: not
- * a fault of pensmith's, and one only the paper or the format can mend.
- * pandocExport adds where the character stands.
+ * pdflatex stopped at a character it has no definition for, typed in the text
+ * or inside a formula: not a fault of pensmith's, and one only the paper or
+ * the format can mend. pandocExport adds where the character stands.
  */
 export class TexUnsetCharacterError extends ExportError {
   constructor(
@@ -750,7 +750,7 @@ function escapeUncited(md: string, ignored: readonly Citation[]): string {
 }
 
 /**
- * TeX math commands for a few symbols a paper writes outside math, which a
+ * TeX commands for a few symbols a paper types as the character itself, which a
  * refusal offers as the way to keep them in a PDF. Only symbols whose math
  * form is certain are listed: a letter such as Cyrillic has none.
  */

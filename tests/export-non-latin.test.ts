@@ -84,9 +84,9 @@ test('done --format docx with real Pandoc cites and lists non-Latin works in ful
   }
 });
 
-// A PDF is typeset by pdflatex, which cannot set a character outside math
-// that it has no definition for (≤, −, α, β, any Greek, Cyrillic or CJK
-// letter). That is known before the audit, so `done` tries the PDF first and
+// A PDF is typeset by pdflatex, which cannot set a character it has no
+// definition for, in the text or inside a formula (≤, −, α, β, any Greek,
+// Cyrillic or CJK letter). That is known before the audit, so `done` tries the PDF first and
 // refuses, naming the character, rather than failing after the user has
 // answered the export question and losing the answer.
 
