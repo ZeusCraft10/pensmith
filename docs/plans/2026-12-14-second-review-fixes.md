@@ -3294,6 +3294,26 @@ Depends on R-verifier-3: same functions in the same file.
 
 **Exit:** as the common rules. The rewritten assertions are stricter: every call is accounted for, and a bound on the total is asserted.
 
+**Built (the second fix lane), where it differs from the steps above:**
+- **Step 3, the turn is kept while a call waits.**
+  - `reserveWithinCostCap` runs the whole check, wait included, inside the paper's turn (a semaphore of one). A call that waits keeps its turn, so the calls made after it queue behind it. That gives "in arrival order" with no queue code, and a release never takes the turn, so nothing can deadlock.
+  - The cost is delay only. A later call that the paper has no room for at all is refused when its turn comes, not before the waiting call is let through, and a small call that would fit beside the running ones does not go ahead of a large waiting one. The test of the refusal at once says "with no call waiting ahead of it" for that reason.
+  - A wait ends when a hold is given back. A call that finishes while the check is reading the ledger is noticed through a `finished` counter, so a wake-up is not lost. A configuration error found when a waiting call checks again is thrown, and the next call takes its turn.
+- **A call that costs nothing skips the turn.** An estimate of 0 calls the check without the turn, because the turn is held while a paid call waits and a free call would otherwise queue behind it. It still reads the cap (an unreadable one refuses it as before) and still gives the `warn_at_usd` warning.
+- **Step 1, the holds.** Per paper they are a count of running calls and the sums `estimates` and `limits` (the step's `heldEstimates` and `heldLimits`). The count, not a sum of dollars, says that no other call is running, so the 1e-12 crumb test is gone and the sums are reset when the count reaches 0. `limitUsd` is never below the estimate.
+- **Step 6.** `CostCapExceededError` lost `heldUsd` and the "calls still running" clauses of its message. `byHolds` stays as `readonly byHolds: boolean = false` so that `write.ts` still compiles. P2-T17 removes the branch there, then the field.
+- **The 133 test names its sections differently from the failing-test list.**
+  - The list expects every one of the four other sections to print "not drafted, because the paper is at its cost cap". That line is printed only for a section that had not started when the first refusal landed. With the default five at once every section has started, so each of the four is refused in its own call and prints "REFUSED — this step could take the paper past its cost cap".
+  - The test accepts either line for each of the four, asserts exit 2, 2 ledger rows, $4.808, one section drafted and no "still running". A second test, with `--max-parallel 1`, pins the literal "not drafted" line for sections 3 to 5 and the refusal of section 2.
+  - This follows from `write.ts` being left alone. It is not a weaker assertion: the paper still ends at the same figures.
+- **The 120 library test uses a gate and a 250 ms settle** in place of a generator that waits 50 ms. On the base with a 50 ms wait the first call finished before the third check ran, because the checks take turns and each reads the ledger, so the test passed on the base. The tests of waiting count calls in flight, and the ledger bound after the gate opens does not depend on the window.
+- **The rewritten caps** are 2 × the price of the output limit (about $2.56 on the default write model) in `write-cap-holds.test.ts` and the first rewrite, and 1.5 × in the bound test, so that exactly two calls fit and a third waits with margin on both sides. The two files each run on a data folder of their own, because other test files write `runtime.json` into a shared one and the price of the wave depends on it.
+- **Carried (known, not fixed):**
+  - A call that waits prints nothing. Under the default $5 a wave on a model whose output limit prices near the cap runs one section at a time with no line that says why; the README sentence is the only disclosure, where before those sections were refused with a message. One line on stderr the first time a call waits on a paper would fix it. `write.ts` is where the wave is reported, and P2-T07b and P2-T17 rewrite it.
+  - A hold is in this process only: two `pensmith` processes writing one paper do not see each other's holds.
+  - A waiting call has no timer of its own. It waits as long as the calls running, and those have `http.ts`'s deadlines.
+- **Hand-overs.** P2-T17 removes the `byHolds` branch and field. P2-T23 carries the README cap sentence forward ("Each call running holds its output limit against the cap, …") and the paragraph's first sentence, which no longer mentions running calls.
+
 ### R-compile-4 — A note-style Markdown export writes a citation that stands in a note into that note (M) — wave 11
 
 **Wave 11.** Waits for: R-compile-1. Shares with Phase 2: nothing.
