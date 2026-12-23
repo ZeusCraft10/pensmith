@@ -69,6 +69,10 @@ function maxParallelProblem(raw: unknown): string | null {
 /** Whether `write` is typed with no section number: it drafts every planned section. */
 const waveModeOf = (n: unknown): boolean => n === undefined || n === null || n === '';
 
+/** What the record of a refused `write` names: a number or a `--max-parallel` that is no number, or else the slug. */
+const refusedMode = (args: Record<string, unknown>): 'invalid-input' | 'not-in-outline' =>
+  (!waveModeOf(args['n']) && parseSectionNumber(args['n']) === null) || maxParallelOf(args['max-parallel']) === null ? 'invalid-input' : 'not-in-outline';
+
 /**
  * What `write` refuses in the words it was typed with, in the order it asks:
  * the section number, `--max-parallel`, and the slug (the outline's for the
@@ -292,7 +296,7 @@ export const writeCommand = defineCommand({
     // The outline is read once: the list the slug was checked against is the list the section is drafted from.
     const paperRoot = projectRoot();
     const outlineOf = outlineReadOnce(paperRoot);
-    if (printRefusal(argumentChecks.refusals(args, paperRoot, outlineOf))) return { ok: false, mode: 'refused' };
+    if (printRefusal(argumentChecks.refusals(args, paperRoot, outlineOf))) return { ok: false, mode: refusedMode(args) };
     const n = waveModeOf(args.n) ? null : parseSectionNumber(args.n)!;
     // Inside Claude Code the session drafts, not this process, and no key is
     // looked for; in a terminal there is no drafter to ask without one. Either

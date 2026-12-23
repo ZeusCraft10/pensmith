@@ -68,6 +68,10 @@ function assignedSourcesOf(planPath: string): string[] {
   }
 }
 
+/** What the record of a refused `verify` names: the number, or else the slug (the outline has no such section, or names it otherwise). */
+const refusedStatus = (args: Record<string, unknown>): 'invalid-input' | 'not-in-outline' =>
+  parseSectionNumber(args['n']) === null ? 'invalid-input' : 'not-in-outline';
+
 /** What `verify` refuses in the words it was typed with: the section number, then the slug. */
 export const argumentChecks: ArgumentChecks = {
   refusals: (args, root, outline) => {
@@ -104,7 +108,7 @@ export const verifyCommand = defineCommand({
     // The outline is read once: the list the slug was checked against is the list the section is verified from.
     const root = projectRoot();
     const outlineOf = outlineReadOnce(root);
-    if (printRefusal(argumentChecks.refusals(args, root, outlineOf))) return { ok: false, status: 'refused' };
+    if (printRefusal(argumentChecks.refusals(args, root, outlineOf))) return { ok: false, status: refusedStatus(args) };
     const n = parseSectionNumber(args.n)!;
     const slug = resolveSectionSlug(root, n, args.slug, outlineOf())!; // the check above found it in this list
     const draftPath = sectionDraft(n, slug);

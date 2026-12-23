@@ -72,6 +72,10 @@ const researchUnavailable = (n: number): string =>
   'Run `pensmith research` to search the registries for the paper, or `pensmith add <doi | arXiv ID | PDF>` to add a work, ' +
   `then \`pensmith plan ${n} --force\` to plan the section with it.`;
 
+/** What the record of a refused `plan` names: the first of the three checks of argumentChecks that refuses, as the checks were once separate. */
+const refusedMode = (args: Record<string, unknown>): 'invalid-input' | 'research-unavailable' | 'not-in-outline' =>
+  parseSectionNumber(args['n']) === null ? 'invalid-input' : typeof args['research'] === 'string' ? 'research-unavailable' : 'not-in-outline';
+
 /** What `plan` refuses in the words it was typed with, in the order it asks: the number, `--research`, then the slug. */
 export const argumentChecks: ArgumentChecks = {
   refusals: (args, root, outline) => {
@@ -124,7 +128,7 @@ export const planCommand = defineCommand({
     // RESEARCH.md the router reads as research done, would tell the user the registries hold nothing.
     // The outline is read once: the list the slug was checked against is the list the section is planned from.
     const outlineOf = outlineReadOnce(root);
-    if (printRefusal(argumentChecks.refusals(args, root, outlineOf))) return { ok: false, mode: 'refused' };
+    if (printRefusal(argumentChecks.refusals(args, root, outlineOf))) return { ok: false, mode: refusedMode(args) };
     const n = parseSectionNumber(args.n)!;
     const outline = outlineOf();
     const slug = resolveSectionSlug(root, n, args.slug, outline)!; // the check above found it in this list
