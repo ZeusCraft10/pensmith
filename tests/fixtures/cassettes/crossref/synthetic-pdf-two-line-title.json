@@ -286,7 +286,24 @@
   {
     "scope": "https://api.crossref.org",
     "method": "GET",
-    "path": "/works?query=A%20reply%20to%20Roe&rows=5",
+    "path": "/works?query=Pb-Pb%20collisions%20at%205.02%20TeV&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Results%20at%2013.6%20TeV&rows=5",
     "status": 200,
     "response": {
       "status": "ok",

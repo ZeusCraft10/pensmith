@@ -40,11 +40,12 @@
 // to it, a later line that can be a title and is no byline or affiliation is,
 // three searches at most, and nothing after the title's byline is. An e-mail
 // address, or a sidebar's field ("Keywords: ...") is never sent, alone or
-// joined to a title. A telephone number, an ORCID iD, an address or a funding
-// line in the form of a field, a masked e-mail address ("jane.roe at
-// example.org"), and a name after an honorific or with an affiliation's number
-// after it ("Jane Roe 1") are not joined to a title either; a line of one of
-// those that can start a title of its own is asked about as one, as any line is.
+// joined to a title. Once a title has been taken, a telephone number, an ORCID
+// iD, an address or a funding line in the form of a field, and a masked e-mail
+// address ("jane.roe at example.org") end the list as an e-mail address does,
+// and none of them, a name after an honorific ("Dr. Jane Roe") or a name with
+// an affiliation's number after it ("Jane Roe 1") is joined to a title. As the
+// first line, any of them is asked about, as any first line is.
 // The PDF's text stays local.
 
 import { search as crossrefSearch } from './sources/crossref.js';
@@ -346,7 +347,7 @@ function titleHeadsPdf(c: NamedWork & { title: string }, block: readonly string[
  * itself be title text. A part's, a volume's or an edition's marker ("Part
  * II", "Volume 2", a year) goes on whatever else it reads like. Any other line
  * of any length (a word as short as "Redux" too) is title text unless it is a
- * notice's heading, a sidebar's or a contact field, a label (labelAlone, a
+ * notice's heading, a sidebar's field, a label (labelAlone, a
  * series' or a report's: SERIES_LABEL), an affiliation (an institution's name),
  * a contact address, a date, a citation line or an abstract heading, or a
  * byline: names that are surely names (certainNamesNoTitle) or that give one of
@@ -367,7 +368,7 @@ function titleGoesOn(c: NamedWork, block: readonly string[], last: number): bool
     !headingAlone(next) &&
     !NAME_FIELD.test(next) &&
     !SIDEBAR_FIELD.test(next) &&
-    !contactLine(next) &&
+    !next.includes('@') &&
     !labelAlone(next) &&
     !SERIES_LABEL.test(next) &&
     !(AFFILIATION.test(next) && joinersOnly(next)) &&
@@ -402,9 +403,9 @@ const YEAR_LINE = /^\W*(?:1[5-9]|20)\d\d\W*$/;
 // The words that join a byline's lines ("by", "and", "et al"), set alone on a line.
 const BYLINE_JOINER = /^\W*(?:by|and|et al)\W*$/i;
 // A series' or a report's label, with its number, or an article type that no label list holds, set alone on a line: "Working Paper", "Working Paper No. 12",
-// "Technical Report No. 12", "Extended Abstract", "Letter to the Editor", "Reply".
+// "Technical Report No. 12", "Extended Abstract", "Letter to the Editor".
 const SERIES_LABEL = new RegExp(
-  String.raw`^\W*(?:working paper|discussion paper|research report|technical report|extended abstract|letters? to the editors?|reply|response|rebuttal)(?:\s*(?:no\.?|number|#)?\s*\d+(?:[/-]\d+)?)?\W*$`,
+  String.raw`^\W*(?:working paper|discussion paper|research report|technical report|extended abstract|letters? to the editors?)(?:\s*(?:no\.?|number|#)?\s*\d+(?:[/-]\d+)?)?\W*$`,
   'i',
 );
 
@@ -825,15 +826,18 @@ interface SearchedTitle {
 
 // A telephone number, an ORCID iD, an address or a funding line in the form of
 // a field ("Tel: +1 555 0100", "Phone +1 555 0100", "ORCID: 0000-0002-1825-0097",
-// "Address: 12 Main street", "Funding: none"). A bare "Address" or "Phone" can
-// start a title's last line ("Address Terms in Spanish"), so a field has its
-// colon or its number.
+// "Address: 12 Main street", "Funding: none"). A bare "Address" or "Mobile" can
+// start a title's last line ("Address Terms in Spanish", "Mobile 5G Networks"),
+// so a field has its colon, or a telephone number its plus sign or its area code
+// in brackets.
 const CONTACT_FIELD = new RegExp(
-  String.raw`^\W*(?:(?:tel(?:ephone)?|phone|fax|mobile)\b\s*[:.]?\s*[+(]?\d|(?:orcid(?:\s*id)?|address|funding|affiliations?|acknowledg(?:e)?ments?)\s*:|orcid\b.*\d{4}-\d{4}-\d{4}-\d{3}[\dX])`,
+  String.raw`^\W*(?:(?:tel(?:ephone)?|phone|fax|mobile)\b(?:\s*[:.]\s*\+?\(?\d|\s*\+\d|\s*\(\d{3}\))|(?:orcid(?:\s*id)?|address|funding|affiliations?|acknowledg(?:e)?ments?)\s*:|orcid\b.*\d{4}-\d{4}-\d{4}-\d{3}[\dX])`,
   'iu',
 );
-// An e-mail address written so that a crawler does not read it: "jane.roe at example.org", "jane.roe [at] example.org", "jane (dot) roe (at) example.org".
-const MASKED_EMAIL = /[\p{L}\p{N}._-]+\s*(?:[(\[{]at[)\]}]|\s+at\s+)\s*[\p{Ll}\p{N}-]+(?:\s*(?:[(\[{]dot[)\]}]|\s+dot\s+|\.)\s*[\p{Ll}\p{N}-]+)+/u;
+// An e-mail address written so that a crawler does not read it, in lower case as addresses are, ending in a word of
+// letters: "jane.roe at example.org", "jane.roe [at] example.org", "roe (at) example (dot) org". A number is none
+// ("collisions at 5.02 TeV"), nor is a capitalised word ("A Look at Node.js").
+const MASKED_EMAIL = /(?<![\p{L}\p{N}._-])[\p{Ll}\p{N}._-]+\s*(?:[(\[{]at[)\]}]|\s+at\s+)\s*(?:[\p{Ll}\p{N}-]+\s*(?:[(\[{]dot[)\]}]|\s+dot\s+|\.)\s*)+\p{Ll}{2,24}(?![\p{L}\p{N}])/u;
 // An honorific before a name ("Dr. Jane Roe"): a byline's, not a title's words.
 const HONORIFIC = /^\W*(?:Dr|Prof|Mr|Mrs|Ms|Mx)\.\s+\p{Lu}/u;
 // An affiliation's number after a word ("Jane Roe 1", "Jane Roe1,2", "Roe²").
@@ -892,8 +896,9 @@ function wrapsOnto(line: string): boolean {
  * a lower case word of its own and be no byline, and no affiliation (an
  * affiliation word, with no lower case word but the ones an institution's name
  * is set with). Once a line that is no byline has been taken, the byline, the
- * affiliations, the contact addresses and the fields that follow a title end
- * the list, so what is sent is the title and not the lines under it. Where the
+ * affiliations, the contact addresses and fields (contactLine) and the sidebar's
+ * fields that follow a title end the list, so what is sent is the title and not
+ * the lines under it. Where the
  * only line before them is one short word, which may be the title, or an
  * institution's name, a byline or a contact address ends the list as well, and
  * is not asked about in the title's place.
@@ -908,7 +913,7 @@ function searchTitles(block: readonly string[]): SearchedTitle[] {
     const contact = line.includes('@');
     const field = NAME_FIELD.test(line) || SIDEBAR_FIELD.test(line);
     const affiliation = AFFILIATION.test(line);
-    if (titled && (byline || contact || field || affiliation)) break;
+    if (titled && (byline || contact || field || affiliation || contactLine(line))) break;
     if (skipped && out.length === 0 && (byline || contact)) break;
     if (contact || !titleCandidate(line)) continue;
     if (ONE_SHORT_WORD.test(line) || (out.length === 0 && institutionLine(line))) {

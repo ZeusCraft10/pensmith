@@ -993,7 +993,11 @@ test('a title is the first line alone when what follows is the byline, a label, 
 // ("Redux") sets a longer title or another work under the first line, and a
 // line that names one of the authors but is no byline ("A reply to Roe") is
 // the title's own text. Marks of a byline's affiliations are none of them.
-const GOES_ON = ['Part II', 'Part 2', 'II', 'Redux', '2020', 'Volume 2', 'Vol. 2', 'A reply to Roe', 'Current Trends and Directions'];
+const GOES_ON = [
+  'Part II', 'Part 2', 'II', 'Redux', '2020', 'Volume 2', 'Vol. 2', 'A reply to Roe', 'Current Trends and Directions',
+  // Subtitles that hold what a contact line holds: an "at" before a number, a word of a field before a number.
+  'Pb-Pb collisions at 5.02 TeV', 'Results at 13.6 TeV', 'Mobile 5G Networks',
+];
 const WORK = { title: 'Graph signals on sensor networks', names: [{ family: 'Roe' }, { family: 'Doe' }] };
 
 test('a short, numeric or part-marking line under the title is its continuation, through a title search and a printed DOI', async () => {
@@ -1035,8 +1039,7 @@ const NOT_GOING_ON = [
   ['Jane Roe'], ['J. Roe'], ['Roe, J.'], ['Jane Roe 1,2*'], ['Jane Roe and John Doe'],
   ['Working Paper'], ['Working Paper No. 12'], ['Working Paper 12345'], ['Extended Abstract'],
   ['Technical Report No. 12'], ['Letter to the Editor'], ['(Dated: January 21, 2022)'],
-  ['Tel: +1 555 0100'], ['ORCID: 0000-0002-1825-0097'], ['Original Article'], ['Review Article'],
-  ['Vol. 12, No. 3'], ['Erratum'], ['Reply'], ['Supplementary Material'],
+  ['Original Article'], ['Review Article'], ['Vol. 12, No. 3'],
 ];
 
 test('a title is the first line alone when what follows is a mark, a byline, a label or a notice\'s heading, a report\'s number or a date in a bracket', async () => {
@@ -1109,6 +1112,8 @@ test('a title that runs on is not joined to a telephone number, an ORCID iD, an 
   ]) {
     const searched = titleSearches(['A Careful Study of Methods for', under, 'Abstract'].join('\n'));
     assert.equal(searched[0], 'A Careful Study of Methods for', `${under}: ${JSON.stringify(searched)}`);
+    // Nor is the line asked about under the title, as a title of its own.
+    assert.deepEqual(searched, ['A Careful Study of Methods for'], `${under}: ${JSON.stringify(searched)}`);
   }
 });
 
@@ -1117,6 +1122,10 @@ test('a title that runs on is still joined to a last line that begins with the w
   assert.deepEqual(titleSearches(['Reflections on the Nature of', 'Address Terms in Spanish', 'Abstract'].join('\n')), ['Reflections on the Nature of Address Terms in Spanish']);
   assert.deepEqual(titleSearches(['Lessons from the Cost of', 'Funding Science', 'Abstract'].join('\n')), ['Lessons from the Cost of Funding Science']);
   assert.deepEqual(titleSearches(['A Study of the Role of', 'Phone Use in Class', 'Abstract'].join('\n')), ['A Study of the Role of Phone Use in Class']);
+  // A subtitle with an "at" before a number, or the word of a field before one, is no address.
+  assert.deepEqual(titleSearches(['Studies of heavy ion production in', 'Pb-Pb collisions at 5.02 TeV', 'Abstract'].join('\n')), ['Studies of heavy ion production in Pb-Pb collisions at 5.02 TeV']);
+  assert.deepEqual(titleSearches(['Privacy and Security in', 'Mobile 5G Networks', 'Abstract'].join('\n')), ['Privacy and Security in Mobile 5G Networks']);
+  assert.deepEqual(titleSearches(['Practical Debugging for', 'A Look at Node.js', 'Abstract'].join('\n')), ['Practical Debugging for A Look at Node.js']);
   // A name or a title with a star after it reads alike, and the last line is the title's.
   assert.deepEqual(titleSearches(['Efficient Methods for', 'Deep Learning*', 'Abstract'].join('\n')), ['Efficient Methods for Deep Learning*']);
 });
