@@ -704,5 +704,123 @@
     "responseHeaders": {
       "content-type": "application/json"
     }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=This%20note%20sums%20up%20the%20paper%20below%20for%20the%20reading%20group.&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=notes%20on%20the%20paper%20below%2C%20written%20for%20a%20reading%20group&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=A%20reading-group%20summary%20of%20the%20paper%20below.&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Stefan%20van%20der%20Walt%2C%20S.%20Chris%20Colbert%20and%20Gael%20Varoquaux&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Why%20University%20Rankings%20Fail%20to%20Measure%20Teaching&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 1,
+        "items": [
+          {
+            "DOI": "10.0000/pensmith-university-rankings",
+            "type": "journal-article",
+            "title": [
+              "Why University Rankings Fail to Measure Teaching"
+            ],
+            "author": [
+              {
+                "given": "Jane",
+                "family": "Roe",
+                "sequence": "first",
+                "affiliation": []
+              }
+            ],
+            "container-title": [
+              "Journal of Test Fixtures"
+            ],
+            "issued": {
+              "date-parts": [
+                [
+                  2018
+                ]
+              ]
+            },
+            "volume": "4",
+            "page": "11-19"
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
   }
 ]

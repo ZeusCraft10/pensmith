@@ -121,3 +121,23 @@ test('the lines under a title (contact addresses, an affiliation, an address, ke
   const crossref = egressLines(egressLogOf(r.root)).filter((l) => l.host === 'api.crossref.org');
   assert.equal(crossref.length, 1, JSON.stringify(crossref));
 });
+
+test('a title that holds an affiliation word is the line sent to Crossref, and the byline under it is not', () => {
+  const r = addPdf(['Why University Rankings Fail to Measure Teaching', 'Jane Roe', 'Abstract We study rankings of universities.']);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(r.entries[0]!.title, 'Why University Rankings Fail to Measure Teaching');
+  const crossref = egressLines(egressLogOf(r.root)).filter((l) => l.host === 'api.crossref.org');
+  assert.equal(crossref.length, 1, JSON.stringify(crossref));
+  assert.equal(crossref[0]!.outcome, 'replayed');
+  assert.match(r.out, /a Crossref title search for "Why University Rankings Fail to Measure Teaching"/);
+});
+
+test('a PDF whose title is one word sends nothing to Crossref, not the byline under it, and is told to import a .bib', () => {
+  const r = addPdf(['Metamorphosis', 'Jane Roe', 'Some Second Line of words about insects', 'Abstract We study insects.']);
+  assert.notEqual(r.status, 0, r.out);
+  assert.equal(r.entries.length, 0);
+  assert.match(r.out, /no title line could be read from the PDF/, r.out);
+  assert.match(r.out, /pensmith add refs\.bib/, r.out);
+  const crossref = egressLines(egressLogOf(r.root)).filter((l) => l.host === 'api.crossref.org');
+  assert.deepEqual(crossref, []);
+});

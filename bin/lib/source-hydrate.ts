@@ -32,8 +32,12 @@
 // Jaro-Winkler on titles is not used: it scores "Climate change and mental
 // health" 0.93 against "Climate change and human health".
 // Only a line that can be the title leaves the machine for that search (a
-// title that wraps is one line; when no work answers to it, the next line that
-// can be a title, three searches at most); the PDF's text stays local.
+// title that wraps is one line). The first such line is asked about whatever
+// it reads like, so the authors' line printed above a title can be it; when no
+// work answers to it, a later line that can be a title and is no byline or
+// affiliation is, three searches at most, and nothing after the title's byline
+// is. An e-mail address, or a sidebar's field ("Keywords: ...") is never sent.
+// The PDF's text stays local.
 
 import { search as crossrefSearch } from './sources/crossref.js';
 import { candidateFromRecord } from './sources/record-candidate.js';
@@ -665,38 +669,54 @@ const LOWER_CASE_WORD = /(?:^|[\s(])\p{Ll}{2,}(?=[\s,.:;)]|$)/u;
 /** How many lines of a PDF are asked about as its title. */
 const TITLE_SEARCHES = 3;
 
+/** A line of the title block that is asked about as the PDF's title, with the lines it wraps over (`first` to `last`). */
+interface SearchedTitle {
+  title: string;
+  first: number;
+  last: number;
+}
+
 /**
  * The lines of `block` that are asked about as the PDF's title, the first
  * TITLE_SEARCHES in all, each one with the lines it wraps onto: a line that
  * ends in a comma or a function word ("... Neural Networks from") goes on to
  * the next. What leaves the machine is a would-be title: never a contact
- * address, an affiliation, a label, a notice's or a field's heading, a link or
- * a line of one short word. The first such line is asked about whatever it
- * reads like, since a short title in title case reads as a name; one after it
- * must have a lower case word of its own and not read as a byline. Once a line
- * that is no byline has been taken, the byline, the affiliations and the fields
- * that follow a title end the list, so what is sent is the title and not the
- * lines under it.
+ * address, a label, a notice's heading, a sidebar's field ("Keywords: ...",
+ * "Corresponding author: ..."), a link or a line of one short word. The first
+ * such line is asked about whatever it reads like, since a short title in
+ * title case reads as a name, and a title may hold the words an affiliation
+ * does ("Why University Rankings Fail to Measure Teaching"); one after it must
+ * have a lower case word of its own and be no byline or affiliation. Once a
+ * line that is no byline has been taken, the byline, the affiliations, the
+ * contact addresses and the fields that follow a title end the list, so what
+ * is sent is the title and not the lines under it. Where the only line before
+ * them is one short word, which may be the title, a byline or a contact
+ * address ends the list as well, and is not asked about in the title's place.
  */
-function searchTitles(block: readonly string[]): string[] {
-  const out: string[] = [];
+function searchTitles(block: readonly string[]): SearchedTitle[] {
+  const out: SearchedTitle[] = [];
   let titled = false;
+  let oneWord = false;
   for (let i = 0; i < block.length && out.length < TITLE_SEARCHES; i++) {
     const line = block[i]!;
     const byline = bylineOf(line) !== undefined;
     const contact = line.includes('@');
-    const after = byline || contact || AFFILIATION.test(line) || NAME_FIELD.test(line) || SIDEBAR_FIELD.test(line);
-    if (titled && after) break;
-    const may =
-      titleLike(line) && !contact && !ONE_SHORT_WORD.test(line) && !label(line) && !notTheWorkHeading(line) && !AFFILIATION.test(line) &&
-      !NAME_FIELD.test(line) && !SIDEBAR_FIELD.test(line) && (out.length === 0 || (!byline && LOWER_CASE_WORD.test(line)));
-    if (!may) continue;
+    const field = NAME_FIELD.test(line) || SIDEBAR_FIELD.test(line);
+    const affiliation = AFFILIATION.test(line);
+    if (titled && (byline || contact || field || affiliation)) break;
+    if (oneWord && out.length === 0 && (byline || contact)) break;
+    if (!titleLike(line) || contact || field || label(line) || notTheWorkHeading(line)) continue;
+    if (ONE_SHORT_WORD.test(line)) {
+      oneWord ||= out.length === 0;
+      continue;
+    }
+    if (out.length > 0 && (byline || affiliation || !LOWER_CASE_WORD.test(line))) continue;
     let title = line;
     let last = i;
     while (RUNS_ON.test(block[last]!) && last + 1 < block.length && last - i + 1 < TITLE_MAX_LINES && title.length + block[last + 1]!.length < 300) {
       title = `${title} ${block[++last]!}`;
     }
-    out.push(title);
+    out.push({ title, first: i, last });
     titled ||= !byline;
     i = last;
   }
@@ -1365,7 +1385,7 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
 
 /** The lines of a PDF's `text` that `hydrateFromText` may ask Crossref about as its title, in the order it asks them: all that leaves the machine for the search. */
 export function titleSearches(text: string): string[] {
-  return searchTitles(titleBlock(openingLines(text)));
+  return searchTitles(titleBlock(openingLines(text))).map((t) => t.title);
 }
 
 /**
@@ -1412,36 +1432,38 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
     }
   }
   const others = notes.length ? `, and ${notes.join('; ')}` : '';
-  const refused = (why: string, plain = false): Hydration => ({
+  // A PDF that prints no identifier has none to add the work by. A search that finds no work, or could not be made, is no reason to think the work
+  // does not exist: its .bib entry carries an identifier of its own. Works that were found alike are named by their DOIs, and are added by one.
+  const refused = (why: string, advice: 'not found' | 'unavailable' | 'ambiguous'): Hydration => ({
     kind: 'none',
-    // A PDF that prints no identifier has none to add the work by.
-    reason: `${why}${others}${plain && printed.length === 0 ? ADD_BY_BIB : ADD_BY_ID}`,
+    reason: `${why}${others}${printed.length > 0 || advice === 'ambiguous' ? ADD_BY_ID : advice === 'unavailable' ? TRY_AGAIN_OR_BY_BIB : ADD_BY_BIB}`,
   });
   const titles = searchTitles(block);
-  if (titles.length === 0) return refused('no title line could be read from the PDF', true);
+  if (titles.length === 0) return refused('no title line could be read from the PDF', 'not found');
   const openingNames = nameWords(openingText);
-  for (const title of titles) {
+  for (const [n, searched] of titles.entries()) {
     // The title line is the PDF's own text: the search is asked for it as it
     // is, and every message names it as one plain line.
-    const shownTitle = printableLine(title);
+    const shownTitle = printableLine(searched.title);
     let hits: SourceCandidate[];
     try {
-      hits = await crossrefSearch(title, { limit: 5 });
+      hits = await crossrefSearch(searched.title, { limit: 5 });
     } catch (err) {
       if (!(err instanceof SearchUnavailableError)) throw err;
-      return refused(`${printableLine(err.message)} for the title "${shownTitle}", so nothing says which work the PDF is`);
+      return refused(`${printableLine(err.message)} for the title "${shownTitle}", so nothing says which work the PDF is`, 'unavailable');
     }
-    const [best, next] = rankedHits(hits, block, opening, openingNames, title !== titles[0]);
+    const [best, next] = rankedHits(hits, block, opening, openingNames, titles.slice(0, n));
     if (best && next && rankHits(best, next) === 0) {
       return refused(
         `Crossref has several works titled "${shownTitle}" whose authors the PDF names alike ` +
           `(${[best, next].map((r) => printableLine(r.hit.doi ?? r.hit.title)).join(', ')})`,
+        'ambiguous',
       );
     }
     if (best) return { kind: 'found', candidate: best.hit, via: `a Crossref title search for "${shownTitle}"` };
   }
-  const [first, ...rest] = titles.map((t) => `"${printableLine(t)}"`);
-  return refused(`Crossref has no work titled ${first} by an author the PDF names${rest.map((t) => `, nor ${t}`).join('')}`, true);
+  const [first, ...rest] = titles.map((t) => `"${printableLine(t.title)}"`);
+  return refused(`Crossref has no work titled ${first} by an author the PDF names${rest.map((t) => `, nor ${t}`).join('')}`, 'not found');
 }
 
 /**
@@ -1454,18 +1476,20 @@ function rankedHits(
   block: readonly string[],
   opening: readonly string[],
   openingNames: ReadonlySet<string>,
-  later: boolean,
+  earlier: readonly SearchedTitle[],
 ): RankedHit[] {
   const ranked: RankedHit[] = [];
   for (const hit of hits) {
     const { spans, glued } = printedTitle(hit.title, block);
     // A notice's heading above the title is no byline, whatever authors it names ("Comment on Roe et al."): the work under it is the notice's subject.
-    // The hit of a later search (`later`) has a line above its title that was no title searched for, and a line that names its authors there ("Remarks
-    // on Roe and Doe") is not a byline unless names are all it holds: only a line that anotherWorkAbove reads as no other work's lets it head the PDF.
+    // The hit of a later search has lines above its title that were asked about as the PDF's title and found no work (`earlier`). A line that names
+    // its authors there ("Remarks on Roe and Doe") is not a byline unless names are all it holds, and a line of prose is no furniture: none of them
+    // may be there but a byline of the hit's authors alone (searchedAbove), and only a line that anotherWorkAbove reads as no other work's lets it head the PDF.
     const heads = spans.filter(
       ([first, last]) =>
         !block.slice(0, first).some(notTheWorkHeading) &&
-        (!anotherWorkAbove(hit, block, first) || (!later && bylineAbove(hit, block, first, opening[last + 1]))),
+        !searchedAbove(hit, block, earlier, first) &&
+        (!anotherWorkAbove(hit, block, first) || (earlier.length === 0 && bylineAbove(hit, block, first, opening[last + 1]))),
     );
     if (heads.length === 0) continue;
     // The whole opening may name an author, but only a byline next to the
@@ -1482,10 +1506,26 @@ function rankedHits(
   return ranked.sort(rankHits);
 }
 
+/**
+ * Whether a line asked about as the PDF's title before the one that found `c`
+ * (`earlier`) is printed above `c`'s title, at line `first`, and is not the byline
+ * of `c`'s authors alone: it may be another work's title, a note's, a summary's
+ * or a cover sheet's, whatever it reads like.
+ */
+function searchedAbove(c: NamedWork, block: readonly string[], earlier: readonly SearchedTitle[], first: number): boolean {
+  const ofAuthors = (line: string): boolean => {
+    const names = bylineNames(line);
+    return names !== undefined && names.every((name) => shareNamed(c, bylineWords(name)) > 0);
+  };
+  return earlier.some((e) => e.first < first && !block.slice(e.first, e.last + 1).every(ofAuthors));
+}
+
 // What a refused PDF's reason ends with: the way to add the work anyway.
 const ADD_BY_ID = ' — add it by its DOI instead: `pensmith add <doi>` (or `pensmith add <arXiv ID>`)';
 // A PDF that prints no DOI or arXiv ID has none to add it by: a .bib entry for the work carries its own.
 const ADD_BY_BIB = ' — add the work from a `.bib` entry instead: `pensmith add refs.bib`';
+// The same, when the search could not be made, which says nothing of whether the work exists.
+const TRY_AGAIN_OR_BY_BIB = ' — try again when Crossref answers, or add the work from a `.bib` entry instead: `pensmith add refs.bib`';
 
 /** A Crossref hit whose title heads the PDF: the share of its authors named (`named`), and of those printed whole, not read without an affiliation letter (`whole`). */
 interface RankedHit {

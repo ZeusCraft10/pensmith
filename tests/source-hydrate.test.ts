@@ -644,6 +644,28 @@ test('a printed DOI whose title the PDF does not print anywhere is said to name 
   assert.doesNotMatch(reason, /whose title the PDF prints/, reason);
 });
 
+// A search that could not be made says nothing about whether the work exists,
+// but a PDF that prints no identifier has none to add it by either: it can be
+// searched again, or imported from a .bib entry. One that prints an identifier
+// can still be added by it.
+test('a PDF that prints no identifier, whose title search could not be made, is told to try again or to import a .bib', async () => {
+  // No recording holds this title, which is how a search that fails looks in a test.
+  const r = await hydrateFromText(['A Title That No Recording Holds In Any Cassette Here', 'Jane Roe'].join('\n'));
+  const reason = r.kind === 'none' ? r.reason : r.kind;
+  assert.match(reason, /could not be searched/, reason);
+  assert.match(reason, /try again when Crossref answers/, reason);
+  assert.match(reason, /pensmith add refs\.bib/, reason);
+  assert.doesNotMatch(reason, /add it by its DOI|pensmith add <doi>/, reason);
+});
+
+test('a PDF that prints an identifier, whose title search could not be made, is still told to add the work by it', async () => {
+  const r = await hydrateFromText(['Another Title That No Recording Holds In Any Cassette', 'J. Roe', 'Abstract We study arrays.', NUMPY_DOI].join('\n'));
+  const reason = r.kind === 'none' ? r.reason : r.kind;
+  assert.match(reason, /could not be searched/, reason);
+  assert.match(reason, /pensmith add <doi>/, reason);
+  assert.doesNotMatch(reason, /refs\.bib/, reason);
+});
+
 // Lines that only look like the furniture the new patterns name are still lines
 // that can be another work's title above the one a printed DOI names.
 test('a line that holds a banner, a citation or a conference place only within a title is still another work\'s title', async () => {
@@ -705,6 +727,38 @@ test('the lines asked about as a PDF\'s title are the title, and not what follow
   assert.deepEqual(titleSearches(['sustainability', 'Erratum: Some Remarks on Array Computing in Python', 'Abstract'].join('\n')), []);
 });
 
+// A title is asked about whatever words it holds. "University", "Hospital" and
+// "School" are words of affiliations, and of titles ("Why University Rankings
+// Fail to Measure Teaching"); the first line that can be a title is the title,
+// and it is the byline under it that ends the list, not the title that is
+// skipped for a word. A title of one word is no search either, and the byline
+// under it is not asked about in its place.
+test('a title that holds an affiliation word is the line asked about, and the byline under it is not', async () => {
+  for (const word of ['University', 'Universities', 'Hospital', 'School', 'College', 'Institute', 'Faculty', 'Academy', 'Centre', 'Center', 'Laboratory', 'Department']) {
+    const title = `Why ${word} Rankings Fail to Measure Teaching`;
+    assert.deepEqual(titleSearches([title, 'Jane Roe', 'Abstract We study rankings.'].join('\n')), [title], word);
+    // Nothing under the byline is asked about either, whatever it reads like.
+    assert.deepEqual(titleSearches([title, 'Jane Roe', 'Some Second Line of words', 'Another Line of text for the Reader'].join('\n')), [title], word);
+  }
+  const hospital = 'Deep Learning in the Hospital Ward';
+  assert.deepEqual(titleSearches([hospital, 'Jane Roe', 'Some Second Line of words', 'Another Line of text for the Reader'].join('\n')), [hospital]);
+  // A sidebar's field is no title, even as the first line that could be one.
+  for (const field of ['Keywords: rankings, teaching, universities', 'Corresponding author: Jane Roe', 'Received: 12 May 2014']) {
+    assert.deepEqual(titleSearches([field, hospital, 'Jane Roe'].join('\n')), [hospital], field);
+  }
+  const found = await hydrateFromText(['Why University Rankings Fail to Measure Teaching', 'Jane Roe', 'Abstract We study rankings of universities.'].join('\n'));
+  assert.equal(found.kind === 'found' ? found.candidate.doi : found.kind === 'none' ? found.reason : found.kind, '10.0000/pensmith-university-rankings');
+  assert.equal(found.kind === 'found' ? found.via : '', 'a Crossref title search for "Why University Rankings Fail to Measure Teaching"');
+});
+
+test('a title of one word is no search, and the byline under it is not asked about in its place', () => {
+  assert.deepEqual(titleSearches(['Metamorphosis', 'Jane Roe', 'Abstract We study insects.'].join('\n')), []);
+  assert.deepEqual(titleSearches(['Metamorphosis', 'Jane Roe, University of Somewhere', 'Some Second Line of words', 'Another Line of text for the Reader'].join('\n')), []);
+  assert.deepEqual(titleSearches(['Metamorphosis', 'jane.roe@example.org', 'Some Second Line of words'].join('\n')), []);
+  // A journal's name above the title is skipped the same way, and the title under it is asked about.
+  assert.deepEqual(titleSearches(['sustainability', 'Why University Rankings Fail to Measure Teaching', 'Jane Roe'].join('\n')), ['Why University Rankings Fail to Measure Teaching']);
+});
+
 // The title searched for second or third is held to a stricter rule than the
 // first line is: lines above it that could be another work's must not be read as
 // its byline, since those searches are made for a PDF whose first line is not a title.
@@ -714,4 +768,24 @@ test('a cited work, asked about after a first line that finds nothing, is not th
   assert.doesNotMatch(await workOf(['Remarks on van der Walt and Colbert', CITED, CITED_AUTHORS]), /NumPy/);
   assert.doesNotMatch(await workOf(['Remarks on van der Walt and Colbert', CITED, OWN_BYLINE]), /NumPy/);
   // The authors' own line above the title is still a byline of the work, and the title below it is that work's (the test above, for BERT).
+  assert.match(await workOf([OWN_BYLINE, CITED, 'Abstract We study arrays.']), /NumPy/);
+});
+
+// A first line that reads as prose (it ends in a full stop, or starts in lower
+// case) is a line that was asked about as the PDF's title, and found nothing.
+// A notes page, a summary or a cover sheet about a paper prints it above that
+// paper's title, so the paper under it is the one the page is about, not the PDF.
+test('a cited work whose title is the second line, under a first line of prose that finds no work, is not the PDF\'s own', async () => {
+  for (const first of [
+    'This note sums up the paper below for the reading group.',
+    'notes on the paper below, written for a reading group',
+    'A reading-group summary of the paper below.',
+  ]) {
+    const r = await hydrateFromText([first, CITED, OWN_BYLINE].join('\n'));
+    assert.equal(r.kind, 'none', `${first}: ${r.kind === 'found' ? r.candidate.title : ''}`);
+    // Both lines were searched, and Crossref's recorded answers were read: the refusal is the PDF's, not a request that failed.
+    const reason = r.kind === 'none' ? r.reason : '';
+    assert.match(reason, /Crossref has no work titled/, reason);
+    assert.doesNotMatch(reason, /could not be searched/, reason);
+  }
 });
