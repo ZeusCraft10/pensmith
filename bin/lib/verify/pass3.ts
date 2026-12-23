@@ -42,7 +42,8 @@ import { arxivFromDoi } from '../doi.js';
 import { extractQuotes } from '../quote-extractor.js';
 import { andList, NO_CITATION_KEY } from './verdict-rows.js';
 import { quoteId } from './verification-record.js';
-import { claimedWork, type CitedEntry } from './work-match.js';
+import { claimedFromEntry } from './claimed-work.js';
+import type { CitedEntry } from './work-match.js';
 
 export type Pass3Verdict = 'OK' | 'NOT_FOUND' | 'PDF_UNAVAILABLE' | 'TEXT_UNAVAILABLE' | 'UNATTRIBUTED';
 
@@ -56,6 +57,19 @@ export interface Pass3Result {
   reason: string;
   /** The first 12 hex digits of the SHA-256 of the whole quotation, which the snippet may cut short. */
   quoteId: string;
+}
+
+/**
+ * The work `entry` names, as its PDF prints it, or null when the entry has no
+ * title to look for. It is the title and the authors Pass 1 checks the entry
+ * by (claimedFromEntry), so that the PDF of a work Pass 1 passed is not
+ * refused for the way its title is typed. `fields` are the entry's raw BibTeX
+ * fields.
+ */
+export async function printedWorkOf(entry: CitedEntry, fields?: Readonly<Record<string, string>>): Promise<PrintedWork | null> {
+  const { title, alsoTitle, authors } = await claimedFromEntry(entry, fields);
+  if (!title) return null;
+  return { title, ...(alsoTitle !== undefined ? { alsoTitle } : {}), names: authors };
 }
 
 interface BibLike extends CitedEntry {
@@ -84,15 +98,14 @@ export async function runPass3(
   // lookup or fetch for one quotation must not leave a later quotation of the
   // same work unchecked, so the next one asks again.
   const texts: ReadPdfs = new Map();
-  // The work each entry names, as its own PDF prints it (the title and the
-  // names Pass 1 checks the entry by), or null when it has no title to look
-  // for: one object per entry, so what a PDF's opening shows about it is kept.
+  // The work each entry names, as its own PDF prints it (printedWorkOf), or
+  // null when it has no title to look for: one object per entry, so what a
+  // PDF's opening shows about it is kept.
   const works = new Map<BibLike, PrintedWork | null>();
-  const printedWork = (entry: BibLike): PrintedWork | null => {
+  const printedWork = async (entry: BibLike, citekey: string): Promise<PrintedWork | null> => {
     let work = works.get(entry);
     if (work === undefined) {
-      const { title, authors } = claimedWork(entry);
-      works.set(entry, (work = title ? { title, names: authors } : null));
+      works.set(entry, (work = await printedWorkOf(entry, fieldsByCitekey.get(citekey))));
     }
     return work;
   };
@@ -133,7 +146,7 @@ export async function runPass3(
       push('PDF_UNAVAILABLE', `${OFFLINE_SKIP_NOTE}: source text not fetched — re-run verify with network access`);
       continue;
     }
-    const work = entry ? printedWork(entry) : null;
+    const work = entry ? await printedWork(entry, q.citekey) : null;
     if (!work) {
       push('PDF_UNAVAILABLE', 'the entry has no title, so no PDF can be confirmed as the cited work — add its title to CITATIONS.bib');
       continue;

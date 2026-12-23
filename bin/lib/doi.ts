@@ -57,6 +57,8 @@
 //   iterations of garbage / valid / trailing-punct corpora and serves as
 //   a fuzz harness against pathological input.
 
+import { holdsNonText } from './printable.js';
+
 // The 6 prefix forms (step 1 above). Order matters — we match longest-first
 // so that 'https://dx.doi.org/' is tried before 'doi:' (which would also
 // match the substring 'oi:' inside the URL form, but only at index 0).
@@ -133,8 +135,14 @@ function lowerAsciiOnly(s: string): string {
 /**
  * Normalize a DOI string to its canonical lowercase ASCII form.
  *
- * Returns null if the input is empty, garbage, or fails the
- * /^10\.\d{4,9}\/\S+$/ validation after normalization.
+ * Returns null if the input is empty, garbage, holds a control or format
+ * character inside it, or fails the /^10\.\d{4,9}\/\S+$/ validation after
+ * normalization.
+ *
+ * The input is trimmed first, and String#trim also drops U+FEFF (a format
+ * character) and U+00A0, so one at either end of the input is dropped: the DOI
+ * is the clean one, and is asked of the registries as such. The same
+ * character inside the DOI refuses it.
  *
  * Idempotent: for any input x where
  * `normalizeDoi(x) !== null`, `normalizeDoi(normalizeDoi(x)) === normalizeDoi(x)`.
@@ -169,8 +177,11 @@ export function normalizeDoi(input: string): string | null {
   // Step 4: lowercase ASCII alpha in BOTH halves; non-ASCII preserved.
   const canonical = `${lowerAsciiOnly(prefix)}/${lowerAsciiOnly(suffix)}`;
 
-  // Step 5: validate against the chokepoint regex.
-  return DOI_VALID.test(canonical) && !DOT_SEGMENT.test(suffix) ? canonical : null;
+  // Step 5: validate against the chokepoint regex. A control or format
+  // character (an escape, a direction override, a zero-width or tag character)
+  // is no part of any DOI: `\S` accepts it, and a DOI that holds one is
+  // printed, stored and asked of the registries as typed.
+  return DOI_VALID.test(canonical) && !DOT_SEGMENT.test(suffix) && !holdsNonText(canonical) ? canonical : null;
 }
 
 /**

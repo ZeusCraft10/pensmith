@@ -22,7 +22,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as net from 'node:net';
-import { chokepointFetch, fetch as httpFetch, HttpDeadlineError } from '../bin/lib/http.js';
+import { ProviderError } from '../bin/lib/generator.js';
+import { openAiGenerator } from '../bin/lib/generators/openai.js';
+import { chokepointFetch, fetch as httpFetch, HttpDeadlineError, mayHaveReachedServer, missedDeadline } from '../bin/lib/http.js';
 import { providerPost, settle, withNetworkEnv } from './lib/net-harness.js';
 
 const withDirectNetwork = <T>(fn: () => Promise<T>): Promise<T> => withNetworkEnv({}, fn);
@@ -37,28 +39,18 @@ interface CountingServer {
 }
 
 /**
- * `answerAfterMs(n)` says when to answer the n-th request (counting from 1);
- * `null` means never.
+ * What a server does with the n-th request it receives (counting from 1), which
+ * arrived on `sock`. A timer it starts goes in `timers`, and is cleared when the
+ * server is closed (clearTimeout clears an interval as well).
  */
-async function startServer(answerAfterMs: (n: number) => number | null): Promise<CountingServer> {
+type Respond = (sock: net.Socket, n: number, timers: Set<NodeJS.Timeout>) => void;
+
+/** A listener that counts the requests it receives and has `respond` answer each. */
+async function startCountingServer(respond: Respond): Promise<CountingServer> {
   let hits = 0;
   let connections = 0;
   const timers = new Set<NodeJS.Timeout>();
   const sockets = new Set<net.Socket>();
-  const answer = (sock: net.Socket, n: number): void => {
-    const delay = answerAfterMs(n);
-    if (delay === null) return;
-    const body = JSON.stringify({ n });
-    const t = setTimeout(() => {
-      timers.delete(t);
-      if (sock.destroyed) return;
-      sock.end(
-        'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n' +
-        `Content-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
-      );
-    }, delay);
-    timers.add(t);
-  };
   const server = net.createServer((sock) => {
     connections += 1;
     sockets.add(sock);
@@ -82,7 +74,7 @@ async function startServer(answerAfterMs: (n: number) => number | null): Promise
         buf = buf.subarray(end + 4);
         skip = Number(/\r\ncontent-length:\s*(\d+)/i.exec(head)?.[1] ?? 0);
         hits += 1;
-        answer(sock, hits);
+        respond(sock, hits, timers);
       }
     });
   });
@@ -98,6 +90,27 @@ async function startServer(answerAfterMs: (n: number) => number | null): Promise
       server.close(() => resolve());
     }),
   };
+}
+
+/**
+ * `answerAfterMs(n)` says when to answer the n-th request (counting from 1);
+ * `null` means never.
+ */
+function startServer(answerAfterMs: (n: number) => number | null): Promise<CountingServer> {
+  return startCountingServer((sock, n, timers) => {
+    const delay = answerAfterMs(n);
+    if (delay === null) return;
+    const body = JSON.stringify({ n });
+    const t = setTimeout(() => {
+      timers.delete(t);
+      if (sock.destroyed) return;
+      sock.end(
+        'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n' +
+        `Content-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
+      );
+    }, delay);
+    timers.add(t);
+  });
 }
 
 // Keeps a regression from hanging the run; far above every timeoutMs below.
@@ -172,6 +185,123 @@ test('http deadline: a request its caller has already cancelled fails with the c
     assert.equal(server.connections(), 0, 'a connection was opened for a request its caller had already cancelled');
     assert.equal(server.hits(), 0);
     assert.equal(r.error, reason, `the request must fail with the caller's reason, not ${String(r.error)}`);
+  } finally {
+    await server.close();
+  }
+});
+
+// A host that sends its head and then one byte every 100 ms keeps undici's idle
+// timer (bodyTimeout) from ever firing, and fetch() read such a body for as
+// long as the host liked.
+interface TrickleServer extends CountingServer {
+  /** Bytes the server had written when it was closed. */
+  bytesSent: () => number;
+}
+
+/**
+ * Answers every request with a 200 head and a chunked body of one byte per
+ * `everyMs`, for `chunks` chunks (for ever when null).
+ */
+async function startTrickleServer(everyMs: number, chunks: number | null): Promise<TrickleServer> {
+  let sent = 0;
+  const server = await startCountingServer((sock, _n, timers) => {
+    sock.write('HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n');
+    let n = 0;
+    const timer = setInterval(() => {
+      const stop = (): void => { clearInterval(timer); timers.delete(timer); };
+      if (sock.destroyed) return stop();
+      n += 1;
+      sent += 1;
+      sock.write('1\r\nx\r\n');
+      if (chunks !== null && n >= chunks) {
+        stop();
+        sock.end('0\r\n\r\n');
+      }
+    }, everyMs);
+    timers.add(timer);
+  });
+  return { ...server, bytesSent: () => sent };
+}
+
+const TRICKLE_REQUEST = { source: 'generic', untrusted: false, noCache: true } as const;
+
+test('http deadline: a body that never stops trickling in fails at the total deadline, once, and is not retried', async () => {
+  const server = await startTrickleServer(100, null);
+  try {
+    const r = await withDirectNetwork(() => settle(httpFetch(`${server.url}/doc`, { ...TRICKLE_REQUEST, timeoutMs: 300 }), 4_000));
+    assert.equal(r.outcome, 'error', `the request must fail, not ${r.outcome} (${r.ms} ms)`);
+    assert.ok(r.error instanceof HttpDeadlineError, `expected a deadline error, got ${String(r.error)}`);
+    assert.equal(r.error.stage, 'body');
+    assert.match(r.error.message, /deadline/i);
+    assert.ok(r.error.mayHaveReachedServer, 'the host had answered, so the request had reached it');
+    assert.equal(missedDeadline(r.error), 'idle', 'a caller that reads a model answer through fetch() gets the stopped-partway message');
+    assert.ok(mayHaveReachedServer(r.error));
+    assert.equal(server.hits(), 1, `the server saw ${server.hits()} requests; a body deadline is not retried`);
+    // Four times timeoutMs is the default total.
+    assert.ok(r.ms >= 1_000 && r.ms < 2_500, `failed after ${r.ms} ms; the default total for timeoutMs 300 is 1200 ms`);
+    // The connection is dropped, so the host is not left sending to nobody.
+    const sentThen = server.bytesSent();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.ok(server.bytesSent() - sentThen <= 1, 'the host went on sending after the deadline');
+  } finally {
+    await server.close();
+  }
+});
+
+test('http deadline: a body deadline is not retried for a POST either, and totalTimeoutMs sets it', async () => {
+  const server = await startTrickleServer(100, null);
+  try {
+    const r = await withDirectNetwork(() => settle(httpFetch(`${server.url}/v1/chat`, {
+      ...TRICKLE_REQUEST, method: 'POST', body: '{}', timeoutMs: 300, totalTimeoutMs: 600,
+    }), 4_000));
+    assert.ok(r.error instanceof HttpDeadlineError, `expected a deadline error, got ${String(r.error)}`);
+    assert.equal(r.error.stage, 'body');
+    assert.ok(r.ms >= 500 && r.ms < 2_000, `failed after ${r.ms} ms; totalTimeoutMs was 600`);
+    assert.equal(server.hits(), 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test('http deadline: a body that arrives in full within the deadline is returned unchanged', async () => {
+  const server = await startTrickleServer(100, 5);
+  try {
+    const r = await withDirectNetwork(() => settle(httpFetch(`${server.url}/doc`, { ...TRICKLE_REQUEST, timeoutMs: 300 }), 5_000));
+    assert.equal(r.error, undefined, `the answer must be read; got ${String(r.error)}`);
+    assert.equal(r.value?.status, 200);
+    assert.equal(r.value?.body, 'xxxxx');
+    assert.equal(server.hits(), 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test('http deadline: a slow download is allowed the total a caller asks for, past four times timeoutMs', async () => {
+  // 1500 ms of trickle against a default total of 1200 ms.
+  const server = await startTrickleServer(100, 15);
+  try {
+    const r = await withDirectNetwork(() => settle(httpFetch(`${server.url}/big.pdf`, {
+      ...TRICKLE_REQUEST, timeoutMs: 300, totalTimeoutMs: 4_000,
+    }), 6_000));
+    assert.equal(r.error, undefined, `the download must finish under its own total; got ${String(r.error)}`);
+    assert.equal(r.value?.body, 'x'.repeat(15));
+  } finally {
+    await server.close();
+  }
+});
+
+test('http deadline: a model answer read through fetch() that trickles in says it stopped partway', async () => {
+  const server = await startTrickleServer(100, null);
+  try {
+    const generator = openAiGenerator({ apiKey: 'not-a-real-key', baseUrl: `${server.url}/v1`, timeoutMs: 300 });
+    const r = await withDirectNetwork(() => settle(generator.generate({
+      model: 'a-model', system: '', maxTokens: 100, messages: [{ role: 'user', content: 'hello' }],
+    }), 4_000));
+    assert.equal(r.outcome, 'error', `the call must fail, not ${r.outcome} (${r.ms} ms)`);
+    assert.ok(r.error instanceof ProviderError, String(r.error));
+    assert.equal(r.error.kind, 'timeout');
+    assert.match(r.error.message, /stopped sending/);
+    assert.equal(server.hits(), 1);
   } finally {
     await server.close();
   }

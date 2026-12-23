@@ -136,3 +136,43 @@ for (const [how, authors] of [
     assert.doesNotMatch(v.out, /not an author|not authors/, v.out);
   });
 }
+
+// arXiv prints a name as its submitter typed it, given name first ("Quoc V.
+// Le", "Weinan E"), and a surname that is a particle or one letter used to
+// lose its word between add's stored entry and the arXiv record Pass 1 asks
+// again: `add 1409.3215` then verify gave MIS-CITED, "Le is not an author".
+// The feed is synthetic (arxiv/synthetic-sequence-to-sequence.json): it copies
+// the paper's title, authors and dates, and no live request is made here.
+test('add arXiv:1409.3215 stores Le as a surname, and verify finds the entry OK', () => {
+  const root = project();
+  const r = cli(root, ['add', 'arXiv:1409.3215', '--yolo']);
+  assert.equal(r.status, 0, r.out);
+  const [entry] = storedEntries<StoredWork>(root);
+  assert.deepEqual(entry!.author.map((a) => a.family), ['Sutskever', 'Vinyals', 'Le'], JSON.stringify(entry!.author));
+  const bib = readFileSync(join(root, '.paper', 'CITATIONS.bib'), 'utf8');
+  const v = verifySection(citingDraft([entry!.id]), bib);
+  assert.deepEqual(citationVerdicts(v.record), { [entry!.id]: 'OK' }, `${v.out}\n${JSON.stringify(v.record.citations)}`);
+  assert.doesNotMatch(v.out, /not an author|not authors/, v.out);
+  assert.doesNotMatch(v.out, /could not be asked/, 'every lookup was recorded');
+});
+
+// Names an arXiv record may print, each read by the entry that spells it as a
+// bibliography does (arxiv/synthetic-display-name-surnames.json: invented).
+// The order of a display name is not known: "Wang Li" and "Li Wang" are one
+// name either way, a second surname follows the first, and "Vaswani A" is a
+// surname and an initial.
+const DISPLAY_NAMES_ID = '2212.99991';
+const DISPLAY_NAMES = 'Wang, L. and García, María and Le, Quoc V. and E, Weinan and De, Soham and Du, Simon S. and Bin, Heejin and Do, Minh N. and Vaswani, Ashish';
+
+test('an arXiv record that prints display names in any order is the entry that names the same people (Le, De, Du, Do, Bin, E, Wang Li, García López, Vaswani A)', () => {
+  const bib = (author: string) => `@misc{names2022,\n  title = {Reading names given first, from arXiv's feed},\n  author = {${author}},\n  year = {2022},\n  eprint = {${DISPLAY_NAMES_ID}},\n  archivePrefix = {arXiv}\n}\n`;
+  const ok = verifySection(citingDraft(['names2022']), bib(DISPLAY_NAMES));
+  assert.deepEqual(citationVerdicts(ok.record), { names2022: 'OK' }, `${ok.out}\n${JSON.stringify(ok.record.citations)}`);
+  assert.doesNotMatch(ok.out, /not an author|not authors/, ok.out);
+  assert.doesNotMatch(ok.out, /could not be asked/, 'every lookup was recorded');
+  // Another surname is another person: Lo is not Le, and Dee is not De.
+  for (const [stranger, name] of [['Lo, Quoc V.', 'Le, Quoc V.'], ['Dee, Soham', 'De, Soham'], ['Ee, Weinan', 'E, Weinan']] as const) {
+    const bad = verifySection(citingDraft(['names2022']), bib(DISPLAY_NAMES.replace(name, stranger)));
+    assert.deepEqual(citationVerdicts(bad.record), { names2022: 'MIS-CITED' }, `${stranger}: ${bad.out}`);
+  }
+});

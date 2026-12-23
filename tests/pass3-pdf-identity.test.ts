@@ -32,7 +32,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { runPass3, type Pass3Result } from '../bin/lib/verify/pass3.js';
+import { printedWorkOf, runPass3, type Pass3Result } from '../bin/lib/verify/pass3.js';
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
 import { _resetWarnedForTest } from '../bin/lib/http.js';
 import { escapeRe } from '../bin/lib/citation-grammar.js';
@@ -866,4 +866,109 @@ test('pensmith verify does not verify a quotation against another work\'s PDF a 
   assert.deepEqual(v.record.quotes.map((q) => q.verdict), ['PDF_UNAVAILABLE'], v.out);
   assert.match(v.record.quotes[0]!.reason, /arxiv\.org\/pdf\/2109\.00022: could not be confirmed as the cited work/, v.out);
   assert.notEqual(v.record.status, 'verified', 'a quotation no source confirms leaves the section unverifiable');
+});
+
+// A title with TeX math in it is read two ways: Pass 1 compares the title with
+// each formula as it prints, and with the formula as citation-js reads it, and
+// the entry is the work under either. The PDF of the work prints the title as
+// the paper does, so its opening has to be read against the same two. INSPIRE
+// exports these titles with their formulas in dollars.
+const LHCB_BIB =
+  '@article{LHCb:2015yax,\n  title = {{Observation of $J/\\psi p$ Resonances Consistent with Pentaquark States in $\\Lambda_b^0 \\to J/\\psi K^- p$ Decays}},\n' +
+  '  author = {Aaij, R. and Adeva, B. and Adinolfi, M. and others},\n  collaboration = {LHCb},\n  journal = {Phys. Rev. Lett.},\n' +
+  '  year = {2015},\n  doi = {10.1103/PhysRevLett.115.072001}\n}\n';
+const ATLAS_BIB =
+  '@article{ATLAS:2011zrx,\n  title = {{Measurement of the Inelastic Proton-Proton Cross-Section at $\\sqrt{s}=7$ TeV with the ATLAS Detector}},\n' +
+  '  author = {Aad, G. and Abbott, B. and Abdallah, J. and others},\n  collaboration = {ATLAS},\n  journal = {Nature Commun.},\n' +
+  '  year = {2011},\n  doi = {10.1038/ncomms1472}\n}\n';
+
+/** The work `bib`'s one entry names, as runPass3 asks a PDF about it. */
+async function printedWork(bib: string) {
+  const parsed = await parseBibForPass1(bib);
+  const key = [...parsed.entries.keys()][0]!;
+  const work = await printedWorkOf(parsed.entries.get(key)!, parsed.fields.get(key));
+  assert.ok(work, `${key} has a title`);
+  return work;
+}
+
+const TEX_PAPERS = [
+  {
+    bib: LHCB_BIB,
+    title: 'Observation of J/ψp Resonances Consistent with Pentaquark States in Λ0b → J/ψK−p Decays',
+    byline: 'R. Aaij, B. Adeva, M. Adinolfi et al. (LHCb Collaboration)',
+    // The same opening for another paper in the series.
+    other: 'Observation of J/ψp Resonances Consistent with Pentaquark States in Λ0b → J/ψπ−p Decays',
+  },
+  {
+    bib: ATLAS_BIB,
+    title: 'Measurement of the Inelastic Proton-Proton Cross-Section at √s = 7 TeV with the ATLAS Detector',
+    byline: 'G. Aad, B. Abbott, J. Abdallah et al. (ATLAS Collaboration)',
+    other: 'Measurement of the Inelastic Proton-Proton Cross-Section at √s = 7 TeV with the CMS Detector',
+  },
+] as const;
+
+test('pass 3: the PDF of a work whose title holds TeX math is confirmed, as the title is printed there', async () => {
+  for (const paper of TEX_PAPERS) {
+    const work = await printedWork(paper.bib);
+    const text = [paper.title, paper.byline, 'Abstract', 'A first sentence of the abstract follows the byline.'].join('\n');
+    assert.equal(pdfIdentity(text, work).kind, 'confirmed', `${work.title}`);
+  }
+});
+
+// The second reading is a field of the work only when the entry has one: a
+// work with a plain title carries no `alsoTitle` at all (not one set to
+// undefined), so that a copy or a check of its keys sees what it always did.
+test('pass 3: the work of an entry with one reading of its title has no second reading, and a TeX-math title has one', async () => {
+  const plain = '@article{smith2020,\n  title = {A plain title about cats},\n  author = {Smith, Jane},\n' +
+    '  journal = {Invented Letters},\n  year = {2020},\n  doi = {10.0000/plain-title}\n}\n';
+  const work = await printedWork(plain);
+  assert.deepEqual(Object.keys(work).sort(), ['names', 'title']);
+  assert.equal('alsoTitle' in work, false);
+  assert.equal(work.title, 'A plain title about cats');
+  for (const paper of TEX_PAPERS) {
+    const tex = await printedWork(paper.bib);
+    assert.deepEqual(Object.keys(tex).sort(), ['alsoTitle', 'names', 'title'], tex.title);
+    assert.equal(typeof tex.alsoTitle, 'string', tex.title);
+  }
+});
+
+test('pass 3: a PDF of another work in the series is still not the work whose title holds TeX math', async () => {
+  for (const paper of TEX_PAPERS) {
+    const work = await printedWork(paper.bib);
+    const text = [paper.other, paper.byline, 'Abstract', 'A first sentence of the abstract follows the byline.'].join('\n');
+    const identity = pdfIdentity(text, work);
+    assert.equal(identity.kind, 'refuted', `${work.title}: ${JSON.stringify(identity)}`);
+    assert.match((identity as { why: string }).why, /could not be confirmed as the cited work: its opening does not print its title/);
+  }
+});
+
+// The same wiring through runPass3 and a PDF the test font can print: the
+// formula's letters are what Pass 3 looks for in the opening.
+const MU_BIB =
+  '@article{aaij2015,\n  title = {Search for the rare decay $B^0_s\\to\\mu^+\\mu^-$ in proton collisions},\n  author = {Aaij, R. and Adeva, B.},\n' +
+  '  journal = {Invented Letters},\n  year = {2015},\n  doi = {10.0000/tex-title}\n}\n';
+const MU_DRAFT = 'Aaij and colleagues report that "the branching fraction is measured to be small compared to the standard model prediction" [@aaij2015, p. 2].\n';
+const muPaper = (title: string): Buffer => textPdf([
+  title, 'R. Aaij, B. Adeva', 'Abstract', 'The branching fraction is measured to be small compared to the standard model prediction.',
+]);
+
+test('pass 3: a quotation from the open-access PDF of a work whose title holds TeX math is checked against it', async () => {
+  const results = await pass3(MU_DRAFT, MU_BIB, { '/mu.pdf': muPaper('Search for the rare decay Bs0 -> µ+µ- in proton collisions') });
+  assert.deepEqual(results.map((r) => r.verdict), ['OK'], showPass3(results));
+});
+
+test('pass 3: a PDF of another work does not stand for a work whose title holds TeX math', async () => {
+  const results = await pass3(MU_DRAFT, MU_BIB, { '/mu.pdf': muPaper('Search for the rare decay B0 -> e+e- in proton collisions') });
+  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+  assert.match(results[0]!.reason, /mu\.pdf: could not be confirmed as the cited work: its opening does not print its title/);
+});
+
+// Two dollars that are money are read as a formula by the TeX reader once a
+// brace stands between them, and the formula has no spaces; citation-js's
+// reading of the same title is the one the PDF prints.
+test('pass 3: a quotation from the PDF of a work whose title has money in dollars and a brace is checked against it', async () => {
+  const bib = '@article{aaij2015,\n  title = {The $100 {Laptop} \\& Müller in US$ terms},\n  author = {Aaij, R. and Adeva, B.},\n' +
+    '  journal = {Invented Letters},\n  year = {2015},\n  doi = {10.0000/dollar-title}\n}\n';
+  const results = await pass3(MU_DRAFT, bib, { '/laptop.pdf': muPaper('The $100 Laptop & Müller in US$ terms') });
+  assert.deepEqual(results.map((r) => r.verdict), ['OK'], showPass3(results));
 });

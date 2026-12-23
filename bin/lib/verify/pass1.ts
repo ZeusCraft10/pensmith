@@ -54,6 +54,7 @@ import {
   findCitations,
   findRawCitations,
   findUnparseableCitations,
+  identifiersInAddress,
   inSorted,
   isIdentifierKind,
   LINE_MARKER,
@@ -69,7 +70,8 @@ import { isOfflineMode } from '../network-mode.js';
 import { oneLine } from './verdict-rows.js';
 import { arxivDoi, arxivFromDoi, normalizeDoi, sameDoi } from '../doi.js';
 import type { WorkRecord } from '../sources/work-record.js';
-import { claimedWork, listsNoAuthors, matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
+import { listsNoAuthors, matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
+import { claimedFromEntry } from './claimed-work.js';
 import { containerIsbn, failureList, LISTED_EDITION_ADVICE, registryList, resolveId, workIdentifiers, type IdResolution, type WorkId } from './resolve.js';
 import { lookupArxiv } from '../sources/arxiv.js';
 
@@ -100,6 +102,13 @@ export interface Pass1Options extends RawCitationOptions {
    * a citation typed as text there that no row names is RAW_CITATION too.
    */
   pandocProse?: PrintedProse;
+  /**
+   * The address of every link and image Pandoc reads in the draft
+   * (PandocReading's `links` and `images`), as Pandoc holds them: an
+   * identifier in one is a typed citation, which the export prints as a live
+   * hyperlink, wherever the verifier's own reading of the draft found none.
+   */
+  pandocLinks?: readonly string[];
 }
 
 export interface Pass1Result {
@@ -302,10 +311,9 @@ async function verdictForRecord(ctx: CiteContext, work: ClaimedWork, id: WorkId,
   const compared = await withPeople(record, id);
   // A "RETRACTED:" label a publisher put on the title is not part of it, on
   // either side.
-  const m = matchWork(
-    { ...work, title: withoutRetractionLabel(work.title) },
-    { ...compared, title: withoutRetractionLabel(record.title) },
-  );
+  const claimed: ClaimedWork = { ...work, title: withoutRetractionLabel(work.title) };
+  if (work.alsoTitle !== undefined) claimed.alsoTitle = withoutRetractionLabel(work.alsoTitle);
+  const m = matchWork(claimed, { ...compared, title: withoutRetractionLabel(record.title) });
   const source = `the ${record.registry} record for ${id.shown}`;
   const notes = m.notes.length > 0 ? ` (${m.notes.join('; ')})` : '';
   // A registry may answer an alias DOI with the work's canonical DOI.
@@ -344,7 +352,7 @@ async function verdictForCitekey(
   if (!claimed) {
     return result(ck, 'FABRICATED', 'citekey not in .paper/CITATIONS.bib (drafter invented)');
   }
-  const work = claimedWork(claimed, fields);
+  const work = await claimedFromEntry(claimed, fields);
   if (!work.title || work.authors.length === 0) {
     return result(ck, 'MIS-CITED', 'claimed citation metadata incomplete (empty title or no authors)');
   }
@@ -719,6 +727,17 @@ export async function runPass1(
       const passes = (printed: string): boolean =>
         !raw.whole && !isIdentifierKind(raw.kind) && ((quoted && isQuoted(printed)) || isEscaped(printed));
       report(raw.kind, raw.raw, where, passes);
+    }
+  }
+  // A link's address stands in no text Pandoc prints, so the targets of the
+  // links Pandoc reads are read for an identifier too. A row for one folds
+  // into a row that already holds it, or is held by it (the grammar names
+  // the address as typed, Pandoc's holds it decoded).
+  for (const url of opts.pandocLinks ?? []) {
+    const where = "Pandoc reads it as a link's address, where the verifier's own reading of the draft found none";
+    for (const [kind, raw] of identifiersInAddress(url)) {
+      // A character reference in the address made Pandoc's text: it may hold a control character, which a row never prints.
+      report(kind, raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), where, (printed) => named.some((n) => printed.includes(n)));
     }
   }
   for (const u of findUnparseableCitations(draftMd, cites)) {

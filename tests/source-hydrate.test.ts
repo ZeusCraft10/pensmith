@@ -18,7 +18,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hydrateFromText } from '../bin/lib/source-hydrate.js';
+import { hydrateFromPage, hydrateFromText } from '../bin/lib/source-hydrate.js';
+import { notText } from './lib/not-text.js';
 
 const TITLE = 'Attention Is All You Need';
 const AUTHORS = 'Ashish Vaswani, Noam Shazeer, Niki Parmar';
@@ -487,4 +488,56 @@ test('a title whose subscripts the PDF prints on lines of their own still heads 
   assert.match(await workOf(lines), /^Tailoring Copper Nanocrystals/);
   // A number the title does not have is still another title.
   assert.doesNotMatch(await workOf(['Tailoring Copper Nanocrystals towards C', '3', ' Products in Electrochemical CO', '2', ' Reduction', byline, 'doi:10.1002/anie.201601582']), /^Tailoring/);
+});
+
+test('a byline that prints a surname with ß ø ł đ þ, or spells it without them, or sets it in capitals, names the same authors the registry lists', async () => {
+  // crossref/synthetic-name-letters.json lists Groß, Kjær, Høj, Gołąb, Đokić,
+  // Þórðarson, Cœur and Øye (invented).
+  const title = 'Reading tide tables in six languages';
+  const doi = 'doi:10.0000/name-letters';
+  const bylines = [
+    'Dietrich Groß, Anna Kjær, Lars Høj, Piotr Gołąb, Milan Đokić, Jón Þórðarson, Marie Cœur and Ingrid Øye',
+    'Dietrich Gross, Anna Kjaer, Lars Hoj, Piotr Golab, Milan Dokic, Jon Thordarson, Marie Coeur and Ingrid Oye',
+    'DIETRICH GROẞ, ANNA KJÆR, LARS HØJ, PIOTR GOŁĄB, MILAN ĐOKIĆ, JÓN ÞÓRÐARSON, MARIE CŒUR AND INGRID ØYE',
+    'DIETRICH GROSS, ANNA KJAER, LARS HOJ, PIOTR GOLAB, MILAN DOKIC, JON THORDARSON, MARIE COEUR AND INGRID OYE',
+  ];
+  for (const byline of bylines) {
+    assert.equal(await workOf([title, byline, doi]), title, byline);
+  }
+  // Another name beside the title is still another paper.
+  assert.notEqual(await workOf([title, 'Dietrich Grob, Anna Kjer, Lars Hej', doi]), title);
+});
+
+// What a page or a PDF says about itself is other people's text, and a refusal
+// names it. Its words stay, in one line; its controls, escapes and direction
+// overrides do not (tests/add-url.test.ts runs the same through the CLI).
+
+test('a page title written with character references cannot reach a reason as a control character either', async () => {
+  const r = await hydrateFromPage(
+    '<html><head><meta name="citation_doi" content="10.1109/MCSE.2011.37"><meta name="citation_title" content="&#27;[2Jplain&#7; &#x202E;words"></head></html>',
+  );
+  assert.equal(r.kind, 'none');
+  const reason = r.kind === 'none' ? r.reason : '';
+  assert.deepEqual(notText(reason), []);
+  assert.match(reason, /the page is titled "\[2Jplain words"/);
+});
+
+test('a PDF whose title line holds control characters gives a reason without them', async () => {
+  // No DOI is printed, so the title line is what the Crossref search is asked
+  // for; with no recorded answer it says so, in a reason that names the title.
+  const r = await hydrateFromText(['A Title No\u0007 Registry Has\u001b[2J Been\u202E Asked About', 'Jane Roe and John Doe', 'Abstract We study nothing at all.'].join('\n'));
+  assert.equal(r.kind, 'none');
+  const reason = r.kind === 'none' ? r.reason : '';
+  assert.deepEqual(notText(reason), []);
+  assert.match(reason, /for the title "A Title No Registry Has \[2J Been Asked About"/, reason);
+});
+
+test('a page that names many DOIs, or long ones, gives a reason of a bounded length', async () => {
+  const dois = Array.from({ length: 60 }, (_, i) => `10.1000/${String(i).padStart(3, '0')}${'x'.repeat(40)}`);
+  const html = `<html><head>${dois.map((d) => `<meta name="citation_doi" content="${d}">`).join('')}</head></html>`;
+  const r = await hydrateFromPage(html);
+  assert.equal(r.kind, 'none');
+  const reason = r.kind === 'none' ? r.reason : '';
+  assert.match(reason, /names more than one DOI \(10\.1000\/000x+, 10\.1000\/001/, reason);
+  assert.ok(reason.length < 700, `${reason.length} characters`);
 });

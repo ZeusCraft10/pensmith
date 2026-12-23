@@ -39,6 +39,7 @@ import { normalizeForFuzzy } from './fuzzy.js';
 import { nfkcNormalize } from './normalize.js';
 import { firstString, SearchUnavailableError } from './sources/work-record.js';
 import { pageWork } from './page-metadata.js';
+import { printableLine } from './printable.js';
 import { sameWholeTitle } from './verify/work-match.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 
@@ -50,6 +51,8 @@ interface NamedWork {
 /** A work as its own PDF prints it: its whole title, and its authors' family names for the byline. */
 export interface PrintedWork extends NamedWork {
   title: string;
+  /** Another reading of the same title, which the PDF is the work's when it prints as well (ClaimedWork.alsoTitle). */
+  alsoTitle?: string;
 }
 
 export type Hydration =
@@ -65,7 +68,7 @@ export type Hydration =
  */
 export async function hydrateDoi(doi: string): Promise<Hydration> {
   const norm = normalizeDoi(doi);
-  if (!norm) return { kind: 'none', reason: `${doi} is not a valid DOI` };
+  if (!norm) return { kind: 'none', reason: `${printableLine(doi)} is not a valid DOI` };
   const arxiv = arxivFromDoi(norm);
   if (arxiv) {
     const r = await hydrateArxiv(arxiv);
@@ -79,13 +82,13 @@ export async function hydrateDoi(doi: string): Promise<Hydration> {
   if (r.kind === 'no_metadata') {
     return {
       kind: 'none',
-      reason: `DOI ${norm} is registered, but ${r.detail}, so it cannot be added or verified by it; ${LISTED_EDITION_ADVICE}`,
+      reason: `DOI ${norm} is registered, but ${printableLine(r.detail)}, so it cannot be added or verified by it; ${LISTED_EDITION_ADVICE}`,
     };
   }
   if (r.kind === 'unavailable') {
     return {
       kind: 'none',
-      reason: `DOI ${norm} could not be looked up (${failureList(r.failures)}), so nothing says whether it exists; try again when the registries answer`,
+      reason: `DOI ${norm} could not be looked up (${printableLine(failureList(r.failures))}), so nothing says whether it exists; try again when the registries answer`,
     };
   }
   const hit = candidateFromRecord(r.record);
@@ -101,12 +104,12 @@ export async function hydrateDoi(doi: string): Promise<Hydration> {
  */
 export async function hydrateArxiv(id: string): Promise<Hydration> {
   const bare = bareArxivId(id);
-  if (!bare) return { kind: 'none', reason: `${id} is not an arXiv ID` };
+  if (!bare) return { kind: 'none', reason: `${printableLine(id)} is not an arXiv ID` };
   const r = await resolveId({ kind: 'arxiv', raw: id, value: bare, shown: `arXiv:${bare}` });
   if (r.kind === 'unavailable') {
     return {
       kind: 'none',
-      reason: `arXiv could not be reached for arXiv:${bare} (${r.failures.map((f) => f.detail).join('; ')}), so nothing says whether it exists; try again when arXiv answers`,
+      reason: `arXiv could not be reached for arXiv:${bare} (${printableLine(r.failures.map((f) => f.detail).join('; '))}), so nothing says whether it exists; try again when arXiv answers`,
     };
   }
   if (r.kind !== 'found') return { kind: 'none', reason: `arXiv has no record of ${bare}` };
@@ -126,7 +129,7 @@ export async function hydrateFromPage(html: string): Promise<Hydration> {
   if (!doi) {
     return { kind: 'none', reason: `the page names no DOI of its own in its citation metadata (citation_doi, dc.identifier or JSON-LD)${ADD_BY_DOI}` };
   }
-  if (other) return { kind: 'none', reason: `the page's citation metadata names more than one DOI (${page.dois.join(', ')})${ADD_BY_DOI}` };
+  if (other) return { kind: 'none', reason: `the page's citation metadata names more than one DOI (${printableLine(page.dois.join(', '))})${ADD_BY_DOI}` };
   const r = await hydrateDoi(doi);
   if (r.kind !== 'found') return r;
   // The candidate's title is the work's whole title (a registry's subtitle is
@@ -139,7 +142,7 @@ export async function hydrateFromPage(html: string): Promise<Hydration> {
   if (page.titles.length > 0 && !page.titles.some((t) => sameWholeTitle(t, title) || (main !== undefined && sameWholeTitle(t, main)))) {
     return {
       kind: 'none',
-      reason: `the page's DOI ${doi} is the record of "${title}", but the page is titled "${page.titles[0]}"${ADD_BY_DOI}`,
+      reason: `the page's DOI ${doi} is the record of "${printableLine(title)}", but the page is titled "${printableLine(page.titles[0]!)}"${ADD_BY_DOI}`,
     };
   }
   return { ...r, via: `${r.via}, by the DOI the page's citation metadata names (${doi})` };
@@ -659,10 +662,10 @@ function shareNamed(c: NamedWork, inText: ReadonlySet<string>): number {
  */
 function whyNot(shown: string, r: Hydration, titlePrinted: boolean): string {
   if (r.kind === 'none') return r.reason;
-  if (r.kind === 'mismatch') return `the registry answered ${shown} with the record of ${r.returned}`;
+  if (r.kind === 'mismatch') return `the registry answered ${shown} with the record of ${printableLine(r.returned)}`;
   return titlePrinted
-    ? `${shown} names "${r.candidate.title}", whose title the PDF prints but not as its own, with its byline`
-    : `${shown} names another work, "${r.candidate.title}"`;
+    ? `${shown} names "${printableLine(r.candidate.title)}", whose title the PDF prints but not as its own, with its byline`
+    : `${shown} names another work, "${printableLine(r.candidate.title)}"`;
 }
 
 /**
@@ -1140,11 +1143,25 @@ function supplementToHeads(work: NamedWork, opening: readonly string[], i: numbe
   return !SUPPLEMENT_NOTE.test(mid) && (namedIn(work, [mid]) || THE_WORK.test(mid));
 }
 
-/** What the opening of a PDF's `text` shows about whether it is `work` (PdfIdentity). */
+const IDENTITY_RANK: Readonly<Record<PdfIdentity['kind'], number>> = { refuted: 0, uncertain: 1, confirmed: 2 };
+
+/**
+ * What the opening of a PDF's `text` shows about whether it is `work`
+ * (PdfIdentity): the best of what it shows for each reading of the work's
+ * title, the second looked at only when the first does not confirm it.
+ */
 export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
+  const first = identityByTitle(text, work, work.title);
+  if (first.kind === 'confirmed' || work.alsoTitle === undefined) return first;
+  const also = identityByTitle(text, work, work.alsoTitle);
+  return IDENTITY_RANK[also.kind] > IDENTITY_RANK[first.kind] ? also : first;
+}
+
+/** What the opening of a PDF's `text` shows about whether it is `work`, looking for the title `printed`. */
+function identityByTitle(text: string, work: NamedWork, printed: string): PdfIdentity {
   const opening = openingLines(text);
   const blockEnd = titleBlock(opening).length;
-  const title = letters(work.title);
+  const title = letters(printed);
   // The opening's letters run together, and where each line's start in them.
   const folded = opening.map(letters);
   const starts: number[] = [];
@@ -1233,7 +1250,7 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
   }
   if (doubt !== undefined) return { kind: 'uncertain', why: doubt };
   if (refutedBy !== undefined) return { kind: 'refuted', why: `not the cited work: ${refutedBy}` };
-  return { kind: 'refuted', why: `could not be confirmed as the cited work: its opening does not print its title, "${work.title}"` };
+  return { kind: 'refuted', why: `could not be confirmed as the cited work: its opening does not print its title, "${printed}"` };
 }
 
 /**
@@ -1261,12 +1278,15 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
   const refused = (why: string): Hydration => ({ kind: 'none', reason: `${why}${others}${ADD_BY_ID}` });
   const title = titleLine(block);
   if (!title) return refused('no title line could be read from the PDF');
+  // The title line is the PDF's own text: the search is asked for it as it is,
+  // and every message names it as one plain line.
+  const shownTitle = printableLine(title);
   let hits: SourceCandidate[];
   try {
     hits = await crossrefSearch(title, { limit: 5 });
   } catch (err) {
     if (!(err instanceof SearchUnavailableError)) throw err;
-    return refused(`${err.message} for the title "${title}", so nothing says which work the PDF is`);
+    return refused(`${printableLine(err.message)} for the title "${shownTitle}", so nothing says which work the PDF is`);
   }
   const openingNames = nameWords(openingText);
   const ranked: RankedHit[] = [];
@@ -1288,12 +1308,12 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
   const [best, next] = ranked.sort(rankHits);
   if (best && next && rankHits(best, next) === 0) {
     return refused(
-      `Crossref has several works titled "${title}" whose authors the PDF names alike ` +
-        `(${[best, next].map((r) => r.hit.doi ?? r.hit.title).join(', ')})`,
+      `Crossref has several works titled "${shownTitle}" whose authors the PDF names alike ` +
+        `(${[best, next].map((r) => printableLine(r.hit.doi ?? r.hit.title)).join(', ')})`,
     );
   }
-  if (best) return { kind: 'found', candidate: best.hit, via: `a Crossref title search for "${title}"` };
-  return refused(`Crossref has no work titled "${title}" by an author the PDF names`);
+  if (best) return { kind: 'found', candidate: best.hit, via: `a Crossref title search for "${shownTitle}"` };
+  return refused(`Crossref has no work titled "${shownTitle}" by an author the PDF names`);
 }
 
 // What a refused PDF's reason ends with: the way to add the work anyway.

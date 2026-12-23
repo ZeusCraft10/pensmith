@@ -60,11 +60,14 @@ build or `npm install` for it. So:
   with files in one, and a release refuses to publish it. The skill runs the
   CLI by its path, `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" <verb>`:
   Claude Code puts the install path in for the variable in the skill's text
-  and in its `allowed-tools` rule, and does not set the variable for the
+  and in its `allowed-tools` rules, and does not set the variable for the
   commands Claude runs. Every command the skill shows is written out in that
-  one spelling, so the rule approves it while the skill is active. In a live
-  session that was the turn that invoked the skill: after the user's next
-  message the same command asked for permission again. The skill says so.
+  one spelling, so the rules approve the loop's own commands while the skill is
+  active, and no other (`allowed-tools` is a list, one rule for each command: a
+  rule ends in ` *` only where the command takes arguments, and none is the
+  command with `*` alone). In a live session that was the turn that
+  invoked the skill: after the user's next message the same command asked for
+  permission again. The skill says so.
 - `plugin.json` lists under `network.hosts` the hosts the code names in a
   request, and tests/plugin-package.test.ts reads that list from the code. A
   new registry or service goes in the manifest and in PRIVACY.md's table.

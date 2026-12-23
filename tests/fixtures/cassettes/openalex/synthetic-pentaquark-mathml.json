@@ -1,0 +1,17 @@
+[
+ {
+  "scope": "https://api.openalex.org",
+  "method": "GET",
+  "path": "/works/doi:10.1103/physrevlett.115.072001?select=id,doi,title,is_retracted",
+  "status": 200,
+  "response": {
+   "id": "https://openalex.org/W0000000001",
+   "doi": "https://doi.org/10.1103/physrevlett.115.072001",
+   "title": "Observation of J / ψ p Resonances Consistent with Pentaquark States in Λ b 0 → J / ψ K − p Decays",
+   "is_retracted": false
+  },
+  "responseHeaders": {
+   "content-type": "application/json"
+  }
+ }
+]

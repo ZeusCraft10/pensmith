@@ -1,0 +1,17 @@
+[
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.0000/dollar-title?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000003",
+      "doi": "https://doi.org/10.0000/dollar-title",
+      "title": "The $100 Laptop & Müller in US$ terms",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

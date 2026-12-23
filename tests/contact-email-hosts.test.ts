@@ -19,6 +19,9 @@ import { VERSION } from '../bin/lib/version.generated.js';
 import { runPlagiarism } from '../bin/lib/plagiarism.js';
 import { scoreHonestyWithOptions } from '../bin/lib/honesty.js';
 import { workText } from '../bin/lib/verify/source-text.js';
+import { lookupDoi as lookupCrossref } from '../bin/lib/sources/crossref.js';
+import { lookupOaPdfs as lookupOpenAlexPdfs } from '../bin/lib/sources/openalex.js';
+import { lookupOaPdfs as lookupUnpaywallPdfs } from '../bin/lib/sources/unpaywall.js';
 import { JSON_HEADERS, useMockRegistries, withPublicDns } from './lib/mock-registries.js';
 
 const mockAgent = useMockRegistries('pensmith-contact-');
@@ -88,6 +91,29 @@ test('http.ts puts the contact address in the User-Agent only for the polite-poo
     else noAddress(seen, origin);
   }
   assert.deepEqual([...CONTACT_EMAIL_HOSTS].sort(), ['api.crossref.org', 'api.openalex.org', 'api.unpaywall.org', 'eutils.ncbi.nlm.nih.gov']);
+});
+
+test('the address goes in the query as `mailto` to Crossref and OpenAlex and as `email` to Unpaywall, and the README row says so', async () => {
+  process.env['PENSMITH_CONTACT_EMAIL'] = PROBE;
+  const agent = mockAgent();
+  const seen = new Map<string, Seen[]>();
+  for (const origin of ['https://api.crossref.org', 'https://api.openalex.org', 'https://api.unpaywall.org']) record(agent, origin, seen);
+  await withPublicDns(async () => {
+    await lookupCrossref('10.1000/x');
+    await lookupOpenAlexPdfs('10.1000/x');
+    await lookupUnpaywallPdfs('10.1000/x');
+  });
+  // The query parameter each polite-pool registry is given, read off the requests made.
+  const parameterOf = (origin: string): string[] =>
+    [...new Set((seen.get(origin) ?? []).flatMap((r) => [...new URL(r.path, origin).searchParams].filter(([, v]) => v === PROBE).map(([k]) => k)))];
+  assert.deepEqual(parameterOf('https://api.crossref.org'), ['mailto']);
+  assert.deepEqual(parameterOf('https://api.openalex.org'), ['mailto']);
+  assert.deepEqual(parameterOf('https://api.unpaywall.org'), ['email']);
+  const readme = readFileSync(fileURLToPath(new URL('../README.md', import.meta.url)), 'utf8');
+  const row = readme.split('\n').find((line) => line.startsWith('| `PENSMITH_CONTACT_EMAIL`'));
+  assert.ok(row, 'the README has a row for PENSMITH_CONTACT_EMAIL');
+  assert.match(row, /Crossref and OpenAlex also as a `mailto` parameter/);
+  assert.match(row, /Unpaywall as an `email` parameter/);
 });
 
 test('the DuckDuckGo phrase searches never carry the contact address', async () => {

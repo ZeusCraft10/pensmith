@@ -36,7 +36,7 @@
 import { tmpdir } from 'node:os';
 import { lastLines, PANDOC_READER, PandocError, runPandoc } from '../pandoc.js';
 import {
-  citedKeys, findCitations, findQuotes, inSorted, mergeRanges, nonProseRanges, OBJECT_MARK, quotationHolds, quotationsInPlainMarks, upperBound,
+  citedKeys, findCitations, findQuotes, inSorted, lineAt, mergeRanges, nonProseRanges, OBJECT_MARK, quotationHolds, quotationsInPlainMarks, upperBound,
   type Citation, type PlainQuotation, type PrintedProse, type Quote,
 } from '../citation-grammar.js';
 import { decodeEntities } from '../csl-html.js';
@@ -93,6 +93,7 @@ export type PandocReading =
     /** The quotations it reads, then those it prints between plain marks (PandocQuote's `plain`). */
     quotes: PandocQuote[];
     images: string[];
+    links: string[];
     math: PandocMath[];
     /** The text Pandoc prints as prose (printedProse), with what the grammar needs to read typed citations in it. */
     prose: PrintedProse;
@@ -399,6 +400,7 @@ function readAst(doc: unknown): Omit<Extract<PandocReading, { status: 'read' }>,
   // quoted span's node that stands inside one of those.
   const { prose, plain, inPlain } = printedProse(doc);
   const images: string[] = [];
+  const links: string[] = [];
   const math: PandocMath[] = [];
   let refsContainers = 0;
   // The words printed so far in the block being read, and its inline
@@ -434,9 +436,9 @@ function readAst(doc: unknown): Omit<Extract<PandocReading, { status: 'read' }>,
       return;
     }
     if (t === 'Note') { inBlockOfItsOwn(() => walk(n.c, false)); return; }
-    if (t === 'Image') {
+    if (t === 'Image' || t === 'Link') {
       const target = (n.c as unknown[])[2];
-      if (Array.isArray(target) && typeof target[0] === 'string') images.push(target[0]);
+      if (Array.isArray(target) && typeof target[0] === 'string') (t === 'Image' ? images : links).push(target[0]);
     }
     if (t === 'Math') {
       const [kind, tex] = n.c as [AstNode, unknown];
@@ -466,7 +468,7 @@ function readAst(doc: unknown): Omit<Extract<PandocReading, { status: 'read' }>,
     else for (const v of Object.values(n)) walk(v, inQuote);
   };
   walk(doc, false);
-  return { keys, citedWithin, quotes: [...quotes, ...plain], images, math, prose, refsContainers };
+  return { keys, citedWithin, quotes: [...quotes, ...plain], images, links, math, prose, refsContainers };
 }
 
 // Pandoc older than 2.15 has no sandbox. Reading markdown into JSON reads no
@@ -805,9 +807,6 @@ function contextOf(x: DraftIndex, before: readonly string[], after: readonly str
   const on = wordRun(x, after, 1);
   return (place) => back(place[0]! - 1) !== null && on(place.at(-1)! + 1) !== null;
 }
-
-/** The 1-based line of offset `i` in `md`. */
-const lineAt = (md: string, i: number): number => md.slice(0, i).split('\n').length;
 
 /**
  * The quotations Pandoc reads in `md` that no quotation the grammar reads

@@ -32,10 +32,11 @@ import { withLock } from './lock.js';
 import { loadAndMigrate, migrateValue, type Migration } from './migrations/loader.js';
 import { migrateWithReport as v1ToV2WithReport, type LeftOut } from './migrations/library/v1_to_v2.js';
 import { paperDir } from './paths.js';
+import { printableLine } from './printable.js';
 import { generateCitekey } from './citekey.js';
 import { freeCitekey, isCollisionKeyOf, itemBibtex, libraryBibtex, splitBibtex, type BibBlock } from './bibtex-write.js';
 import { libraryRis } from './ris-write.js';
-import { candidateFamilies, candidateKeys, identityKeys, itemFamilies, itemFromBibEntry, itemFromCandidate, itemIdentities, itemKeys, type Keys } from './library-item.js';
+import { candidateFamilies, candidateKeys, identityKeys, itemFamilies, itemFromBibEntry, itemFromCandidate, itemIdentities, itemKeys, printsInvalidDoi, type Keys } from './library-item.js';
 import { arxivFromLink, bareArxivId } from './doi.js';
 import { escapeRe } from './citation-grammar.js';
 import { parseBibForPass1, type Bib } from './verify/pass1.js';
@@ -218,7 +219,7 @@ export async function updateLibrary<T>(root: string, fn: (lib: Library, at: stri
       process.stderr.write(
         `pensmith: WARN — LIBRARY.json was upgraded, leaving out ${leftOut.length} source(s) with no DOI, arXiv ID, ` +
         `PubMed ID or ISBN, which nothing could verify (they were not in CITATIONS.bib either): ` +
-        `${leftOut.map((l) => `${l.citekey} ("${l.title}")`).join(', ')}. Their keys are not given to other works.\n`,
+        `${leftOut.map((l) => `${printableLine(l.citekey)} ("${printableLine(l.title)}")`).join(', ')}. Their keys are not given to other works.\n`,
       );
     }
     return result;
@@ -504,6 +505,15 @@ export interface ImportResult {
    * own (a chapter's ISBN is its book's): verify can never confirm them.
    */
   unidentified: string[];
+  /** The keys among `unidentified` whose entry prints a DOI that is not valid: verify blocks them as wrong, not as missing an identifier. */
+  invalidDoi: string[];
+}
+
+/** Record `item` in `result` when no identifier names it, and whether the DOI it prints is the reason. */
+function noteIfUnidentified(result: ImportResult, item: LibraryItem): void {
+  if (itemIdentities(item).length > 0) return;
+  result.unidentified.push(item.id);
+  if (printsInvalidDoi(item)) result.invalidDoi.push(item.id);
 }
 
 /** The library's entries by identity key, for an import to find the work an entry names. */
@@ -596,27 +606,22 @@ export class MacroConflictError extends Error {
   }
 }
 
-/** A text that came from outside as one printable line: no control or format character, one space for each run of white space. */
-function plainLine(t: string): string {
-  return t.replace(/\p{Cf}/gu, '').replace(/[\p{Cc}\s]+/gu, ' ').trim();
-}
-
 /** An import refused because the file gives one key to two works. */
 export class DuplicateKeyError extends Error {
   constructor(file: string, key: string, first: string, second: string) {
     const shown = (t: string): string => {
-      const line = plainLine(t);
+      const line = printableLine(t);
       return line === '' ? '(no title)' : `"${line}"`;
     };
     super(
-      `${plainLine(file)} uses the key ${plainLine(key)} for two works (${shown(first)} and ${shown(second)}); ` +
+      `${printableLine(file)} uses the key ${printableLine(key)} for two works (${shown(first)} and ${shown(second)}); ` +
         'a draft that cites it could not say which one it means. Give one of them another key and import again',
     );
     this.name = 'DuplicateKeyError';
   }
 }
 
-/** An @string macro: its name as BibTeX compares it (lowercased), its value to compare, and the value as shown. */
+/** An @string macro: its name as BibTeX compares it (lowercased), its value to compare, and the value as shown (cut and without what is not text, for a message). */
 interface Macro {
   name: string;
   value: string;
@@ -636,8 +641,8 @@ function macroOf(block: string): Macro | null {
   const raw = m[2]!.replace(/\s+/g, ' ');
   const literal = /^"([^"{}]*)"$/.exec(raw)?.[1] ?? /^\{([^{}]*)\}$/.exec(raw)?.[1];
   return literal === undefined
-    ? { name: m[1]!.toLowerCase(), value: `raw:${raw}`, shown: raw }
-    : { name: m[1]!.toLowerCase(), value: `text:${literal}`, shown: `"${literal}"` };
+    ? { name: m[1]!.toLowerCase(), value: `raw:${raw}`, shown: printableLine(raw) }
+    : { name: m[1]!.toLowerCase(), value: `text:${literal}`, shown: printableLine(`"${literal}"`) };
 }
 
 /** The pattern that finds macro `name` used in a field's value in a BibTeX entry's text (`= name` or `# name`). */
@@ -655,7 +660,10 @@ function macroUse(name: string): RegExp {
  * defines one macro twice with different values: its own entries would read
  * only the later one.
  */
-function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: string): string[] {
+function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], fileName: string): string[] {
+  // The messages below are shown whole (add never cuts a line): each piece of
+  // the file's own text is cut here, so the advice that ends one never is.
+  const file = printableLine(fileName);
   // Each macro defined so far, and whether this file (not the library) defined it.
   const defined = new Map<string, Macro & { inFile: boolean }>();
   for (const block of lib.bibtex_preamble) {
@@ -670,18 +678,19 @@ function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: strin
       continue;
     }
     const m = macroOf(text);
-    if (!m) throw new MacroConflictError(`${file} has an @string block that cannot be read (${text.slice(0, 80)}), so what it would change is unknown`);
+    if (!m) throw new MacroConflictError(`${file} has an @string block that cannot be read (${printableLine(text.slice(0, 80))}), so what it would change is unknown`);
     const known = defined.get(m.name);
     if (known && known.value === m.value) continue;
+    const name = printableLine(m.name);
     if (known?.inFile) {
       throw new MacroConflictError(
-        `${file} defines @string ${m.name} twice, with different values (${known.shown} and ${m.shown}), ` +
+        `${file} defines @string ${name} twice, with different values (${known.shown} and ${m.shown}), ` +
           `so the entries that use it would read the later one. Keep one definition in ${file}, then add it again`,
       );
     }
     if (known) {
       throw new MacroConflictError(
-        `${file} defines @string ${m.name} as ${m.shown}, but the library already defines ${m.name} as ${known.shown}, ` +
+        `${file} defines @string ${name} as ${m.shown}, but the library already defines ${name} as ${known.shown}, ` +
           `and the entries that use it would change. Rename the macro in ${file} (and in its entries that use it), then add it again`,
       );
     }
@@ -689,7 +698,7 @@ function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: strin
     const users = lib.entries.filter((e) => e.custom.bibtex !== undefined && uses.test(e.custom.bibtex)).map((e) => e.id);
     if (users.length > 0) {
       throw new MacroConflictError(
-        `${file} defines @string ${m.name}, which ${users.join(', ')} in the library already use${users.length === 1 ? 's' : ''} without its being defined, ` +
+        `${file} defines @string ${name}, which ${printableLine(users.join(', '))} in the library already use${users.length === 1 ? 's' : ''} without its being defined, ` +
           `so they would change. Rename the macro in ${file} (and in its entries that use it), then add it again`,
       );
     }
@@ -763,9 +772,9 @@ export async function importBibliography(lib: Library, rawText: string, at: stri
   lib.bibtex_preamble.push(...newMacros);
   const taken = takenKeys(lib);
   const index = identityIndex(lib);
-  const result: ImportResult = { works: [], unidentified: [] };
+  const result: ImportResult = { works: [], unidentified: [], invalidDoi: [] };
   for (const item of items) {
-    if (itemIdentities(item).length === 0) result.unidentified.push(item.id);
+    noteIfUnidentified(result, item);
     result.works.push(placeImported(lib, item, taken, index));
   }
   return result;
@@ -825,7 +834,7 @@ function normalizedCsl(raw: Record<string, unknown>): Record<string, unknown> {
 export function importCslJson(lib: Library, items: unknown[], at: string, file: string): ImportResult {
   const taken = takenKeys(lib);
   const index = identityIndex(lib);
-  const result: ImportResult = { works: [], unidentified: [] };
+  const result: ImportResult = { works: [], unidentified: [], invalidDoi: [] };
   for (const raw of items) {
     if (!raw || typeof raw !== 'object') continue;
     const csl = normalizedCsl(raw as Record<string, unknown>);
@@ -860,7 +869,7 @@ export function importCslJson(lib: Library, items: unknown[], at: string, file: 
         added_at: at,
       },
     });
-    if (itemIdentities(item).length === 0) result.unidentified.push(key);
+    noteIfUnidentified(result, item);
     result.works.push(placeImported(lib, item, taken, index));
   }
   return result;
