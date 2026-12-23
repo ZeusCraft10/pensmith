@@ -1,0 +1,286 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Graph%20signals%20on%20sensor%20networks&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message": {
+        "total-results": 1,
+        "items": [
+          {
+            "DOI": "10.0000/pensmith-two-line-short",
+            "type": "journal-article",
+            "title": [
+              "Graph signals on sensor networks"
+            ],
+            "author": [
+              {
+                "given": "Jane",
+                "family": "Roe",
+                "sequence": "first",
+                "affiliation": []
+              },
+              {
+                "given": "John",
+                "family": "Doe",
+                "sequence": "additional",
+                "affiliation": []
+              }
+            ],
+            "container-title": [
+              "Journal of Test Fixtures"
+            ],
+            "issued": {
+              "date-parts": [
+                [
+                  2015
+                ]
+              ]
+            },
+            "volume": "1",
+            "page": "1-10"
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=A%20survey%20for%202020&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Jane%20Roe%2C%20John%20Doe&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Graphsignalsonsensornetworks&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message": {
+        "total-results": 1,
+        "items": [
+          {
+            "DOI": "10.0000/pensmith-two-line-short",
+            "type": "journal-article",
+            "title": [
+              "Graph signals on sensor networks"
+            ],
+            "author": [
+              {
+                "given": "Jane",
+                "family": "Roe",
+                "sequence": "first",
+                "affiliation": []
+              },
+              {
+                "given": "John",
+                "family": "Doe",
+                "sequence": "additional",
+                "affiliation": []
+              }
+            ],
+            "container-title": [
+              "Journal of Test Fixtures"
+            ],
+            "issued": {
+              "date-parts": [
+                [
+                  2015
+                ]
+              ]
+            },
+            "volume": "1",
+            "page": "1-10"
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-two-line-short",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-two-line-short",
+        "type": "journal-article",
+        "title": [
+          "Graph signals on sensor networks"
+        ],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "John",
+            "family": "Doe",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Fixtures"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2015
+            ]
+          ]
+        },
+        "volume": "1",
+        "page": "1-10"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Wavelet%20frames%20on%20irregular%20domains&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message": {
+        "total-results": 2,
+        "items": [
+          {
+            "DOI": "10.0000/pensmith-two-line-wavelet-short",
+            "type": "journal-article",
+            "title": [
+              "Wavelet frames on irregular domains"
+            ],
+            "author": [
+              {
+                "given": "Jane",
+                "family": "Roe",
+                "sequence": "first",
+                "affiliation": []
+              },
+              {
+                "given": "John",
+                "family": "Doe",
+                "sequence": "additional",
+                "affiliation": []
+              }
+            ],
+            "container-title": [
+              "Journal of Test Fixtures"
+            ],
+            "issued": {
+              "date-parts": [
+                [
+                  2014
+                ]
+              ]
+            },
+            "volume": "1",
+            "page": "1-10"
+          },
+          {
+            "DOI": "10.0000/pensmith-two-line-wavelet-survey",
+            "type": "journal-article",
+            "title": [
+              "Wavelet frames on irregular domains: A survey for 2021"
+            ],
+            "author": [
+              {
+                "given": "Jane",
+                "family": "Roe",
+                "sequence": "first",
+                "affiliation": []
+              },
+              {
+                "given": "John",
+                "family": "Doe",
+                "sequence": "additional",
+                "affiliation": []
+              }
+            ],
+            "container-title": [
+              "Journal of Test Fixtures"
+            ],
+            "issued": {
+              "date-parts": [
+                [
+                  2021
+                ]
+              ]
+            },
+            "volume": "1",
+            "page": "1-10"
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=A%20survey%20for%202021&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

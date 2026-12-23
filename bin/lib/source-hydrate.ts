@@ -32,13 +32,15 @@
 // Jaro-Winkler on titles is not used: it scores "Climate change and mental
 // health" 0.93 against "Climate change and human health".
 // Only a line that can be the title leaves the machine for that search (a
-// title that wraps is one line). The first such line is asked about whatever
-// it reads like, so the authors' line printed above a title can be it, but an
-// institution's name or address ("Department of Physics, University of
-// Somewhere") is not; when no work answers to it, a later line that can be a
-// title and is no byline or affiliation is, three searches at most, and nothing
-// after the title's byline is. An e-mail address, or a sidebar's field
-// ("Keywords: ...") is never sent.
+// title that wraps is one line, and only a line that could itself be a title's
+// rest is joined to it). The first such line is asked about whatever it reads
+// like, so the authors' line printed above a title can be it, but an
+// institution's name alone ("Department of Physics, University of Somewhere")
+// is not; an address with words of its own can be sent. When no work answers
+// to it, a later line that can be a title and is no byline or affiliation is,
+// three searches at most, and nothing after the title's byline is. An e-mail
+// address, or a sidebar's field ("Keywords: ...") is never sent, alone or
+// joined to a title.
 // The PDF's text stays local.
 
 import { search as crossrefSearch } from './sources/crossref.js';
@@ -327,9 +329,41 @@ function titleHeadsPdf(c: NamedWork & { title: string }, block: readonly string[
   const hasAuthors = (c.names ?? []).some((n) => n.family);
   return spans.some(([first, last]) => {
     if (!hasAuthors) return titleLike(block[first]!) && block.slice(0, first).every(furniture);
-    if (shareNamed(c, wordsAfter(c, block, opening, last, glued)) > 0) return !anotherWorkAbove(c, block, first);
+    if (shareNamed(c, wordsAfter(c, block, opening, last, glued)) > 0) return !anotherWorkAbove(c, block, first) && !titleGoesOn(c, block, last);
     return bylineAbove(c, block, first, opening[last + 1]);
   });
+}
+
+/**
+ * Whether the title printed up to line `last` of `block` goes on in the line
+ * under it, so that what is printed is a longer title and not the whole of
+ * `c`'s: the next line with letters in it (an affiliation number set on a line
+ * of its own is none) could itself be title text. It is a line that can be a
+ * title (titleLike, no notice's heading, no sidebar field) and is no label
+ * (labelAlone), affiliation (an institution's name), contact address, date,
+ * citation line or abstract heading, names none of `c`'s authors and is no
+ * byline of other names: a title that is whole is followed by its byline, a
+ * label, a date, an affiliation or the abstract. An extended version, a part
+ * or an annual edition prints an earlier work's whole title as its first line
+ * ("Graph signals on sensor networks" / "A survey for 2020").
+ */
+function titleGoesOn(c: NamedWork, block: readonly string[], last: number): boolean {
+  const next = block.slice(last + 1).find((line) => /\p{L}/u.test(line));
+  return (
+    next !== undefined &&
+    titleLike(next) &&
+    !notTheWorkHeading(next) &&
+    !NAME_FIELD.test(next) &&
+    !SIDEBAR_FIELD.test(next) &&
+    !labelAlone(next) &&
+    !(AFFILIATION.test(next) && joinersOnly(next)) &&
+    !next.includes('@') &&
+    !DATE_LINE.test(next) &&
+    !CITE_LABEL.test(next) &&
+    !ABSTRACT_START.test(next) &&
+    !namedIn(c, [next]) &&
+    !certainNamesNoTitle(next)
+  );
 }
 
 /** The BYLINE_LINES opening lines after line `last`, where the byline of a title printed on lines up to `last` is. */
@@ -579,6 +613,18 @@ function label(line: string): boolean {
   return labelled;
 }
 
+/**
+ * Whether `line` is a label that nothing under a title reads as the rest of
+ * it: its words are all ones that labels print (label), none of them a joining
+ * word, or it is a badge ("Check for updates"). "Original Article" is one. "A
+ * survey for 2020" is made of the same kind of words and the joining "a" and
+ * "for": a subtitle, and not a label.
+ */
+function labelAlone(line: string): boolean {
+  if (/^\W*check for updates\W*$/i.test(line)) return true;
+  return label(line) && !(line.match(/[\p{L}\p{N}]+/gu) ?? []).some((t) => JOINING.has(normalizeForFuzzy(t)));
+}
+
 // Affiliation marks set against a name: digits, superscripts, symbols.
 const AFFILIATION_MARKS = /[\p{N}*∗†‡§¶✉#]/gu;
 // Initials ("S.", "J.-P.", "C").
@@ -652,6 +698,11 @@ const JOURNAL_CITATION_LINE = String.raw`^[^\s,\d][^,\d]{1,60},\s*\d{1,4}(?:\s*\
 const CONFERENCE_PLACE_DATES_LINE = String.raw`^[^\s,\d][^,\d]{1,40},\s*[^\s,\d][^,\d]{1,40},\s*${MONTH}\d{1,2}(?:\s*[-–—]\s*(?:${MONTH})?\d{1,2})?,\s*(?:1[5-9]|20)\d\d\W*$`;
 // The banners "RESEARCH ARTICLE" and "Open access, freely available online", as whole lines.
 const BANNER_LINES = String.raw`^\W*research\s*article\W*$|^\W*open access\b[^.]*\bfreely available online\W*$`;
+// A date on a line of its own, as a whole line: "January 21, 2022", "21 January 2022", "2022-01-21", "21.01.2022".
+const DATE_LINE = new RegExp(
+  String.raw`^\W*(?:(?:\d{1,2}\s+)?${MONTH}(?:\d{1,2},?\s*)?(?:1[5-9]|20)\d\d|(?:1[5-9]|20)\d\d[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-](?:1[5-9]|20)\d\d)\W*$`,
+  'i',
+);
 
 // Lines on a first page that are not the title: links, licences, journal
 // furniture ("Neural Networks 61 (2015) 85–117", "Contents lists available
@@ -704,25 +755,53 @@ interface SearchedTitle {
 }
 
 /**
+ * Whether `line`, under a line that runs on, can be the rest of that title: no
+ * contact address, and none of what a title candidate is not (a notice's
+ * heading, a sidebar's field, page furniture: titleCandidate, but for its
+ * length, since a title's last line can be one short word, and for labels,
+ * which are no secret and are the words a title wraps onto: "Neural
+ * Networks"), no affiliation (an affiliation word with no lower case word but
+ * the ones an institution's name is set with) and no byline that is surely one
+ * (certainNamesNoTitle: two names, or a name with initials). A lone name of two
+ * words is not one, since a last line in title case reads the same ("Deep
+ * Learning"). What follows a title is not joined to it, so it is not sent in
+ * its words.
+ */
+function wrapsOnto(line: string): boolean {
+  return (
+    !line.includes('@') &&
+    line.length <= 300 &&
+    !NOT_A_TITLE.test(line) &&
+    !EDITED_BY.test(line) &&
+    !notTheWorkHeading(line) &&
+    !NAME_FIELD.test(line) &&
+    !SIDEBAR_FIELD.test(line) &&
+    !(AFFILIATION.test(line) && joinersOnly(line)) &&
+    !certainNamesNoTitle(line)
+  );
+}
+
+/**
  * The lines of `block` that are asked about as the PDF's title, the first
  * TITLE_SEARCHES in all, each one with the lines it wraps onto: a line that
  * ends in a comma or a function word ("... Neural Networks from") goes on to
- * the next. What leaves the machine is a would-be title: never a contact
- * address, a label, a notice's heading, a sidebar's field ("Keywords: ...",
+ * the next, when that line could be the rest of a title (wrapsOnto). What
+ * leaves the machine is a would-be title: never a contact address, a line that
+ * is only a label, a notice's heading, a sidebar's field ("Keywords: ...",
  * "Corresponding author: ..."), a link, a line of one short word or, as the
- * first line, an institution's name or address ("Department of Physics,
- * University of Somewhere", institutionLine). The first other line is asked
- * about whatever it reads like, since a short title in title case reads as a
- * name, and a title may hold the words an affiliation does ("Why University
- * Rankings Fail to Measure Teaching"); one after it must have a lower case
- * word of its own and be no byline, and no affiliation (an affiliation word,
- * with no lower case word but the ones an institution's name is set with).
- * Once a line that is no byline has been taken, the byline, the affiliations,
- * the contact addresses and the fields that follow a title end the list, so
- * what is sent is the title and not the lines under it. Where the only line
- * before them is one short word, which may be the title, or an institution's
- * name, a byline or a contact address ends the list as well, and is not asked
- * about in the title's place.
+ * first line, an institution's name (institutionLine: "Department of Physics,
+ * University of Somewhere"); an address with words of its own can be sent. The first other
+ * line is asked about whatever it reads like, since a short title in title
+ * case reads as a name, and a title may hold the words an affiliation does
+ * ("Why University Rankings Fail to Measure Teaching"); one after it must have
+ * a lower case word of its own and be no byline, and no affiliation (an
+ * affiliation word, with no lower case word but the ones an institution's name
+ * is set with). Once a line that is no byline has been taken, the byline, the
+ * affiliations, the contact addresses and the fields that follow a title end
+ * the list, so what is sent is the title and not the lines under it. Where the
+ * only line before them is one short word, which may be the title, or an
+ * institution's name, a byline or a contact address ends the list as well, and
+ * is not asked about in the title's place.
  */
 function searchTitles(block: readonly string[]): SearchedTitle[] {
   const out: SearchedTitle[] = [];
@@ -744,7 +823,7 @@ function searchTitles(block: readonly string[]): SearchedTitle[] {
     if (out.length > 0 && (byline || !LOWER_CASE_WORD.test(line) || (affiliation && joinersOnly(line)))) continue;
     let title = line;
     let last = i;
-    while (RUNS_ON.test(block[last]!) && last + 1 < block.length && last - i + 1 < TITLE_MAX_LINES && title.length + block[last + 1]!.length < 300) {
+    while (RUNS_ON.test(block[last]!) && last + 1 < block.length && last - i + 1 < TITLE_MAX_LINES && title.length + block[last + 1]!.length < 300 && wrapsOnto(block[last + 1]!)) {
       title = `${title} ${block[++last]!}`;
     }
     out.push({ title, first: i, last });
@@ -1463,7 +1542,10 @@ function identityByTitle(text: string, work: NamedWork, printed: string): PdfIde
         );
       if (other !== undefined) why = `"${other}" above the title may be another work's`;
       else if (hasAuthors) {
-        if (!namedIn(work, near(last + 1, 1)) && !namedIn(work, near(first - 1, -1))) why = 'none of its authors is named next to the title';
+        // Named under the title, a title that goes on in the line there is a longer one (titleGoesOn); a byline printed above it is not read that way.
+        const after = namedIn(work, near(last + 1, 1));
+        if (!after && !namedIn(work, near(first - 1, -1))) why = 'none of its authors is named next to the title';
+        else if (after && titleGoesOn(work, opening.slice(0, blockEnd), last)) why = 'its title goes on in the next line, so what it prints is a longer title';
       } else if (!above.every(furniture)) {
         why = 'it has no author to look for next to the title, and lines above the title may be another work\'s';
       }
@@ -1584,11 +1666,12 @@ function rankedHits(
     // The hit of a later search has lines above its title that were asked about as the PDF's title and found no work (`earlier`). A line that names
     // its authors there ("Remarks on Roe and Doe") is not a byline unless names are all it holds, and a line of prose is no furniture: none of them
     // may be there but a byline of the hit's authors alone (searchedAbove), and only a line that anotherWorkAbove reads as no other work's lets it head the PDF.
+    // A title that goes on in the line under it is a longer title, not the hit's (titleGoesOn), but for a byline printed right above it.
     const heads = spans.filter(
       ([first, last]) =>
         !block.slice(0, first).some(notTheWorkHeading) &&
         !searchedAbove(hit, block, earlier, first) &&
-        (!anotherWorkAbove(hit, block, first) || (earlier.length === 0 && bylineAbove(hit, block, first, opening[last + 1]))),
+        ((!anotherWorkAbove(hit, block, first) && !titleGoesOn(hit, block, last)) || (earlier.length === 0 && bylineAbove(hit, block, first, opening[last + 1]))),
     );
     if (heads.length === 0) continue;
     // The whole opening may name an author, but only a byline next to the
@@ -1597,6 +1680,9 @@ function rankedHits(
     for (const [first, last] of heads) {
       for (const w of bylineWords(linesAbove(block, first).join('\n'))) inText.add(w);
       for (const w of wordsAfter(hit, block, opening, last, glued)) inText.add(w);
+      // Where the text ran the byline together, it can run over many lines (one affiliation mark to a line), so every hit's authors
+      // are read as far as the abstract: a work with fewer authors is not the better named for the names the window did not reach.
+      if (glued) for (const k of namedKeys(hit, block.slice(last + 1))) inText.add(k);
     }
     const named = shareNamed(hit, inText);
     if (named > 0) ranked.push({ hit, named, whole: shareNamed(hit, openingNames) });

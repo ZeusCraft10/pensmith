@@ -162,3 +162,66 @@ test('a PDF that prints a byline above a title holding an affiliation word is se
   assert.equal(crossref.length, 2, JSON.stringify(crossref));
   assert.ok(crossref.every((l) => l.outcome === 'replayed'), JSON.stringify(crossref));
 });
+
+// Two works titled alike, the earlier with fewer authors: a PDF that runs its
+// title and its byline together prints the byline over many lines (one mark of
+// affiliation to a line), and the PDF is neither of them until it is told
+// which. The work with fewer authors is never added in the other's place.
+test('add refuses a PDF with a run-together title and a byline over many lines when Crossref holds two works of that title', () => {
+  const plos = opening('synthetic-plos-glued-doi').lines.filter((l) => !/doi\.org|^\/\d+$/.test(l)).slice(0, 16);
+  for (const [what, byline] of [
+    ['glued names over six lines', plos],
+    ['spaced names on one line', [...plos.slice(0, 4), 'Anna Lindqvist, Ben Okafor, Carla Mendes', ...plos.slice(10)]],
+    ['spaced names over six lines', [...plos.slice(0, 4), 'Anna Lindqvist', '1,2*', ', Ben Okafor', '3*', ', Carla Mendes', '4', ...plos.slice(10)]],
+  ] as const) {
+    const r = addPdf(byline);
+    assert.notEqual(r.status, 0, `${what}: ${r.out}`);
+    assert.equal(r.entries.length, 0, `${what}: ${r.out}`);
+    assert.match(r.out, /Crossref has several works titled "Sleepdurationandscreentimeamong" whose authors the PDF names alike/, `${what}: ${r.out}`);
+    assert.match(r.out, /pensmith-glued-byline-three/, r.out);
+    assert.match(r.out, /pensmith-glued-byline-two/, r.out);
+    assert.doesNotMatch(r.out, /added /, r.out);
+  }
+});
+
+test('add takes the PDF of a run-together title with a byline over many lines when Crossref holds only that work', () => {
+  const r = addPdf([
+    'RESEARCHARTICLE', 'Soilmoisturememoryandcropyieldinsemi', 'aridfarmlandovertwoseasons',
+    'IlsaVelmora', '1,2*', ', JorenQuillan', '3*', ', MirelDanthorpe', '4',
+    '1Departmentof SoilScience,Universityof Examples,Exampleton,Freeland', 'Abstract', 'Wemeasuredsoilmoistureoverfarmlandinastand-intest.',
+  ]);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(r.entries.length, 1, r.out);
+  assert.equal(r.entries[0]!.DOI, '10.0000/pensmith-glued-byline-only');
+});
+
+// A title that goes on in the line under it is another work's title. The work
+// titled by the first line alone is found by Crossref's title search, and by
+// a DOI the PDF prints: neither is the PDF's.
+test('add refuses a PDF whose title goes on in the next line, though an earlier work is titled by its first line alone', () => {
+  const lines = ['Graph signals on sensor networks', 'A survey for 2020', 'Jane Roe, John Doe', 'Abstract', 'We study graph signals on sensor networks.'];
+  for (const [what, pdf] of [
+    ['a title search', lines],
+    ['a printed DOI', [...lines, 'See also https://doi.org/10.0000/pensmith-two-line-short']],
+    ['a title that runs together', ['Graphsignalsonsensornetworks', 'Asurveyfor2020', 'JaneRoe, JohnDoe', 'Abstract', 'We study.']],
+  ] as const) {
+    const r = addPdf(pdf);
+    assert.notEqual(r.status, 0, `${what}: ${r.out}`);
+    assert.equal(r.entries.length, 0, `${what}: ${r.out}`);
+    assert.doesNotMatch(r.out, /added |found Graph signals on sensor networks/, `${what}: ${r.out}`);
+  }
+  // The same page without the second line is that earlier work.
+  const alone = addPdf([lines[0]!, ...lines.slice(2)]);
+  assert.equal(alone.status, 0, alone.out);
+  assert.equal(alone.entries[0]!.DOI, '10.0000/pensmith-two-line-short');
+});
+
+// What leaves the machine for a title search is the PDF's own text, and a
+// contact address under a line that runs on is not part of a title.
+test('the e-mail address under a byline that runs on is never sent to Crossref', () => {
+  const r = addPdf(['Jane Roe, John Doe,', 'jane.roe@example.org', 'A study of something interesting', 'Abstract', 'We study.']);
+  assert.notEqual(r.status, 0, r.out);
+  assert.doesNotMatch(r.out, /@/, r.out);
+  assert.match(r.out, /"Jane Roe, John Doe,"/, r.out);
+  assert.equal(crossrefRequests(r.root).length, 1, JSON.stringify(crossrefRequests(r.root)));
+});
