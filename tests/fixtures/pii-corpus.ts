@@ -74,6 +74,10 @@ const _POSITIVES_RAW = [
   { input: 'Office 020 7946 0958 2024 2025 closed.', kind: 'PHONE', raw: '020 7946 0958' },
   { input: 'Tel 020 7946 0958 1500 words', kind: 'PHONE', raw: '020 7946 0958' },
   { input: 'Call 020 7946 0958 020 7946 0959 today', kind: 'PHONE', raw: '020 7946 0959' },
+  // A second number written right after the first is a number of its own, not the end of the first.
+  { input: 'Call +44 20 7946 0958 020 7946 0959 today', kind: 'PHONE', raw: '020 7946 0959' },
+  { input: 'Call 06 12345678 06 12345679 today', kind: 'PHONE', raw: '06 12345679' },
+  { input: 'Call +31 6 12345678 06 12345679 today', kind: 'PHONE', raw: '06 12345679' },
   // NAME: middle initials, accents, apostrophes, inner capitals, capitals only, titles.
   { input: 'Supervisor is Jane Q. Smith this term.', kind: 'NAME', raw: 'Jane Q. Smith' },
   { input: 'Interview with José García in March.', kind: 'NAME', raw: 'José García' },

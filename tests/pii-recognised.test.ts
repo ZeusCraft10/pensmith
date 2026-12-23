@@ -59,3 +59,18 @@ test('the README lists each kind by name and says anything else is stored and se
   for (const kind of KINDS) assert.ok(bullet.includes(PII_KIND_LABELS[kind]), `the README names ${PII_KIND_LABELS[kind]}: ${bullet}`);
   assert.match(bullet, NOT_RECOGNISED);
 });
+
+test('PRIVACY.md names every title a name can start with, and each is a title the patterns read', () => {
+  const titles = ['Prof.', 'Dr', 'Mr', 'Mrs', 'Ms', 'Mx', 'Miss'];
+  const text = flat(read('PRIVACY.md'));
+  const at = text.indexOf('Personal names:');
+  assert.ok(at >= 0, 'PRIVACY.md describes personal names');
+  const names = text.slice(at, text.indexOf('Full dates:', at));
+  for (const title of titles) {
+    assert.ok(names.includes(`\`${title}\``), `PRIVACY.md names the title ${title}: ${names}`);
+    // The title is enough: a surname that is an ordinary word (Field) is still a name after one.
+    const [hit] = classifyPii(`${title} Okonkwo and ${title} Field spoke.`);
+    assert.deepEqual([hit?.kind, hit?.raw], ['NAME', `${title} Okonkwo`]);
+    assert.ok(classifyPii(`ask ${title} Field today.`).some((m) => m.kind === 'NAME' && m.raw === `${title} Field`), `${title} Field is a name`);
+  }
+});

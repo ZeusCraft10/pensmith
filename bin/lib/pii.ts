@@ -86,8 +86,11 @@ export interface PiiMatch {
 const RE_EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 
 // PHONE_US (kind: PHONE) — optional country code, optional parens around
-// area code, optional separators (dash/dot/space).
-const RE_PHONE = /(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g;
+// area code, optional separators (dash/dot/space). D-49 deviation: the country
+// code does not follow a digit, so the last digit of one number (...0951) and
+// the next number (020 7946 0959) are not read as "1 020 7946 095" and the
+// first number is not left half-redacted.
+const RE_PHONE = /(?:(?<!\d)\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g;
 
 // PHONE_INTL (kind: PHONE) — D-49 deviation: numbers outside North America.
 // A `+` and a country code, or a national number with a leading 0 and an
@@ -100,10 +103,10 @@ const RE_PHONE = /(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g;
 // group has a fixed upper length and a fixed count, and a separator is
 // required before each group after the first, so there is one way to split a
 // run. The number of digits is counted in fitPhoneIntl, where a miscount costs
-// nothing: a match with too many digits has its last groups dropped (a year, a
-// range of years or a count that follows a number is not part of it) and the
-// scan goes on from there, so a second number written right after the first
-// is found too.
+// nothing: a match is cut where a second number starts, and has its last groups
+// dropped while it has too many digits (a year, a range of years or a count that
+// follows a number is not part of it). The scan goes on from the cut, so a
+// second number written right after the first is found too.
 const RE_PHONE_INTL = new RegExp(
   String.raw`(?<![\w.+-])(?:` +
     String.raw`\+\d{9,15}` +
@@ -122,13 +125,32 @@ const PHONE_INTL_DIGITS = { min: 10, max: 15, nationalGrouped: 13 } as const;
 const digitCount = (text: string): number => text.replace(/\D/g, '').length;
 
 /**
- * The part of a RE_PHONE_INTL match that is a phone number: the match with its
- * last groups dropped (at a space or a dash) while it is too long, or null when
- * no prefix of 10 to 15 digits is left.
+ * Where a second number starts inside a match that holds two: the index of the
+ * space before the earliest group that begins a phone number of its own (read
+ * from the text, so it counts whether or not the match reaches its end), after
+ * a first part of 10 digits or more. -1 when there is none. Cutting there loses
+ * nothing: the second number is found by the scan that resumes at the cut.
  */
-function fitPhoneIntl(raw: string): string | null {
+function secondNumberAt(text: string, start: number, raw: string, startsAt: RegExp): number {
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] !== ' ' || digitCount(raw.slice(0, i)) < PHONE_INTL_DIGITS.min) continue;
+    startsAt.lastIndex = start + i + 1;
+    const next = startsAt.exec(text);
+    if (next !== null && digitCount(next[0]) >= PHONE_INTL_DIGITS.min) return i;
+  }
+  return -1;
+}
+
+/**
+ * The part of a RE_PHONE_INTL match that is a phone number: the match cut where
+ * a second number starts, then with its last groups dropped (at a space or a
+ * dash) while it is too long, or null when no prefix of 10 to 15 digits is
+ * left. A cut-off part is read again by phoneIntlMatches.
+ */
+function fitPhoneIntl(text: string, start: number, raw: string, startsAt: RegExp): string | null {
   const limit = raw.startsWith('+') ? PHONE_INTL_DIGITS.max : PHONE_INTL_DIGITS.nationalGrouped;
-  let out = raw;
+  const seam = secondNumberAt(text, start, raw, startsAt);
+  let out = seam >= 0 ? raw.slice(0, seam) : raw;
   while (digitCount(out) > limit) {
     const cut = Math.max(out.lastIndexOf(' '), out.lastIndexOf('-'));
     if (cut < 0 || digitCount(out.slice(0, cut)) < PHONE_INTL_DIGITS.min) break;
@@ -335,9 +357,10 @@ function resolveSuppressedName(raw: string): { raw: string; startDelta: number }
 // Every step moves the scan forward by at least the ten digits it kept.
 function phoneIntlMatches(text: string): PiiMatch[] {
   const re = new RegExp(RE_PHONE_INTL.source, RE_PHONE_INTL.flags);
+  const startsAt = new RegExp(RE_PHONE_INTL.source, 'y');
   const found: PiiMatch[] = [];
   for (let m = re.exec(text); m !== null; m = re.exec(text)) {
-    const raw = fitPhoneIntl(m[0]);
+    const raw = fitPhoneIntl(text, m.index, m[0], startsAt);
     if (raw === null) continue;
     found.push({ kind: 'PHONE', span: [m.index, m.index + raw.length], raw });
     re.lastIndex = m.index + raw.length;

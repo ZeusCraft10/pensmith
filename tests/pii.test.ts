@@ -291,9 +291,33 @@ test('redactPii: no-leak property — a phone number outside the United States n
   );
 });
 
+test('redactPii: no-leak property — two numbers written one after the other are both redacted whole', () => {
+  const digits = (n: number) => fc.array(fc.integer({ min: 0, max: 9 }), { minLength: n, maxLength: n }).map((d) => d.join(''));
+  const number = fc.tuple(fc.constantFrom('national', 'pairs', 'intl', 'mobile', 'short'), digits(2), digits(4), digits(4)).map(([form, a, b, c]) => {
+    if (form === 'national') return `0${a} ${b} ${c}`;
+    if (form === 'pairs') return `0${a} ${b}${c}`;
+    if (form === 'intl') return `+44 ${a} ${b} ${c}`;
+    if (form === 'mobile') return `+31 6 ${b}${c}`;
+    return `+33 1 ${a} ${b.slice(0, 2)} ${b.slice(2)} ${c.slice(0, 2)}`;
+  });
+  fc.assert(
+    fc.property(number, number, (first, second) => {
+      const out = redactPii(`Call ${first} ${second} today`);
+      assert.equal(out, 'Call [REDACTED:PHONE] [REDACTED:PHONE] today', `${first} ${second}`);
+    }),
+    { numRuns: 300 },
+  );
+});
+
 test('redactPii: two numbers written one after the other are both redacted, whatever follows them', () => {
   assert.equal(redactPii('Call 020 7946 0958 020 7946 0959 today'), 'Call [REDACTED:PHONE] [REDACTED:PHONE] today');
   assert.equal(redactPii('Call +44 20 7946 0958 2024 or 020 7946 0959 2025 today'), 'Call [REDACTED:PHONE] 2024 or [REDACTED:PHONE] 2025 today');
+  assert.equal(redactPii('Call +44 20 7946 0958 020 7946 0959 today'), 'Call [REDACTED:PHONE] [REDACTED:PHONE] today');
+  assert.equal(redactPii('Call 06 12345678 06 12345679 today'), 'Call [REDACTED:PHONE] [REDACTED:PHONE] today');
+  assert.equal(redactPii('Call +31 6 12345678 06 12345679 today'), 'Call [REDACTED:PHONE] [REDACTED:PHONE] today');
+  // The first number ends in a 1, which the US pattern would take as a country code for the second.
+  assert.equal(redactPii('Call 038 39187001 034 94340146 today'), 'Call [REDACTED:PHONE] [REDACTED:PHONE] today');
+  assert.equal(redactPii('Call +33 1 23 45 67 81 020 7946 0959 today'), 'Call [REDACTED:PHONE] [REDACTED:PHONE] today');
   assert.equal(redactPii('Phone +44 20 7946 0958 2024-25 term'), 'Phone [REDACTED:PHONE] 2024-25 term');
   assert.equal(redactPii('Office 020 7946 0958 2024 2025 closed.'), 'Office [REDACTED:PHONE] 2024 2025 closed.');
 });
