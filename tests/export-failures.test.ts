@@ -182,6 +182,17 @@ test('done --format pdf: a character pdflatex cannot set is a refusal (exit 2) t
   assert.deepEqual(stagingFolders(root), [], 'no staging folder is left');
 });
 
+test('done --format pdf: a character found neither in the text nor in a cited entry is named, with where it may come from', { skip: !POSIX }, async () => {
+  const root = await symbolPaper();
+  const snowman = UNSET_LEQ.replace('≤ (U+2264)', '☃ (U+2603)');
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'pdf'], root, { PATH: fakePdfPath(snowman) });
+  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.match(r.stdout, /☃ \(U\+2603\)/);
+  assert.match(r.stdout, /text the export adds/);
+  assert.match(r.stdout, /character reference/, 'a character typed as a reference is in no line of the manuscript as written');
+  assert.doesNotMatch(r.stdout, /section "|\[@/, 'it names no place that does not hold it');
+});
+
 test('done --format pdf with no terminal: the same refusal, with no audit run and no answer kept', { skip: !POSIX }, async () => {
   const root = await symbolPaper();
   const r = runCli(['done', '--raw', '--format', 'pdf'], root, { PATH: fakePdfPath(UNSET_LEQ) });

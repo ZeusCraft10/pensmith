@@ -792,7 +792,7 @@ function unsetCharacterRefusal(err: TexUnsetCharacterError, md: string, name: st
   const fields = entry ? Object.keys(entry).filter((k) => JSON.stringify(entry[k]).includes(err.char)) : [];
   const where = entry
     ? `in the entry [@${entry.id}] (its ${new Intl.ListFormat('en').format(fields)}), which the paper cannot change`
-    : 'in text the export adds, such as a reference list heading';
+    : 'in text the export adds (a reference list heading, or a phrase of the citation style), or the manuscript spells it so that it is not seen as typed (a character reference such as &le;)';
   return new ExportError('invalid-input', `${lead}, so this paper cannot be made as a PDF. It is ${where}. ${more} Instead ${other}.`);
 }
 
