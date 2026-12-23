@@ -49,7 +49,7 @@ import { tableKind } from './outline-gate.js';
 import { lastCheckedOutline, outlineListFile, readOutline } from './outline-read.js';
 import { outlineInputs } from './outline-request.js';
 import { paperInputs } from './paper-inputs.js';
-import { paperDir, paperOutlineFile, researchCandidatesFile, researchEvaluationFile, researchScopesFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
+import { isFolder, paperDir, paperOutlineFile, researchCandidatesFile, researchEvaluationFile, researchScopesFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { researchStage } from './research-gate.js';
 import { disambiguatorInputs } from './research-request.js';
 import { printableLine } from './printable.js';
@@ -555,15 +555,21 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
       };
     case 'status':
     case 'list':
-    case 'doctor':
+    case 'doctor': {
+      // The three look and change no file of the paper, but each adds a line to the session log: the paper's own
+      // when the project root has a `.paper/` folder, else the global one. `status` logs only the paper it reads, so
+      // with no `.paper/` folder it writes nothing. `list` also makes the global list of papers when there is none.
+      const log = isFolder(paperDir(paperRoot)) ? paper('SESSION.log') : verb === 'status' ? null : 'the global session log';
+      const writes = [...(log === null ? [] : [log]), ...(verb === 'list' ? ['the global list of papers (made when there is none)'] : [])];
       return {
         command,
-        summary: 'Report state only.',
+        summary: writes.length === 0 ? 'Report state only.' : 'Report state only: no file of the paper changes, and a line goes to the session log.',
         reads: [paper('STATE.json'), '.paper/'],
-        writes: [],
+        writes,
         model: NO_MODEL,
         network: verb === 'doctor' ? ['health probes'] : [],
       };
+    }
   }
 }
 

@@ -9,12 +9,14 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REGISTRY_NAMES } from '../bin/lib/dry-run.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { compiledPaper, runCli } from './lib/export-fixture.js';
 import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
+import { changedFiles, fileHashes } from './lib/files.js';
 import { compiled, paper } from './lib/paper-stages.js';
 import { citingDraft, corpusEntries, verifySection } from './lib/verify-cli.js';
 
@@ -117,3 +119,43 @@ test('a bare `pensmith --dry-run --yolo` at the export step says what `pensmith 
   assert.match(yolo.stdout, /the next step is `pensmith done`/, yolo.stdout);
   assert.equal(reportLine(yolo.stdout, 'Asks'), null, yolo.stdout);
 });
+
+// ---- status, list and doctor: what they write ----
+
+/** The environment that points every home and data folder of a spawned CLI at `home`. */
+const homeEnv = (home: string): Record<string, string> =>
+  Object.fromEntries(['HOME', 'USERPROFILE', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'LOCALAPPDATA'].map((k) => [k, home]));
+
+/** What each file the three read-only verbs leave behind is called in an account. Lock stubs are not state, and are left out. */
+function namedBy(file: string): string | null {
+  if (file === '.paper/SESSION.log') return '.paper/SESSION.log';
+  if (/(^|\/)session\.log$/.test(file)) return 'the global session log';
+  if (/(^|\/)library\/index\.json$/.test(file)) return 'the global list of papers';
+  return null;
+}
+
+for (const verb of ['status', 'list', 'doctor']) {
+  for (const where of ['in a paper', 'with no paper']) {
+    test(`\`${verb} --dry-run\` ${where} names every file the real ${verb} writes`, () => {
+      const root = where === 'in a paper' ? paper() : mkdtempSync(join(tmpdir(), 'pensmith-no-paper-'));
+      const home = mkdtempSync(join(tmpdir(), 'pensmith-account-home-'));
+      const env = homeEnv(home);
+      const before = { root: fileHashes(root), home: fileHashes(home) };
+
+      const dry = runCli([verb, '--dry-run'], root, env);
+      assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+      assert.deepEqual([changedFiles(before.root, fileHashes(root)), changedFiles(before.home, fileHashes(home))], [[], []], 'a dry run changes nothing');
+      const writes = reportLine(dry.stdout, 'Writes') ?? '';
+
+      runCli([verb], root, env);
+      const changed = [...changedFiles(before.root, fileHashes(root)), ...changedFiles(before.home, fileHashes(home)).filter((f) => !/(^|\/)locks\//.test(f))];
+      for (const file of changed) {
+        const name = namedBy(file);
+        assert.ok(name !== null, `${verb} wrote ${file}, which this test has no name for`);
+        assert.ok(writes.includes(name), `${verb} wrote ${file}, and the dry run says: Writes: ${writes}`);
+      }
+      // A step that wrote nothing says so, and one that wrote something does not.
+      assert.equal(writes === 'nothing', changed.length === 0, `Writes: ${writes}; the real ${verb} wrote ${changed.join(', ') || 'nothing'}`);
+    });
+  }
+}
