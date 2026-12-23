@@ -87,6 +87,33 @@ test('a quotation of a work whose arXiv ID is only in its journal field is check
   assert.equal(changed?.verdict, 'NOT_FOUND', changed?.reason);
 });
 
+// citation-js reads an ISBN the entry's own fields do not give: a bare number
+// is not a string to the raw-field reader, and a crossref hands it down from
+// the parent. Quotation checking reads only the entry's DOI, URL, type and raw
+// fields, so such an entry's arXiv ID in its text is still the work its
+// quotations are checked against, and a changed quotation stays NOT_FOUND
+// (a hard block) and does not fall to PDF_UNAVAILABLE (acknowledged away).
+test('a quotation of a work whose ISBN only citation-js read is still checked against the arXiv PDF its note names', async () => {
+  const wrochna =
+    '  title = {A note on hardness of promise hypergraph colouring},\n  author = {Wrochna, Marcin},\n  year = {2022},\n';
+  const bares = `@book{wrochna2022,\n${wrochna}  isbn = 9780262033848,\n  note = {arXiv:2205.14719}\n}\n`;
+  const inherited =
+    `@book{series,\n  title = {Collected Notes},\n  isbn = {9780262033848}\n}\n` +
+    `@book{wrochna2022,\n${wrochna}  crossref = {series},\n  note = {arXiv:2205.14719}\n}\n`;
+  for (const [shape, bibText] of [['a bare number', bares], ['inherited by crossref', inherited]] as const) {
+    const parsed = await parseBibForPass1(bibText);
+    // The precondition: the entry has an ISBN that its raw fields do not give.
+    assert.equal(parsed.entries.get('wrochna2022')?.ISBN, '9780262033848', shape);
+    assert.equal(parsed.fields.get('wrochna2022')?.['isbn'], undefined, shape);
+
+    const [real] = await quoteVerdicts(quoting('wrochna2022', NOTE_SAYS), bibText);
+    assert.equal(real?.verdict, 'OK', `${shape}: ${real?.reason}`);
+    assert.match(real!.reason, /https:\/\/arxiv\.org\/pdf\/2205\.14719/, shape);
+    const [changed] = await quoteVerdicts(quoting('wrochna2022', NOTE_CHANGED), bibText);
+    assert.equal(changed?.verdict, 'NOT_FOUND', `${shape}: ${changed?.reason}`);
+  }
+});
+
 test('verify checks a quotation of a computer-science work added by its arXiv ID, and blocks a changed one', () => {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-pass3-arxiv-'));
   mkdirSync(join(root, '.paper'), { recursive: true });
