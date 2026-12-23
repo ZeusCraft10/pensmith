@@ -221,7 +221,7 @@ interface ScanTextOptions {
   /**
    * Reads text back as typed when the file's format escapes it. The excuse
    * uses it on a match, and a path of this machine is looked for in the text
-   * as written and as read back, so an escape never hides one.
+   * as written and as read back, so an escape the reading knows never hides one.
    */
   unescape?: (text: string) => string;
   /** A wider reading of the text as written, for the search for a path of this machine only, which it can never excuse. */
@@ -256,7 +256,7 @@ interface Reading {
   /**
    * Reads text back as typed. The excuse uses it on a match, and a path of
    * this machine is looked for in the text as written and as read back, so an
-   * escape never hides one.
+   * escape the reading knows never hides one.
    */
   unescape?: (text: string) => string;
   /**
