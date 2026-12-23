@@ -826,6 +826,38 @@ test('the installed CLI prints its version through a symlinked shim', () => {
   assert.equal(r.stdout.trim(), pkg.version);
 });
 
+test('the terminal shim runs its own tree when CDPATH is set and it is run by a relative path', { skip: process.platform === 'win32' && 'pensmith.cmd has no cd' }, () => {
+  // With CDPATH exported, `cd` looks a relative path up through it, and prints
+  // the folder it chose: the shim's root then held two lines, or was another
+  // tree's.
+  const copy = installedCopy();
+  const env = { ...process.env };
+  delete env['PENSMITH_TEST_CASSETTES'];
+  delete env['PENSMITH_NETWORK_TESTS'];
+  const shim = (relative: string, cwd: string, cdpath: string): { status: number | null; stdout: string; stderr: string } => {
+    const r = spawnSync(relative, ['--version'], { cwd, encoding: 'utf8', env: { ...env, CDPATH: cdpath }, timeout: 60_000 });
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  };
+
+  const byVersionFolder = shim(`${path.basename(copy)}/scripts/pensmith`, path.dirname(copy), `.:${tmpdir()}`);
+  assert.equal(byVersionFolder.status, 0, `stderr: ${byVersionFolder.stderr}`);
+  assert.equal(byVersionFolder.stdout.trim(), pkg.version);
+
+  // Another tree that has the same relative path, which CDPATH names first.
+  const decoy = mkdtempSync(path.join(tmpdir(), 'pensmith-decoy-'));
+  mkdirSync(path.join(decoy, 'scripts'));
+  mkdirSync(path.join(decoy, 'dist'));
+  writeFileSync(path.join(decoy, 'dist', 'pensmith.mjs'), "console.log('decoy');\n");
+  try {
+    const fromInside = shim('scripts/pensmith', copy, decoy);
+    assert.equal(fromInside.status, 0, `stderr: ${fromInside.stderr}`);
+    assert.ok(!fromInside.stdout.includes('decoy'), "the shim ran another tree's CLI");
+    assert.equal(fromInside.stdout.trim(), pkg.version);
+  } finally {
+    rmSync(decoy, { recursive: true, force: true });
+  }
+});
+
 test('the skill\'s commands run the installed CLI once the install path is substituted, from a plugin directory with a space', async () => {
   // Claude Code replaces ${CLAUDE_PLUGIN_ROOT} in the skill's text with the
   // plugin's directory, and Claude runs that text with the Bash tool, whose
