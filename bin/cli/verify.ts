@@ -52,7 +52,7 @@ import { blockingVerdictLines, citationWarnings, oneLine, recordOnlyRetractionWa
 import { readAcknowledgements } from '../lib/verify/acknowledgements.js';
 import { parseFrontmatter } from '../lib/frontmatter.js';
 import { assignedSourcesFrom, updatePlanFrontmatter } from '../lib/plan-status.js';
-import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
+import { parseSectionNumber, sectionNumberArg, sectionNumberProblem, sectionSlugArg, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { isPlaceholderText } from '../lib/placeholder.js';
 import { sectionVerb } from '../lib/router.js';
@@ -67,6 +67,11 @@ function assignedSourcesOf(planPath: string): string[] {
     return [];
   }
 }
+
+/** What `verify` refuses in the words it was typed with: the section number, then the slug. */
+export const argumentChecks: ArgumentChecks = {
+  early: (args, root) => sectionNumberProblem('verify', args['n']) ?? sectionSlugProblem('verify', root, parseSectionNumber(args['n'])!, args['slug']),
+};
 
 export const verifyCommand = defineCommand({
   meta: {

@@ -38,7 +38,7 @@ import type { SectionNode } from '../lib/schemas/wave-graph.js';
 import { TutorialSubscriber } from '../lib/tutorial.js';
 import { InsideClaudeCodeError, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode } from '../lib/host.js';
-import { MAX_SECTION, parseSectionNumber, sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
+import { MAX_SECTION, parseSectionNumber, sectionNumberArg, sectionNumberProblem, sectionSlugArg, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
 import { artifactText, isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { CostCapConfigError, CostCapExceededError, isCostCapRefusal } from '../lib/budget.js';
@@ -47,21 +47,49 @@ import { describeFailure } from '../lib/failure.js';
 const DEFAULT_MAX_PARALLEL = 5;
 
 /**
+ * The line that refuses `--max-parallel` (no final newline), or null when it is
+ * unset or a whole number from 1 to MAX_SECTION. No paper has more sections than
+ * that; anything else used to run the default without a word, and `1e2` ran a
+ * hundred at once.
+ */
+function maxParallelProblem(raw: unknown): string | null {
+  if (raw === undefined || (typeof raw === 'string' && /^[1-9]\d*$/.test(raw) && parseSectionNumber(raw) !== null)) return null;
+  const got = typeof raw === 'string' && raw !== '' ? `; got ${JSON.stringify(raw)}` : '';
+  return `pensmith write: --max-parallel takes a whole number from 1 to ${MAX_SECTION}${got}`;
+}
+
+/**
  * `--max-parallel` as a number of sections to draft at once (the default
  * when it is not given), or null after refusing: one line on stderr and exit
- * code 2. Only a plain whole number from 1 to MAX_SECTION is taken, since no
- * paper has more sections than that; anything else used to run the default
- * without a word, and `1e2` ran a hundred at once.
+ * code 2.
  */
 function maxParallelArg(raw: unknown): number | null {
-  if (raw === undefined) return DEFAULT_MAX_PARALLEL;
-  const n = typeof raw === 'string' && /^[1-9]\d*$/.test(raw) ? parseSectionNumber(raw) : null;
-  if (n !== null) return n;
-  const got = typeof raw === 'string' && raw !== '' ? `; got ${JSON.stringify(raw)}` : '';
-  process.stderr.write(`pensmith write: --max-parallel takes a whole number from 1 to ${MAX_SECTION}${got}\n`);
-  process.exitCode = EXIT_REFUSED;
-  return null;
+  const problem = maxParallelProblem(raw);
+  if (problem !== null) {
+    process.stderr.write(`${problem}\n`);
+    process.exitCode = EXIT_REFUSED;
+    return null;
+  }
+  return raw === undefined ? DEFAULT_MAX_PARALLEL : parseSectionNumber(raw);
 }
+
+/** Whether `write` is typed with no section number: it drafts every planned section. */
+const waveModeOf = (n: unknown): boolean => n === undefined || n === null || n === '';
+
+/**
+ * What `write` refuses in the words it was typed with, in the order it asks:
+ * the section number, `--max-parallel`, and the slug (the outline's for the
+ * section, which a `--slug` must match), all before it looks for a model, so a
+ * word that is wrong is refused the same way with or without one.
+ */
+export const argumentChecks: ArgumentChecks = {
+  early: (args, root) => {
+    if (waveModeOf(args['n'])) return maxParallelProblem(args['max-parallel']);
+    const bad = sectionNumberProblem('write', args['n']);
+    if (bad !== null) return bad;
+    return maxParallelProblem(args['max-parallel']) ?? sectionSlugProblem('write', root, parseSectionNumber(args['n'])!, args['slug']);
+  },
+};
 
 /** A section that was not drafted: nothing to cite, or a draft that could not be used. Exit 2. */
 export class DraftRefusedError extends Error {
@@ -245,11 +273,22 @@ export const writeCommand = defineCommand({
     const force = args.force === true;
     // An <n> that is not a section number is invalid input (exit 2), with a
     // key or without one.
-    const waveMode = args.n === undefined || args.n === null || args.n === '';
+    const waveMode = waveModeOf(args.n);
     const n = waveMode ? null : sectionNumberArg('write', args.n);
     if (!waveMode && n === null) return { ok: false, mode: 'invalid-input' };
     const maxParallel = maxParallelArg(args['max-parallel']);
     if (maxParallel === null) return { ok: false, mode: 'invalid-input' };
+    // The slug is the outline's for section n, and a --slug must match it (it
+    // names the folder only when there is no outline). Asked before a model is
+    // looked for, as `plan` asks it.
+    const paperRoot = projectRoot();
+    const outline = n === null ? null : lastCheckedOutline(paperRoot);
+    let target: { n: number; slug: string } | null = null;
+    if (n !== null) {
+      const slug = sectionSlugArg('write', paperRoot, n, args.slug, outline);
+      if (slug === null) return { ok: false, mode: 'not-in-outline' };
+      target = { n, slug };
+    }
     // Inside Claude Code the session drafts, not this process, and no key is
     // looked for; in a terminal there is no drafter to ask without one. Either
     // way write says so before it looks at any section (in a wave, before the
@@ -261,9 +300,7 @@ export const writeCommand = defineCommand({
     // When <n> is absent, schedule the sections that have something to draft
     // into waves and write them wave by wave, each through writeOneSection.
     // Progress streams as JSON lines to stdout; warnings go to stderr.
-    if (n === null) {
-      const paperRoot = projectRoot();
-
+    if (target === null) {
       // A missing, placeholder, hand-edited or section-less outline is
       // reported here with its reason, and the list is handed to the wave
       // orchestrator (write-orchestrator.ts), which reads it with
@@ -370,24 +407,19 @@ export const writeCommand = defineCommand({
     }
 
     // ---- Single-section mode: positional <n> present ----
-    // The slug is the outline's for section n, and a --slug must match it
-    // (it names the folder only when there is no outline).
-    const paperRoot = projectRoot();
-    const outline = lastCheckedOutline(paperRoot);
-    const slug = sectionSlugArg('write', paperRoot, n, args.slug, outline);
-    if (slug === null) return { ok: false, mode: 'not-in-outline' };
     // Construct the goal-aware subscriber for a single-section re-do too, so a
     // re-write in learning/both mode still re-annotates TUTORIAL.md. goal=draft
     // yields undefined → the emit/flush below are no-ops and DRAFT.md is
     // byte-unchanged for every goal (the writer never sees the subscriber).
     const subscriber = makeSubscriberNonFatal(paperRoot);
 
+    const { n: section, slug } = target;
     let written: { path: string; assigned: string[] };
     try {
-      written = await writeOneSection(n, slug, force, drafterReads(paperRoot, outline));
+      written = await writeOneSection(section, slug, force, drafterReads(paperRoot, outline));
     } catch (e) {
       if (e instanceof DraftRefusedError) {
-        process.stderr.write(`pensmith write: section ${n} (${slug}): ${failureLine(e)}\n`);
+        process.stderr.write(`pensmith write: section ${section} (${slug}): ${failureLine(e)}\n`);
         process.exitCode = e.exitCode;
         return { ok: false, mode: 'refused' };
       }
@@ -398,9 +430,9 @@ export const writeCommand = defineCommand({
       subscriber.emit({
         kind: 'section.written',
         payload: {
-          n,
+          n: section,
           slug,
-          planPath: sectionPlan(n, slug, paperRoot),
+          planPath: sectionPlan(section, slug, paperRoot),
           assignedSources: written.assigned,
         },
       });

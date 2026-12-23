@@ -573,6 +573,21 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
   }
 }
 
+/** `word` as one word for a POSIX shell: bare when it holds only plain characters, else in single quotes, which run nothing. */
+const shellWord = (word: string): string => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
+
+/**
+ * What a dry run says of a command whose words the real command refuses (exit
+ * 2, with `line`, the one line it prints): `verb` and `words` as typed, without
+ * the `--dry-run`. The verb never runs, so it reads and writes nothing and
+ * asks no model, no registry and no one.
+ */
+export function refusedAtArguments(verb: string, words: readonly string[], line: string): string {
+  const command = ['pensmith', verb, ...words].map(shellWord).join(' ');
+  const refused: DryRunStep = { command, summary: `Refused: ${line}`, reads: [], writes: [], model: NO_MODEL, network: 'none' };
+  return renderDryRun(`${LEAD} \`${command}\` would be refused with exit 2 as typed, so it reads, writes and asks nothing.`, refused);
+}
+
 /** What a dry run says of a named step that would ask a model, inside Claude Code: it is refused there, and reads and writes nothing. */
 export function refusedHere(command: string): string {
   return `${LEAD} \`${command}\` would be refused here: inside Claude Code pensmith calls no model, and this step needs one, so it reads and writes nothing. ` +

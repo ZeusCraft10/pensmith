@@ -26,7 +26,7 @@ import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
 import { InsideClaudeCodeError, MissingApiKeyError, modelUnavailable, refuseNoModel, requireModel } from '../lib/anthropic.js';
-import { parseSectionNumber, sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
+import { parseSectionNumber, sectionNumberArg, sectionNumberProblem, sectionSlugArg, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
 import { isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { readGate, stopForAnswer } from '../lib/gates.js';
@@ -66,6 +66,22 @@ export function asksModel(args: Record<string, unknown>, root: string): boolean 
   const n = parseSectionNumber(args['n']);
   return args['yolo'] === true || n === null || readGate(root, 'revise', n) === null;
 }
+
+/** The line that refuses `--research` (no final newline). */
+const researchUnavailable = (n: number): string =>
+  'pensmith plan: --research is not available in this version, so nothing was searched or written. ' +
+  'Run `pensmith research` to search the registries for the paper, or `pensmith add <doi | arXiv ID | PDF>` to add a work, ' +
+  `then \`pensmith plan ${n} --force\` to plan the section with it.`;
+
+/** What `plan` refuses in the words it was typed with, in the order it asks: the number, `--research`, then the slug. */
+export const argumentChecks: ArgumentChecks = {
+  early: (args, root) => {
+    const bad = sectionNumberProblem('plan', args['n']);
+    if (bad !== null) return bad;
+    const n = parseSectionNumber(args['n'])!;
+    return typeof args['research'] === 'string' ? researchUnavailable(n) : sectionSlugProblem('plan', root, n, args['slug']);
+  },
+};
 
 export const planCommand = defineCommand({
   meta: {
@@ -111,11 +127,7 @@ export const planCommand = defineCommand({
     // when none did, and writing a RESEARCH.md the router reads as research
     // done, would tell the user the registries hold nothing.
     if (typeof args.research === 'string') {
-      process.stderr.write(
-        'pensmith plan: --research is not available in this version, so nothing was searched or written. ' +
-          'Run `pensmith research` to search the registries for the paper, or `pensmith add <doi | arXiv ID | PDF>` to add a work, ' +
-          `then \`pensmith plan ${n} --force\` to plan the section with it.\n`,
-      );
+      process.stderr.write(`${researchUnavailable(n)}\n`);
       process.exitCode = EXIT_REFUSED;
       return { ok: false, mode: 'research-unavailable' };
     }

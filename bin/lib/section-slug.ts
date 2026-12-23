@@ -26,16 +26,25 @@ export function parseSectionNumber(raw: unknown): number | null {
 }
 
 /**
+ * The one line (no final newline) that refuses `raw` as the section number of
+ * `pensmith <verb> <n>`, or null when it is one. The command prints it, and a
+ * dry run says it, so the two read the same.
+ */
+export function sectionNumberProblem(verb: string, raw: unknown): string | null {
+  return parseSectionNumber(raw) === null ? `pensmith ${verb}: <n> must be a positive integer up to ${MAX_SECTION}; got ${JSON.stringify(raw)}` : null;
+}
+
+/**
  * `raw` as the section number of `pensmith <verb> <n>`. Anything else is
  * refused: one line on stderr, exit code 2, and null back.
  */
 export function sectionNumberArg(verb: string, raw: unknown): number | null {
-  const n = parseSectionNumber(raw);
-  if (n === null) {
-    process.stderr.write(`pensmith ${verb}: <n> must be a positive integer up to ${MAX_SECTION}; got ${JSON.stringify(raw)}\n`);
+  const problem = sectionNumberProblem(verb, raw);
+  if (problem !== null) {
+    process.stderr.write(`${problem}\n`);
     process.exitCode = EXIT_REFUSED;
   }
-  return n;
+  return parseSectionNumber(raw);
 }
 
 type OutlineList = { sections: ReadonlyArray<{ n: number; slug: string }> } | null;
@@ -111,6 +120,34 @@ export function resolveSectionSlug(
 }
 
 /**
+ * What a section verb (`plan`, `write`, `verify`) refuses in the words it was
+ * typed with: the one line it prints (no final newline), or null for none. The
+ * command and its dry run call the same function, so they say the same.
+ */
+export interface ArgumentChecks {
+  early: (args: Record<string, unknown>, root: string) => string | null;
+}
+
+/** The line that refuses a section's slug for `why`. */
+const slugRefusal = (verb: string, why: string): string => `pensmith ${verb}: ${why}.`;
+
+/**
+ * The one line (no final newline) that refuses the slug of section `n` for
+ * `pensmith <verb> <n>`, or null when there is one (sectionSlugOrWhy). The
+ * command prints it, and a dry run says it.
+ */
+export function sectionSlugProblem(
+  verb: string,
+  paperRoot: string | undefined,
+  n: number,
+  explicitSlug?: unknown,
+  outline?: OutlineList,
+): string | null {
+  const r = sectionSlugOrWhy(paperRoot, n, explicitSlug, outline);
+  return r.slug === null ? slugRefusal(verb, r.why) : null;
+}
+
+/**
  * The slug of section `n` for `pensmith <verb> <n>` (resolveSectionSlug), or
  * null after refusing: one line on stderr and exit code 2.
  */
@@ -123,7 +160,7 @@ export function sectionSlugArg(
 ): string | null {
   const r = sectionSlugOrWhy(paperRoot, n, explicitSlug, outline);
   if (r.slug === null) {
-    process.stderr.write(`pensmith ${verb}: ${r.why}.\n`);
+    process.stderr.write(`${slugRefusal(verb, r.why)}\n`);
     process.exitCode = EXIT_REFUSED;
   }
   return r.slug;
