@@ -70,7 +70,7 @@ function assignedSourcesOf(planPath: string): string[] {
 
 /** What `verify` refuses in the words it was typed with: the section number, then the slug. */
 export const argumentChecks: ArgumentChecks = {
-  early: (args, root) => sectionNumberProblem('verify', args['n']) ?? sectionSlugProblem('verify', root, parseSectionNumber(args['n'])!, args['slug']),
+  refusals: (args, root) => sectionNumberProblem('verify', args['n']) ?? sectionSlugProblem('verify', root, parseSectionNumber(args['n'])!, args['slug']),
 };
 
 export const verifyCommand = defineCommand({

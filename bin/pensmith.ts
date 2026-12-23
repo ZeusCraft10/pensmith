@@ -620,7 +620,7 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: rea
     const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef(verb)) as Record<string, unknown>;
     // The verb's own refusals of the words typed come before anything else it does, a model's refusal included.
     const checks = await ARGUMENT_CHECKS[verb]?.();
-    const refusedAtFirst = checks?.early(args, paperRoot) ?? null;
+    const refusedAtFirst = checks?.refusals(args, paperRoot) ?? null;
     if (refusedAtFirst !== null) {
       process.stdout.write(refusedAtArguments(verb, argv.slice(commandWordIndex(argv) + 1).filter((word) => word !== '--dry-run'), refusedAtFirst));
       return EXIT_OK;

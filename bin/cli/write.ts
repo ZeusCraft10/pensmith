@@ -84,7 +84,7 @@ const waveModeOf = (n: unknown): boolean => n === undefined || n === null || n =
  * word that is wrong is refused the same way with or without one.
  */
 export const argumentChecks: ArgumentChecks = {
-  early: (args, root) => {
+  refusals: (args, root) => {
     if (waveModeOf(args['n'])) return maxParallelProblem(args['max-parallel']);
     const bad = sectionNumberProblem('write', args['n']);
     if (bad !== null) return bad;

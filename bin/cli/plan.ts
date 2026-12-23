@@ -75,7 +75,7 @@ const researchUnavailable = (n: number): string =>
 
 /** What `plan` refuses in the words it was typed with, in the order it asks: the number, `--research`, then the slug. */
 export const argumentChecks: ArgumentChecks = {
-  early: (args, root) => {
+  refusals: (args, root) => {
     const bad = sectionNumberProblem('plan', args['n']);
     if (bad !== null) return bad;
     const n = parseSectionNumber(args['n'])!;

@@ -82,6 +82,12 @@ test('`done --dry-run --yolo` does not say it asks for the export confirmation, 
   const root = await compiledPaper({ bib: '', sections: [{ slug: 'intro', title: 'Intro', draft: 'A plain sentence that cites nothing.\n' }] });
   assert.equal(doneAsks(root, []), 'confirm the export', 'without --yolo the confirmation is asked');
   assert.equal(doneAsks(root, ['--yolo']), null, 'a terminal\'s --yolo skips it');
+  // The global flags may be typed before the verb, in either order, as the real command reads them.
+  for (const words of [['--yolo', 'done', '--dry-run'], ['--dry-run', '--yolo', 'done'], ['--dry-run', 'done', '--yolo']]) {
+    const dry = runCli(words, root);
+    assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+    assert.equal(reportLine(dry.stdout, 'Asks'), null, words.join(' '));
+  }
   // Inside Claude Code a --yolo is not the user's, so the real done still keeps the confirmation for a terminal.
   assert.equal(doneAsks(root, ['--yolo'], INSIDE_CLAUDE_CODE), 'confirm the export');
   // The real done agrees. With no terminal the confirmation is kept and done stops with the question (exit 3); --yolo exports.
