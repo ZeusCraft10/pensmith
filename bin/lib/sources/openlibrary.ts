@@ -8,7 +8,7 @@
 // never that the book was invented. An ISBN whose check digit is wrong never
 // gets this far (bin/lib/doi.ts normalizeIsbn).
 
-import { askRegistry, yearOf, type Lookup, type WorkRecord } from './work-record.js';
+import { askRegistry, titleWithSubtitle, yearOf, type Lookup, type WorkRecord } from './work-record.js';
 
 const BASE = 'https://openlibrary.org';
 
@@ -17,6 +17,19 @@ interface OpenLibraryBook {
   subtitle?: string;
   authors?: Array<{ name?: string }>;
   publish_date?: string;
+}
+
+/**
+ * `title` without the series a catalogue prints after it in parentheses
+ * ("Pattern Recognition and Machine Learning (Information Science and
+ * Statistics)"), or null when it ends in none or is nothing but one.
+ */
+function withoutSeries(title: string): string | null {
+  const t = title.trim();
+  const open = t.lastIndexOf('(');
+  if (open < 1 || !t.endsWith(')') || /[()]/.test(t.slice(open + 1, -1))) return null;
+  const main = t.slice(0, open).trimEnd();
+  return /[\p{L}\p{N}]/u.test(main) ? main : null;
 }
 
 /** Ask Open Library for the book with `isbn` (digits and X only). */
@@ -43,9 +56,12 @@ export async function lookupIsbn(isbn: string): Promise<Lookup> {
       years: year !== undefined ? [year] : [],
       venues: [],
       journalArticle: false,
+      catalogue: true,
       raw: book,
     };
     if (book.subtitle?.trim()) record.subtitle = book.subtitle.trim();
+    const main = withoutSeries(title);
+    if (main !== null) record.altTitles = [titleWithSubtitle(main, record.subtitle)];
     return { kind: 'found', registry: 'Open Library', record };
   });
 }

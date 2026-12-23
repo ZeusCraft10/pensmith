@@ -393,6 +393,61 @@ test('Pass 1: a book cited by ISBN is resolved through Open Library', async () =
   assert.match(r.reason, /Open Library record for ISBN/);
 });
 
+// Open Library's catalogue (hand-written answers, tests/fixtures/cassettes/openlibrary/synthetic-catalogue-noise.json,
+// in the shape and with the oddities of the live ones): ISBN 9780387310732 is
+// titled "Pattern Recognition and Machine Learning (Information Science and
+// Statistics)" and dated "January 5, 2008", a later printing's; ISBN
+// 9781482253443 has the main title "Statistical Rethinking" and the subtitle
+// "A Bayesian Course with R Examples", where the book's own is "A Bayesian
+// Course with Examples in R and Stan".
+const BISHOP = {
+  title: 'Pattern Recognition and Machine Learning',
+  author: 'Bishop, Christopher M.',
+  year: '2006',
+  publisher: 'Springer',
+  isbn: '9780387310732',
+};
+const MCELREATH = {
+  title: 'Statistical Rethinking: A Bayesian Course with Examples in {R} and {Stan}',
+  author: 'McElreath, Richard',
+  year: '2016',
+  publisher: 'CRC Press',
+  isbn: '9781482253443',
+};
+
+test('Pass 1: a book whose Open Library title ends in its series and whose date is a later printing\'s is OK, with a note for each', async () => {
+  const r = await verdict(entry('book', 'bishop2006', BISHOP));
+  assert.equal(r.verdict, 'OK', r.reason);
+  assert.match(r.reason, /Open Library record for ISBN 9780387310732/);
+  assert.match(r.reason, /Open Library prints the title as "Pattern Recognition and Machine Learning \(Information Science and Statistics\)"/);
+  assert.match(r.reason, /Open Library's date, 2008, may be a later printing's/);
+});
+
+test('Pass 1: a book whose Open Library subtitle differs from the one its entry gives is OK when the main title is the same, with a note', async () => {
+  const r = await verdict(entry('book', 'mcelreath2016', MCELREATH));
+  assert.equal(r.verdict, 'OK', r.reason);
+  assert.match(r.reason, /Open Library prints the title as "Statistical Rethinking: A Bayesian Course with R Examples"/);
+  assert.doesNotMatch(r.reason, /later printing/, 'the year is the one Open Library gives');
+});
+
+test('Pass 1: Open Library\'s looseness stops at the work: another main title, a year after its printing, or another author is still MIS-CITED', async () => {
+  const title = await verdict(entry('book', 'bishop2006', { ...BISHOP, title: 'Pattern Classification' }));
+  assert.equal(title.verdict, 'MIS-CITED', title.reason);
+  assert.match(title.reason, /the title is not the one Open Library gives/);
+  // 2008 is the date Open Library gives, and 2009 is within a year of it; 2010 is after.
+  for (const year of ['2008', '2009']) {
+    const ok = await verdict(entry('book', 'bishop2006', { ...BISHOP, year }));
+    assert.equal(ok.verdict, 'OK', `${year}: ${ok.reason}`);
+  }
+  const late = await verdict(entry('book', 'bishop2006', { ...BISHOP, year: '2010' }));
+  assert.equal(late.verdict, 'MIS-CITED', late.reason);
+  assert.match(late.reason, /the year 2010 is after 2008/);
+  const subtitle = await verdict(entry('book', 'mcelreath2016', { ...MCELREATH, title: 'Bayesian Rethinking: A Course with Examples in R and Stan' }));
+  assert.equal(subtitle.verdict, 'MIS-CITED', subtitle.reason);
+  const author = await verdict(entry('book', 'bishop2006', { ...BISHOP, author: 'Hastie, Trevor' }));
+  assert.equal(author.verdict, 'MIS-CITED', author.reason);
+});
+
 test('Pass 1: an ISBN with a wrong check digit is MIS-CITED: the entry is wrong, the book may be real', async () => {
   const r = await verdict(entry('book', 'cormen2009', {
     title: 'Introduction to Algorithms', author: 'Cormen, Thomas H.', year: '2009', isbn: '978-0-262-03384-9',

@@ -67,6 +67,14 @@ export interface WorkRecord {
   /** Every year the work is dated by: issued, print, online, preprint versions. */
   years: number[];
   /**
+   * Set when the record is a library catalogue's entry for a book (Open
+   * Library), which prints the edition its cataloguer held: a series after
+   * the title, a subtitle of its own wording and the date of a later
+   * printing. Pass 1 holds such a record to a looser rule than a registry of
+   * works, which prints a work's title and year as published.
+   */
+  catalogue?: boolean;
+  /**
    * Set when the record stands for every version of a work (a DataCite
    * concept DOI for software or data), whose `years` are its latest
    * version's. An entry may give the year of any version, and the record does

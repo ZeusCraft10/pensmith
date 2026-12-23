@@ -31,6 +31,7 @@ import { lookupDoi as doiOrgLookup } from '../../bin/lib/sources/doi-content.js'
 import { lookupIsbn } from '../../bin/lib/sources/openlibrary.js';
 import { fetchById as arxivFetchById, lookupArxiv, search as arxivSearch } from '../../bin/lib/sources/arxiv.js';
 import { fetchById as pubmedFetchById, lookupPmid } from '../../bin/lib/sources/pubmed.js';
+import type { WorkRecord } from '../../bin/lib/sources/work-record.js';
 import { pass1Verdict } from '../lib/bib-fixture.js';
 import { arxivAnswers, ATOM_HEADERS, JSON_HEADERS, pubmedAnswers, useMockRegistries } from '../lib/mock-registries.js';
 
@@ -135,6 +136,41 @@ test('Open Library: a book it does not list is not_found, but not authoritativel
     .intercept({ path: (p) => p.startsWith('/api/books?') && p.includes('9780306406157'), method: 'GET' })
     .reply(200, '{}', { headers: { 'content-type': 'application/json' } });
   assert.deepEqual(await lookupIsbn('9780306406157'), { kind: 'not_found', registry: 'Open Library', authoritative: false });
+});
+
+test('Open Library: its record is a catalogue\'s, and a title with a series after it also reads without it', async () => {
+  agent().get('https://openlibrary.org')
+    .intercept({ path: (p) => p.startsWith('/api/books?') && p.includes('9780387310732'), method: 'GET' })
+    .reply(200, JSON.stringify({
+      'ISBN:9780387310732': { title: 'Pattern Recognition and Machine Learning (Information Science and Statistics)', authors: [{ name: 'Christopher M. Bishop' }], publish_date: 'January 5, 2008' },
+    }), { headers: { 'content-type': 'application/json' } });
+  const r = await lookupIsbn('9780387310732');
+  assert.equal(r.kind, 'found');
+  if (r.kind !== 'found') return;
+  assert.equal(r.record.catalogue, true);
+  assert.equal(r.record.title, 'Pattern Recognition and Machine Learning (Information Science and Statistics)');
+  assert.deepEqual(r.record.altTitles, ['Pattern Recognition and Machine Learning']);
+  assert.deepEqual(r.record.years, [2008]);
+});
+
+test('Open Library: a title with no series after it, or nothing but one, gets no second reading', async () => {
+  // Each book has an ISBN of its own: an answer is kept for the request that asked for it.
+  const lookup = async (isbn: string, book: Record<string, unknown>): Promise<WorkRecord> => {
+    agent().get('https://openlibrary.org')
+      .intercept({ path: (p) => p.startsWith('/api/books?') && p.includes(isbn), method: 'GET' })
+      .reply(200, JSON.stringify({ [`ISBN:${isbn}`]: book }), { headers: { 'content-type': 'application/json' } });
+    const r = await lookupIsbn(isbn);
+    assert.equal(r.kind, 'found');
+    return (r as { record: WorkRecord }).record;
+  };
+  assert.equal((await lookup('9780262033848', { title: 'Introduction to Algorithms' })).altTitles, undefined);
+  // The series is cut from the main title, and the subtitle keeps its place.
+  assert.deepEqual(
+    (await lookup('9780306406157', { title: 'Learning from Data (Springer Texts)', subtitle: 'A Short Course' })).altTitles,
+    ['Learning from Data: A Short Course'],
+  );
+  // A title that is only a parenthesis has nothing left to read.
+  assert.equal((await lookup('9780387310732', { title: '(Untitled)' })).altTitles, undefined);
 });
 
 test('Pass 1: a valid ISBN Open Library does not list is UNRESOLVED, not FABRICATED', async () => {

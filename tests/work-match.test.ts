@@ -1102,6 +1102,64 @@ test('year: a record of every version of a work (a concept DOI) takes any year u
   assert.match(late.problems.join(' '), /2028 is after 2026/);
 });
 
+test('catalogue: a record that stands for a library catalogue\'s entry takes a main title whose subtitle differs, and a year up to a later printing\'s', () => {
+  const people = names({ family: 'McElreath', given: 'Richard' });
+  const claimed: ClaimedWork = { title: 'Statistical Rethinking: A Bayesian Course with Examples in R and Stan', authors: people, year: 2016 };
+  const book = record({ registry: 'Open Library', title: 'Statistical Rethinking', subtitle: 'A Bayesian Course with R Examples', authors: people, years: [2016] });
+  const catalogue = { ...book, catalogue: true };
+  const m = matchWork(claimed, catalogue);
+  assert.ok(m.ok, m.problems.join('; '));
+  assert.match(m.notes.join(' '), /Open Library prints the title as "Statistical Rethinking: A Bayesian Course with R Examples"/);
+  // A registry that prints subtitles faithfully keeps the rule: two subtitles are two works.
+  const crossref = matchWork(claimed, { ...book, registry: 'Crossref' });
+  assert.ok(!crossref.ok, 'a registry that is not a catalogue');
+  assert.match(crossref.problems.join(' '), /the title is not the one Crossref gives/);
+  // The main title is the work: another one is another work, catalogue or not.
+  assert.ok(!matchWork({ ...claimed, title: 'Bayesian Rethinking: A Course with Examples in R and Stan' }, catalogue).ok);
+  // A main title of one word is too little to stand for a whole title.
+  const shortMain = record({ registry: 'Open Library', title: 'Rethinking', subtitle: 'A Course in R', authors: people, years: [2016], catalogue: true });
+  assert.ok(!matchWork({ ...claimed, title: 'Rethinking: A Course with Stan' }, shortMain).ok);
+});
+
+test('catalogue: a title with a series after it is the title without it', () => {
+  const people = names({ family: 'Bishop', given: 'Christopher M.' });
+  const catalogue = record({
+    registry: 'Open Library', title: 'Pattern Recognition and Machine Learning (Information Science and Statistics)', authors: people, years: [2008],
+    altTitles: ['Pattern Recognition and Machine Learning'], catalogue: true,
+  });
+  const m = matchWork({ title: 'Pattern Recognition and Machine Learning', authors: people }, catalogue);
+  assert.ok(m.ok, m.problems.join('; '));
+  assert.match(m.notes.join(' '), /Open Library prints the title as "Pattern Recognition and Machine Learning \(Information Science and Statistics\)"/);
+  // A title that is the catalogue's whole one needs no note.
+  const whole = matchWork({ title: 'Pattern Recognition and Machine Learning (Information Science and Statistics)', authors: people }, catalogue);
+  assert.ok(whole.ok);
+  assert.deepEqual(whole.notes, []);
+});
+
+test('catalogue: any year up to the date it gives, and a year after it, are told apart; a record that is not a catalogue keeps the year within one', () => {
+  const people = names({ family: 'Bishop', given: 'Christopher M.' });
+  const book = record({ registry: 'Open Library', title: 'Pattern Recognition', authors: people, years: [2008] });
+  const catalogue = { ...book, catalogue: true };
+  const claimed = (year: number): ClaimedWork => ({ title: 'Pattern Recognition', authors: people, year });
+  for (const year of [1995, 2006]) {
+    const m = matchWork(claimed(year), catalogue);
+    assert.ok(m.ok, `${year}: ${m.problems.join('; ')}`);
+    assert.match(m.notes.join(' '), /Open Library's date, 2008, may be a later printing's/);
+  }
+  // A year the plain rule takes needs no note.
+  for (const year of [2007, 2008, 2009]) {
+    const m = matchWork(claimed(year), catalogue);
+    assert.ok(m.ok, `${year}: ${m.problems.join('; ')}`);
+    assert.deepEqual(m.notes, [], String(year));
+  }
+  const late = matchWork(claimed(2010), catalogue);
+  assert.ok(!late.ok);
+  assert.match(late.problems.join(' '), /the year 2010 is after 2008/);
+  const plain = matchWork(claimed(2006), { ...book, registry: 'Crossref' });
+  assert.ok(!plain.ok);
+  assert.match(plain.problems.join(' '), /2006 is not within a year of 2008/);
+});
+
 test('journals: a full name matches the registry\'s acronym with a generic word, and a name of generic words only matches its own qualified form', () => {
   const notSame = (pairs: ReadonlyArray<readonly [string, string]>): void => {
     for (const [a, b] of pairs) {
