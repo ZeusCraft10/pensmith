@@ -356,9 +356,94 @@ test('pass 3: a notice\'s word under the title, as an article-type label, does n
   }
 });
 
+// A label counts under the title only when it starts its line with a letter:
+// ACS prints a marker glyph and "Supporting Information" between an article's
+// affiliations and its abstract, and a PDF extractor sets the glyph before the
+// words, on a line of its own, or split into two lines.
+test('pass 3: a marker glyph before "Supporting Information", on its line or the line above, shows no supplement', () => {
+  const cases: Array<[string, string[]]> = [
+    ['a circled S', ['ⓢ Supporting Information']],
+    ['an asterisk', ['* Supporting Information']],
+    ['a square', ['■ Supporting Information']],
+    ['a bullet', ['● Supporting Information']],
+    ['a dagger before electronic supplementary information', ['† Electronic supplementary information']],
+    ['the marker on a line of its own', ['*', 'Supporting Information']],
+    ['the marker split into two lines', ['*', 'S', 'Supporting Information']],
+    ['the marker as a letter and a glyph', ['*S', 'Supporting Information']],
+  ];
+  for (const [what, lines] of cases) {
+    const identity = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, ...lines, 'ABSTRACT: We study visible islands in the plane.'), ISLANDS_WORK);
+    assert.equal(identity.kind, 'confirmed', `${what}: ${JSON.stringify(identity)}`);
+  }
+});
+
+// A first page's footnote can break after its bold label in more places than
+// the line right after it: its words can straddle the break, or be others than
+// "is available" and "can be found" ("accompanies this paper"), or the footnote
+// can go on with the page's address.
+test('pass 3: a footnote broken after its label, whatever words it goes on with, does not make an article a supplement', () => {
+  const cases: Array<[string, string[]]> = [
+    ['the footnote\'s words straddle the break', ['Electronic supplementary material', 'The online', 'version of this article contains supplementary material.']],
+    ['"accompanies"', ['Supporting Information', 'Additional Supporting Information accompanies this paper at the publisher website.']],
+    ['"this paper" first', ['Supplementary Information', 'This paper has supplementary files hosted by the publisher.']],
+    ['"this article" first', ['Supplementary Information', 'This article has a supplement hosted by the publisher.']],
+    ['the address on the next line', ['Supplementary Information', 'https://doi.org/10.1007/s00000-021-00000-0']],
+    ['a DOI on the next line', ['Supplementary Information', 'DOI: 10.1007/s00000-021-00000-0']],
+  ];
+  for (const [what, under] of cases) {
+    const identity = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, ...under, 'Abstract', 'Text follows.'), ISLANDS_WORK);
+    assert.equal(identity.kind, 'confirmed', `${what}: ${JSON.stringify(identity)}`);
+  }
+});
+
+// With no label for the abstract, the lines under the byline run into the
+// article's text, which a label is not read in: a contents list's entry, a
+// section's heading or a supplement's label after the text has started.
+test('pass 3: with no abstract label, a label after the article\'s text has started is no label', () => {
+  const text = Array.from({ length: 18 }, (_, i) => `The argument of this section develops the case of ${i + 1} visible islands in the plane.`);
+  for (const label of ['Online Appendix', 'Supplementary Material', 'Peer Review File', 'Supporting Information']) {
+    const identity = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, ...text, label), ISLANDS_WORK);
+    assert.equal(identity.kind, 'confirmed', `${label}: ${JSON.stringify(identity)}`);
+  }
+  // A contents list that puts the page numbers on lines of their own.
+  const contents = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, 'Contents', 'Introduction', '3', 'Online Appendix', '41'), ISLANDS_WORK);
+  assert.equal(contents.kind, 'confirmed', JSON.stringify(contents));
+  // The label is still read where the text has not started, or an abstract's label ends the front matter.
+  const before = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, 'Online Appendix', ...text), ISLANDS_WORK);
+  assert.equal(before.kind, 'refuted', JSON.stringify(before));
+  const keywords = 'Keywords: visible islands, lattice points, convex sets and the combinatorics of the plane';
+  const front = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, keywords, 'Online Appendix', 'Abstract', 'Text follows.'), ISLANDS_WORK);
+  assert.equal(front.kind, 'refuted', JSON.stringify(front));
+});
+
+// "Appendix", "Supplement" and "Supporting data" alone head a section, a
+// contents entry or a journal's banner as often as a supplement.
+test('pass 3: one generic word under the title, or after its colon, is no label, and a banner broken after "to" is not a heading', () => {
+  for (const label of ['Appendix', 'Appendices', 'Supplement', 'Supplementary', 'Supporting data', 'Supporting text']) {
+    const identity = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, label, 'Abstract', 'Text follows.'), ISLANDS_WORK);
+    assert.equal(identity.kind, 'confirmed', `${label}: ${JSON.stringify(identity)}`);
+  }
+  for (const label of ['Appendix', 'Supplement', 'Supplementary']) {
+    const identity = pdfIdentity(labelledIslands(`${ISLANDS_TITLE} - ${label}`, ISLANDS_BYLINE, 'Abstract', 'Text follows.'), ISLANDS_WORK);
+    assert.notEqual(identity.kind, 'refuted', `${label}: ${JSON.stringify(identity)}`);
+  }
+  for (const banner of ['Food Policy', 'Volume 106']) {
+    const identity = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, 'Supplement to', banner, 'Abstract', 'Text follows.'), ISLANDS_WORK);
+    assert.equal(identity.kind, 'confirmed', `${banner}: ${JSON.stringify(identity)}`);
+  }
+});
+
+// Whatever the title's line goes on with before the label, a colon or a dash
+// later in the line counts: a part number or a subtitle can come between.
+test('pass 3: a title line that goes on with a part and then a label is a label under the title', () => {
+  const identity = pdfIdentity(labelledIslands(`${ISLANDS_TITLE} - Part II: Supplementary Material`, ISLANDS_BYLINE, 'Abstract', 'Text follows.'), ISLANDS_WORK);
+  assert.equal(identity.kind, 'refuted', JSON.stringify(identity));
+  assert.match((identity as { why: string }).why, /it prints its title followed by "Supplementary Material"/);
+});
+
 // Through Pass 3: the cited work's real quotation is found in the article
 // whichever copy OpenAlex lists first, and a supplement is not read as it.
-const ARAGON_QUOTE = 'yields pick up size-dependent market distortions and decreasing returns to scale';
+const ARAGON_QUOTE ='yields pick up size-dependent market distortions and decreasing returns to scale';
 const ARAGON_QUOTE_DRAFT = `Aragón and colleagues note that "${ARAGON_QUOTE}" [@aragon2022, p. 1].\n`;
 const aragonSupplement = (label: string): Buffer =>
   textPdf([ARAGON_TITLE, ARAGON_BYLINE, label, 'Table S1: Sample coverage', 'Notes: counts of households per county.']);

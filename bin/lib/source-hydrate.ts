@@ -206,8 +206,13 @@ function openingLines(text: string): string[] {
  * ("Abstract Meaning Representation for Sembanking"), not the abstract.
  */
 function titleBlock(opening: readonly string[]): string[] {
-  const abstractAt = opening.findIndex((l, i) => i > 0 && ABSTRACT_START.test(l));
+  const abstractAt = abstractLine(opening);
   return opening.slice(0, Math.min(abstractAt < 0 ? opening.length : abstractAt, TITLE_BLOCK_LINES));
+}
+
+/** The line of `opening` that opens the abstract, or -1. */
+function abstractLine(opening: readonly string[]): number {
+  return opening.findIndex((l, i) => i > 0 && ABSTRACT_START.test(l));
 }
 
 // A line of digits alone inside a title is a sub- or superscript that the PDF
@@ -447,6 +452,22 @@ const PEER_REVIEW =
 // a line here ("Supplementary Material 45" and "Appendix A: Proofs" are not
 // one), unlike SUPPLEMENT_HEADING, which is read above a title.
 const SUPPLEMENT_LABEL = new RegExp(`${SUPPLEMENT_WORDS}\\s*[.:]?\\s*$`, 'i');
+// What sets a label apart under a title: a word that says the page is
+// another's ("online", "supplementary", "supporting information"). "Appendix",
+// "Supplement" and "Supporting data" alone head a section, a contents entry or
+// a journal's banner ("Supplement to" / "Food Policy") as often as a
+// supplement, so they are read above a title only.
+const UNDER_QUALIFIED = /^(?:(?:online|electronic|web|si|data)\s+\S|supplement(?:ary|al)\s+\S|supporting\s+(?:information|materials?)\b)/i;
+// A symbol or a single letter alone on a line: the marker glyph that an
+// article's footnote or ACS's "Supporting Information" label sets before its
+// words, which a PDF's text can put on a line of its own ("*", "*S").
+const LONE_MARKER = /^(?:[^\p{L}\p{N}\s]{1,3}|\p{L}|[^\p{L}\p{N}\s]\s?\p{L})$/u;
+// What a footnote broken after its bold label goes on with, beside the words
+// it says (SUPPLEMENT_NOTE): that something accompanies the paper, "this
+// article", or the address.
+const LABEL_FOOTNOTE = /\baccompan(?:y|ies)\b|^\W*this\s+(?:article|paper)\b|https?:\/\/|\bdoi(?:\.org|:)|\b10\.\d{4,9}\//i;
+// A contents list's page number, set on a line of its own.
+const PAGE_NUMBER = /^\d{1,4}$/;
 
 /**
  * Whether `line` is a notice's or a supplement's heading: the work under it
@@ -460,11 +481,6 @@ function notTheWorkHeading(line: string): boolean {
 /** What a heading that is no notice's is, for the reason a PDF is passed over. */
 function headingKind(line: string): string {
   return PEER_REVIEW.test(line) ? 'a peer review file\'s heading' : 'a supplement\'s or an appendix\'s heading';
-}
-
-/** Whether `text` is a supplement's or a peer review file's label and nothing else. */
-function labelOnly(text: string): boolean {
-  return SUPPLEMENT_LABEL.test(text) || PEER_REVIEW.test(text);
 }
 
 /**
@@ -1166,25 +1182,69 @@ function supplementToHeads(work: NamedWork, opening: readonly string[], i: numbe
 }
 
 /**
+ * Whether `text` is a label of a supplement or a peer review file that can
+ * stand under a title: it starts with a letter (a symbol before it is a
+ * footnote's marker, "* Supporting Information"), and says the page is
+ * another's (UNDER_QUALIFIED) or is a peer review file's (PEER_REVIEW). One
+ * that ends in "to" (SUPPLEMENT_TO) counts where `endsInTo`.
+ */
+function underLabel(text: string, endsInTo: boolean): boolean {
+  if (!/^\p{L}/u.test(text)) return false;
+  if (PEER_REVIEW.test(text)) return true;
+  return UNDER_QUALIFIED.test(text) && (SUPPLEMENT_LABEL.test(text) || (endsInTo && SUPPLEMENT_TO.test(text)));
+}
+
+/**
+ * Whether the label on line `i` of `opening`, under the title that ends in
+ * line `last`, is no label: a footnote's bold label, or a contents entry's.
+ * The marker glyph can stand on a line of its own above it ("*" or "*S").
+ * The footnote goes on, with the next line or the two after it joined (its
+ * words can straddle the break), with what a footnote says (SUPPLEMENT_NOTE,
+ * LABEL_FOOTNOTE) or, where the label ends in "to", with the rest of a
+ * footnote broken there (footnoteRest). A contents list sets the page number
+ * on a line of its own.
+ */
+function notALabel(opening: readonly string[], i: number, last: number): boolean {
+  if (i - 1 > last && LONE_MARKER.test(opening[i - 1]!)) return true;
+  const next = opening[i + 1];
+  if (next === undefined) return false;
+  return (
+    PAGE_NUMBER.test(next) ||
+    LABEL_FOOTNOTE.test(next) ||
+    SUPPLEMENT_NOTE.test(`${next} ${opening[i + 2] ?? ''}`) ||
+    footnoteRest(opening, i + 1)
+  );
+}
+
+/**
  * The label of a supplement or a peer review file printed under the title
  * that ends in line `last` of `opening`: a line of its own before line
- * `blockEnd` (the abstract) that is nothing but the label, or one that ends
- * in "to" (SUPPLEMENT_TO) unless it only breaks a footnote (footnoteRest); or
- * what the title's own line goes on with, `rest`, after a colon or a dash.
- * A supplement or a peer review file reprints the work's title and byline,
- * and its label can come after them, where a notice's word ("Correction",
- * "Comment") is no label: article titles carry those in other senses.
+ * `blockEnd` that is nothing but the label (underLabel) and is no footnote's
+ * or contents entry's (notALabel), or what the title's own line goes on with,
+ * `rest`, after a colon or a dash, any one of them in it: a part number or a
+ * subtitle can stand between. A supplement or a peer review file reprints the
+ * work's title and byline, and its label can come after them, where a
+ * notice's word ("Correction", "Comment") is no label: article titles carry
+ * those in other senses. Where the block ends at the abstract's label
+ * (`atAbstract`) its lines are front matter; where it does not, it runs into
+ * the article's text, where a line like a label is a section's heading, so
+ * the scan stops at the first line of running text.
  */
-function labelUnderTitle(opening: readonly string[], last: number, blockEnd: number, rest: string): { label: string; sameLine: boolean } | undefined {
+function labelUnderTitle(
+  opening: readonly string[],
+  last: number,
+  blockEnd: number,
+  atAbstract: boolean,
+  rest: string,
+): { label: string; sameLine: boolean } | undefined {
   for (let i = last + 1; i < blockEnd; i++) {
     const line = opening[i]!;
-    // A footnote's bold label ("Supplementary Information") can end a line, with the footnote's words on the next.
-    const noteFollows = i + 1 < opening.length && SUPPLEMENT_NOTE.test(opening[i + 1]!);
-    if ((labelOnly(line) && !noteFollows) || (SUPPLEMENT_TO.test(line) && !footnoteRest(opening, i + 1))) return { label: line, sameLine: false };
+    if (!atAbstract && runningText(line)) break;
+    if (underLabel(line, true) && !notALabel(opening, i, last)) return { label: line, sameLine: false };
   }
   for (const m of rest.matchAll(/[:–—-]\s*/gu)) {
     const after = rest.slice(m.index + m[0].length);
-    if (labelOnly(after)) return { label: after.trim(), sameLine: true };
+    if (underLabel(after, false)) return { label: after.trim(), sameLine: true };
   }
   return undefined;
 }
@@ -1207,6 +1267,8 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
 function identityByTitle(text: string, work: NamedWork, printed: string): PdfIdentity {
   const opening = openingLines(text);
   const blockEnd = titleBlock(opening).length;
+  // Whether the title block ends at the abstract's label, not at the block's cap or the end of the opening.
+  const atAbstract = blockEnd === abstractLine(opening);
   const title = letters(printed);
   // The opening's letters run together, and where each line's start in them.
   const folded = opening.map(letters);
@@ -1257,7 +1319,7 @@ function identityByTitle(text: string, work: NamedWork, printed: string): PdfIde
     }
     // A supplement's or a peer review file's label printed under the title.
     const under = first < blockEnd
-      ? labelUnderTitle(opening, last, blockEnd, opening[last]!.slice(beforeLetters(opening[last]!, p + title.length - starts[last]!).length))
+      ? labelUnderTitle(opening, last, blockEnd, atAbstract, opening[last]!.slice(beforeLetters(opening[last]!, p + title.length - starts[last]!).length))
       : undefined;
     if (under !== undefined) {
       const what = headingKind(under.label);
