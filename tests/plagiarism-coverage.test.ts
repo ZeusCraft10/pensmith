@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { collectGateIssues } from '../bin/cli/done.js';
 import { extractDistinctivePhrases, renderPlagiarismSection, runPlagiarism } from '../bin/lib/plagiarism.js';
 import { withEnv } from './lib/env.js';
-import { compiledPaper, pendingDecision, runCli } from './lib/export-fixture.js';
+import { compiledPaper, keptGateFile, pendingDecision, runCli } from './lib/export-fixture.js';
 import { FAITHFUL_SENTENCE, VISIBLE_ISLANDS_BIB, verifySection } from './lib/verify-cli.js';
 
 const BLOCKED_202 = 'Estuary sediment budgets shift sharply after barrage construction begins.';
@@ -245,7 +245,7 @@ async function keptExport(draft: string): Promise<KeptExport> {
   });
   const d = runCli(['done', '--raw', '--no-score', '--format', 'md'], root);
   assert.equal(d.status, 3, `${d.stdout}\n${d.stderr}`);
-  const gate = JSON.parse(readFileSync(join(root, '.paper', 'gates', 'export.json'), 'utf8')) as { payload: Record<string, unknown> };
+  const gate = JSON.parse(readFileSync(keptGateFile(root), 'utf8')) as { payload: Record<string, unknown> };
   return { root, pending: pendingDecision(d.stdout), audit: gate.payload };
 }
 
@@ -318,7 +318,7 @@ test('a draft of paragraphs too short to search, with no quotation, reads as it 
 
 test('a kept audit written before the flag existed still parses, and reads as the audit it was', async () => {
   const kept = await keptExport(`${AUTHOR_SENTENCE}\n`);
-  const file = join(kept.root, '.paper', 'gates', 'export.json');
+  const file = keptGateFile(kept.root);
   const record = JSON.parse(readFileSync(file, 'utf8')) as { payload: Record<string, unknown> };
   delete record.payload['plagiarismQuotationsOnly'];
   writeFileSync(file, JSON.stringify(record));

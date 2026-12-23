@@ -15,7 +15,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { ExportError, exportProblem, runExportPandoc, TexUnsetCharacterError } from '../bin/lib/exporter.js';
-import { compiledPaper, fakePandocPath, pathWithoutPandoc, pendingDecision, runCli, stagingFolders } from './lib/export-fixture.js';
+import { compiledPaper, fakePandocPath, keptGateFile, pathWithoutPandoc, pendingDecision, runCli, stagingFolders } from './lib/export-fixture.js';
 
 const BIB = '@article{zeta2020, author = {Zeta, Zed}, title = {Tidal Sediment Transport}, journal = {J}, year = {2020}, doi = {10.1000/zeta}}\n';
 
@@ -358,8 +358,6 @@ async function askedForLatex(pandoc: { PATH: string }, args: string[] = ['--form
   assert.equal(asked.status, 3, `stdout=${asked.stdout}\nstderr=${asked.stderr}`);
   return { root, ref: String(pendingDecision(asked.stdout)['ref']) };
 }
-
-const keptGateFile = (root: string): string => join(root, '.paper', 'gates', 'export.json');
 
 test('a kept "cancel" for this export ends it without making the export, so a Pandoc that fails now hides nothing', { skip: !POSIX }, async () => {
   const pandoc = switchablePandoc();

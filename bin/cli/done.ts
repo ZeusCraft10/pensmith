@@ -32,7 +32,7 @@ import { runPass3 } from '../lib/verify/pass3.js';
 import { parseBibForPass1, readBibText, type Bib } from '../lib/verify/pass1.js';
 import { extractQuotes } from '../lib/quote-extractor.js';
 import { type Pass2Result, type Pass2Verdict } from '../lib/verify/pass2.js';
-import { PLAGIARISM_SKIPS, runPlagiarism, renderPlagiarismSection, searchedNothingForQuotations, type PlagiarismResult } from '../lib/plagiarism.js';
+import { PLAGIARISM_SKIPS, QUOTATIONS_ONLY_NOTE, runPlagiarism, renderPlagiarismSection, searchedNothingForQuotations, type PlagiarismResult } from '../lib/plagiarism.js';
 import { decideGptzeroConsent, HONESTY_SKIPS, scoreHonesty, renderHonestyReport, renderHonestySkipped, type HonestySkip } from '../lib/honesty.js';
 import {
   EXPORT_FORMATS,
@@ -175,7 +175,7 @@ function writeGateSummary(issues: GateIssues): void {
     );
   }
   if (issues.plagiarismQuotationsOnly) {
-    process.stdout.write('  - the plagiarism check searched nothing: the text is quotations, which it does not search, so it does not show the paper is clean\n');
+    process.stdout.write(`  - the ${QUOTATIONS_ONLY_NOTE}, so it does not show the paper is clean\n`);
   }
   process.stdout.write('These are advisory only — review before confirming export.\n');
 }
@@ -206,12 +206,7 @@ export async function runDoneGate(input: {
   if (input.yolo === true) {
     return { gateSkipped: true };
   }
-  const issues = collectGateIssues({
-    pass2Results: input.pass2Results,
-    pass4Results: input.pass4Results,
-    plagiarismResults: input.plagiarismResults,
-    ...(input.plagiarismQuotationsOnly === undefined ? {} : { plagiarismQuotationsOnly: input.plagiarismQuotationsOnly }),
-  });
+  const issues = collectGateIssues(input);
   if (issues.hasIssues) {
     writeGateSummary(issues);
   }
@@ -618,7 +613,7 @@ function pendingExportSummary(issues: GateIssues, format: string, source: string
     unchecked.push(` The plagiarism check is incomplete (${issues.plagiarismUnchecked} phrase(s) not searched).`);
   }
   if (issues.plagiarismQuotationsOnly) {
-    unchecked.push(' The plagiarism check searched nothing: the text is quotations, which it does not search.');
+    unchecked.push(` The ${QUOTATIONS_ONLY_NOTE}.`);
   }
   const head = count > 0
     ? `${count} advisory issue(s) to review first.`

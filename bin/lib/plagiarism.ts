@@ -173,6 +173,13 @@ export function searchedNothingForQuotations(draftMd: string, results: ReadonlyA
   return results.length === 0 && findQuotes(draftMd).length > 0;
 }
 
+/**
+ * What is said when the check searched nothing for that reason, written to
+ * follow "The" or "the" (the report, the terminal list and the confirmation
+ * each say it in a sentence of their own).
+ */
+export const QUOTATIONS_ONLY_NOTE = 'plagiarism check searched nothing: the text is quotations, which it does not search';
+
 /** `n` items of `xs`, evenly spaced from the first to the last. */
 function spread<T>(xs: readonly T[], n: number): T[] {
   if (xs.length <= n) return [...xs];
@@ -399,7 +406,7 @@ export function renderPlagiarismSection(
   const quotationsOnly = results.length === 0 && opts.quotationsOnly === true;
   if (results.length > 0) lines.push(plagiarismCoverage(results), '');
   else if (quotationsOnly) {
-    lines.push('The plagiarism check searched nothing: the text is quotations, which it does not search, so it does not show the paper is clean.', '');
+    lines.push(`The ${QUOTATIONS_ONLY_NOTE}, so it does not show the paper is clean.`, '');
   }
   lines.push('| Phrase | Matches |', '|--------|---------|');
   if (results.length === 0) {

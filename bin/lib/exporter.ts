@@ -45,6 +45,7 @@ import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFil
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
 import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV, TEX_UNSET_CHARACTER, texTempRoot, type PandocRunOptions } from './pandoc.js';
 import { pensmithMarks } from './pensmith-marks.js';
+import { holdsNonText } from './printable.js';
 import { commandPattern, unlistedMathCommands } from './tex-math.js';
 import { mathPandocCannotRead, readWithPandoc, type PandocReading } from './verify/pandoc-reading.js';
 import { citedWithinUnreported, refsContainerProblem } from './verify/check-text.js';
@@ -475,12 +476,12 @@ const STAGED: AtomicWriteOptions = { fsync: false };
 /**
  * The sentence pdflatex's refusal opens with, as pdflatex spells the code
  * point: `pdflatex cannot set the character ≤ (U+2264)`. A character that
- * would act on what is printed around it, or show as nothing (what `plain`
- * blanks, a combining mark, a space), is named by its code point alone.
+ * would act on what is printed around it, or show as nothing (a character that
+ * is not text, a combining mark, a space), is named by its code point alone.
  */
 const unsetCharacterLead = (char: string): string => {
   const point = `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`;
-  const visible = plain(char) === char && !/[\p{M}\p{Zs}]/u.test(char);
+  const visible = !holdsNonText(char) && !/[\p{M}\p{Zs}]/u.test(char);
   return `pdflatex cannot set the character ${visible ? `${char} (${point})` : point}`;
 };
 

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computeDraftHash } from '../../bin/lib/draft-hash.js';
+import { paperGatesDir } from '../../bin/lib/paths.js';
 import { fixtureBibHashes, writeCompileManifestFixture, writeVerificationFixture } from './verification-fixture.js';
 import { parseBibForPass1 } from '../../bin/lib/verify/pass1.js';
 import { readAcknowledgements, recordAcknowledgement, workBinding } from '../../bin/lib/verify/acknowledgements.js';
@@ -201,6 +202,9 @@ export function pendingDecision(stdout: string): Record<string, unknown> {
   if (line === undefined) throw new Error(`no decision line on stdout:\n${stdout}`);
   return JSON.parse(line.slice(line.indexOf('{"pending":'))) as Record<string, unknown>;
 }
+
+/** The confirmation `done` keeps for the answer of a paper in `root` (`.paper/gates/export.json`). */
+export const keptGateFile = (root: string): string => join(paperGatesDir(root), 'export.json');
 
 /** A CLI run as the CLI tests read it: the exit status, and stdout then stderr. */
 export interface CliOutput { status: number | null; out: string }
