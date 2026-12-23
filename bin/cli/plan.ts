@@ -26,11 +26,10 @@ import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
 import { InsideClaudeCodeError, MissingApiKeyError, modelUnavailable, refuseNoModel, requireModel } from '../lib/anthropic.js';
-import { parseSectionNumber, printRefusal, resolveSectionSlug, sectionNumberOrWhy, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
+import { outlineReadOnce, parseSectionNumber, printRefusal, resolveSectionSlug, sectionNumberOrWhy, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
 import { isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { readGate, stopForAnswer } from '../lib/gates.js';
-import { lastCheckedOutline } from '../lib/outline-read.js';
 import { renderPlan } from '../lib/plan-store.js';
 import { plannerRequest, type PlannerRefusalCode } from '../lib/planner-request.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
@@ -75,10 +74,10 @@ const researchUnavailable = (n: number): string =>
 
 /** What `plan` refuses in the words it was typed with, in the order it asks: the number, `--research`, then the slug. */
 export const argumentChecks: ArgumentChecks = {
-  refusals: (args, root) => {
+  refusals: (args, root, outline) => {
     const num = sectionNumberOrWhy('plan', args['n']);
     if (num.n === null) return num.why;
-    return typeof args['research'] === 'string' ? researchUnavailable(num.n) : sectionSlugProblem('plan', root, num.n, args['slug']);
+    return typeof args['research'] === 'string' ? researchUnavailable(num.n) : sectionSlugProblem('plan', root, num.n, args['slug'], outline?.());
   },
 };
 
@@ -123,11 +122,12 @@ export const planCommand = defineCommand({
     // The number, `--research` and the slug are refused here by the checks the dry run reports (argumentChecks).
     // No section-scoped search is wired in this version: saying a search ran when none did, and writing a
     // RESEARCH.md the router reads as research done, would tell the user the registries hold nothing.
-    if (printRefusal(argumentChecks.refusals(args, root))) return { ok: false, mode: 'refused' };
+    // The outline is read once: the list the slug was checked against is the list the section is planned from.
+    const outlineOf = outlineReadOnce(root);
+    if (printRefusal(argumentChecks.refusals(args, root, outlineOf))) return { ok: false, mode: 'refused' };
     const n = parseSectionNumber(args.n)!;
-    const outline = lastCheckedOutline(root);
-    const slug = resolveSectionSlug(root, n, args.slug, outline);
-    if (slug === null) return { ok: false, mode: 'not-in-outline' }; // the outline changed since the check above
+    const outline = outlineOf();
+    const slug = resolveSectionSlug(root, n, args.slug, outline)!; // the check above found it in this list
 
     // `plan <N> --revise` repairs a citation through runRevise, whose
     // membership guard refuses a replacement outside assigned_sources.

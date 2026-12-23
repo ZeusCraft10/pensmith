@@ -61,6 +61,18 @@ export function sectionNumberArg(verb: string, raw: unknown): number | null {
 type OutlineList = { sections: ReadonlyArray<{ n: number; slug: string }> } | null;
 
 /**
+ * A reader of the paper's section list (lastCheckedOutline) that reads it once,
+ * when first asked, and hands the same list to every later ask. A command that
+ * checks its words against the list and then works on a section reads one list:
+ * a list that changes in between cannot pass the check and then be found
+ * without the section.
+ */
+export function outlineReadOnce(root: string): () => ReturnType<typeof lastCheckedOutline> {
+  let read: { list: ReturnType<typeof lastCheckedOutline> } | undefined;
+  return () => (read ??= { list: lastCheckedOutline(root) }).list;
+}
+
+/**
  * Section `n`'s slug, as resolveSectionSlug finds it, or why it has none (one
  * sentence, without a final stop, for a refusal or a notice).
  */
@@ -141,7 +153,11 @@ export function resolveSectionSlug(
  * command and its dry run call the same function, so they say the same.
  */
 export interface ArgumentChecks {
-  refusals: (args: Record<string, unknown>, root: string) => string | null;
+  /**
+   * `outline` is the section list, for a command that goes on to work with the list it was checked against
+   * (outlineReadOnce); asked only if the check gets as far as a slug. Left out, the check reads the list itself.
+   */
+  refusals: (args: Record<string, unknown>, root: string, outline?: () => OutlineList) => string | null;
   /**
    * The reads the command makes of the paper's files before it asks a model for anything, which refuse one that
    * is not where it belongs (a folder, a link out of `.paper/`) by throwing, as the command's own read does. A dry
@@ -158,8 +174,8 @@ const slugRefusal = (verb: string, why: string): string => `pensmith ${verb}: ${
  * `pensmith <verb> <n>`, or null when there is one (sectionSlugOrWhy). The
  * command prints it, and a dry run says it.
  */
-export function sectionSlugProblem(verb: string, paperRoot: string, n: number, explicitSlug?: unknown): string | null {
-  const r = sectionSlugOrWhy(paperRoot, n, explicitSlug);
+export function sectionSlugProblem(verb: string, paperRoot: string, n: number, explicitSlug?: unknown, outline?: OutlineList): string | null {
+  const r = sectionSlugOrWhy(paperRoot, n, explicitSlug, outline);
   return r.slug === null ? slugRefusal(verb, r.why) : null;
 }
 

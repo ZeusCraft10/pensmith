@@ -34,12 +34,12 @@ import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
 import { withoutAskAgain } from '../lib/actions/answer-file.js';
 import { sectionDraftIsAuthors } from '../lib/router.js';
 import { readWavePlans, runAllSections } from '../lib/write-orchestrator.js';
-import { lastCheckedOutline, readOutline } from '../lib/outline-read.js';
+import { readOutline } from '../lib/outline-read.js';
 import type { SectionNode } from '../lib/schemas/wave-graph.js';
 import { TutorialSubscriber } from '../lib/tutorial.js';
 import { InsideClaudeCodeError, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode } from '../lib/host.js';
-import { MAX_SECTION, parseSectionNumber, printRefusal, resolveSectionSlug, sectionNumberOrWhy, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
+import { MAX_SECTION, outlineReadOnce, parseSectionNumber, printRefusal, resolveSectionSlug, sectionNumberOrWhy, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
 import { artifactText, isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { CostCapConfigError, CostCapExceededError, isCostCapRefusal } from '../lib/budget.js';
@@ -77,11 +77,11 @@ const waveModeOf = (n: unknown): boolean => n === undefined || n === null || n =
  * and its dry run both ask this.
  */
 export const argumentChecks: ArgumentChecks = {
-  refusals: (args, root) => {
+  refusals: (args, root, outline) => {
     if (waveModeOf(args['n'])) return maxParallelProblem(args['max-parallel']);
     const num = sectionNumberOrWhy('write', args['n']);
     if (num.n === null) return num.why;
-    return maxParallelProblem(args['max-parallel']) ?? sectionSlugProblem('write', root, num.n, args['slug']);
+    return maxParallelProblem(args['max-parallel']) ?? sectionSlugProblem('write', root, num.n, args['slug'], outline?.());
   },
   reads: readDrafts,
 };
@@ -289,8 +289,10 @@ export const writeCommand = defineCommand({
     // The number, `--max-parallel` and the slug (the outline's for section n, which a --slug must match: it names
     // the folder only when there is no outline) are refused here, before a model is looked for, by the checks the
     // dry run reports (argumentChecks), as `plan` and `verify` refuse theirs.
+    // The outline is read once: the list the slug was checked against is the list the section is drafted from.
     const paperRoot = projectRoot();
-    if (printRefusal(argumentChecks.refusals(args, paperRoot))) return { ok: false, mode: 'refused' };
+    const outlineOf = outlineReadOnce(paperRoot);
+    if (printRefusal(argumentChecks.refusals(args, paperRoot, outlineOf))) return { ok: false, mode: 'refused' };
     const n = waveModeOf(args.n) ? null : parseSectionNumber(args.n)!;
     // Inside Claude Code the session drafts, not this process, and no key is
     // looked for; in a terminal there is no drafter to ask without one. Either
@@ -411,9 +413,8 @@ export const writeCommand = defineCommand({
     }
 
     // ---- Single-section mode: positional <n> present ----
-    const outline = lastCheckedOutline(paperRoot);
-    const slug = resolveSectionSlug(paperRoot, n, args.slug, outline);
-    if (slug === null) return { ok: false, mode: 'not-in-outline' }; // the outline changed since the check above
+    const outline = outlineOf();
+    const slug = resolveSectionSlug(paperRoot, n, args.slug, outline)!; // the check above found it in this list
     // Construct the goal-aware subscriber for a single-section re-do too, so a
     // re-write in learning/both mode still re-annotates TUTORIAL.md. goal=draft
     // yields undefined → the emit/flush below are no-ops and DRAFT.md is
