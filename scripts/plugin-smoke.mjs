@@ -16,10 +16,10 @@
 //   4. run `--version` four ways: with the command the installed skill runs
 //      (the bundled CLI by its path, the install path put in as Claude Code
 //      puts it), through the installed scripts/pensmith shim, on POSIX through
-//      that shim by a relative path with CDPATH set, and on POSIX through a
-//      symlink to the checkout's plugin/scripts/pensmith, the way a link in
-//      ~/.local/bin reaches it; and run the installed guard with the command
-//      hooks.json starts it by: it must deny a write under .paper/
+//      that shim by a relative path with CDPATH naming another tree, and on
+//      POSIX through a symlink to the checkout's plugin/scripts/pensmith, the
+//      way a link in ~/.local/bin reaches it; and run the installed guard with
+//      the command hooks.json starts it by: it must deny a write under .paper/
 //   5. commit that tree as the `release` branch of a throwaway repository and
 //      install it again through a git source, the way the real entry is
 //      installed, with core.autocrlf=true (the Windows default): every file
@@ -83,6 +83,27 @@ const installedShim = (installPath) => path.join(installPath, 'scripts', isWindo
 
 /** The hooks a plugin folder registers, by event. */
 const hooksOf = (dir) => JSON.parse(readFileSync(path.join(dir, 'hooks', 'hooks.json'), 'utf8')).hooks;
+
+/**
+ * Check that the shim runs its own tree when CDPATH is set and it is run by a
+ * relative path: `cd` would look that path up through CDPATH, print the
+ * folder it chose and, when CDPATH names a tree with the same layout, land in
+ * it. The decoy here is one, and it prints "decoy". Skipped on Windows, where
+ * pensmith.cmd has no `cd`.
+ */
+function checkShimWithCdpath(label, installPath) {
+  if (isWindows) return;
+  const decoy = mkdtempSync(path.join(tmpdir(), 'pensmith-decoy-'));
+  try {
+    mkdirSync(path.join(decoy, 'scripts'));
+    mkdirSync(path.join(decoy, 'dist'));
+    writeFileSync(path.join(decoy, 'dist', 'pensmith.mjs'), "console.log('decoy');\n");
+    const r = run('scripts/pensmith', ['--version'], { cwd: installPath, env: { ...process.env, CDPATH: decoy } });
+    check(label, r.status === 0 && r.stdout.trim() === version, r.out);
+  } finally {
+    rmSync(decoy, { recursive: true, force: true });
+  }
+}
 
 /**
  * Check that the command the installed skill runs prints the version. Claude
@@ -208,10 +229,7 @@ try {
   const installed = installPathOf(env.CLAUDE_CONFIG_DIR);
   checkSkillCommand("the installed skill's command prints the version", installed);
   checkVersion('installed scripts/pensmith --version', installedShim(installed));
-  // `cd` looks a relative path up through CDPATH and prints the folder it
-  // chose, which the shim's root then held as a second line. pensmith.cmd has
-  // no `cd`.
-  if (!isWindows) checkVersion('installed scripts/pensmith --version by a relative path with CDPATH set', 'scripts/pensmith', { cwd: installed, env: { ...process.env, CDPATH: installed } });
+  checkShimWithCdpath('installed scripts/pensmith --version by a relative path with CDPATH set', installed);
   checkGuard('the installed guard denies a write under .paper/', installed);
 
   // 5. The same tree through a git source. Claude Code clones a git source

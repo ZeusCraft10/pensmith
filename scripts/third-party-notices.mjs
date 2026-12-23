@@ -77,8 +77,11 @@ const COPYRIGHT_LINE = /copyright\s*(\(c\)|©|\d{4})/i;
 const OPENING_COMMENT = /^(?:#![^\n]*\n)?\s*(?:(['"])use strict\1;?\s*)?(\/\*[\s\S]*?\*\/)/;
 // A block comment, up to the first "*/" after its mark (a mark that is never
 // closed is not a comment), or a run of consecutive `//` lines, either one
-// starting a line after its indent.
-const COMMENT = /^([ \t]*)(\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n[ \t]*\/\/[^\n]*)*)/gm;
+// starting a line after its indent. A line is what the `\n` ends make it, and
+// its indent is any whitespace (a byte order mark, a no-break space, a form
+// feed): `^` with the `m` flag would also start a line after U+2028 or U+2029,
+// which a string literal may hold, and `[ \t]` would stop at the others.
+const COMMENT = /(?<![^\n])([^\S\n]*)(\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n[^\S\n]*\/\/[^\n]*)*)/g;
 
 /**
  * The comments of a source file that carry a copyright or licence notice, each
@@ -86,7 +89,7 @@ const COMMENT = /^([ \t]*)(\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n[ \t]*\/\/[^\n]*)*)/g
  * - the comment that opens it, when it is about copyright or a licence;
  * - every other block comment, and every run of consecutive `//` lines, that
  *   holds a copyright line.
- * A comment is read only where it starts a line (after spaces), so a `//`
+ * A comment is read only where it starts a line (after its indent), so a `//`
  * inside a string or a URL is never taken for one. A notice kept in any other
  * position is left to the check in tests/plugin-package.test.ts, which reads
  * the bundled files without this reading.

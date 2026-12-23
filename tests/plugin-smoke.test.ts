@@ -138,6 +138,8 @@ test('the smoke accepts what Claude Code lists for this plugin: one skill, one a
     'no MCP servers',
     // Run for real on the tree the stand-in named as installed.
     'the installed skill\'s command prints the version',
+    'installed scripts/pensmith --version',
+    'installed scripts/pensmith --version by a relative path with CDPATH set',
     'the installed guard denies a write under .paper/',
   ]) {
     assert.ok(r.stdout.split('\n').includes(`ok   ${passed}`), `the smoke did not pass "${passed}":\n${said}`);
@@ -183,6 +185,29 @@ test('the smoke fails when a rule of the installed skill is for another command 
     assert.match(r.stderr, /^FAIL the installed skill's command prints the version: every allowed-tools rule is for the one command the skill runs$/m, `${how}: ${r.stdout}${r.stderr}`);
     assert.match(r.stdout, /^ok {3}exactly 1 skill$/m, 'the smoke must get as far as the skill check');
   }
+});
+
+test('the smoke fails when the installed shim runs another tree by a relative path while CDPATH names one', POSIX_ONLY, (t) => {
+  // `cd` looks a relative path up through CDPATH, so a shim that does not unset it can land in another tree that has the same layout. The release
+  // tree's shim is rewritten while the stand-in validates it: it keeps its `cd`, drops the `unset CDPATH` and has `cd` print nothing, so a CDPATH that
+  // names the installed tree itself still gets the right one. Only a CDPATH that names another tree, with its own dist/pensmith.mjs, shows it.
+  const dir = mkdtempSync(path.join(tmpdir(), 'pensmith-smoke-shim-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rewrite = path.join(dir, 'rewrite.mjs');
+  writeFileSync(rewrite, [
+    "import { readFileSync, writeFileSync } from 'node:fs';",
+    'const file = `${process.argv[2]}/scripts/pensmith`;',
+    "const text = readFileSync(file, 'utf8')",
+    "  .replace(/^unset CDPATH\\n/m, '')",
+    "  .replace('/..\" && pwd -P)', '/..\" >/dev/null && pwd -P)');",
+    "if (/^unset CDPATH$/m.test(text) || !text.includes('>/dev/null && pwd -P)')) throw new Error('the shim is not the one this test rewrites');",
+    'writeFileSync(file, text);',
+    '',
+  ].join('\n'));
+  const r = runSmoke(t, `node "${rewrite}" "$3"`, DETAILS);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /^FAIL installed scripts\/pensmith --version by a relative path with CDPATH set\ndecoy$/m, r.stdout + r.stderr);
+  assert.match(r.stdout, /^ok {3}installed scripts\/pensmith --version$/m, 'the rewritten shim must run its own tree when nothing is set');
 });
 
 test('the smoke names a skill whose frontmatter is not YAML, or holds nothing, as one that does not parse, in the detail it prints with the failure', POSIX_ONLY, (t) => {

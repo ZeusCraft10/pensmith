@@ -313,6 +313,61 @@ test('comments that hold no copyright line, a copyright text inside a string, an
   assert.equal(count(entry, 'Copyright (c) 2001 Root Author'), 1, 'a notice the licence file holds is not repeated');
 });
 
+test('a comment is read after any whitespace that is not a line end, not only after spaces and tabs', () => {
+  // A bundled file may start with a byte order mark, and a tool may indent a
+  // comment with a no-break space or a form feed. The notice is carried all the
+  // same: dropping a holder's line is not something the build says.
+  const nbsp = '\u00a0';
+  const files: Record<string, string> = {
+    'lib/bom.js': '\ufeff// Copyright (c) 2013 Bom Holder\n// Released under the MIT licence\nmodule.exports = 1;\n',
+    'lib/nbsp-line.js': `x();\n${nbsp}${nbsp}// Copyright (c) 2014 Nbsp Holder\nmodule.exports = 1;\n`,
+    'lib/form-feed.js': 'x();\n\f// Copyright (c) 2015 Feed Holder\nmodule.exports = 1;\n',
+    'lib/nbsp-block.js': `x();\n${nbsp}/* Copyright (c) 2016 Block Holder\n${nbsp} * Released under the MIT licence */\nmodule.exports = 1;\n`,
+    'lib/nbsp-run.js': `x();\n// Copyright (c) 2017 Run Holder\n${nbsp}// Released under the MIT licence\ny();\n`,
+  };
+  const root = fakeRepo({
+    'node_modules/blank/package.json': pkgJson('blank', 'MIT'),
+    'node_modules/blank/LICENSE': `Copyright (c) 2001 Root Author\n\n${MIT}`,
+    ...Object.fromEntries(Object.entries(files).map(([f, text]) => [`node_modules/blank/${f}`, text])),
+  });
+  const entry = entryOf(thirdPartyNotices(root, bundle(...Object.keys(files).map((f) => `node_modules/blank/${f}`))), 'blank');
+  assert.ok(entry.includes('\nNotice in lib/bom.js:\n\n// Copyright (c) 2013 Bom Holder\n// Released under the MIT licence\n'), entry);
+  assert.ok(entry.includes('\nNotice in lib/nbsp-line.js:\n\n// Copyright (c) 2014 Nbsp Holder\n'), entry);
+  assert.ok(entry.includes('\nNotice in lib/form-feed.js:\n\n// Copyright (c) 2015 Feed Holder\n'), entry);
+  assert.ok(entry.includes('\nNotice in lib/nbsp-block.js:\n\n'), entry);
+  assert.ok(entry.includes('Copyright (c) 2016 Block Holder') && entry.includes('Released under the MIT licence */'), entry);
+  // A run of // lines goes on past a line whose indent is not spaces or tabs.
+  assert.ok(entry.includes('\nNotice in lib/nbsp-run.js:\n\n// Copyright (c) 2017 Run Holder\n// Released under the MIT licence\n'), entry);
+});
+
+test('a comment mark after a line separator inside a line is not the start of a comment', () => {
+  // U+2028 and U+2029 are legal inside a string literal, and the files are
+  // read by their \n line ends: a `//` after one is text of a string.
+  const root = fakeRepo({
+    'node_modules/sep/package.json': pkgJson('sep', 'MIT'),
+    'node_modules/sep/LICENSE': `Copyright (c) 2001 Root Author\n\n${MIT}`,
+    'node_modules/sep/lib/a.js': 'var s = "a\u2028// Copyright (c) 2013 Line Holder";\nmodule.exports = s;\n',
+    'node_modules/sep/lib/b.js': 'var s = "b\u2029// Copyright (c) 2014 Para Holder";\nmodule.exports = s;\n',
+  });
+  const entry = entryOf(thirdPartyNotices(root, bundle('node_modules/sep/lib/a.js', 'node_modules/sep/lib/b.js')), 'sep');
+  assert.ok(!entry.includes('Notice in'), entry);
+  assert.ok(!entry.includes('Line Holder') && !entry.includes('Para Holder'), entry);
+});
+
+test('a notice in the comment that opens an indented file is carried once, and one repeated in a file is carried once', () => {
+  const root = fakeRepo({
+    'node_modules/once/package.json': pkgJson('once', 'MIT'),
+    'node_modules/once/LICENSE': `Copyright (c) 2001 Root Author\n\n${MIT}`,
+    'node_modules/once/lib/indented.js': '\n  /* Copyright (c) 2020 Open Holder\n   * Released under the MIT licence */\nx();\n',
+    'node_modules/once/lib/repeated.js': '/* Copyright (c) 2021 Twice Holder */\nx();\n/* Copyright (c) 2021 Twice Holder */\n',
+  });
+  const entry = entryOf(thirdPartyNotices(root, bundle('node_modules/once/lib/indented.js', 'node_modules/once/lib/repeated.js')), 'once');
+  assert.equal(count(entry, 'Notice in lib/indented.js:'), 1, entry);
+  assert.equal(count(entry, 'Open Holder'), 1, entry);
+  assert.equal(count(entry, 'Notice in lib/repeated.js:'), 1, entry);
+  assert.equal(count(entry, 'Twice Holder'), 1, entry);
+});
+
 test('the notices say that a notice may be in any comment of a bundled file, not only the top', () => {
   const root = fakeRepo({
     'node_modules/words/package.json': pkgJson('words', 'MIT'),
