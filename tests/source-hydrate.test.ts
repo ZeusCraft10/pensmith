@@ -1056,6 +1056,20 @@ test('a subtitle, a longer edition or a version under the title is its continuat
   }
 });
 
+// A label is read alone only when none of its words, as the PDF's text prints
+// them, is a joining word. A combining mark set apart from its letter ("A" and
+// "rticle") leaves the joining word "A" in a label word, so the line is not
+// read as a lone label and the title is in doubt, as it is for a joining word.
+// Putting the mark back first would read "Árticle" as a label and confirm.
+test('a decomposed label word that starts with a joining word does not confirm the title above it', () => {
+  const decomposed = page('Original A\u0301rticle');
+  const r = pdfIdentity(decomposed.join('\n'), WORK);
+  assert.equal(r.kind, 'uncertain', decomposed.join(' / '));
+  assert.match(r.kind === 'uncertain' ? r.why : '', /title goes on in the next line/);
+  // The same word, set whole, is the label it is.
+  assert.equal(pdfIdentity(page('Original \u00c1rticle').join('\n'), WORK).kind, 'confirmed');
+});
+
 // The lines of a title search are the PDF's own text. The line under one that
 // runs on ("... Methods for", "Jane Roe, John Doe,") is joined to it only when
 // it could start a title of its own: a contact address, a sidebar's field or an

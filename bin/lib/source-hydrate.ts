@@ -677,17 +677,14 @@ const JOINING = new Set(['a', 'an', 'and', 'at', 'for', 'from', 'in', 'of', 'on'
  * no one and is no work's title: each of its words is one NOT_A_NAME or
  * LABEL_WORDS lists, a joining word or a number ("Research Article", "Open
  * Access", "CC BY 4.0", "IEEE Transactions on Pattern Analysis and Machine
- * Intelligence", "Workshop track - ICLR 2016"). With `joiningOk` false, a
- * joining word makes it no label (labelAlone).
+ * Intelligence", "Workshop track - ICLR 2016").
  */
-function label(line: string, joiningOk = true): boolean {
+function label(line: string): boolean {
   const tokens = line.normalize('NFC').replace(/['’]s\b/gu, '').match(/[\p{L}\p{N}]+/gu) ?? [];
   let labelled = false;
   for (const t of tokens) {
     const w = normalizeForFuzzy(t);
-    const joining = JOINING.has(w);
-    if (joining && !joiningOk) return false;
-    if (joining || /^\p{N}+$/u.test(t)) continue;
+    if (JOINING.has(w) || /^\p{N}+$/u.test(t)) continue;
     if (!NOT_A_NAME.has(w) && !LABEL_WORDS.has(w)) return false;
     labelled = true;
   }
@@ -710,7 +707,9 @@ const SERIES_LABEL = new RegExp(
  * a label.
  */
 function labelAlone(line: string): boolean {
-  return /^\W*check for updates\W*$/i.test(line) || SERIES_LABEL.test(line) || label(line, false);
+  if (/^\W*check for updates\W*$/i.test(line) || SERIES_LABEL.test(line)) return true;
+  // The line as extracted, with no NFC and no 's strip: a joining word that a combining mark splits does not count here, as before.
+  return label(line) && !(line.match(/[\p{L}\p{N}]+/gu) ?? []).some((t) => JOINING.has(normalizeForFuzzy(t)));
 }
 
 // Affiliation marks set against a name: digits, superscripts, symbols.
