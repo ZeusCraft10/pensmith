@@ -46,6 +46,14 @@ export const TEX_SANDBOX_ENV: Readonly<Record<string, string>> = { openin_any: '
 export const TEX_REFUSED_READ = /Not (?:reading from|writing to) (.+?) \(open(?:in|out)_any = p\)/;
 
 /**
+ * What pdflatex prints for a character it has no definition for: the
+ * character as printed (group 1) and its code point in hex (group 2). Its
+ * message wraps after the code point, and an older LaTeX words it as an
+ * inputenc error with the package's tag at the start of the next line.
+ */
+export const TEX_UNSET_CHARACTER = /Unicode character (\S*?)\s*\(U\+([0-9A-F]{4,6})\)\s+(?:\(inputenc\)\s+)?not set up for use with LaTeX/;
+
+/**
  * The folder for TeX's temporary files that a PDF export uses: the real path
  * of the first of `candidates` that is a writable folder with no part of its
  * path starting with a dot, which is what TeX's sandbox (TEX_SANDBOX_ENV)

@@ -146,6 +146,41 @@ function fakePdfPath(onPdf: string): string {
   return path;
 }
 
+// pdflatex's own wording and line wrap, as the re-check of the paper recorded it.
+const UNSET_LEQ = [
+  "cat >&2 <<'END'",
+  'Error producing PDF.',
+  '! LaTeX Error: Unicode character ≤ (U+2264)',
+  '               not set up for use with LaTeX.',
+  'END',
+  'exit 43',
+].join('\n');
+
+const SYMBOL_DRAFT = 'Barrages trap sediment [@zeta2020]. The result held at p ≤ 0.05.\n';
+
+async function symbolPaper(): Promise<string> {
+  return compiledPaper({
+    title: 'Tidal Barrages',
+    bib: BIB,
+    sections: [{ slug: 'intro', title: 'Introduction', draft: SYMBOL_DRAFT, sources: ['zeta2020'] }],
+  });
+}
+
+function stagingFolders(root: string): string[] {
+  return readdirSync(join(root, '.paper')).filter((n) => n.startsWith('.export-'));
+}
+
+test('done --format pdf: a character pdflatex cannot set is a refusal (exit 2) that names it, not a crash', { skip: !POSIX }, async () => {
+  const root = await symbolPaper();
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'pdf'], root, { PATH: fakePdfPath(UNSET_LEQ) });
+  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.match(r.stdout, /≤ \(U\+2264\)/);
+  assert.match(r.stdout, /section "Introduction" of \.paper\/DRAFT\.md, line 5\b/);
+  assert.doesNotMatch(r.stdout, /Pandoc failed \(exit/);
+  assert.deepEqual(exportDir(root), []);
+  assert.deepEqual(stagingFolders(root), [], 'no staging folder is left');
+});
+
 test("done --format pdf: TeX refusing its own input file under TMPDIR is pensmith's fault (exit 1), named as such, and not a command in TeX math", { skip: !POSIX }, async () => {
   const root = await paper();
   // The fake prints what kpathsea prints for a path with a dot folder in it, using the TMPDIR it was given.

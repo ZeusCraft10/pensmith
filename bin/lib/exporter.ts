@@ -43,7 +43,7 @@ import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, t
 import { isPandocPresent, isPdfEnginePresent, programToRun, relativeEntryReason, relativeEntryRemedy, relativePathProgram } from './ecosystem-presence.js';
 import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
-import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV, texTempRoot, type PandocRunOptions } from './pandoc.js';
+import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV, TEX_UNSET_CHARACTER, texTempRoot, type PandocRunOptions } from './pandoc.js';
 import { pensmithMarks } from './pensmith-marks.js';
 import { commandPattern, unlistedMathCommands } from './tex-math.js';
 import { mathPandocCannotRead, readWithPandoc, type PandocReading } from './verify/pandoc-reading.js';
@@ -472,12 +472,33 @@ function renderLatex(doc: OfflineDoc): string {
 // export ends, and only the copies in the export folder need to be durable.
 const STAGED: AtomicWriteOptions = { fsync: false };
 
+/** `U+2264`, as pdflatex spells a code point. */
+const codePointLabel = (codePoint: number): string => `U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
+
+/**
+ * pdflatex stopped at a character it has no definition for outside math: not
+ * a fault of pensmith's, and one only the paper or the format can mend.
+ * pandocExport adds where the character stands.
+ */
+export class TexUnsetCharacterError extends ExportError {
+  constructor(
+    /** The character itself. */
+    readonly char: string,
+    /** Its code point. */
+    readonly codePoint: number,
+  ) {
+    super('invalid-input', `pdflatex cannot set the character ${char} (${codePointLabel(codePoint)}).`);
+    this.name = 'TexUnsetCharacterError';
+  }
+}
+
 /**
  * Run Pandoc for an export in `cwd`; its warnings (stderr), or an ExportError
  * that names the failure. A pdf runs TeX in its sandbox (TEX_SANDBOX_ENV),
  * in a temporary folder the sandbox may open files in (texTempRoot), and
  * names the pdflatex to run by its absolute path, so Pandoc never looks the
- * engine up by name from the export's folder. Exported for its test.
+ * engine up by name from the export's folder. A pdf that fails on a character
+ * pdflatex cannot set is a TexUnsetCharacterError. Exported for its test.
  */
 export async function runExportPandoc(args: string[], cwd: string, format: ExportFormat): Promise<string> {
   let run: { args: string[]; opts: PandocRunOptions } = { args, opts: { cwd } };
@@ -497,6 +518,9 @@ export async function runExportPandoc(args: string[], cwd: string, format: Expor
     if (format === 'pdf' && (err.code === 47 || /not found\. Please select a different --pdf-engine/i.test(err.stderr))) {
       throw new ExportError('missing-tool', 'No PDF engine is installed (Pandoc needs pdflatex or another TeX engine).', [lastLines(err.stderr)]);
     }
+    const unset = format === 'pdf' ? TEX_UNSET_CHARACTER.exec(err.stderr) : null;
+    const unsetCode = unset ? Number.parseInt(unset[2]!, 16) : 0;
+    if (unset && unsetCode > 0 && unsetCode <= 0x10ffff) throw new TexUnsetCharacterError(String.fromCodePoint(unsetCode), unsetCode);
     const refused = TEX_REFUSED_READ.exec(err.stderr);
     if (format === 'pdf' && refused) {
       const file = refused[1]!;
@@ -725,6 +749,56 @@ function escapeUncited(md: string, ignored: readonly Citation[]): string {
   return out;
 }
 
+/**
+ * TeX math commands for a few symbols a paper writes outside math, which a
+ * refusal offers as the way to keep them in a PDF. Only symbols whose math
+ * form is certain are listed: a letter such as Cyrillic has none.
+ */
+const TEX_MATH_FORMS: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    '≤': '\\le', '≥': '\\ge', '≠': '\\ne', '≈': '\\approx', '±': '\\pm', '×': '\\times', '−': '-', '→': '\\to', '∞': '\\infty',
+    'α': '\\alpha', 'β': '\\beta', 'γ': '\\gamma', 'δ': '\\delta', 'ε': '\\epsilon', 'ζ': '\\zeta', 'η': '\\eta', 'θ': '\\theta',
+    'ι': '\\iota', 'κ': '\\kappa', 'λ': '\\lambda', 'μ': '\\mu', 'ν': '\\nu', 'ξ': '\\xi', 'π': '\\pi', 'ρ': '\\rho', 'σ': '\\sigma',
+    'τ': '\\tau', 'υ': '\\upsilon', 'φ': '\\phi', 'χ': '\\chi', 'ψ': '\\psi', 'ω': '\\omega',
+    'Γ': '\\Gamma', 'Δ': '\\Delta', 'Θ': '\\Theta', 'Λ': '\\Lambda', 'Ξ': '\\Xi', 'Π': '\\Pi', 'Σ': '\\Sigma', 'Φ': '\\Phi', 'Ψ': '\\Psi', 'Ω': '\\Omega',
+  }).map(([symbol, tex]) => [symbol, `$${tex}$`] as const),
+);
+
+/**
+ * Why a PDF cannot be made of a paper that holds a character pdflatex cannot
+ * set: the character, where it stands (the first line of the manuscript that
+ * holds it, with its section, else the first cited entry that holds it, else
+ * text the export adds) and what the user can do. pdflatex stops at the
+ * first such character, so others may follow.
+ */
+function unsetCharacterRefusal(err: TexUnsetCharacterError, md: string, name: string, entries: readonly CslEntry[]): ExportError {
+  const lead = `pdflatex cannot set the character ${err.char} (${codePointLabel(err.codePoint)})`;
+  const more = 'pdflatex stops at the first such character, so other characters may follow it.';
+  const other = 'export with --format docx, or with --format latex and typeset the .tex with xelatex or lualatex yourself';
+  const lines = md.split(/\r?\n/);
+  const at = lines.findIndex((l) => l.includes(err.char));
+  if (at >= 0) {
+    const heading = lines.slice(0, at + 1).reverse().map((l) => /^##[ \t]+(.+?)[ \t#]*$/.exec(l)?.[1]).find((h) => h !== undefined);
+    const form = TEX_MATH_FORMS.get(err.char);
+    return new ExportError(
+      'invalid-input',
+      `${lead} outside TeX math, so this paper cannot be made as a PDF. It stands in ` +
+        `${heading === undefined ? '' : `section "${plain(heading)}" of `}.paper/${name}, line ${at + 1}. ${more} ` +
+        `Instead ${other}${form === undefined ? '' : `, or write the symbol as TeX math (${form})`}.`,
+      [`line ${at + 1}: ${shown(plain(lines[at]!))}`],
+    );
+  }
+  const entry = entries.find((e) => Object.values(e).some((v) => JSON.stringify(v).includes(err.char)));
+  const fields = entry ? Object.keys(entry).filter((k) => JSON.stringify(entry[k]).includes(err.char)) : [];
+  const where = entry
+    ? `in the entry [@${entry.id}] (its ${new Intl.ListFormat('en').format(fields)}), which the paper cannot change`
+    : 'in text the export adds, such as a reference list heading';
+  return new ExportError('invalid-input', `${lead}, so this paper cannot be made as a PDF. It is ${where}. ${more} Instead ${other}.`);
+}
+
+/** `s` without control characters, so what a paper holds cannot move a terminal's cursor or colour. */
+const plain = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
+
 async function pandocExport(
   stage: string,
   stem: string,
@@ -733,6 +807,8 @@ async function pandocExport(
   md: string,
   cites: readonly Citation[],
   ignored: readonly Citation[],
+  /** The entries the paper cites, for a refusal that says which one holds a character. */
+  entries: readonly CslEntry[],
   style: string,
   format: 'docx' | 'pdf' | 'latex',
 ): Promise<string> {
@@ -769,7 +845,13 @@ async function pandocExport(
     args.push('--citeproc', '--csl', 'style.csl', '--bibliography', 'CITATIONS.bib');
   }
 
-  const warnings = await runExportPandoc(args, stage, format);
+  let warnings: string;
+  try {
+    warnings = await runExportPandoc(args, stage, format);
+  } catch (err) {
+    if (err instanceof TexUnsetCharacterError) throw unsetCharacterRefusal(err, md, name, entries);
+    throw err;
+  }
   const missing = [...warnings.matchAll(/Citeproc: citation (\S+) not found/g)].map((m) => m[1]!);
   if (missing.length > 0) {
     throw new ExportError('unresolved-citation', 'Pandoc found citations with no bibliography entry.', missing);
@@ -1182,7 +1264,7 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
       outputFile = join(stage, `${stem}.tex`);
       await atomicWriteFile(outputFile, renderLatex(prepareOffline(md, cites, exported, style)), STAGED);
     } else {
-      outputFile = await pandocExport(stage, stem, basename(inputPath), md, cites, ignored, style, format);
+      outputFile = await pandocExport(stage, stem, basename(inputPath), md, cites, ignored, exported, style, format);
     }
     files.push(outputFile);
 
