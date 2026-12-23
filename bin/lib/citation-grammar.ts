@@ -3016,9 +3016,9 @@ function publicationTail(rest: string): boolean {
     if (PUBLICATION_MARK.test(segment)) return true;
     const lead = segment.slice(0, year.index).trim().replace(/^[([]+/, '').replace(/[\s,;:([]+$/, '');
     if (lead === '') {
-      // The year is a segment of its own, after a journal's name: a title or a short name that opens with a capital.
+      // The year is a segment of its own, after a journal's name.
       const journal = (segments[k - 1] ?? '').replace(/[.?!*_"”’]+$/, '');
-      return journal !== '' && (titleLike(journal) || (/^[*_"“]*\p{Lu}/u.test(journal) && journal.split(/\s+/).length <= 6));
+      return journal !== '' && titleLike(journal);
     }
     return titleLike(lead) || lead.split(/[ \t]*,[ \t]*/).every((part) => titleLike(part) || PUBLICATION_KIND.test(part));
   });
@@ -3455,20 +3455,14 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     if (!h.sure && listed) add('reference', h.start, h.raw, { whole: true });
     // Under a heading that may name something else, the lines with a year
     // that are no entry count only in a paragraph that holds an entry: prose
-    // that follows the list is about something else.
-    let sweeping = true;
+    // that follows the list is about something else, and an introduction
+    // before the first entry, or a label between two, ends nothing.
     for (let k = 0; k < lines.length;) {
       const end = lines.findIndex((l, j) => j >= k && l.paragraph !== lines[k]!.paragraph);
       const group = lines.slice(k, end === -1 ? lines.length : end);
       k += group.length;
-      if (!h.sure && !group.some((l) => l.entry)) {
-        sweeping = false;
-        continue;
-      }
-      // A paragraph that holds an entry is one list's again: an introduction
-      // before the first entry, or a label between two, ends nothing.
-      sweeping = true;
-      for (const l of group) if (l.entry || (listed && (h.sure || sweeping) && YEAR_IN_LINE.test(l.text))) add('reference', l.at, l.text, { whole: true });
+      if (!h.sure && !group.some((l) => l.entry)) continue;
+      for (const l of group) if (l.entry || (listed && YEAR_IN_LINE.test(l.text))) add('reference', l.at, l.text, { whole: true });
     }
   }
   for (const m of text.matchAll(patterns.listEntry)) {

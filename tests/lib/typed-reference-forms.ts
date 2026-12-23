@@ -19,6 +19,9 @@ export const PROSE_LIST_ITEMS: readonly string[] = [
   '- Mary I. She reversed it. The old rite returned in 1553.',
   '1. Lyon, France. The first site opened early. It is the largest since 2015.',
   '2. Curie, Marie. She won the prize in 1903. She won again in 1911.',
+  // A sentence of prose that opens with a year, after two sentences, is no journal's year.
+  '- Group C. Participants were recruited. 2020 saw a second wave.',
+  '- Wave 1. Data were collected in spring. (2020 cohort only.)',
 ];
 
 /** A draft whose lists are those items, and nothing else but a citation. */
@@ -177,9 +180,6 @@ export const REFERENCE_LIST_ITEMS: readonly string[] = [
   '- Roe, Ann. Ghost counts. arXiv preprint, 2020.',
   '- Roe, Ann. Ghost counts. Journal of Ghosts. 2020.',
   '1. Smith J. Ghost paper in the wild. J Ghost Stud. 2021.',
-  // A journal's name in lower case, and the year a segment of its own.
-  '- Roe, Ann. Ghost counts. Journal of ghosts. 2020.',
-  '1. Smith J. Ghost paper in the wild. J ghost stud. 2021.',
 ];
 
 /**

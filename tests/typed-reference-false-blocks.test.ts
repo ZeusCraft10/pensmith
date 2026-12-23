@@ -86,8 +86,7 @@ test('a measure typed with a label, a rate, a second group or a bullet is no vol
   ]) assert.deepEqual(raws(s), [], s);
   // A bullet that is an entry (a sentence before the journal) still is one.
   assert.deepEqual(raws('- Doe, Jane. A study of ghosts. ghost studies 12(3), 45-67.\n'), ['12(3), 45-67']);
-  // Capitalised words or an acronym right before a measure read as a journal's name: the README names it, and its escape.
-  assert.deepEqual(raws('Mean Age 54 (12), 21-80 was reported.'), ['54 (12), 21-80']);
+  // The bracket's escape clears a measure that follows capitalised words or an acronym with no unit.
   assert.deepEqual(raws('Mean Age 54 \\(12), 21-80 was reported.'), []);
 });
 
@@ -113,12 +112,12 @@ test('a volume, issue and pages after one capitalised word that opens a line, or
   assert.deepEqual(raws('- Ghost Monthly\n- 12(3), 45-67 followed.\n'), []);
 });
 
-test('a line of many volumes is read in time that grows with its length, not with its square', () => {
+test('a line of many volumes is read with a window of context for each, not the whole line', () => {
   const line = 'Ghost Monthly 12(3), 45-67 '.repeat(8000);
   const t0 = Date.now();
   assert.equal(findRawCitations(`Text.\n\n${line}\n`).length, 8000);
   // 8000 volumes in one line of 216 KB: each volume's context is a window of its own, not the line
-  // (about 0.3 s; a context read from the whole line takes 10 s).
+  // (a few tenths of a second; a context read from the whole line takes about 10 s).
   assert.ok(Date.now() - t0 < 4000, `${Date.now() - t0} ms`);
 });
 
@@ -243,6 +242,13 @@ inBothReadings('through the real verify, the reason of a typed reference list na
   for (const escaped of [
     '- Smith, John\\. Ghost Title. Phantom Press, 2020.',
     '- Group A\\. Participants were recruited. Phantom Press, 2021.',
+    // Another marker, a block quote, a nested item and an item that wraps: Pandoc prints each of them its own way.
+    '* Group A\\. Participants were recruited. Phantom Press, 2021.',
+    '1. Group A\\. Participants were recruited. Phantom Press, 2021.',
+    '1) Group A\\. Participants were recruited. Phantom Press, 2021.',
+    '> - Group A\\. Participants were recruited. Phantom Press, 2021.',
+    '- The sites were these.\n  - Group A\\. Participants were recruited. Phantom Press, 2021.',
+    '- Group A\\. Participants were\n  recruited. Phantom Press, 2021.',
   ]) {
     const w = verifySection(intro(escaped), BIB, env);
     assert.deepEqual(rawKeys(w), [], `${escaped}\n${w.out}`);

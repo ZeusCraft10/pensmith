@@ -645,7 +645,7 @@ function volumesInFormula(inDraft: readonly string[]): (printed: string) => bool
  * printed entry is escaped where it opens with the words of a line of the
  * draft up to its escaped full stop. Each escaped full stop passes one
  * entry, so a second copy that only Pandoc prints still blocks. A backslash
- * in code escapes nothing.
+ * in code escapes nothing. A block quote's marks are no part of the printed text.
  */
 function escapedStops(md: string): (printed: string) => boolean {
   const code = codeRanges(md);
@@ -653,7 +653,7 @@ function escapedStops(md: string): (printed: string) => boolean {
   for (const line of mdLines(md)) {
     const stop = [...line.text.matchAll(/\\\./g)].find((m) => !escapedAt(md, line.start + m.index) && !inSorted(code, line.start + m.index));
     if (stop === undefined) continue;
-    const opening = unspaced(asPrinted(line.text.slice(0, stop.index + 2).trimStart()));
+    const opening = unspaced(asPrinted(line.text.slice(0, stop.index + 2).replace(/^[ \t>]+/, '')));
     if (opening !== '') openings.push(opening);
   }
   return (printed) => {
