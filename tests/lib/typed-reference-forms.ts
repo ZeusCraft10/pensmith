@@ -9,6 +9,14 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
+/** The lines every draft here opens with: a heading, and a sentence that cites `key`. */
+export const OPENING = (key: string): string[] => [
+  '# Introduction',
+  '',
+  `Every lattice point of the plane is visible from the origin, as the note shows [@${key}].`,
+  '',
+];
+
 /** List items that open with a short name and a full stop and then run on in prose with a year in a later sentence. */
 export const PROSE_LIST_ITEMS: readonly string[] = [
   '- Group A. Participants were recruited in a clinic. They were followed until 2021.',
@@ -33,10 +41,7 @@ export const PROSE_LIST_ITEMS: readonly string[] = [
 
 /** A draft whose lists are those items, and nothing else but a citation. */
 export const PROSE_LISTS_DRAFT = (key: string): string => [
-  '# Introduction',
-  '',
-  `Every lattice point of the plane is visible from the origin, as the note shows [@${key}].`,
-  '',
+  ...OPENING(key),
   ...PROSE_LIST_ITEMS.slice(0, 2),
   '',
   ...PROSE_LIST_ITEMS.slice(2, 4),
@@ -83,19 +88,13 @@ export const PLACES: readonly string[] = [
 
 /** A draft of all of them, and a citation. */
 export const PLACES_DRAFT = (key: string): string => [
-  '# Introduction',
-  '',
-  `Every lattice point of the plane is visible from the origin, as the note shows [@${key}].`,
-  '',
+  ...OPENING(key),
   ...PLACES.flatMap((p) => [p, '']),
 ].join('\n');
 
 /** A draft of statistics in a sentence and in a pipe table, with a citation. */
 export const STATISTICS_DRAFT = (key: string): string => [
-  '# Introduction',
-  '',
-  `Every lattice point of the plane is visible from the origin, as the note shows [@${key}].`,
-  '',
+  ...OPENING(key),
   'Doses were 10 (2), 5-15 mg, and age was 54 (12), 21-80 years.',
   '',
   '| Measure | Value |',
@@ -113,10 +112,7 @@ export const STATISTICS_DRAFT = (key: string): string => [
 
 /** A "Sources" heading in bold, one archive, then findings under their own bold heading. */
 export const SOURCES_THEN_FINDINGS = (key: string): string => [
-  '# Introduction',
-  '',
-  `Every lattice point of the plane is visible from the origin, as the note shows [@${key}].`,
-  '',
+  ...OPENING(key),
   '**Sources**',
   '',
   '- Parish registers, 1840-1855',
@@ -131,10 +127,7 @@ export const SOURCES_THEN_FINDINGS = (key: string): string => [
 
 /** The same, with setext headings. */
 export const SOURCES_THEN_FINDINGS_SETEXT = (key: string): string => [
-  '# Introduction',
-  '',
-  `Every lattice point of the plane is visible from the origin, as the note shows [@${key}].`,
-  '',
+  ...OPENING(key),
   'Sources',
   '-------',
   '',
@@ -149,10 +142,7 @@ export const SOURCES_THEN_FINDINGS_SETEXT = (key: string): string => [
 
 /** A "Citations" heading over prose bullets about citation counts. */
 export const CITATION_COUNTS = (key: string): string => [
-  '# Introduction',
-  '',
-  `Every lattice point of the plane is visible from the origin, as the note shows [@${key}].`,
-  '',
+  ...OPENING(key),
   '### Citations',
   '',
   '- Most papers received fewer than ten citations by 2020.',

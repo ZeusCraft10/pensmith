@@ -2650,8 +2650,6 @@ const NOTE_BODY = String.raw`${NAMES_FIRST},[ \t]+(?:[*_]{1,2}|["“])[^\n]*?(?<
 // shaped like an entry (`Smith, John. Ghost Title. Phantom Press, 2020.`),
 // and once one is, every line with a year.
 const LIST_ITEM_LINE = new RegExp(LIST_MARKER, 'u');
-// The marker of a list item whose line has its indentation off.
-const ENTRY_LIST_MARKER = new RegExp(String.raw`^(?:${BULLET_OR_NUMBER}|\[\d{1,3}\])[ \t]+`, 'u');
 const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])|\bn\.\s?d\./u;
 
 // A numeric citation marker: `[1]`, `[2-4]`, `[1, 4]`, `[8–10; 12]`. Numbering
@@ -2692,7 +2690,7 @@ interface TypedPatterns {
    * escaped as `\(` or `\[` says the text is not a citation.
    */
   raw: readonly RawPattern[];
-  /** A list item that leads with its authors, then a title and a year: the authors are its `authors` group. */
+  /** A list item that leads with its authors, then a title and a year: the authors are its `authors` group, the rest its `rest`. */
   listEntry: RegExp;
   /** One author as an entry names them: `Smith, John` or `Smith JA`. */
   authorUnit: RegExp;
@@ -2700,6 +2698,10 @@ interface TypedPatterns {
   entryLine: RegExp;
   /** An author and year with no bracket. */
   bareWork: RegExp;
+  /** A place and its abbreviation read as one author before a bracket (`Washington, D.C. (`): placeIsAuthor. */
+  placeAsAuthor: RegExp;
+  /** An author and a year before a volume on the line: `Smith (2019)`, `Smith, J. (2019)`, `Smith, 2019`. */
+  authorAndYear: RegExp;
 }
 
 // The patterns that hold the author grammar take tens of milliseconds to
@@ -2772,10 +2774,12 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'author-year', re: new RegExp(String.raw`(?<![\p{L}\p{N}])${NOT_AFTER}${authors(SURNAME_PROSE)}\s+\(\s*${PROSE_YEARS}${PAGES}\s*\)`, 'gu') },
       { kind: 'numeric', re: NUMERIC_MARKER },
     ],
-    listEntry: new RegExp(String.raw`${LIST_MARKER}(?<authors>${ENTRY_AUTHORS})${ENTRY_TAIL}`, 'gmu'),
+    listEntry: new RegExp(String.raw`${LIST_MARKER}(?<authors>${ENTRY_AUTHORS})(?<rest>${ENTRY_TAIL})`, 'gmu'),
     authorUnit: new RegExp(String.raw`${NAME_FIRST}|${VANCOUVER_NAME}`, 'gu'),
     entryLine: new RegExp(String.raw`^(?:${ENTRY_BODY}|${AUTHOR_DATE_BODY}|${NOTE_BODY})`, 'u'),
     bareWork: new RegExp(BARE_WORK, 'gu'),
+    placeAsAuthor: new RegExp(PLACE_AS_AUTHOR, 'u'),
+    authorAndYear: new RegExp(String.raw`(?<![\p{L}\p{N}])${SURNAME_ANY},?[ \t]+(?:(?:\p{Lu}\.|&|and)[ \t]*)*\(?(?:1[5-9]\d\d|20\d\d)[a-z]?\)?`, 'u'),
   };
 }
 
@@ -2840,8 +2844,6 @@ function inEntry(md: string, start: number, end: number): boolean {
 // with no stop before it carries nothing on.
 const SENTENCE_CARRIES_ON = /[\p{Ll},(][ \t*_"“‘']*(?:\r?\n[ \t*_"“‘']*)?$/u;
 
-let placeAsAuthor: RegExp | undefined;
-
 /**
  * Whether an APA entry's match from `start` to `end` is an entry and not a
  * place and its abbreviation before a year (`Washington, D.C. (2019)`). A
@@ -2856,7 +2858,7 @@ let placeAsAuthor: RegExp | undefined;
  * stands in.
  */
 function placeIsAuthor(md: string, start: number, end: number): boolean {
-  if (!(placeAsAuthor ??= new RegExp(PLACE_AS_AUTHOR, 'u')).test(md.slice(start, end))) return true;
+  if (!typedCitationPatterns().placeAsAuthor.test(md.slice(start, end))) return true;
   return /^\.?[ \t]+[*_"“‘]*\p{Lu}/u.test(md.slice(end, end + 8)) && !SENTENCE_CARRIES_ON.test(md.slice(Math.max(0, start - 16), start));
 }
 
@@ -2896,13 +2898,8 @@ const TITLE_BEFORE = /(?:\*{1,2}[^*\n]{2,}\*{1,2}|_{1,2}[^_\n]{2,}_{1,2}|["“][
 // label (`was`, `grew`, `range:`, `Group A:`), and `and` after a word joins
 // two measures (`54 (12), 21-80 in group A and 51 (11), 20-79`).
 const SOURCE_LEAD = /(?<![\p{L}\p{N}])(?:see(?:[ \t]+also)?|as)[ \t]*[,:]?[ \t]*$|[\])][ \t,]*(?:and|or)[ \t]*$/iu;
-const IDENTIFIER_BEFORE = /(?:\b10\.\d{4,9}\/\S+|https?:\/\/\S+|\bwww\.\S+)[ \t]*[,;]?[ \t]*$/u;
+const IDENTIFIER_BEFORE = new RegExp(String.raw`(?:\b10\.\d{4,9}\/\S+|${SCHEME}\S+|\bwww\.\S+)[ \t]*[,;]?[ \t]*$`, 'u');
 const LOCATOR_BEFORE = /\b(?:vol|no|pp?)\.[ \t]*[\w–-]+[ \t]*[,;][ \t]*$/iu;
-
-let authorAndYear: RegExp | undefined;
-/** An author and a year before a volume on the line: `Smith (2019)`, `Smith, J. (2019)`, `Smith, 2019`. */
-const authorAndYearBefore = (): RegExp =>
-  authorAndYear ??= new RegExp(String.raw`(?<![\p{L}\p{N}])${SURNAME_ANY},?[ \t]+(?:(?:\p{Lu}\.|&|and)[ \t]*)*\(?(?:1[5-9]\d\d|20\d\d)[a-z]?\)?`, 'u');
 
 /**
  * Whether the words right before a volume are a title: a run of capitalised
@@ -2928,7 +2925,7 @@ function afterTitleWords(before: string, yearIssue: boolean): boolean {
 // How far before a volume its context is read.
 const CONTEXT_CHARS = 300;
 // What opens a block of its own: a list item's marker, an ATX heading.
-const BLOCK_OPENER = /^[ \t>]*(?:#{1,6}[ \t]|(?:[-*+]|\d{1,3}[.)]|\[\d{1,3}\])[ \t])/;
+const BLOCK_OPENER = new RegExp(String.raw`^[ \t>]*(?:#{1,6}[ \t]|(?:${BULLET_OR_NUMBER}|\[\d{1,3}\])[ \t])`);
 // A line that no paragraph runs on from or into: blank, a heading, a rule, a fence or a table's row.
 const PARAGRAPH_BREAK = /^[ \t>]*(?:$|#{1,6}[ \t]|[-*_=][ \t]*[-*_=][ \t]*[-*_=][-*_= \t]*$|```|~~~|\|)/;
 
@@ -2985,7 +2982,7 @@ function volumeIssueInEntry(md: string, start: number, end: number, r: TypedRead
   const itemWithSentence = item && /[.?!]["”’*_)]*[ \t]/.test(before);
   const yearIssue = /^\d{1,4}\s*\(\s*(?:1[5-9]\d\d|20\d\d)\s*\)/.test(md.slice(start, end));
   return (
-    itemWithSentence || TITLE_BEFORE.test(before) || afterTitleWords(before, yearIssue) || authorAndYearBefore().test(before) ||
+    itemWithSentence || TITLE_BEFORE.test(before) || afterTitleWords(before, yearIssue) || typedCitationPatterns().authorAndYear.test(before) ||
     SOURCE_LEAD.test(before) || IDENTIFIER_BEFORE.test(before) || LOCATOR_BEFORE.test(before)
   );
 }
@@ -3000,7 +2997,7 @@ const PUBLICATION_MARK = new RegExp([
   String.raw`(?<![\p{L}\p{N}])(?!(?:1[5-9]|20)\d\d\b)\d{1,4}[ \t]*\([ \t]*[\w-]{1,8}[ \t]*\)`,
   String.raw`(?<![\p{L}\p{N}/])(?!(?:1[5-9]|20)\d\d[ \t]*[-–—][ \t]*(?:\d{4}|\d\d)\b)[A-Za-z]?\d{1,5}[ \t]*[-–—][ \t]*[A-Za-z]?\d{1,5}(?![\p{L}\p{N}])`,
   String.raw`\b10\.\d{4,9}\/\S+`,
-  String.raw`https?:\/\/|\bwww\.`,
+  String.raw`${SCHEME}|\bwww\.`,
   String.raw`\p{Lu}[\p{L}.'’-]*(?:[ \t]+\p{Lu}[\p{L}.'’-]*)*[ \t]*:[ \t]*\p{Lu}`,
 ].join('|'), 'u');
 // The segments of an entry: each ends in a stop, maybe inside closing marks.
@@ -3128,7 +3125,7 @@ function entryFollows(rows: readonly MdLine[], i: number): boolean {
   if (SETEXT_UNDERLINE_LINE.test(rows[j]?.text ?? '')) j += 1;
   while (j < rows.length && rows[j]!.text.trim() === '') j += 1;
   const text = rows[j]?.text.trim() ?? '';
-  const item = ENTRY_LIST_MARKER.exec(text);
+  const item = LIST_ITEM_LINE.exec(text);
   return text !== '' && typedCitationPatterns().entryLine.test(item ? text.slice(item[0].length) : text);
 }
 
@@ -3471,6 +3468,8 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     const lines: Array<{ at: number; text: string; entry: boolean; paragraph: number }> = [];
     let paragraph = 0;
     let blockStart = true;
+    // Whether a line read so far is an entry.
+    let listed = false;
     for (const [i, line] of rows.entries()) {
       if (ATX_HEADING.test(line.text)) break;
       const trimmed = line.text.trim();
@@ -3482,41 +3481,40 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       // the scope once an entry has been read; before that it is a label of
       // the list (`**Books**`, `Primary Sources`). A reference list's own
       // heading is divided by such labels, so only a `#` heading ends it.
-      if (blockStart && !h.sure && lines.some((l) => l.entry) && endsHeadingScope(rows, i) && !entryFollows(rows, i)) break;
+      if (blockStart && !h.sure && listed && endsHeadingScope(rows, i) && !entryFollows(rows, i)) break;
       if (blockStart) paragraph += 1;
       blockStart = false;
       const at = from + line.start + line.text.indexOf(trimmed);
-      const item = ENTRY_LIST_MARKER.exec(trimmed);
+      const item = LIST_ITEM_LINE.exec(trimmed);
+      const body = item ? trimmed.slice(item[0].length) : trimmed;
       const shaped = (): boolean =>
-        patterns.entryLine.test(item ? trimmed.slice(item[0].length) : trimmed) || out.some((o) => o.kind === 'reference' && o.start >= at && o.start < from + line.end);
+        patterns.entryLine.test(body) || out.some((o) => o.kind === 'reference' && o.start >= at && o.start < from + line.end);
       // Under a heading that surely heads a reference list every list item
       // and every line with a year is an entry. Under one that may name
       // something else, a list item is one only when it is shaped like one
       // or is a source (isSourceItem), and a line when it is shaped like one.
       const entry = h.sure
         ? item !== null || YEAR_IN_LINE.test(trimmed)
-        : item !== null ? shaped() || isSourceItem(trimmed.slice(item[0].length)) : shaped();
+        : shaped() || (item !== null && isSourceItem(body));
+      listed ||= entry;
       lines.push({ at, text: trimmed, entry, paragraph });
     }
-    const listed = lines.some((l) => l.entry);
-    const last = lines.at(-1);
-    if (!h.sure && listed) add('reference', h.start, h.raw, { whole: true, scopeEnd: last === undefined ? from : last.at + last.text.length });
+    if (!h.sure && listed) {
+      const last = lines.at(-1)!;
+      add('reference', h.start, h.raw, { whole: true, scopeEnd: last.at + last.text.length });
+    }
     // Under a heading that may name something else, the lines with a year
     // that are no entry count only in a paragraph that holds an entry: prose
     // that follows the list is about something else, and an introduction
     // before the first entry, or a label between two, ends nothing.
-    for (let k = 0; k < lines.length;) {
-      const end = lines.findIndex((l, j) => j >= k && l.paragraph !== lines[k]!.paragraph);
-      const group = lines.slice(k, end === -1 ? lines.length : end);
-      k += group.length;
-      if (!h.sure && !group.some((l) => l.entry)) continue;
-      for (const l of group) if (l.entry || (listed && YEAR_IN_LINE.test(l.text))) add('reference', l.at, l.text, { whole: true });
+    const withEntry = new Set(lines.filter((l) => l.entry).map((l) => l.paragraph));
+    for (const l of lines) {
+      if (l.entry || ((h.sure ? listed : withEntry.has(l.paragraph)) && YEAR_IN_LINE.test(l.text))) add('reference', l.at, l.text, { whole: true });
     }
   }
   for (const m of text.matchAll(patterns.listEntry)) {
     const entry = m[0].trim();
-    const authors = m.groups!['authors']!;
-    if (!isReferenceItem(patterns.authorUnit, authors, m[0].slice(m[0].indexOf(authors) + authors.length))) continue;
+    if (!isReferenceItem(patterns.authorUnit, m.groups!['authors']!, m.groups!['rest']!)) continue;
     add('reference', m.index + m[0].indexOf(entry), entry, { whole: true });
   }
   // An author and year written in a citation's own text, between its keys.
@@ -3584,34 +3582,26 @@ export function rawCitationsInProse(
 }
 
 /**
- * The volume, issue and pages that `md` types inside a formula, one for each
- * that no copy typed outside a formula balances. Where the grammar reads a
- * formula and Pandoc prints the same characters as text, the draft's reading
- * passes them over (a formula holds `12(3), 45-67` as often as an entry), so
- * they are the entries Pandoc's prose must still read, whatever stands before
- * them there: text typed in a formula the grammar misread. A copy typed
- * outside a formula is read by the context it stands in, which Pandoc's text
- * has the same.
+ * How many copies of each volume, issue and pages `md` types inside a formula
+ * that no copy typed outside a formula balances, by the text without its
+ * spaces; a text with none left is absent or has a count of zero or less.
+ * Where the grammar reads a formula and Pandoc prints the same characters as
+ * text, the draft's reading passes them over (a formula holds `12(3), 45-67`
+ * as often as an entry), so they are the entries Pandoc's prose must still
+ * read, whatever stands before them there: text typed in a formula the
+ * grammar misread. A copy typed outside a formula is read by the context it
+ * stands in, which Pandoc's text has the same.
  */
-export function volumesInFormulas(md: string): string[] {
+export function volumesInFormulas(md: string): Map<string, number> {
   const { code, math } = structureOf(md);
-  if (math.length === 0) return [];
-  const inside: string[] = [];
-  const outside = new Map<string, number>();
+  const net = new Map<string, number>();
+  if (math.length === 0) return net;
   for (const m of md.matchAll(VOLUME_ISSUE_PAGES)) {
     if (inSorted(code, m.index)) continue;
-    if (inSorted(math, m.index)) inside.push(m[0]);
-    else {
-      const key = m[0].replace(/\s+/g, '');
-      outside.set(key, (outside.get(key) ?? 0) + 1);
-    }
+    const key = m[0].replace(/\s+/g, '');
+    net.set(key, (net.get(key) ?? 0) + (inSorted(math, m.index) ? 1 : -1));
   }
-  return inside.filter((v) => {
-    const key = v.replace(/\s+/g, '');
-    const left = outside.get(key) ?? 0;
-    if (left > 0) outside.set(key, left - 1);
-    return left === 0;
-  });
+  return net;
 }
 
 /**
@@ -3854,7 +3844,7 @@ export function findRawCitations(
   opts: RawCitationOptions = {},
   quotedMarkers?: string[],
 ): RawCitation[] {
-  const { code, math, notProse } = structureOf(md);
+  const { code, math, notProse, tables } = structureOf(md);
   const spans = cites.map(keySpans);
   const taken: Range[] = [...code, ...spans.flat()];
   // An address a character reference or an escape spells differently from
@@ -3882,13 +3872,12 @@ export function findRawCitations(
     return inSorted(parts, i);
   };
   let quoted: Range[] | null = null;
-  let tables: Range[] | null = null;
   const typedRows = readTypedCitations(md, {
     taken,
     inFormula,
     numericInMath: (i) => inSorted(math, i),
     volumeInMath: (start) => inSorted(math, start),
-    inTable: (i) => inRanges(tables ??= tableRanges(md), i),
+    inTable: (i) => inRanges(tables, i),
     inQuotation: (i) => inRanges(quoted ??= findQuotes(md, cites).map((q): Range => [q.start, q.end]), i),
     inCitation: (i) => cites.some((c) => i >= c.start && i < c.end),
     // A citation's own text, and a bracket that is no cluster around a

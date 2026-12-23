@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { findRawCitations } from '../bin/lib/citation-grammar.js';
 import { draftProblems } from '../bin/lib/drafter-input.js';
 import {
-  AFTER_A_RULE, CITATION_COUNTS, PLACE_AUTHOR_ENTRIES, PLACES, PLACES_DRAFT, PROSE_LIST_ITEMS, PROSE_LISTS_DRAFT, REFERENCE_LIST_ITEMS, SOURCES_ROWS,
+  AFTER_A_RULE, CITATION_COUNTS, OPENING, PLACE_AUTHOR_ENTRIES, PLACES, PLACES_DRAFT, PROSE_LIST_ITEMS, PROSE_LISTS_DRAFT, REFERENCE_LIST_ITEMS, SOURCES_ROWS,
   SOURCES_THEN_FINDINGS, SOURCES_THEN_FINDINGS_SETEXT, STATISTICS, STATISTICS_DRAFT, VOLUME_ENTRIES,
 } from './lib/typed-reference-forms.js';
 import { needsTool, pathWithoutPandoc } from './lib/export-fixture.js';
@@ -36,8 +36,7 @@ function inBothReadings(name: string, body: (env: Record<string, string>) => voi
   test(`${name}, with Pandoc`, needsTool('pandoc'), () => body({}));
 }
 
-const intro = (...blocks: string[]): string =>
-  `# Introduction\n\nEvery lattice point of the plane is visible from the origin, as the note shows [@${KEY}].\n\n${blocks.join('\n\n')}\n`;
+const intro = (...blocks: string[]): string => [...OPENING(KEY), blocks.join('\n\n'), ''].join('\n');
 
 /** What `findRawCitations` reads in `md` as typed text, as the text of each row. */
 const raws = (md: string): string[] => findRawCitations(md).map((r) => r.raw);
@@ -339,7 +338,7 @@ test('the drafter is not told to delete a statistic or a prose list, and is told
 });
 
 test('the reason of a typed reference list says how to write text that only looks like one, and both ways read as text', () => {
-  const v = verifySection(`# Introduction\n\nEvery lattice point is visible from the origin [@${KEY}].\n\n- Smith, John. Ghost Title. Phantom Press, 2020.\n`, BIB);
+  const v = verifySection(intro('- Smith, John. Ghost Title. Phantom Press, 2020.'), BIB);
   assert.equal(v.status, 2, v.out);
   assert.deepEqual(rawKeys(v), ['- Smith, John. Ghost Title. Phantom Press, 2020.']);
   const md = verificationMd(v);
