@@ -32,13 +32,14 @@ import { SectionDraftSchema, type SectionDraft } from '../lib/drafter-input.js';
 import { drafterReads, drafterRequest, type DrafterReads } from '../lib/drafter-request.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
 import { withoutAskAgain } from '../lib/actions/answer-file.js';
-import { runAllSections } from '../lib/write-orchestrator.js';
+import { sectionDraftIsAuthors } from '../lib/router.js';
+import { loadSectionPlan, runAllSections } from '../lib/write-orchestrator.js';
 import { lastCheckedOutline, readOutline } from '../lib/outline-read.js';
 import type { SectionNode } from '../lib/schemas/wave-graph.js';
 import { TutorialSubscriber } from '../lib/tutorial.js';
 import { InsideClaudeCodeError, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode } from '../lib/host.js';
-import { MAX_SECTION, parseSectionNumber, sectionNumberArg, sectionNumberProblem, sectionSlugArg, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
+import { MAX_SECTION, parseSectionNumber, sectionNumberArg, sectionNumberProblem, sectionSlugArg, sectionSlugOrWhy, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
 import { artifactText, isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { CostCapConfigError, CostCapExceededError, isCostCapRefusal } from '../lib/budget.js';
@@ -89,7 +90,26 @@ export const argumentChecks: ArgumentChecks = {
     if (bad !== null) return bad;
     return maxParallelProblem(args['max-parallel']) ?? sectionSlugProblem('write', root, parseSectionNumber(args['n'])!, args['slug']);
   },
+  reads: readDrafts,
 };
+
+/**
+ * The reads `write` makes of the drafts before it hands anything to a model,
+ * which refuse a link out of `.paper/` or a folder where a DRAFT.md belongs
+ * (they throw, as the command's own reads do): the section's, or in a wave
+ * every section's whose PLAN.md can be used.
+ */
+async function readDrafts(args: Record<string, unknown>, root: string): Promise<void> {
+  const n = parseSectionNumber(args['n']);
+  if (n !== null) {
+    const slug = sectionSlugOrWhy(root, n, args['slug']).slug;
+    if (slug !== null) sectionDraftIsAuthors(root, n, slug);
+    return;
+  }
+  for (const s of lastCheckedOutline(root)?.sections ?? []) {
+    if (await loadSectionPlan(root, s.n, s.slug).then((plan) => plan !== null, () => false)) sectionDraftIsAuthors(root, s.n, s.slug);
+  }
+}
 
 /** A section that was not drafted: nothing to cite, or a draft that could not be used. Exit 2. */
 export class DraftRefusedError extends Error {

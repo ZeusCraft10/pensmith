@@ -632,6 +632,7 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: rea
       process.stdout.write(`${refusedHere(step.command)}${DRY_RUN_TRAILER}\n`);
       return EXIT_OK;
     }
+    await checks?.reads?.(args, paperRoot);
     process.stdout.write(renderDryRun(`pensmith --dry-run: would run \`${step.command}\`.`, step));
     return EXIT_OK;
   }

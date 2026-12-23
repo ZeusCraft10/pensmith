@@ -33,7 +33,7 @@ import { defineCommand } from 'citty';
 import { loadState, StateNotFoundError } from '../lib/state.js';
 import { readOutline, type OutlineRead } from '../lib/outline-read.js';
 import type { State } from '../lib/schemas/state.js';
-import { decisionFlags, readSectionState, sectionVerb, type SectionStateRead } from '../lib/router.js';
+import { decisionFlags, readSectionState, sectionDraftIsAuthors, sectionVerb, type SectionStateRead } from '../lib/router.js';
 import { paperIntakeFile, paperIntakePendingFile, paperPassedOver, paperProjectFile, passedOverWords, sectionPlan, projectRoot } from '../lib/paths.js';
 import { resolveNext, routeNext } from './goal.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
@@ -237,6 +237,9 @@ export const statusCommand = defineCommand({
     // it does NOT render TUTORIAL.md (rendering belongs to the action-taking
     // callers next/resume/bare; status only reports).
     const decision = await routeNext(paperRoot);
+    // A section to write is one the real write refuses when a folder is where its DRAFT.md belongs (the router reads
+    // that folder as a draft that is missing), so status refuses it as `next --json` does, not offers the write.
+    if (decision.verb === 'write') sectionDraftIsAuthors(paperRoot, decision.n, decision.slug);
     const next =
       decision.verb === 'status'
         ? `status (${decision.reason})`

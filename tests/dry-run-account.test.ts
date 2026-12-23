@@ -9,7 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REGISTRY_NAMES } from '../bin/lib/dry-run.js';
@@ -18,6 +18,8 @@ import { compiledPaper, runCli } from './lib/export-fixture.js';
 import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
 import { changedFiles, fileHashes } from './lib/files.js';
 import { compiled, paper } from './lib/paper-stages.js';
+import { newPaper, sectionDir } from './lib/planned-paper.js';
+import { writeVerificationFixture } from './lib/verification-fixture.js';
 import { citingDraft, corpusEntries, verifySection } from './lib/verify-cli.js';
 
 /** The text of the line `label` ("Reads", "Writes", "Model", "Network", "Asks") of a dry-run report; null when it has none. */
@@ -218,4 +220,56 @@ test('what is typed rightly is still described: write n, a wave with --max-paral
     assert.equal(dry.status, 0, dry.stdout + dry.stderr);
     assert.ok(dry.stdout.includes(`would run \`${would}\``), dry.stdout);
   }
+});
+
+// ---- a folder where a section's DRAFT.md belongs ----
+
+/**
+ * A planned paper whose section 1 the record says is verified, and whose DRAFT.md is a folder: nothing can be kept
+ * there, and the router, which read the folder as a draft that is missing, sent the user to write the section again.
+ */
+async function folderAtDraft(): Promise<{ root: string; draft: string }> {
+  const root = await newPaper();
+  const dir = sectionDir(root, 1, 'arrays');
+  const plan = join(dir, 'PLAN.md');
+  writeFileSync(plan, readFileSync(plan, 'utf8').replace(/^status: .*$/m, 'status: verified'));
+  writeVerificationFixture(dir, { n: 1, slug: 'arrays', draft: '', assignedSources: ['numpy-braced'] });
+  const draft = join(dir, 'DRAFT.md');
+  mkdirSync(draft);
+  return { root, draft };
+}
+
+const FOLDER_LINE = (draft: string): string => `refused to read ${draft}: it is a folder, not a file, so no draft can be kept there. Move or remove it.`;
+
+for (const args of [['status'], ['next', '--json'], ['--dry-run'], ['write', '--dry-run'], ['write', '1', '--dry-run'], ['write', '1', '--force', '--dry-run']]) {
+  test(`\`pensmith ${args.join(' ')}\` in a terminal refuses a folder at a section's DRAFT.md, as the real write does`, async () => {
+    const { root, draft } = await folderAtDraft();
+    const before = fileHashes(root);
+    const real = runCli(['write', '1'], root);
+    assert.equal(real.status, 2, real.stdout + real.stderr);
+    assert.ok(real.stderr.includes(FOLDER_LINE(draft)), real.stderr);
+
+    const r = runCli(args, root);
+    assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
+    assert.ok(r.stderr.includes(FOLDER_LINE(draft)), `names the folder as the real write does:\n${r.stdout}${r.stderr}`);
+    assert.doesNotMatch(r.stdout, /would run|write §1|has no DRAFT\.md to compile/, 'it does not offer a step that the real command refuses');
+    assert.deepEqual(changedFiles(before, fileHashes(root)).filter((f) => !f.endsWith('SESSION.log')), []);
+  });
+}
+
+test('a folder at a DRAFT.md: inside Claude Code `write 1 --dry-run` still says the model is refused there first, as the real write does', async () => {
+  const { root } = await folderAtDraft();
+  const dry = runCli(['write', '1', '--dry-run'], root, INSIDE_CLAUDE_CODE);
+  assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+  assert.match(dry.stdout, /would be refused here/);
+  assert.equal(runCli(['write', '1'], root, INSIDE_CLAUDE_CODE).status, 2);
+});
+
+test('a section whose DRAFT.md is a file, or is missing, is described as before', async () => {
+  const root = await newPaper();
+  const dry = runCli(['write', '1', '--dry-run'], root);
+  assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+  assert.match(dry.stdout, /would run `pensmith write 1`/);
+  const status = runCli(['status'], root);
+  assert.equal(status.status, 0, status.stdout + status.stderr);
 });

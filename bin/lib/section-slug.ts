@@ -126,6 +126,12 @@ export function resolveSectionSlug(
  */
 export interface ArgumentChecks {
   early: (args: Record<string, unknown>, root: string) => string | null;
+  /**
+   * The reads the command makes of the paper's files before it asks a model for anything, which refuse one that
+   * is not where it belongs (a folder, a link out of `.paper/`) by throwing, as the command's own read does. A dry
+   * run makes them after the check for a model, as the command does.
+   */
+  reads?: (args: Record<string, unknown>, root: string) => Promise<void>;
 }
 
 /** The line that refuses a section's slug for `why`. */
