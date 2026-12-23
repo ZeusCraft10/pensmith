@@ -110,23 +110,32 @@ config to see whether a Zotero MCP server is set up there.
     a country code or with a leading `0`, of 10 to 15 digits in groups split
     by spaces or dashes (`020 7946 0958`, `+44 20 7946 0958`,
     `+33 1 23 45 67 89`). A number with dots in it is not read as one unless it
-    is North American.
+    is North American. Digits that follow a number are left out of it when they
+    would make it longer than a phone number can be (a year after
+    `020 7946 0958` stays in the text); a short group that still fits is
+    redacted with it.
   - Labelled ID numbers: a number of 6 to 12 letters and digits (with at least
     one digit), or digits in groups such as `943 476 5919`, right after
-    `student`, `ID`, `passport` or `NHS`, with or without `number`, `no.` or
-    `#`. The number is redacted and the label stays. A student, passport or
-    account number with no such label is not recognised.
+    `student` (or `student id`), `passport` or `NHS` in any case, or `ID` in
+    capitals, with or without `number`, `no.` or `#`. The number is redacted
+    and the label stays. Two groups that are both years (`student 2023 2024`)
+    are not a number, and `id` in lower case (`run id abc12345`) is not a
+    label. A student, passport or account number with no such label is not
+    recognised.
   - Personal names: two or three capitalised words, in any script that has
     capitals, with accents, an apostrophe (`O'Brien`), a prefixed capital
     (`McDonald`) or a middle initial (`Jane Q. Smith`); two or three words in
-    capitals (`JANE SMITH`); or a title (`Prof.`, `Dr`, `Mr`, `Mrs`, `Ms`) and
-    one to three names. A first name or a surname on its own, an initial and a
-    surname (`J. Smith`, unless a title comes first), a name with a lowercase
-    particle between its words (`van`, `de`), and a name in a script without
-    capitals are not recognised. Other capitalised words that sit together
-    can be redacted as a name, a street name or a heading in capitals for
-    one, unless pensmith knows each word is not a name (`Related Work`,
-    `DUE DATE`).
+    capitals (`JANE SMITH`); or a title (`Prof.`, `Dr`, `Mr`, `Mrs`, `Ms`,
+    `Mx`, `Miss`, with or without the dot) and one to three names, where the
+    title is enough: `Mrs Field` and `Dr. West` are redacted though Field and
+    West are also ordinary words. A first name or a surname on its own, an
+    initial and a surname (`J. Smith`, unless a title comes first), a name
+    with a lowercase particle between its words (`van`, `de`), and a name in a
+    script without capitals are not recognised. Other capitalised words that
+    sit together can be redacted as a name, a street name or a heading in
+    capitals or an acronym pair (`UK GDP`, `HTTP GET`) for one, unless
+    pensmith knows each word is not a name (`Related Work`, `DUE DATE`,
+    `LEARNING OUTCOMES`).
   - Full dates: `2024-03-15`, `03/15/2024`, `15.03.2024`, `12 March 2004` and
     `March 12, 2004`. A month and a year with no day is not redacted.
   - Social security numbers are the dashed form `123-45-6789`, and IP

@@ -87,5 +87,8 @@
   "Due", "Date", "Dates", "Deadline", "Grading", "Grade", "Rubric", "Word",
   "Words", "Count", "Instructions", "Requirements", "Submission", "Format",
   "Length", "Topic", "Assignment", "Essay", "Paper",
-  "Ii", "Iii", "Iv", "Vii", "Viii", "Ix", "Xii"
+  "Ii", "Iii", "Iv", "Vii", "Viii", "Ix", "Xii",
+  "Fabricated", "Retracted", "Unresolved", "Quote", "Cited", "Mis",
+  "Learning", "Outcome", "Outcomes", "Assessment", "Criteria", "Academic",
+  "Integrity", "Prompt"
 ]

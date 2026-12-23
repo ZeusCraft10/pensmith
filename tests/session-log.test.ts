@@ -174,6 +174,20 @@ test('redaction integration: the session log recognises the same kinds as --pii-
   assert.equal(line.verdict, 'the source is MIS-CITED or NOT FOUND');
 });
 
+test('redaction integration: two verdict words written in capitals one after the other are not read as a name', async () => {
+  const tmp = mkTmp();
+  setEnvForTmp(tmp);
+  const log = openSessionLog({ scope: 'global', cwd: tmp });
+  const verdicts = 'FABRICATED MIS-CITED and RETRACTED UNRESOLVED and QUOTE NOT FOUND for the sources';
+  log.event({ verdict: verdicts, note: 'tutor JANE SMITH asked' });
+  await log.close();
+
+  const [line] = readLines(await logFilePath());
+  assert.ok(line, 'expected at least one line');
+  assert.equal(line.verdict, verdicts);
+  assert.equal(line.note, 'tutor [REDACTED:NAME] asked', 'a name in capitals is still redacted');
+});
+
 test('D-51 rotation: writing past maxBytes rotates current -> .1; depth capped at maxBackups', async () => {
   const tmp = mkTmp();
   setEnvForTmp(tmp);

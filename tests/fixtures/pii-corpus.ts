@@ -67,6 +67,13 @@ const _POSITIVES_RAW = [
   { input: 'Amsterdam +31 6 12345678 after lunch.', kind: 'PHONE', raw: '+31 6 12345678' },
   { input: 'Mexico City +52 1 55 1234 5678 any time.', kind: 'PHONE', raw: '+52 1 55 1234 5678' },
   { input: 'Mobile 06 12345678 from the Netherlands.', kind: 'PHONE', raw: '06 12345678' },
+  // A number followed by another group of digits: the number is redacted, and
+  // a year, a range of years or a count that follows it is not part of it.
+  { input: 'Phone +44 20 7946 0958 2024 for the library.', kind: 'PHONE', raw: '+44 20 7946 0958' },
+  { input: 'Phone +44 20 7946 0958 2024-25 term', kind: 'PHONE', raw: '+44 20 7946 0958' },
+  { input: 'Office 020 7946 0958 2024 2025 closed.', kind: 'PHONE', raw: '020 7946 0958' },
+  { input: 'Tel 020 7946 0958 1500 words', kind: 'PHONE', raw: '020 7946 0958' },
+  { input: 'Call 020 7946 0958 020 7946 0959 today', kind: 'PHONE', raw: '020 7946 0959' },
   // NAME: middle initials, accents, apostrophes, inner capitals, capitals only, titles.
   { input: 'Supervisor is Jane Q. Smith this term.', kind: 'NAME', raw: 'Jane Q. Smith' },
   { input: 'Interview with José García in March.', kind: 'NAME', raw: 'José García' },
@@ -77,6 +84,16 @@ const _POSITIVES_RAW = [
   { input: 'Prepared for Prof. Jane Q. Probewell.', kind: 'NAME', raw: 'Prof. Jane Q. Probewell' },
   { input: 'Please email Dr. Okafor soon.', kind: 'NAME', raw: 'Dr. Okafor' },
   { input: 'Please email Dr. J. Okafor soon.', kind: 'NAME', raw: 'Dr. J. Okafor' },
+  // A title is the strongest sign of a name, so a surname that is also a word
+  // name-suppression.json knows (Case, Field, Page, West, Long, Sun) is one.
+  { input: 'Please ask Mrs Field about it.', kind: 'NAME', raw: 'Mrs Field' },
+  { input: 'Prepared for Prof. Page.', kind: 'NAME', raw: 'Prof. Page' },
+  { input: 'Dr. West will mark it.', kind: 'NAME', raw: 'Dr. West' },
+  { input: 'Mx. Field will mark it.', kind: 'NAME', raw: 'Mx. Field' },
+  { input: 'Letter to Ms Case arrived.', kind: 'NAME', raw: 'Ms Case' },
+  { input: 'Letter to Mr Long arrived.', kind: 'NAME', raw: 'Mr Long' },
+  { input: 'Letter to Miss Page arrived.', kind: 'NAME', raw: 'Miss Page' },
+  { input: 'Letter to Dr Sun arrived.', kind: 'NAME', raw: 'Dr Sun' },
   // A letter outside ASCII at either end of the name: \b would end the name early.
   { input: 'Interview with Émile Dupré today.', kind: 'NAME', raw: 'Émile Dupré' },
   { input: 'Joint work with Ana Beatriz Núñez.', kind: 'NAME', raw: 'Ana Beatriz Núñez' },
@@ -86,6 +103,8 @@ const _POSITIVES_RAW = [
   { input: 'Passport no. X1234567 expires in 2031.', kind: 'ID', raw: 'X1234567' },
   { input: 'NHS number 943 476 5919 is on the letter.', kind: 'ID', raw: '943 476 5919' },
   { input: 'Library card ID #A00123456 issued.', kind: 'ID', raw: 'A00123456' },
+  { input: 'Her student id 12345678 is on the form.', kind: 'ID', raw: '12345678' },
+  { input: 'Student ID 2023 4567 is on the form.', kind: 'ID', raw: '2023 4567' },
   // DATE: a day, a month name and a four-digit year.
   { input: 'Born on 12 March 2004 in Leeds.', kind: 'DATE', raw: '12 March 2004' },
   { input: 'Due 3rd of May 2025 at noon.', kind: 'DATE', raw: '3rd of May 2025' },
@@ -133,6 +152,19 @@ export const NEGATIVES: NegativeCase[] = [
   { input: 'The student performance data are shown.', reason: 'a label followed by a word with no digit' },
   { input: 'Passport holders must queue here.', reason: 'a label followed by a word with no digit' },
   { input: 'Work item id 3f9a0c1b2d4e5f60718293a4b5c6d7e8 was run.', reason: 'a label followed by a hash longer than an ID number' },
+  // Words that look like a label (id, student, passport), and numbers that are years.
+  { input: 'The student 2023 2024 cohort was larger.', reason: 'two years after student are not an ID number' },
+  { input: 'The passport 2019-2020 scheme closed.', reason: 'a range of years after passport is not an ID number' },
+  { input: 'Run id abc12345 failed twice.', reason: 'id in lower case is an engine identifier, not an ID number' },
+  { input: 'The action id a1b2c3d4e5f6 was logged.', reason: 'id in lower case is an engine identifier, not an ID number' },
+  { input: 'The section id 12345678 was logged.', reason: 'id in lower case is an engine identifier, not an ID number' },
+
+  // Words in capitals that are verdicts or the headings of an assignment.
+  { input: 'FABRICATED MIS-CITED sources stop the export.', reason: 'two verdict words in capitals are not a name' },
+  { input: 'RETRACTED UNRESOLVED sources stop the export.', reason: 'two verdict words in capitals are not a name' },
+  { input: 'QUOTE NOT FOUND in the source.', reason: 'a verdict in capitals is not a name' },
+  { input: 'LEARNING OUTCOMES and ASSESSMENT CRITERIA are listed.', reason: 'assignment headings in capitals are made of words name-suppression.json knows' },
+  { input: 'ACADEMIC INTEGRITY and ESSAY PROMPT follow.', reason: 'assignment headings in capitals are made of words name-suppression.json knows' },
 ];
 
 // Object fixtures for redactKeys tests. Each is a deliberately small,

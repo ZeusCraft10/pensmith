@@ -248,6 +248,12 @@ test('classifyPii: runs of a single pattern\'s own pieces finish inside the time
     ['months', 'March 12 '.repeat(1_100)],
     ['days', '12 March '.repeat(1_100)],
     ['days and months and a year', '12 March 2004 '.repeat(700)],
+    ['a day and wide gaps', '12' + ' '.repeat(10_000) + 'March 2004'],
+    ['a month and wide gaps', 'March' + ' '.repeat(10_000) + '12, 2004'],
+    ['numbers and years', '020 7946 0958 2024 '.repeat(500)],
+    ['international numbers and years', '+44 20 7946 0958 2024 '.repeat(450)],
+    ['groups that never end', '0 12 '.repeat(2_000) + '+1 '.repeat(3_000)],
+    ['a student and years', 'student 2023 2024 '.repeat(550)],
   ];
   for (const [what, text] of runs) {
     const ms = timed(text);
@@ -255,21 +261,53 @@ test('classifyPii: runs of a single pattern\'s own pieces finish inside the time
   }
 });
 
-test('redactPii: no-leak property — a phone number outside the United States never survives', () => {
+test('redactPii: no-leak property — a phone number outside the United States never survives, with digits after it too', () => {
   const digits = (n: number) => fc.array(fc.integer({ min: 0, max: 9 }), { minLength: n, maxLength: n }).map((d) => d.join(''));
+  // What can follow a number in a sentence: nothing, a year, a range of years, a count, a second group.
+  const after = fc.constantFrom('', ' 2024', ' 2024-25', ' 2024 2025', ' 1500', ' 3 12');
   fc.assert(
     fc.property(
-      fc.record({ intl: fc.tuple(digits(2), digits(4), digits(4)), national: fc.tuple(digits(2), digits(4), digits(4)) }),
-      ({ intl, national }) => {
+      fc.record({
+        intl: fc.tuple(digits(2), digits(4), digits(4)),
+        national: fc.tuple(digits(2), digits(4), digits(4)),
+        afterIntl: after,
+        afterNational: after,
+      }),
+      ({ intl, national, afterIntl, afterNational }) => {
         const international = `+44 ${intl[0]} ${intl[1]} ${intl[2]}`;
         const local = `0${national[0]} ${national[1]} ${national[2]}`;
-        const out = redactPii(`Reach me on ${international} or ${local}.`);
+        const out = redactPii(`Reach me on ${international}${afterIntl} or ${local}${afterNational}.`);
         assert.ok(!out.includes(international), `leak: ${international} in ${out}`);
         assert.ok(!out.includes(local), `leak: ${local} in ${out}`);
+        // The whole of each number is gone, not only its first groups: no group of four
+        // digits survives unless the text after a number spells it.
+        const rest = `${afterIntl}${afterNational}`;
+        for (const group of [intl[1], intl[2], national[1], national[2]]) {
+          assert.ok(rest.includes(group) || !out.includes(group), `leak: group ${group} of a number in ${out}`);
+        }
       },
     ),
-    { numRuns: 100 },
+    { numRuns: 300 },
   );
+});
+
+test('redactPii: two numbers written one after the other are both redacted, whatever follows them', () => {
+  assert.equal(redactPii('Call 020 7946 0958 020 7946 0959 today'), 'Call [REDACTED:PHONE] [REDACTED:PHONE] today');
+  assert.equal(redactPii('Call +44 20 7946 0958 2024 or 020 7946 0959 2025 today'), 'Call [REDACTED:PHONE] 2024 or [REDACTED:PHONE] 2025 today');
+  assert.equal(redactPii('Phone +44 20 7946 0958 2024-25 term'), 'Phone [REDACTED:PHONE] 2024-25 term');
+  assert.equal(redactPii('Office 020 7946 0958 2024 2025 closed.'), 'Office [REDACTED:PHONE] 2024 2025 closed.');
+});
+
+test('redactPii: a number that is the longest a person writes keeps all its digits in the match', () => {
+  // A 12-digit German number in pairs: stopping at the first ten digits would leave 78 behind.
+  assert.equal(redactPii('Büro 0221 12 34 56 78 bis fünf'), 'Büro [REDACTED:PHONE] bis fünf');
+  // A 15-digit international number written in groups of four stays whole.
+  assert.equal(redactPii('Fax +49 1512 3456 789 ok'), 'Fax [REDACTED:PHONE] ok');
+});
+
+test('redactPii: a row of grouped digits that starts with 0 is read as a phone number, and only as far as ten digits', () => {
+  // Accepted: a false positive on the safe side (the module prefers to redact too much). The year after it stays.
+  assert.equal(redactPii('05 2020 2021 2022 totals'), '[REDACTED:PHONE] 2022 totals');
 });
 
 test('redactPii: no-leak property — a name written with an accent, an apostrophe or an inner capital never survives', () => {

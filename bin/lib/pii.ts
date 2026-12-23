@@ -34,7 +34,8 @@
 //
 // Shapes outside the United States (D-49 deviation notes sit above each
 // pattern that changed):
-//   - PHONE   also international (+) and national (leading 0) numbers.
+//   - PHONE   also international (+) and national (leading 0) numbers, cut
+//             back to 10 to 15 digits when digits follow that are not theirs.
 //   - ID      new kind: a number after student, ID, passport or NHS.
 //   - NAME    Unicode letters, middle initials, apostrophes, inner capitals,
 //             capitals only, and a title with one name.
@@ -98,8 +99,11 @@ const RE_PHONE = /(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g;
 // two digits in a group, so an ISBN-10 such as 0-306-40615-2 is not one. Every
 // group has a fixed upper length and a fixed count, and a separator is
 // required before each group after the first, so there is one way to split a
-// run. The number of digits (10 to 15) is counted in classifyPii, where a
-// miscount costs nothing.
+// run. The number of digits is counted in fitPhoneIntl, where a miscount costs
+// nothing: a match with too many digits has its last groups dropped (a year, a
+// range of years or a count that follows a number is not part of it) and the
+// scan goes on from there, so a second number written right after the first
+// is found too.
 const RE_PHONE_INTL = new RegExp(
   String.raw`(?<![\w.+-])(?:` +
     String.raw`\+\d{9,15}` +
@@ -109,7 +113,30 @@ const RE_PHONE_INTL = new RegExp(
     String.raw`)(?!\d)`,
   'g',
 );
-const PHONE_INTL_DIGITS = { min: 10, max: 15 } as const;
+// A number has 10 to 15 digits. One with a `+` (E.164) may have all 15. One
+// with a leading 0 and groups is cut at 13: the longest are Austrian, so a
+// number is not cut short, while a year after an 11-digit number is not
+// swallowed. A run of digits with no groups is not cut at all.
+const PHONE_INTL_DIGITS = { min: 10, max: 15, nationalGrouped: 13 } as const;
+
+const digitCount = (text: string): number => text.replace(/\D/g, '').length;
+
+/**
+ * The part of a RE_PHONE_INTL match that is a phone number: the match with its
+ * last groups dropped (at a space or a dash) while it is too long, or null when
+ * no prefix of 10 to 15 digits is left.
+ */
+function fitPhoneIntl(raw: string): string | null {
+  const limit = raw.startsWith('+') ? PHONE_INTL_DIGITS.max : PHONE_INTL_DIGITS.nationalGrouped;
+  let out = raw;
+  while (digitCount(out) > limit) {
+    const cut = Math.max(out.lastIndexOf(' '), out.lastIndexOf('-'));
+    if (cut < 0 || digitCount(out.slice(0, cut)) < PHONE_INTL_DIGITS.min) break;
+    out = out.slice(0, cut);
+  }
+  const digits = digitCount(out);
+  return digits >= PHONE_INTL_DIGITS.min && digits <= PHONE_INTL_DIGITS.max ? out : null;
+}
 
 // SSN — word-boundary anchored canonical dashed form ONLY. Per D-49 the
 // spaceless 9-digit form has too high a false-positive rate to redact.
@@ -142,7 +169,8 @@ const RE_IBAN_LIKE = /\b[A-Z]{2}\d{2}[A-Z0-9]{4,30}\b/g;
 //     inner capitals read, so JavaScript and DeepMind are left alone;
 //   - two or three words in capitals (JANE SMITH), with a hyphen only inside a
 //     word, so a pair such as MIS-CITED is not two words;
-//   - a title (Prof., Dr, Mr, Mrs, Ms, Mx, Miss) with one to three words.
+//   - a title (Prof., Dr, Mr, Mrs, Ms, Mx, Miss) with one to three words; after
+//     a title the name-suppression dictionary does not apply (Mrs Field).
 // \b is ASCII-only in JavaScript, even with the u flag, so the ends are
 // lookarounds on \p{L}, \p{M} and \p{N}. Every repetition is bounded and each
 // word is at most 21 letters, so the T-01-REDOS-01 guarantee holds.
@@ -168,14 +196,27 @@ const NAME_INITIAL_ONLY = /^\p{Lu}\.$/u;
 // matched (the label is read in a lookbehind), so the sentence stays readable
 // for the model: "student number [REDACTED:ID]". The number is 6 to 12 letters
 // and digits holding at least one digit (a word such as "performance" is not
-// one), or three to four groups of 3 to 4 digits split by a space or a dash
-// (an NHS number is written 943 476 5919). A hash or an identifier longer than
-// 12 characters is not an ID number. Labelled only: an unlabelled number is
-// not recognised.
+// one), or two to four groups of 3 to 4 digits split by a space or a dash (an
+// NHS number is written 943 476 5919), but not a run of groups that are all
+// years (student 2023 2024, passport 2019-2020). A hash or an identifier longer
+// than 12 characters is not an ID number. Labelled only: an unlabelled number
+// is not recognised.
+// The label `ID` is read only in capitals: written `id` it is the name of an
+// engine identifier (run id abc12345, section id 12345678), which the session
+// log writes in prose and which is not a person's number. `student`,
+// `passport`, `NHS` and the words after them are read in any case, and
+// `student` may be followed by `id` in any case (student id 12345678).
+// JavaScript has no case-insensitive group, so a word is written as classes.
+const anyCase = (word: string): string =>
+  [...word].map((c) => (c.toLowerCase() === c.toUpperCase() ? c : `[${c.toUpperCase()}${c.toLowerCase()}]`)).join('');
+const ID_LABEL = String.raw`(?:${anyCase('student')}(?:[ ][Ii][Dd])?|ID|${anyCase('passport')}|${anyCase('nhs')})`;
+const ID_WORD = String.raw`(?:[ ](?:${anyCase('number')}|${anyCase('no')}\.?|${anyCase('num')}\.?))?`;
+const ID_YEAR = String.raw`(?:19|20)\d{2}`;
 const RE_ID_LABELLED = new RegExp(
-  String.raw`(?<=(?<![\p{L}\p{N}_])(?:student|ID|passport|NHS)(?:[ ](?:number|no\.?|num\.?))?(?:[ ]?[:#][ ]?|[ ]))` +
-    String.raw`(?:(?=[A-Z\d]{0,11}\d)[A-Z\d]{6,12}(?![A-Z\d])|\d{3,4}(?:[ -]\d{3,4}){1,3}(?!\d))`,
-  'giu',
+  String.raw`(?<=(?<![\p{L}\p{N}_])${ID_LABEL}${ID_WORD}(?:[ ]?[:#][ ]?|[ ]))` +
+    String.raw`(?:(?=[A-Za-z\d]{0,11}\d)[A-Za-z\d]{6,12}(?![A-Za-z\d])` +
+    String.raw`|(?!${ID_YEAR}(?:[ -]${ID_YEAR}){1,3}(?![ -]?\d))\d{3,4}(?:[ -]\d{3,4}){1,3}(?!\d))`,
+  'gu',
 );
 
 // NAME suppression dictionary (Phase 9 / ERGO-07). ~500 curated capitalized
@@ -197,8 +238,9 @@ const RE_DATE_US = /\b(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])\/(?:19|20)\d{
 const RE_DATE_EU = /\b(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])\.(?:19|20)\d{2}\b/g;
 const DATE_MONTH = 'January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec';
 const DATE_DAY = String.raw`(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?`;
-const RE_DATE_DAY_FIRST = new RegExp(String.raw`(?<!\w)${DATE_DAY}[ ]+(?:of[ ]+)?(?:${DATE_MONTH})\.?,?[ ]+(?:19|20)\d{2}(?!\d)`, 'gi');
-const RE_DATE_MONTH_FIRST = new RegExp(String.raw`(?<!\w)(?:${DATE_MONTH})\.?[ ]+${DATE_DAY},?[ ]+(?:19|20)\d{2}(?!\d)`, 'gi');
+// A gap is one to three spaces, so every repetition is bounded.
+const RE_DATE_DAY_FIRST = new RegExp(String.raw`(?<!\w)${DATE_DAY}[ ]{1,3}(?:of[ ]{1,3})?(?:${DATE_MONTH})\.?,?[ ]{1,3}(?:19|20)\d{2}(?!\d)`, 'gi');
+const RE_DATE_MONTH_FIRST = new RegExp(String.raw`(?<!\w)(?:${DATE_MONTH})\.?[ ]{1,3}${DATE_DAY},?[ ]{1,3}(?:19|20)\d{2}(?!\d)`, 'gi');
 
 // Patterns × kind, in the order classifyPii will scan them. Order matters
 // only for the rare exact-tie overlap case where we keep "earlier-starting";
@@ -232,8 +274,10 @@ const PATTERNS: ReadonlyArray<{ kind: PiiKind; re: RegExp }> = [
 // trimmed match — or null if the whole thing should be dropped:
 //
 //   1. DROP entirely if EVERY word token is suppressed ("Results Section",
-//      "January March"). A title ("Prof.") and an initial ("Q.") are not
-//      words: they never decide, so "Appendix B. Methods" is dropped too.
+//      "January March"). An initial ("Q.") is not a word: it never decides, so
+//      "Appendix B. Methods" is dropped too. A match that starts with a title
+//      ("Prof.", "Dr", "Mrs") is never dropped: the title is the cue, and many
+//      surnames are words on the list (Field, Page, West, Long, Case, Sun).
 //   2. Otherwise strip leading suppressed tokens, but ONLY while the remainder
 //      still forms a valid NAME (≥2 tokens — the NAME regex never matches a
 //      single token). So "Author Jane Smith" → "Jane Smith", while "In Smith"
@@ -263,8 +307,11 @@ function resolveSuppressedName(raw: string): { raw: string; startDelta: number }
   const isWord = (t: { text: string }, i: number): boolean => !NAME_INITIAL_ONLY.test(t.text) && !(i === 0 && hasTitle);
   const suppressed = (t: { text: string }): boolean => NAME_SUPPRESSION.has(suppressionKey(t.text));
 
-  // Stage 1: every word suppressed → drop.
-  if (tokens.every((t, i) => !isWord(t, i) || suppressed(t))) return null;
+  // Stage 1: every word suppressed → drop. A title is the strongest sign of a
+  // name the pattern has, so after one the words are a name whatever they are
+  // (Mrs Field, Dr. West, Prof. Page): D-49 reads "the title and its name" as
+  // one match and the dictionary does not apply to it.
+  if (!hasTitle && tokens.every((t, i) => !isWord(t, i) || suppressed(t))) return null;
 
   // Stage 2: strip leading suppressed words while ≥2 tokens remain valid.
   let start = 0;
@@ -282,6 +329,22 @@ function resolveSuppressedName(raw: string): { raw: string; startDelta: number }
   return { raw: raw.slice(offset), startDelta: offset };
 }
 
+// The outside-US phone pattern takes any grouped run of digits with a leading 0
+// or +. Each match is cut to the part that is a number (fitPhoneIntl), and the
+// scan resumes where the cut part ends, so what was cut off is read again.
+// Every step moves the scan forward by at least the ten digits it kept.
+function phoneIntlMatches(text: string): PiiMatch[] {
+  const re = new RegExp(RE_PHONE_INTL.source, RE_PHONE_INTL.flags);
+  const found: PiiMatch[] = [];
+  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+    const raw = fitPhoneIntl(m[0]);
+    if (raw === null) continue;
+    found.push({ kind: 'PHONE', span: [m.index, m.index + raw.length], raw });
+    re.lastIndex = m.index + raw.length;
+  }
+  return found;
+}
+
 // ---------------------------------------------------------------------------
 // classifyPii — returns spans in source order, no overlaps.
 // Overlap rule: longer raw wins; on tie, earlier start wins.
@@ -292,6 +355,10 @@ export function classifyPii(text: string): PiiMatch[] {
 
   const candidates: PiiMatch[] = [];
   for (const { kind, re } of PATTERNS) {
+    if (re === RE_PHONE_INTL) {
+      candidates.push(...phoneIntlMatches(text));
+      continue;
+    }
     // matchAll with /g returns iterator of RegExpMatchArray; m.index is set.
     for (const m of text.matchAll(re)) {
       const start = m.index ?? -1;
@@ -307,12 +374,6 @@ export function classifyPii(text: string): PiiMatch[] {
         if (resolved === null) continue;
         raw = resolved.raw;
         matchStart += resolved.startDelta;
-      }
-      // The outside-US phone pattern takes any grouped run of digits with a
-      // leading 0 or +; only 10 to 15 digits are a phone number.
-      if (re === RE_PHONE_INTL) {
-        const digits = raw.replace(/\D/g, '').length;
-        if (digits < PHONE_INTL_DIGITS.min || digits > PHONE_INTL_DIGITS.max) continue;
       }
       candidates.push({ kind, span: [matchStart, matchStart + raw.length], raw });
     }
