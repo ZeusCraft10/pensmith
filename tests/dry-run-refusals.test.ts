@@ -124,7 +124,7 @@ test('in a terminal with no model key, a section the outline does not have is re
     [['write', '9'], /^pensmith write: section 9 is not in the outline \(its sections are 1, 2\)/],
     [['write', '1', '--slug', 'body'], /^pensmith write: --slug body is not section 1's folder: the outline names it 'intro'/],
   ] as const) {
-    const r = runCli(args, root, noKey);
+    const r = runCli([...args], root, noKey);
     assert.equal(r.status, 2, `${args.join(' ')}: ${r.stdout}${r.stderr}`);
     assert.match(r.stderr, line, args.join(' '));
   }
