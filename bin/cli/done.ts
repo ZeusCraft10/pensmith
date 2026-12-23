@@ -38,6 +38,7 @@ import {
   EXPORT_FORMATS,
   exportDraft,
   ExportError,
+  exportProblem,
   formatUnavailable,
   markRefusal,
   pandocRefusal,
@@ -811,6 +812,25 @@ export const doneCommand = defineCommand({
     // before the audit searches or scores anything and before the user is
     // asked to confirm, not once they have answered.
     const citation = resolveCitationStyle(paperRoot);
+
+    // The export is made once here, before the audit and the question, and
+    // thrown away: a refusal only the finished file shows (a character the
+    // PDF's TeX cannot set, a path the file carries, a note label used twice)
+    // is found now, not after the audit has been spent and the user has
+    // answered, which lost the answer. The same check is made again by the
+    // export itself. The humanizer does not run in this version, so draftMd
+    // is what ships; when it does, the humanized text needs this check too,
+    // after reCheckFinalMd.
+    const trial = await exportProblem({
+      inputPath: draftPath,
+      markdown: draftMd,
+      bibText,
+      format,
+      paperRoot,
+      pandocPresent: pandoc,
+      style: citation.style,
+    });
+    if (trial) return reportExportFailure(trial, 'export failed — ');
 
     // An export confirmation kept from an earlier run without a terminal: its
     // audit is reused (nothing is searched, scored or humanized again), and an

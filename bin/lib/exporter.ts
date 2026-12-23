@@ -1175,13 +1175,28 @@ async function replaceExport(
   return { kept: keptIn, recovered: await recoverStoppedHolds(dirname(exportDir), keepDir) };
 }
 
+/** An export made and checked, in memory: nothing is in the export folder yet. */
+interface BuiltExport {
+  exportDir: string;
+  stem: string;
+  /** The files that would ship, with the bytes that were scanned. */
+  files: ReadonlyArray<{ name: string; bytes: Buffer }>;
+  /** The name of the file made from the manuscript. */
+  outputName: string;
+  /** The keys the exported paper cites, in first-appearance order. */
+  citedKeys: string[];
+  /** Whether Pandoc made it. */
+  pandocUsed: boolean;
+  /** Whether a bibliography was exported. */
+  hasBibliography: boolean;
+}
+
 /**
- * Export one manuscript in one format. Builds every file in a staging folder,
- * scans each for traces, then replaces the previous export with them
- * (replaceExport). On any failure it throws an ExportError and leaves the
- * export folder as it was.
+ * Make every file of an export in a staging folder, and scan each for
+ * traces. All of an export's refusals are made here: the export folder is
+ * not touched, and the staging folder is gone when this returns or throws.
  */
-export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
+async function buildExport(opts: ExportOptions): Promise<BuiltExport> {
   const { inputPath, format } = opts;
   const paper = paperDir(opts.paperRoot);
   const exportDir = opts.outputDir ?? join(paper, 'export');
@@ -1286,33 +1301,66 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
     if (findings.length > 0) {
       throw new ExportError('trace-found', TRACE_REFUSAL, findings.map(describeFinding));
     }
-
-    // Replace the previous export, whole or not at all: no stale file from
-    // an earlier run stays, and none the user changed is lost.
-    const stale = [...new Set(['DRAFT', 'FINAL', stem])].flatMap((s) => DELIVERABLE_EXTS.map((ext) => `${s}.${ext}`));
-    const out = files.map((f, i) => ({ name: basename(f), bytes: bytes[i]! }));
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const { kept, recovered } = await replaceExport(
-      exportDir,
-      ['CITATIONS.bib', 'CITATIONS.ris', ...stale],
-      out,
-      opts.previousFiles ?? {},
-      join(exportReplacedDir(opts.paperRoot), stamp),
-    );
-
     return {
-      outputPath: join(exportDir, basename(outputFile)),
-      format,
-      pandocUsed: pandoc,
-      ...(exported.length > 0
-        ? { bibPath: join(exportDir, 'CITATIONS.bib'), risPath: join(exportDir, 'CITATIONS.ris') }
-        : {}),
+      exportDir,
+      stem,
+      files: files.map((f, i) => ({ name: basename(f), bytes: bytes[i]! })),
+      outputName: basename(outputFile),
       citedKeys: keys,
-      files: Object.fromEntries(out.map((f) => [f.name, sha256(f.bytes)])),
-      kept,
-      recovered,
+      pandocUsed: pandoc,
+      hasBibliography: exported.length > 0,
     };
   } finally {
     await removePath(stage);
+  }
+}
+
+/**
+ * Export one manuscript in one format: build it (buildExport), then replace
+ * the previous export with it (replaceExport). On any failure it throws an
+ * ExportError and leaves the export folder as it was.
+ */
+export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
+  const built = await buildExport(opts);
+  const { exportDir, stem, files: out } = built;
+  // Replace the previous export, whole or not at all: no stale file from
+  // an earlier run stays, and none the user changed is lost.
+  const stale = [...new Set(['DRAFT', 'FINAL', stem])].flatMap((s) => DELIVERABLE_EXTS.map((ext) => `${s}.${ext}`));
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const { kept, recovered } = await replaceExport(
+    exportDir,
+    ['CITATIONS.bib', 'CITATIONS.ris', ...stale],
+    out,
+    opts.previousFiles ?? {},
+    join(exportReplacedDir(opts.paperRoot), stamp),
+  );
+  return {
+    outputPath: join(exportDir, built.outputName),
+    format: opts.format,
+    pandocUsed: built.pandocUsed,
+    ...(built.hasBibliography
+      ? { bibPath: join(exportDir, 'CITATIONS.bib'), risPath: join(exportDir, 'CITATIONS.ris') }
+      : {}),
+    citedKeys: built.citedKeys,
+    files: Object.fromEntries(out.map((f) => [f.name, sha256(f.bytes)])),
+    kept,
+    recovered,
+  };
+}
+
+/**
+ * The refusal exportDraft would give for `opts`, or null when it would
+ * export: the export is made and scanned as a real one is, then thrown
+ * away. The export folder and the holding folders are never touched, so it
+ * is run before an audit costs anything or an answer is asked for; what
+ * needs the export folder (a file that cannot be replaced) is not found here.
+ */
+export async function exportProblem(opts: ExportOptions): Promise<ExportError | null> {
+  try {
+    await buildExport(opts);
+    return null;
+  } catch (err) {
+    if (err instanceof ExportError) return err;
+    throw err;
   }
 }

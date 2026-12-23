@@ -11,9 +11,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { ExportError, exportProblem } from '../bin/lib/exporter.js';
 import { compiledPaper, fakePandocPath, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
 
 const BIB = '@article{zeta2020, author = {Zeta, Zed}, title = {Tidal Sediment Transport}, journal = {J}, year = {2020}, doi = {10.1000/zeta}}\n';
@@ -181,6 +182,16 @@ test('done --format pdf: a character pdflatex cannot set is a refusal (exit 2) t
   assert.deepEqual(stagingFolders(root), [], 'no staging folder is left');
 });
 
+test('done --format pdf with no terminal: the same refusal, with no audit run and no answer kept', { skip: !POSIX }, async () => {
+  const root = await symbolPaper();
+  const r = runCli(['done', '--raw', '--format', 'pdf'], root, { PATH: fakePdfPath(UNSET_LEQ) });
+  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.match(r.stdout, /≤ \(U\+2264\)/);
+  assert.doesNotMatch(r.stdout, /\{"pending":/);
+  assert.ok(!existsSync(join(root, '.paper', 'gates', 'export.json')), 'no audit ran and none is kept');
+  assert.deepEqual(exportDir(root), []);
+});
+
 test("done --format pdf: TeX refusing its own input file under TMPDIR is pensmith's fault (exit 1), named as such, and not a command in TeX math", { skip: !POSIX }, async () => {
   const root = await paper();
   // The fake prints what kpathsea prints for a path with a dot folder in it, using the TMPDIR it was given.
@@ -196,3 +207,48 @@ test("done --format pdf: TeX refusing its own input file under TMPDIR is pensmit
   assert.deepEqual(exportDir(root), []);
 });
 
+test('done --format md is not held up by what only a PDF cannot hold, and its trial leaves no staging folder', { skip: !POSIX }, async () => {
+  const root = await symbolPaper();
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'md'], root, { PATH: fakePdfPath(UNSET_LEQ) });
+  assert.equal(r.status, 0, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.deepEqual(stagingFolders(root), []);
+});
+
+test('done: every format is tried before the audit, so a refusal that came only after the answer comes first and keeps no answer', async () => {
+  // The cited work's title names a path on someone's machine, which the finished file's trace scan refuses.
+  // It is found only once the file is made: with no terminal that was after the audit, and the answer was lost.
+  const bib =
+    '@article{bob2020, author = {Bob, Bo}, title = {Notes kept in /home/bob/tide_notes/x.txt}, journal = {K}, year = {2020}, doi = {10.0000/export-fixture-bob2020}}\n';
+  const root = await compiledPaper({
+    bib,
+    sections: [{ slug: 'intro', title: 'Introduction', draft: 'Barrages change estuaries [@bob2020].\n', sources: ['bob2020'] }],
+  });
+  const r = runCli(['done', '--raw', '--no-score', '--format', 'md'], root);
+  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.match(r.stdout, /absolute local path: \/home\/bob\/tide_notes/);
+  assert.doesNotMatch(r.stdout, /\{"pending":/);
+  assert.ok(!existsSync(join(root, '.paper', 'gates', 'export.json')), 'no audit ran and none is kept');
+  assert.deepEqual(exportDir(root), []);
+  assert.deepEqual(stagingFolders(root), []);
+});
+
+test('exportProblem gives the refusal exportDraft would give, as a value, and never touches the export folder or its holding folders', async () => {
+  const root = await symbolPaper();
+  const inputPath = join(root, '.paper', 'DRAFT.md');
+  const dir = join(root, '.paper', 'export');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'DRAFT.md'), 'an earlier export');
+  const untouched = (): void => {
+    assert.deepEqual(readdirSync(dir), ['DRAFT.md']);
+    assert.equal(readFileSync(join(dir, 'DRAFT.md'), 'utf8'), 'an earlier export');
+    assert.deepEqual(readdirSync(join(root, '.paper')).filter((n) => n.startsWith('.export-')), [], 'no staging or holding folder is left');
+  };
+  assert.equal(await exportProblem({ inputPath, format: 'md', paperRoot: root }), null, 'an export that would be made has no problem');
+  untouched();
+  const refused = await exportProblem({ inputPath, format: 'docx', paperRoot: root, pandocPresent: false });
+  assert.ok(refused instanceof ExportError && refused.kind === 'missing-tool', String(refused));
+  untouched();
+  // Something that is not a refusal is not made into one.
+  await assert.rejects(exportProblem({ inputPath: join(root, '.paper', 'missing.md'), format: 'md', paperRoot: root }), (err: unknown) => !(err instanceof ExportError));
+  untouched();
+});

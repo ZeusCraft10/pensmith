@@ -127,7 +127,7 @@ npm link            # puts `pensmith` on your PATH
 pensmith doctor     # checks Node, pandoc, keys and the install
 ```
 
-Install [Pandoc](https://pandoc.org/installing.html) as well: a docx or PDF export needs it, and so does the full citation check (see [The citation verifier](#the-citation-verifier)).
+Install [Pandoc](https://pandoc.org/installing.html) as well: a docx or PDF export needs it, and so does the full citation check (see [The citation verifier](#the-citation-verifier)). A PDF is typeset by pdflatex, which cannot set some characters outside math (Greek, Cyrillic or CJK letters, and symbols such as ≤ or −); `done` tries the PDF before its audit and refuses such a paper, naming the character, so export docx instead or write the symbol as math (`$\le$`).
 
 ## Quick start
 

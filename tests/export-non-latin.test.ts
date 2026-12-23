@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { exportDraft } from '../bin/lib/exporter.js';
 import { readBibEntries, type CslEntry } from '../bin/lib/export-bib.js';
@@ -124,6 +124,16 @@ test('done --format pdf names the character pdflatex cannot set, where it stands
   leftNothing(root);
 });
 
+test('done --format pdf with no terminal refuses before the audit: nothing is kept to answer, so no answer is lost', needsTool('pdflatex'), async () => {
+  const root = await paperWith(SYMBOLS, ALPHA, 'alpha2019');
+  const r = runCli(['done', '--no-score', '--format', 'pdf'], root);
+  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.match(r.stdout, /U\+2264/);
+  assert.doesNotMatch(r.stdout, /\{"pending":/, 'no decision is put to the user');
+  assert.ok(!existsSync(join(root, '.paper', 'gates', 'export.json')), 'no audit ran and none waits for an answer');
+  leftNothing(root);
+});
+
 test('done --format pdf names a Cyrillic letter in the text', needsTool('pdflatex'), async () => {
   const root = await paperWith('Barrages change tides [@alpha2019]. The Russian term for machine learning (машинное обучение) entered common use much later.\n', ALPHA, 'alpha2019');
   const r = runCli(['done', '--yolo', '--raw', '--no-score', '--format', 'pdf'], root);
@@ -149,3 +159,12 @@ test('done --format pdf says a character of a cited work is in its entry, and do
   leftNothing(root);
 });
 
+test('done --format pdf names the minus sign in the text (U+2212) before the audit', needsTool('pdflatex'), async () => {
+  const root = await paperWith('Samples were stored at −20 °C until use [@alpha2019].\n', ALPHA, 'alpha2019');
+  const r = runCli(['done', '--no-score', '--format', 'pdf'], root);
+  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.match(r.stdout, /−/);
+  assert.match(r.stdout, /U\+2212/);
+  assert.ok(!existsSync(join(root, '.paper', 'gates', 'export.json')), 'no audit ran');
+  leftNothing(root);
+});
