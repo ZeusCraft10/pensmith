@@ -338,19 +338,18 @@ function latch(): Latch {
 interface PaperHolds {
   /** The checks on this paper take turns, in the order the calls were made: each reads the ledger, then holds or refuses, as one step. */
   turn: Semaphore;
-  /** The calls running. */
+  /** The calls running. Their number, not a sum of dollars, says that none is: a sum can be a crumb left by rounding. */
   held: Set<HeldCall>;
+  /** What the running calls are expected to cost together: a running total, each hold adding to it and each release taking off, and 0 when none runs. */
+  estimates: number;
+  /** What they cost together if each uses all of its output limit, kept the same way. */
+  limits: number;
   /** Settled when the next running call gives its hold back, and then replaced by a new one. */
   release: Latch;
 }
 
 /** Per paper (its resolved root): the holds of its running calls. */
 const holdsByPaper = new Map<string, PaperHolds>();
-
-/** What `calls` hold together: their estimates, or their output limits. */
-function heldTogether(calls: readonly HeldCall[], what: keyof HeldCall): number {
-  return calls.reduce((n, call) => n + call[what], 0);
-}
 
 /** Give back a cost-cap hold. Call it once the call's cost is in the ledger, or the call has failed. */
 export type CostCapHold = () => void;
@@ -383,21 +382,23 @@ async function admit(paper: PaperHolds, root: string, estimateUsd: number, limit
     // hold is given back, so it is counted twice, which is safe, and not at
     // all, which is not. Its release also settles the latch read here, so a
     // wait for it ends at once.
-    const running = [...paper.held];
+    const running = paper.held.size;
+    const { estimates, limits } = paper;
     const released = paper.release.promise;
     const spent = await totalCost({}, root);
     if (estimateUsd > 0) {
       if (spent + estimateUsd > cap.capUsd) throw new CostCapExceededError(cap, spent, estimateUsd);
-      if (spent + heldTogether(running, 'limit') + estimateUsd > cap.capUsd) {
-        // Only the calls running stand in the way: with none, they hold
-        // nothing and the test above has refused the call.
+      if (running > 0 && spent + limits + estimateUsd > cap.capUsd) {
+        // Only the calls running stand in the way.
         await released;
         continue;
       }
     }
     const hold: HeldCall = { estimate: estimateUsd, limit: limitUsd };
     paper.held.add(hold);
-    if (cap.warnAtUsd !== null && spent + heldTogether(running, 'estimate') + estimateUsd > cap.warnAtUsd && warnedAtUsd !== cap.warnAtUsd) {
+    paper.estimates += estimateUsd;
+    paper.limits += limitUsd;
+    if (cap.warnAtUsd !== null && spent + estimates + estimateUsd > cap.warnAtUsd && warnedAtUsd !== cap.warnAtUsd) {
       warnedAtUsd = cap.warnAtUsd;
       process.stderr.write(
         `pensmith: WARN — this paper has spent $${spent.toFixed(2)} of the $${cap.capUsd.toFixed(2)} cost cap ` +
@@ -431,7 +432,7 @@ export async function reserveWithinCostCap(estimateUsd: number, root: string = p
   const key = path.resolve(root);
   let paper = holdsByPaper.get(key);
   if (!paper) {
-    paper = { turn: new Semaphore(1), held: new Set(), release: latch() };
+    paper = { turn: new Semaphore(1), held: new Set(), estimates: 0, limits: 0, release: latch() };
     holdsByPaper.set(key, paper);
   }
   const holds = paper;
@@ -446,6 +447,14 @@ export async function reserveWithinCostCap(estimateUsd: number, root: string = p
   return () => {
     // Giving a hold back twice does nothing the second time.
     if (!holds.held.delete(hold)) return;
+    if (holds.held.size === 0) {
+      // Sums of the same amounts can leave a crumb behind.
+      holds.estimates = 0;
+      holds.limits = 0;
+    } else {
+      holds.estimates -= hold.estimate;
+      holds.limits -= hold.limit;
+    }
     const settled = holds.release;
     holds.release = latch();
     settled.settle();

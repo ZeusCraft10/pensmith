@@ -567,6 +567,29 @@ test('a call is checked at its estimate alone, the calls beside it are held at t
   for (const hold of holds) hold();
 });
 
+// What the running calls hold is kept as running totals: each hold adds its
+// limit and each release takes it off, in the order the calls came and went.
+// A cap that a call just fits under is decided by those totals. Here the
+// limits 0.66, 0.55 and 0.32 are held and the first is given back, which
+// leaves 0.55 + 0.32 held, and a call of 0.1 beside them is 0.97 exactly,
+// the cap. A sum of the same limits taken afresh from the three that are left
+// is 0.8700000000000001 and would make the call wait for nothing.
+test('a call that fits the cap exactly beside the calls still running is let through, with the holds kept as running totals', async () => {
+  process.env['PENSMITH_COST_CAP_USD'] = '100';
+  const first = await reserveWithinCostCap(0.66, root, 0.66);
+  const second = await reserveWithinCostCap(0.55, root, 0.55);
+  const third = await reserveWithinCostCap(0.32, root, 0.32);
+  first();
+  process.env['PENSMITH_COST_CAP_USD'] = '0.97';
+  const fourth = reserveWithinCostCap(0.1, root, 0.1);
+  const admitted = await Promise.race([fourth.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 500))]);
+  // Whatever the verdict, give the others back so that the call is not left waiting.
+  second();
+  third();
+  (await within(fourth, 'the fourth call, once the others are given back'))();
+  assert.equal(admitted, true, 'the call fits the $0.97 cap beside $0.55 and $0.32 held, and was made to wait');
+});
+
 // The checks on a paper take turns, and one that waits keeps its turn: a call
 // made behind a waiting one is checked, and refused if the paper has no room
 // for it, only once the waiting one has been let through. This is the case
