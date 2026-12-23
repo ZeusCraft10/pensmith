@@ -962,9 +962,9 @@ const MASKED_EMAIL = /(?<![\p{L}\p{N}._-])[\p{Ll}\p{N}._-]+\s*(?:[(\[{]at[)\]}]|
 const LOOK_AT = /(?<![\p{L}\p{N}._-])look(?:s|ed|ing)?\s+at\s+(?=[\p{Ll}\p{N}-]+(?:\.[\p{Ll}\p{N}-]+)+\s+\p{Ll})/gu;
 // A field whose word also starts a title with a subtitle ("Funding: A Review"), with what it holds.
 const WORDED_FIELD = new RegExp(String.raw`^\W*(?:${FIELD_WORDS})\s*:\s*(.*)$`, 'iu');
-// What such a field holds and a title's words do not: a number, a comma or a semicolon (an address, a list), a funder or another body, thanks.
+// What such a field holds that subtitleValue would take for a title's words: a funder or another body, thanks. A number, a comma, a semicolon or an address is no word, and subtitleValue refuses it already.
 const FIELD_VALUE =
-  /[\p{N},;]|\b(?:grants?|gifts?|awards?|fund(?:s|ed|ing)?|fellowships?|scholarships?|support(?:s|ed)?|foundations?|council|ministry|agency|trust|company|group|office|society|association|network|program(?:me)?|project|commission|board|bank|union|organi[sz]ation|national|inc|ltd|gmbh|none|thanks?|grateful|we|authors?)\b/iu;
+  /\b(?:grants?|gifts?|awards?|fund(?:s|ed|ing)?|fellowships?|scholarships?|support(?:s|ed)?|foundations?|council|ministry|agency|trust|company|group|office|society|association|network|program(?:me)?|project|commission|board|bank|union|organi[sz]ation|national|inc|ltd|gmbh|none|thanks?|grateful|we|authors?)\b/iu;
 // The words titles end a phrase with ("A Review", "Forms and Functions"). "Practice" is one only after another ("Theory and Practice"): alone, it is a doctor's address.
 const SUBTITLE_NOUN =
   '(?:reviews?|surveys?|theor(?:y|ies)|stud(?:y|ies)|histor(?:y|ies)|overview|analysis|introduction|perspectives?|framework|models?|guide|primer|approach|comparison|critique|synthesis|taxonomy|typology|forms?|functions?|causes|consequences|patterns|trends)';
@@ -1037,7 +1037,7 @@ function titleOverContact(line: string): boolean {
   const rest = line.replace(LOOK_AT, '');
   if (!contactLine(rest)) return true;
   const value = WORDED_FIELD.exec(rest)?.[1];
-  return value !== undefined && !contactLine(value) && !FIELD_VALUE.test(value) && !AFFILIATION.test(value) && subtitleValue(value);
+  return value !== undefined && !FIELD_VALUE.test(value) && !AFFILIATION.test(value) && subtitleValue(value);
 }
 
 /**
