@@ -12,11 +12,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { exportDraft } from '../bin/lib/exporter.js';
 import { readBibEntries, type CslEntry } from '../bin/lib/export-bib.js';
-import { compiledPaper, needsTool, nothingExported, runCli } from './lib/export-fixture.js';
+import { compiledPaper, needsTool, nothingExported, runCli, stagingFolders } from './lib/export-fixture.js';
 
 const BIB = [
   '@book{zh2019, author = {张, 伟}, title = {潮汐 Barrages}, publisher = {Press}, year = {2019}, doi = {10.0000/export-fixture-zh2019}}',
@@ -104,7 +104,7 @@ async function paperWith(draft: string, bib: string, key: string): Promise<strin
 /** No folder of the export, and no staging folder, is left in the paper's .paper/. */
 function leftNothing(root: string): void {
   nothingExported(root);
-  assert.deepEqual(readdirSync(join(root, '.paper')).filter((n) => n.startsWith('.export-')), [], 'no staging folder is left');
+  assert.deepEqual(stagingFolders(root), [], 'no staging folder is left');
 }
 
 const SYMBOLS = 'Barrages change tides [@alpha2019]. The result held at p ≤ 0.05 for TGF-β and α-synuclein, at −20 °C.\n';

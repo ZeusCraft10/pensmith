@@ -45,21 +45,20 @@ test('runPandoc: a Pandoc that runs past its time limit timed out', { skip: !POS
 // The two readers of a PDF run's failure: the character pdflatex cannot set,
 // and the folder TeX may open its input in.
 
-test('TEX_UNSET_CHARACTER reads the character and its code point from pdflatex\'s wrapped error', () => {
+test('TEX_UNSET_CHARACTER reads the code point from pdflatex\'s wrapped error', () => {
   const wrapped = [
     'Error producing PDF.',
     '! LaTeX Error: Unicode character ≤ (U+2264)',
     '               not set up for use with LaTeX.',
   ].join('\n');
-  const m = TEX_UNSET_CHARACTER.exec(wrapped);
-  assert.deepEqual([m?.[1], m?.[2]], ['≤', '2264']);
+  assert.equal(TEX_UNSET_CHARACTER.exec(wrapped)?.[1], '2264');
   // Greek capital Pi, and a code point above U+FFFF (two UTF-16 units).
-  assert.deepEqual(TEX_UNSET_CHARACTER.exec('! LaTeX Error: Unicode character Π (U+03A0)\n   not set up for use with LaTeX.')?.slice(1, 3), ['Π', '03A0']);
-  assert.deepEqual(TEX_UNSET_CHARACTER.exec('! LaTeX Error: Unicode character 𝛼 (U+1D6FC)\n   not set up for use with LaTeX.')?.slice(1, 3), ['𝛼', '1D6FC']);
+  assert.equal(TEX_UNSET_CHARACTER.exec('! LaTeX Error: Unicode character Π (U+03A0)\n   not set up for use with LaTeX.')?.[1], '03A0');
+  assert.equal(TEX_UNSET_CHARACTER.exec('! LaTeX Error: Unicode character 𝛼 (U+1D6FC)\n   not set up for use with LaTeX.')?.[1], '1D6FC');
   // An older LaTeX words it as an inputenc error, with the package's tag on the second line.
-  assert.deepEqual(
-    TEX_UNSET_CHARACTER.exec('! Package inputenc Error: Unicode character ≤ (U+2264)\n(inputenc)                not set up for use with LaTeX.')?.slice(1, 3),
-    ['≤', '2264'],
+  assert.equal(
+    TEX_UNSET_CHARACTER.exec('! Package inputenc Error: Unicode character ≤ (U+2264)\n(inputenc)                not set up for use with LaTeX.')?.[1],
+    '2264',
   );
   assert.equal(TEX_UNSET_CHARACTER.exec('! Undefined control sequence.'), null);
 });

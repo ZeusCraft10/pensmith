@@ -45,6 +45,7 @@ import {
   runHumanizer,
   type ExportFailureKind,
   type ExportFormat,
+  type ExportOptions,
 } from '../lib/exporter.js';
 import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, projectRoot } from '../lib/paths.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer } from '../lib/gates.js';
@@ -813,6 +814,19 @@ export const doneCommand = defineCommand({
     // asked to confirm, not once they have answered.
     const citation = resolveCitationStyle(paperRoot);
 
+    // The options of an export of `markdown`, kept at `inputPath`: the trial
+    // below and the export itself are made from this one, so the trial
+    // predicts the export.
+    const exportOptions = (inputPath: string, markdown: string): ExportOptions => ({
+      inputPath,
+      markdown,
+      bibText,
+      format,
+      paperRoot,
+      pandocPresent: pandoc,
+      style: citation.style,
+    });
+
     // The export is made once here, before the audit and the question, and
     // thrown away: a refusal only the finished file shows (a character the
     // PDF's TeX cannot set, a path the file carries, a note label used twice)
@@ -821,15 +835,7 @@ export const doneCommand = defineCommand({
     // export itself. The humanizer does not run in this version, so draftMd
     // is what ships; when it does, the humanized text needs this check too,
     // after reCheckFinalMd.
-    const trial = await exportProblem({
-      inputPath: draftPath,
-      markdown: draftMd,
-      bibText,
-      format,
-      paperRoot,
-      pandocPresent: pandoc,
-      style: citation.style,
-    });
+    const trial = await exportProblem(exportOptions(draftPath, draftMd));
     if (trial) return reportExportFailure(trial, 'export failed — ');
 
     // An export confirmation kept from an earlier run without a terminal: its
@@ -1036,13 +1042,7 @@ export const doneCommand = defineCommand({
     let result: Awaited<ReturnType<typeof exportDraft>>;
     try {
       result = await exportDraft({
-        inputPath: finalMd !== null ? finalMdPath : draftPath,
-        markdown: exported,
-        bibText,
-        format,
-        paperRoot,
-        pandocPresent: pandoc,
-        style: citation.style,
+        ...exportOptions(finalMd !== null ? finalMdPath : draftPath, exported),
         previousFiles: readExportRecord(paperRoot)?.files ?? {},
       });
     } catch (err) {

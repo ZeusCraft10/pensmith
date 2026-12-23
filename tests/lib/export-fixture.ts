@@ -177,6 +177,11 @@ export function nothingExported(root: string, label?: string): void {
   assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], message);
 }
 
+/** The staging and holding folders of an export that are left in the paper's `.paper/` at `root`: none, once an export has ended. */
+export function stagingFolders(root: string): string[] {
+  return readdirSync(join(root, '.paper')).filter((n) => n.startsWith('.export-'));
+}
+
 /**
  * A new folder (named from `prefix`) holding a paper whose intake `pensmith
  * new` finished, from an assignment.txt and INTAKE_ANSWERS: its next step is

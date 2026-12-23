@@ -9,10 +9,10 @@
 // in, and gives it a PATH of absolute folders only.
 
 import { execFile } from 'node:child_process';
-import { accessSync, constants, statSync } from 'node:fs';
+import { accessSync, constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { absolutePathEnv, programToRun } from './ecosystem-presence.js';
-import { realPathStrict } from './paths.js';
+import { isFolder, realPathStrict } from './paths.js';
 
 /**
  * How Pandoc reads a draft: the export and the verifier's cross-check alike.
@@ -46,12 +46,12 @@ export const TEX_SANDBOX_ENV: Readonly<Record<string, string>> = { openin_any: '
 export const TEX_REFUSED_READ = /Not (?:reading from|writing to) (.+?) \(open(?:in|out)_any = p\)/;
 
 /**
- * What pdflatex prints for a character it has no definition for: the
- * character as printed (group 1) and its code point in hex (group 2). Its
- * message wraps after the code point, and an older LaTeX words it as an
- * inputenc error with the package's tag at the start of the next line.
+ * What pdflatex prints for a character it has no definition for, with the
+ * character's code point in hex (group 1). Its message wraps after the code
+ * point, and an older LaTeX words it as an inputenc error with the package's
+ * tag at the start of the next line.
  */
-export const TEX_UNSET_CHARACTER = /Unicode character (\S*?)\s*\(U\+([0-9A-F]{4,6})\)\s+(?:\(inputenc\)\s+)?not set up for use with LaTeX/;
+export const TEX_UNSET_CHARACTER = /Unicode character \S*?\s*\(U\+([0-9A-F]{4,6})\)\s+(?:\(inputenc\)\s+)?not set up for use with LaTeX/;
 
 /**
  * The folder for TeX's temporary files that a PDF export uses: the real path
@@ -68,12 +68,11 @@ export function texTempRoot(
     let real: string;
     try {
       real = realPathStrict(candidate);
-      if (!statSync(real).isDirectory()) continue;
       accessSync(real, constants.W_OK | constants.X_OK);
     } catch {
       continue;
     }
-    if (!real.split(/[\\/]/).some((part) => part.startsWith('.'))) return real;
+    if (isFolder(real) && !real.split(/[\\/]/).some((part) => part.startsWith('.'))) return real;
   }
   return null;
 }

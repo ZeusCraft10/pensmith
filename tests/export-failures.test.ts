@@ -15,15 +15,15 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { ExportError, exportProblem } from '../bin/lib/exporter.js';
-import { compiledPaper, fakePandocPath, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
+import { compiledPaper, fakePandocPath, pathWithoutPandoc, runCli, stagingFolders } from './lib/export-fixture.js';
 
 const BIB = '@article{zeta2020, author = {Zeta, Zed}, title = {Tidal Sediment Transport}, journal = {J}, year = {2020}, doi = {10.1000/zeta}}\n';
 
-async function paper(): Promise<string> {
+async function paper(draft = 'Barrages trap sediment [@zeta2020].\n'): Promise<string> {
   return compiledPaper({
     title: 'Tidal Barrages',
     bib: BIB,
-    sections: [{ slug: 'intro', title: 'Introduction', draft: 'Barrages trap sediment [@zeta2020].\n', sources: ['zeta2020'] }],
+    sections: [{ slug: 'intro', title: 'Introduction', draft, sources: ['zeta2020'] }],
   });
 }
 
@@ -84,7 +84,7 @@ test('done --format docx: a file the scrub cannot clean is never left in the exp
   const r = runCli(['done', '--yolo', '--raw', '--format', 'docx'], root, { PATH });
   assert.notEqual(r.status, 0, `stdout=${r.stdout}\nstderr=${r.stderr}`);
   assert.deepEqual(exportDir(root), [], 'the unscrubbed file must not ship');
-  assert.deepEqual(readdirSync(join(root, '.paper')).filter((n) => n.startsWith('.export-')), [], 'no staging folder is left');
+  assert.deepEqual(stagingFolders(root), [], 'no staging folder is left');
 });
 
 test('done: files from an earlier export do not stay next to the new one', async () => {
@@ -159,21 +159,14 @@ const UNSET_LEQ = [
 
 const SYMBOL_DRAFT = 'Barrages trap sediment [@zeta2020]. The result held at p ≤ 0.05.\n';
 
-async function symbolPaper(): Promise<string> {
-  return compiledPaper({
-    title: 'Tidal Barrages',
-    bib: BIB,
-    sections: [{ slug: 'intro', title: 'Introduction', draft: SYMBOL_DRAFT, sources: ['zeta2020'] }],
-  });
-}
-
-function stagingFolders(root: string): string[] {
-  return readdirSync(join(root, '.paper')).filter((n) => n.startsWith('.export-'));
+/** `done --yolo --raw --format pdf` in `root`, with a fake Pandoc whose run for the PDF is `onPdf` (see fakePdfPath). */
+function pdfDone(root: string, onPdf: string): ReturnType<typeof runCli> {
+  return runCli(['done', '--yolo', '--raw', '--format', 'pdf'], root, { PATH: fakePdfPath(onPdf) });
 }
 
 test('done --format pdf: a character pdflatex cannot set is a refusal (exit 2) that names it, not a crash', { skip: !POSIX }, async () => {
-  const root = await symbolPaper();
-  const r = runCli(['done', '--yolo', '--raw', '--format', 'pdf'], root, { PATH: fakePdfPath(UNSET_LEQ) });
+  const root = await paper(SYMBOL_DRAFT);
+  const r = pdfDone(root, UNSET_LEQ);
   assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
   assert.match(r.stdout, /≤ \(U\+2264\)/);
   assert.match(r.stdout, /section "Introduction" of \.paper\/DRAFT\.md, line 5\b/);
@@ -183,12 +176,8 @@ test('done --format pdf: a character pdflatex cannot set is a refusal (exit 2) t
 });
 
 test('done --format pdf: a symbol typed inside a formula is refused as well, and the refusal does not call it outside math', { skip: !POSIX }, async () => {
-  const root = await compiledPaper({
-    title: 'Tidal Barrages',
-    bib: BIB,
-    sections: [{ slug: 'intro', title: 'Introduction', draft: 'Barrages trap sediment [@zeta2020]. The result held at $p ≤ 0.05$.\n', sources: ['zeta2020'] }],
-  });
-  const r = runCli(['done', '--yolo', '--raw', '--format', 'pdf'], root, { PATH: fakePdfPath(UNSET_LEQ) });
+  const root = await paper('Barrages trap sediment [@zeta2020]. The result held at $p ≤ 0.05$.\n');
+  const r = pdfDone(root, UNSET_LEQ);
   assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
   assert.match(r.stdout, /≤ \(U\+2264\)/);
   assert.match(r.stdout, /line 5\b/);
@@ -197,9 +186,9 @@ test('done --format pdf: a symbol typed inside a formula is refused as well, and
 });
 
 test('done --format pdf: a character found neither in the text nor in a cited entry is named, with where it may come from', { skip: !POSIX }, async () => {
-  const root = await symbolPaper();
+  const root = await paper(SYMBOL_DRAFT);
   const snowman = UNSET_LEQ.replace('≤ (U+2264)', '☃ (U+2603)');
-  const r = runCli(['done', '--yolo', '--raw', '--format', 'pdf'], root, { PATH: fakePdfPath(snowman) });
+  const r = pdfDone(root, snowman);
   assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
   assert.match(r.stdout, /☃ \(U\+2603\)/);
   assert.match(r.stdout, /text the export adds/);
@@ -208,7 +197,7 @@ test('done --format pdf: a character found neither in the text nor in a cited en
 });
 
 test('done --format pdf with no terminal: the same refusal, with no audit run and no answer kept', { skip: !POSIX }, async () => {
-  const root = await symbolPaper();
+  const root = await paper(SYMBOL_DRAFT);
   const r = runCli(['done', '--raw', '--format', 'pdf'], root, { PATH: fakePdfPath(UNSET_LEQ) });
   assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
   assert.match(r.stdout, /≤ \(U\+2264\)/);
@@ -233,7 +222,7 @@ test("done --format pdf: TeX refusing its own input file under TMPDIR is pensmit
 });
 
 test('done --format pdf: a refusal before the audit leaves a confirmation kept by an earlier run as it was', { skip: !POSIX }, async () => {
-  const root = await symbolPaper();
+  const root = await paper(SYMBOL_DRAFT);
   // Without a terminal the first run audits, keeps the question and stops (exit 3).
   const asked = runCli(['done', '--raw', '--no-score', '--format', 'md'], root);
   assert.equal(asked.status, 3, `stdout=${asked.stdout}\nstderr=${asked.stderr}`);
@@ -245,7 +234,7 @@ test('done --format pdf: a refusal before the audit leaves a confirmation kept b
 });
 
 test('done --format md is not held up by what only a PDF cannot hold, and its trial leaves no staging folder', { skip: !POSIX }, async () => {
-  const root = await symbolPaper();
+  const root = await paper(SYMBOL_DRAFT);
   const r = runCli(['done', '--yolo', '--raw', '--format', 'md'], root, { PATH: fakePdfPath(UNSET_LEQ) });
   assert.equal(r.status, 0, `stdout=${r.stdout}\nstderr=${r.stderr}`);
   assert.deepEqual(stagingFolders(root), []);
@@ -270,7 +259,7 @@ test('done: every format is tried before the audit, so a refusal that came only 
 });
 
 test('exportProblem gives the refusal exportDraft would give, as a value, and never touches the export folder or its holding folders', async () => {
-  const root = await symbolPaper();
+  const root = await paper(SYMBOL_DRAFT);
   const inputPath = join(root, '.paper', 'DRAFT.md');
   const dir = join(root, '.paper', 'export');
   mkdirSync(dir, { recursive: true });
@@ -278,7 +267,7 @@ test('exportProblem gives the refusal exportDraft would give, as a value, and ne
   const untouched = (): void => {
     assert.deepEqual(readdirSync(dir), ['DRAFT.md']);
     assert.equal(readFileSync(join(dir, 'DRAFT.md'), 'utf8'), 'an earlier export');
-    assert.deepEqual(readdirSync(join(root, '.paper')).filter((n) => n.startsWith('.export-')), [], 'no staging or holding folder is left');
+    assert.deepEqual(stagingFolders(root), [], 'no staging or holding folder is left');
   };
   assert.equal(await exportProblem({ inputPath, format: 'md', paperRoot: root }), null, 'an export that would be made has no problem');
   untouched();
