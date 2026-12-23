@@ -759,6 +759,61 @@ test('a title of one word is no search, and the byline under it is not asked abo
   assert.deepEqual(titleSearches(['sustainability', 'Why University Rankings Fail to Measure Teaching', 'Jane Roe'].join('\n')), ['Why University Rankings Fail to Measure Teaching']);
 });
 
+// An institution's name printed above the title ("Department of Physics,
+// University of Somewhere") is no title, and is not sent in its place; a title
+// that holds an institution's word, or an institution's joining words, is one.
+test('an institution\'s name or address above the title is not asked about, and the title under it is', () => {
+  const title = 'Some Remarks on Array Computing in Python';
+  for (const header of [
+    'Department of Physics, University of Somewhere',
+    'Department of Physics and Astronomy, Example University',
+    'University of Somewhere Working Paper Series',
+    'The University of Somewhere',
+    'Example Research Laboratory',
+    'School of Education, Example University, Springfield',
+    'Johns Hopkins University School of Medicine',
+    'Massachusetts Institute of Technology',
+  ]) {
+    assert.deepEqual(titleSearches([header, title, 'Jane Roe', 'Abstract We study arrays.'].join('\n')), [title], header);
+  }
+  // A byline right after the skipped line is not asked about in its place, as under a title of one word.
+  assert.deepEqual(titleSearches(['Department of Physics, University of Somewhere', 'Jane Roe', title].join('\n')), []);
+  assert.deepEqual(titleSearches(['University of Somewhere Working Paper Series', 'jane.roe@example.org', title].join('\n')), []);
+  // A title that holds the same words, as a title does, is the line asked about.
+  for (const line of [
+    'Race, School Choice, and the University',
+    'A History of the University of Chicago',
+    'Teaching, Learning and University Rankings',
+    'University Rankings Fail to Measure Teaching',
+    'Rankings of the Modern University',
+    'Rethinking the University',
+    'Why Rankings Fail the University',
+    'Deep Learning in the Hospital Ward',
+  ]) {
+    assert.deepEqual(titleSearches([line, 'Jane Roe', 'Abstract We study rankings.'].join('\n')), [line], line);
+  }
+});
+
+// Where the authors are printed above the title, the authors' line is the
+// first line asked about and the title under it the second, whatever words the
+// title holds; an affiliation printed there is not a title.
+test('a title that holds an affiliation word is asked about under a byline printed above it, and an affiliation is not', async () => {
+  const title = 'Why University Rankings Fail to Measure Teaching';
+  assert.deepEqual(titleSearches(['Jane Roe', title, 'Abstract We study rankings of universities.'].join('\n')), ['Jane Roe', title]);
+  for (const word of ['University', 'Universities', 'Hospital', 'School', 'College', 'Institute', 'Faculty', 'Academy', 'Centre', 'Center', 'Laboratory', 'Department']) {
+    const t = `Why ${word} Rankings Fail to Measure Teaching`;
+    assert.deepEqual(titleSearches(['Jane Roe', t, 'Abstract We study rankings.'].join('\n')), ['Jane Roe', t], word);
+  }
+  const own = 'Some Remarks on Array Computing in Python';
+  for (const affiliation of ['University of Somewhere', 'Section of Cardiology, Hospital X', 'Example University Hospital', 'Department of Physics, University of Somewhere']) {
+    assert.deepEqual(titleSearches(['Jane Roe', affiliation, own, 'Abstract We study arrays.'].join('\n')), ['Jane Roe', own], affiliation);
+  }
+  // The work is found by that title, as it is when the byline is under it: the authors' line asked about first found no work (recorded).
+  const found = await hydrateFromText(['Jane Roe', title, 'Abstract We study rankings of universities.'].join('\n'));
+  assert.equal(found.kind === 'found' ? found.candidate.doi : found.kind === 'none' ? found.reason : found.kind, '10.0000/pensmith-university-rankings');
+  assert.equal(found.kind === 'found' ? found.via : '', `a Crossref title search for "${title}"`);
+});
+
 // The title searched for second or third is held to a stricter rule than the
 // first line is: lines above it that could be another work's must not be read as
 // its byline, since those searches are made for a PDF whose first line is not a title.

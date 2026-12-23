@@ -141,3 +141,23 @@ test('a PDF whose title is one word sends nothing to Crossref, not the byline un
   const crossref = egressLines(egressLogOf(r.root)).filter((l) => l.host === 'api.crossref.org');
   assert.deepEqual(crossref, []);
 });
+
+test('an institution\'s name printed above the title is never sent to Crossref, and the title is', () => {
+  for (const header of ['Department of Physics, University of Somewhere', 'University of Somewhere Working Paper Series']) {
+    const r = addPdf([header, 'Why University Rankings Fail to Measure Teaching', 'Jane Roe', 'Abstract We study rankings of universities.']);
+    // The one request is the title's (a request for the header has no recording, and is refused where the cassettes are read).
+    const crossref = egressLines(egressLogOf(r.root)).filter((l) => l.host === 'api.crossref.org');
+    assert.equal(crossref.length, 1, `${header}: ${JSON.stringify(crossref)}`);
+    assert.equal(crossref[0]!.outcome, 'replayed', header);
+    assert.doesNotMatch(r.out, /could not be searched/, r.out);
+  }
+});
+
+test('a PDF that prints a byline above a title holding an affiliation word is searched for by both lines, and added', () => {
+  const r = addPdf(['Jane Roe', 'Why University Rankings Fail to Measure Teaching', 'Abstract We study rankings of universities.']);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(r.entries[0]!.title, 'Why University Rankings Fail to Measure Teaching');
+  const crossref = egressLines(egressLogOf(r.root)).filter((l) => l.host === 'api.crossref.org');
+  assert.equal(crossref.length, 2, JSON.stringify(crossref));
+  assert.ok(crossref.every((l) => l.outcome === 'replayed'), JSON.stringify(crossref));
+});

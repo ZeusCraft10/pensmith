@@ -33,10 +33,12 @@
 // health" 0.93 against "Climate change and human health".
 // Only a line that can be the title leaves the machine for that search (a
 // title that wraps is one line). The first such line is asked about whatever
-// it reads like, so the authors' line printed above a title can be it; when no
-// work answers to it, a later line that can be a title and is no byline or
-// affiliation is, three searches at most, and nothing after the title's byline
-// is. An e-mail address, or a sidebar's field ("Keywords: ...") is never sent.
+// it reads like, so the authors' line printed above a title can be it, but an
+// institution's name or address ("Department of Physics, University of
+// Somewhere") is not; when no work answers to it, a later line that can be a
+// title and is no byline or affiliation is, three searches at most, and nothing
+// after the title's byline is. An e-mail address, or a sidebar's field
+// ("Keywords: ...") is never sent.
 // The PDF's text stays local.
 
 import { search as crossrefSearch } from './sources/crossref.js';
@@ -682,21 +684,25 @@ interface SearchedTitle {
  * ends in a comma or a function word ("... Neural Networks from") goes on to
  * the next. What leaves the machine is a would-be title: never a contact
  * address, a label, a notice's heading, a sidebar's field ("Keywords: ...",
- * "Corresponding author: ..."), a link or a line of one short word. The first
- * such line is asked about whatever it reads like, since a short title in
- * title case reads as a name, and a title may hold the words an affiliation
- * does ("Why University Rankings Fail to Measure Teaching"); one after it must
- * have a lower case word of its own and be no byline or affiliation. Once a
- * line that is no byline has been taken, the byline, the affiliations, the
- * contact addresses and the fields that follow a title end the list, so what
- * is sent is the title and not the lines under it. Where the only line before
- * them is one short word, which may be the title, a byline or a contact
- * address ends the list as well, and is not asked about in the title's place.
+ * "Corresponding author: ..."), a link, a line of one short word or, as the
+ * first line, an institution's name or address ("Department of Physics,
+ * University of Somewhere", institutionLine). The first other line is asked
+ * about whatever it reads like, since a short title in title case reads as a
+ * name, and a title may hold the words an affiliation does ("Why University
+ * Rankings Fail to Measure Teaching"); one after it must have a lower case
+ * word of its own and be no byline, and no affiliation (an affiliation word,
+ * with no lower case word but the ones an institution's name is set with).
+ * Once a line that is no byline has been taken, the byline, the affiliations,
+ * the contact addresses and the fields that follow a title end the list, so
+ * what is sent is the title and not the lines under it. Where the only line
+ * before them is one short word, which may be the title, or an institution's
+ * name, a byline or a contact address ends the list as well, and is not asked
+ * about in the title's place.
  */
 function searchTitles(block: readonly string[]): SearchedTitle[] {
   const out: SearchedTitle[] = [];
   let titled = false;
-  let oneWord = false;
+  let skipped = false;
   for (let i = 0; i < block.length && out.length < TITLE_SEARCHES; i++) {
     const line = block[i]!;
     const byline = bylineOf(line) !== undefined;
@@ -704,13 +710,13 @@ function searchTitles(block: readonly string[]): SearchedTitle[] {
     const field = NAME_FIELD.test(line) || SIDEBAR_FIELD.test(line);
     const affiliation = AFFILIATION.test(line);
     if (titled && (byline || contact || field || affiliation)) break;
-    if (oneWord && out.length === 0 && (byline || contact)) break;
+    if (skipped && out.length === 0 && (byline || contact)) break;
     if (!titleLike(line) || contact || field || label(line) || notTheWorkHeading(line)) continue;
-    if (ONE_SHORT_WORD.test(line)) {
-      oneWord ||= out.length === 0;
+    if (ONE_SHORT_WORD.test(line) || (out.length === 0 && institutionLine(line))) {
+      skipped ||= out.length === 0;
       continue;
     }
-    if (out.length > 0 && (byline || affiliation || !LOWER_CASE_WORD.test(line))) continue;
+    if (out.length > 0 && (byline || !LOWER_CASE_WORD.test(line) || (affiliation && joinersOnly(line)))) continue;
     let title = line;
     let last = i;
     while (RUNS_ON.test(block[last]!) && last + 1 < block.length && last - i + 1 < TITLE_MAX_LINES && title.length + block[last + 1]!.length < 300) {
@@ -962,6 +968,44 @@ function listEntry(lines: readonly string[], k: number, names: readonly string[]
 
 // Words an affiliation prints.
 const AFFILIATION = /\b(?:universit(?:y|ies|é|ät|à|ad)|department|institute|college|school|laborator(?:y|ies)|centre|center|hospital|faculty|academy)\b/i;
+
+// The lower-case words an institution's name is set with ("Department of Physics at the University of Somewhere").
+const INSTITUTION_JOINERS = new Set(['of', 'for', 'and', 'the', 'in', 'at', 'de', 'del', 'della', 'di', 'da', 'du', 'des', 'la', 'le', 'el', 'der', 'und', 'et', 'für', 'zu', 'zur']);
+// The ones that follow its head word ("University of ...", "Institut für ...", "Université de ...").
+const INSTITUTION_OF = new Set(['of', 'for', 'de', 'del', 'della', 'di', 'da', 'du', 'des', 'der', 'für', 'zu', 'zur']);
+
+/** Whether every word of `line` that starts in lower case is one an institution's name is set with: no verb, and no "to" or "why" of a title. */
+function joinersOnly(line: string): boolean {
+  return line.split(/\s+/).every((token) => {
+    const word = token.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');
+    return !/^\p{Ll}/u.test(word) || INSTITUTION_JOINERS.has(word);
+  });
+}
+
+/**
+ * Whether `line` is an institution's name or its address and no title: it
+ * holds an affiliation word, sets lower-case words only as an institution's
+ * name does (joinersOnly), and has no mark of a title (a colon, a question
+ * mark), and one of its comma-separated parts is either an institution's
+ * head word with up to three capitalised words before it and "of", "for" or
+ * the like after ("University of Somewhere Working Paper Series", "Johns
+ * Hopkins School of Medicine"), or capitalised words that end in one
+ * ("Example Research Laboratory"). A title that holds those words, set among
+ * words that are not an institution's ("Race, School Choice, and the
+ * University", "A History of the University of Chicago"), is none of them.
+ */
+function institutionLine(line: string): boolean {
+  if (!AFFILIATION.test(line) || /[:?!]/.test(line) || !joinersOnly(line)) return false;
+  return line.split(/[,;·•]/).some((part) => {
+    const words = part.trim().split(/\s+/);
+    const from = words[0]?.toLowerCase() === 'the' ? 1 : 0;
+    return words.some((w, j) => {
+      if (j < from || j - from > 3 || !AFFILIATION.test(w)) return false;
+      if (!words.slice(from, j).every((before) => /^\p{Lu}/u.test(before))) return false;
+      return INSTITUTION_OF.has(words[j + 1]?.toLowerCase() ?? '') || (j === words.length - 1 && j > from);
+    });
+  });
+}
 
 // An email address at the end of a byline, bare or in brackets ("John Smith (john@example.edu)").
 const BYLINE_EMAIL = /[\s,;]*[(<[]?\s*[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+\s*[)>\]]?\s*$/u;
