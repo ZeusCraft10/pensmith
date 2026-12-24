@@ -132,7 +132,9 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      (or the first line of running text, where there is no abstract label), or after the title on
      its line after a colon or a dash ("Supplementary Material", "Online Appendix", "Supporting
      Information", "Peer Review File", "Response to Reviewers"; a bare "Appendix", "Supplement" or
-     "Supporting data" under the title is no label), is passed over and the next link is tried. A
+     "Supporting data" under the title is no label; the same labels with their words run together,
+     "SupplementaryInformation", count above or under the title, and the abstract's label may
+     stand past the first 30 lines of the opening), is passed over and the next link is tried. A
      first page's footnote that its supplement is online ("... can be found online"), whole or
      broken after "to", a footnote's bold label (a marker alone on the line above it, or a line
      after it that goes on with "accompanies", "this article", a link or a DOI), and a contents
