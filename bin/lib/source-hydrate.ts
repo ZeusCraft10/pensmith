@@ -800,14 +800,20 @@ const CONTENTS_HEADING = /^(?:table\s+of\s+)?contents$/i;
 
 // The labels above, for a line whose words the text extraction ran together
 // ("SupplementaryInformation": a PLOS ONE PDF is all of it so). They are read
-// in the line's letters and digits (runKey), where the line must be the label
-// and nothing else: "Supplementary Material 45" and "Appendix A: Proofs" print
-// more than the label's words, and the letters of a label inside a sentence
-// are no label. Only the supplement's and peer review file's labels are read
-// so; a notice's word (NOTICE) is one word or a phrase with white space.
+// in the line's letters and digits (runKey), where the line is one word with no
+// white space and no mark inside it (RUN_WORD) and is the label and nothing
+// else: "Supplementary Material 45" and "Appendix A: Proofs" print more than
+// the label's words, and the letters of a label inside a sentence are no label.
+// A line with white space or a mark between its words is read as it is spaced,
+// whose patterns turn away a contents entry's dot leader, a subtitle, a marker
+// before a label ("sı Supporting Information") and the like on purpose. Only
+// the supplement's and peer review file's labels are read so; a notice's word
+// (NOTICE) is one word or a phrase with white space. A heading's number is
+// read run together ("Appendix2", "SupplementS1"), but not its letter: the
+// letters that follow a word ("Supplements", "Appendixa") are the word's own.
 const SUPPLEMENT_WORDS_RUN = supplementWords('', 'and');
 const SUPPLEMENT_LABEL_RUN = new RegExp(`^${SUPPLEMENT_WORDS_RUN}$`);
-const SUPPLEMENT_HEADING_RUN = new RegExp(`^${SUPPLEMENT_WORDS_RUN}(?:s?\\d+|[a-z])?$`);
+const SUPPLEMENT_HEADING_RUN = new RegExp(`^${SUPPLEMENT_WORDS_RUN}(?:s?\\d+)?$`);
 const SUPPLEMENT_TO_RUN = new RegExp(`^${SUPPLEMENT_WORDS_RUN}to$`);
 const UNDER_QUALIFIED_RUN = new RegExp(`^(?:(?:${SUPPLEMENT_QUALIFIERS}).|supplement(?:ary|al).|supporting(?:information|materials?))`);
 const PEER_REVIEW_RUN = /^(?:peerreview(?:files?|information)|responsetoreviewers?(?:comments)?|reviewers?s?comments)$/;
@@ -819,9 +825,13 @@ const THIS_WORK_RUN = /^this(?:article|paper)/;
 // The longest line that can be a label, run together or not.
 const LABEL_LINE_MAX = 100;
 
-/** The letters and digits of `line` run together, for the run-together labels; '' for a line too long to be one. */
+// A line that is one word, as a text extraction runs a label's words together: no white space and no mark inside it, an apostrophe aside
+// ("Reviewer'sComments"), and a full stop or a colon after it at most ("PeerReviewFile:"), as a spaced label may have.
+const RUN_WORD = /^[^\p{L}\p{N}]*[\p{L}\p{N}\p{M}'’]+[.:]?\s*$/u;
+
+/** The letters and digits of `line` run together, for the run-together labels; '' for a line that is not one word (RUN_WORD) or is too long to be one. */
 function labelLetters(line: string): string {
-  return line.length > LABEL_LINE_MAX ? '' : runKey(line);
+  return line.length > LABEL_LINE_MAX || !RUN_WORD.test(line) ? '' : runKey(line);
 }
 
 /** Whether `line` is a peer review file's label (PEER_REVIEW), or the same run together (`run`: its letters, labelLetters). */

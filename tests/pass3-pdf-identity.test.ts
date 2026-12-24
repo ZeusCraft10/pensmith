@@ -548,6 +548,76 @@ test('pass 3: run-together words that are no label under the title leave the art
   }
 });
 
+// The run-together reading is for a line whose words have no white space
+// between them. A line that has white space between its letters, or punctuation
+// between its words, is read as it is spaced, whatever its letters spell: the
+// spaced patterns turn those lines away on purpose (a contents entry's dot
+// leader, a section's subtitle, a marker before a label), and the letters of
+// the line are not a second chance.
+const SPACED_NOT_LABELS = [
+  'Supplementary Material: Methods',
+  'Supplementary Tables . . . .',
+  'Supplementary material: online',
+  'Supplementary Material (online)',
+  'Supplementary (Online)',
+  'Supplementary/Online Material',
+  'sı Supporting Information',
+  'Supplementary-Material', 'Supporting-Information', 'Web-Appendix', 'Peer-Review File', 'Response-to-Reviewers',
+  // The label's words and then words of its own, and a label with only some of its words run together.
+  'Supplementary Material Methods and Results',
+  'Supplementary InformationOnline', 'Online SupplementaryMaterial',
+];
+// Of those, the lines that are no heading above a title either, spaced. The others (a colon, a bracket or a dash after the label's words) are headings
+// there, as they always were.
+const ABOVE_TITLE_UNREAD = new Set([
+  'Supplementary/Online Material', 'sı Supporting Information', 'Supporting-Information', 'Web-Appendix', 'Peer-Review File', 'Response-to-Reviewers',
+  'Supplementary Material Methods and Results', 'Supplementary InformationOnline', 'Online SupplementaryMaterial',
+]);
+test('pass 3: a line with white space or punctuation between its words that the spaced reading turns away is no label, under the title or on its line', () => {
+  for (const line of SPACED_NOT_LABELS) {
+    expectKind(underIslands(line, 'Abstract', 'Text follows.'), 'confirmed', `under the byline: ${line}`);
+    assert.notEqual(islands(ISLANDS_TITLE, line, ISLANDS_BYLINE, 'Abstract', 'Text follows.').kind, 'refuted', `between the title and the byline: ${line}`);
+    assert.notEqual(islands(`${ISLANDS_TITLE}: ${line}`, ISLANDS_BYLINE, 'Abstract', 'Text follows.').kind, 'refuted', `after the title's colon: ${line}`);
+    if (ABOVE_TITLE_UNREAD.has(line)) expectKind(islands(line, ISLANDS_TITLE, ISLANDS_BYLINE, 'Abstract', 'Text follows.'), 'confirmed', `above the title: ${line}`);
+  }
+});
+
+// A label set with its words spaced is read as it always was, and a run-together
+// one with a mark after it ("SupplementaryMaterial.") is the label still.
+test('pass 3: the spaced label and the run-together label with a full stop or a colon after it show the PDF is no article', () => {
+  for (const line of ['Supplementary Material', 'Supplementary Material.', 'SupplementaryMaterial.', 'PeerReviewFile:', 'Peerreviewfile.']) {
+    expectKind(underIslands(line, 'Abstract', 'Text follows.'), 'refuted', line);
+  }
+});
+
+// A word that only starts like a heading's words is no heading above a title.
+// "Appendix A" and "Supplement 2" are headings, set as one word or as two.
+test('pass 3: a run-together word that merely starts like a heading is no heading above the title; one that ends in a number or a section marker is', () => {
+  for (const page of PAGE_SHAPES.filter(([where]) => where.startsWith('above'))) {
+    for (const word of ['Supplements', 'Supplementa', 'Appendixa']) {
+      expectKind(islands(...page[1](word)), 'confirmed', `${page[0]}: ${word}`);
+    }
+    for (const word of ['Appendix2', 'SupplementS1', 'Supplement 2', 'Appendix A']) {
+      expectKind(islands(...page[1](word)), 'refuted', `${page[0]}: ${word}`);
+    }
+  }
+});
+
+// What a title's own line goes on with: "Supporting data" is no label under a
+// title ("Appendix", "Supplement" and "Supporting data" alone head a section as
+// often as a supplement), so under a title it is read as the title's own words
+// only when the line is spaced or run together alike. The two read alike.
+test('pass 3: a run-together word that starts like a heading is a title\'s own text between the title and the byline, as it is spaced', () => {
+  for (const word of ['Supplements', 'Supplementa', 'Appendixa']) {
+    expectKind(islands(ISLANDS_TITLE, word, ISLANDS_BYLINE, 'Abstract', 'Text follows.'), 'uncertain', word);
+  }
+});
+
+test('pass 3: "Supporting Data" or "SupportingData" between the title and the byline reads the same, as it is spaced or run together', () => {
+  const verdicts = ['Supporting Data', 'SupportingData', 'Supporting Text', 'SupportingText'].map((line) => islands(ISLANDS_TITLE, line, ISLANDS_BYLINE, 'Abstract', 'Text follows.').kind);
+  assert.deepEqual(verdicts, ['confirmed', 'confirmed', 'confirmed', 'confirmed']);
+});
+
 // A footnote that breaks after its label is the page's own, as it is spaced.
 // A run-together page runs the footnote's words together too, so the words
 // that tell it are read in the letters of the line.

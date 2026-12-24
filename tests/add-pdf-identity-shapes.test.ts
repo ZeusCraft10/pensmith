@@ -374,6 +374,11 @@ test('add still takes the PDF whose first page mentions its supplement without b
     ['an abstract under the title with no label', [...head, 'Supporting information for the model comes from three sources and is given in the appendix of this paper.', 'We study graph signals on sensor networks.']],
     ['a contents entry', [...head, 'Appendix A: Proofs', 'Abstract', 'We study graph signals on sensor networks.']],
     ['an ACS marker before its label', [...head, '*S Supporting Information', 'Abstract', 'We study graph signals on sensor networks.']],
+    // A line with white space or a mark between its words is read as it is spaced, which turns these away (Pass 3 does the same, with the
+    // ACS marker "sı", which textPdf cannot print).
+    ['a label with a subtitle', [...head, 'Supplementary Material: Methods', 'Abstract', 'We study graph signals on sensor networks.']],
+    ['a contents entry with a dot leader', [...head, 'Supplementary Tables . . . .', 'Abstract', 'We study graph signals on sensor networks.']],
+    ['a label with a mark between its words', [...head, 'Supporting-Information', 'Abstract', 'We study graph signals on sensor networks.']],
   ];
   for (const [what, lines] of cases) {
     const r = addPdf(lines);
