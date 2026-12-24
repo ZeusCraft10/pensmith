@@ -11,21 +11,17 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import type { SpawnSyncReturns } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { GateRecordSchema, type GateRecord } from '../bin/lib/gates.js';
 import { keptGateFile, pathWithoutPandoc, pendingDecision, runCli, type CliRun } from './lib/export-fixture.js';
 import { approvalLines } from './lib/approvals-log.js';
-import { isolatedCliEnv } from './lib/cli-env.js';
-import { FAKE_TERMINAL_STDERR } from './lib/fake-terminal.js';
+import { runAtTerminal } from './lib/fake-terminal.js';
 import { sessionWithHooks } from './lib/hooks-session.js';
 import { OWN_WORDS, pandocNotices, plainPaper, quotePaper, UNCHECKED_QUOTE_WARNING } from './lib/quote-paper.js';
 
 const NO_ADVISORY_ISSUES = /No advisory issues were found/;
-const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
-const TSX_LOADER = import.meta.resolve('tsx');
 // The summary an older build kept for the question: it says nothing of a warning.
 const OLDER_SUMMARY = 'Export .paper/DRAFT.md as md? No advisory issues were found.';
 
@@ -77,13 +73,7 @@ function keepAsAnOlderBuildDid(root: string, summary?: string): void {
 
 /** `done` with a terminal to ask in, `answer` piped in for the prompt. */
 function doneAtTerminal(root: string, answer: string): SpawnSyncReturns<string> {
-  const env = isolatedCliEnv({
-    ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, GPTZERO_API_KEY: undefined,
-    PENSMITH_NO_LLM: '1', PENSMITH_OFFLINE: undefined, PENSMITH_TEST_CASSETTES: '1', PENSMITH_PROMPT_MODE: 'numbered',
-  });
-  return spawnSync(process.execPath, ['--import', FAKE_TERMINAL_STDERR, '--import', TSX_LOADER, PENSMITH_TS, ...DONE], {
-    cwd: root, env, encoding: 'utf8', input: answer, stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000,
-  });
+  return runAtTerminal(root, DONE, answer);
 }
 
 test('the export question names a quotation no source text could check, in a terminal and inside Claude Code, and the export is still allowed', async () => {
