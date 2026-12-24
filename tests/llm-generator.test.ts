@@ -417,9 +417,12 @@ test('a stream whose body ends partway, with no message_stop, is charged the out
 });
 
 // Where a stream that failed after its head is charged: what message_start and
-// message_delta reported is kept even when the SDK has dropped its snapshot, and
-// a stream that never got as far as a message_start is charged its estimate.
+// message_delta reported is kept even when the SDK has dropped its snapshot, a
+// stream that never got as far as a message_start is charged its estimate, and
+// one that fails while the model is thinking is charged at least what the step
+// is expected to output, because thinking is billed and is not streamed.
 const STARTED = messageStream({ blocks: [], stopReason: 'end_turn', inputTokens: 1200 }).split('event: message_delta')[0]!;
+const THINKING = messageStream({ blocks: [{ type: 'thinking', thinking: '' }], stopReason: 'end_turn', inputTokens: 20_000 }).split('event: content_block_stop')[0]!;
 
 test('a stream whose body ends right after message_start is charged its input, and says it stopped partway', async () => {
   answerMessages({ body: STARTED });
@@ -461,6 +464,36 @@ test('an answer whose head arrives and whose body is empty is charged its estima
   assert.equal(rows.length, 1, JSON.stringify(rows));
   assert.equal(rows[0]!['estimated'], true);
   assert.equal(rows[0]!['outputTokens'], 10_000, 'the write role\'s expected output');
+});
+
+for (const ending of ['quiet', 'reset'] as const) {
+  test(`a stream that ${ending === 'quiet' ? 'goes quiet' : 'is cut off'} while the model is thinking is charged at least the step's expected output`, async () => {
+    await quietServer(THINKING, async (base) => {
+      _setGeneratorForTest(anthropicGenerator({ apiKey: KEY, baseUrl: base, timeoutMs: 2000 }));
+      await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
+        assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+        assert.equal(e.mayHaveBilled, true);
+        return true;
+      });
+      const rows = costRows(root);
+      assert.equal(rows.length, 1, JSON.stringify(rows));
+      assert.equal(rows[0]!['inputTokens'], 20_000);
+      assert.equal(rows[0]!['outputTokens'], 10_000, 'thinking streams no text, so the write role\'s expected output is charged');
+      assert.equal(rows[0]!['estimated'], true);
+    }, ending);
+  });
+}
+
+test('a stream with no thinking that goes quiet is charged what it streamed, not the step\'s expected output', async () => {
+  const text = 'word '.repeat(700); // 3,500 characters
+  await quietServer(messageStream({ blocks: [{ type: 'text', text }], stopReason: 'end_turn', inputTokens: 1200 }).split('event: content_block_stop')[0]!, async (base) => {
+    _setGeneratorForTest(anthropicGenerator({ apiKey: KEY, baseUrl: base, timeoutMs: 2000 }));
+    await assert.rejects(complete({ ...ASK, role: 'write' }), ProviderError);
+    const rows = costRows(root);
+    assert.equal(rows.length, 1, JSON.stringify(rows));
+    assert.equal(rows[0]!['outputTokens'], Math.ceil(text.length / CHARS_PER_TOKEN), 'a text stream\'s deltas are an accurate count');
+    assert.equal(rows[0]!['estimated'], undefined);
+  });
 });
 
 // An error event is the API saying it stopped. Before message_start, an

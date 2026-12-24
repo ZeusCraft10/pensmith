@@ -17,8 +17,9 @@
 // worked on it. A request that never left (a refused certificate or tunnel)
 // is neither sent again nor charged. A stream that fails after its head arrived
 // is charged the usage it reported, its output raised to what it had streamed
-// (its total arrives only in its last event); one that reported nothing is
-// charged the call's estimate.
+// (its total arrives only in its last event), and to the step's expected output
+// when the model was thinking, which is billed and not streamed; one that
+// reported nothing is charged the call's estimate.
 //
 // No temperature, top_p or top_k is sent (current models refuse them), and the
 // last turn is always the user's (no prefill). Thinking is left at the
@@ -300,13 +301,23 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
         /** The SDK's running snapshot of the message, as the last event left it. */
         snapshot: { model?: string; usage?: RawUsage | null; content?: ReadonlyArray<{ type: string }> } | undefined;
         headArrived: boolean;
-      } = { stopDetails: null, streamedChars: 0, snapshot: undefined, headArrived: false };
+        thinking: boolean;
+        outputReported: boolean;
+      } = { stopDetails: null, streamedChars: 0, snapshot: undefined, headArrived: false, thinking: false, outputReported: false };
       stream.on('connect', () => { seen.headArrived = true; });
       stream.on('streamEvent', (event, snapshot) => {
-        const { delta } = event as { delta?: { stop_details?: StopDetails | null; text?: unknown; thinking?: unknown } };
+        const { delta, usage, content_block: block } = event as {
+          delta?: { stop_details?: StopDetails | null; text?: unknown; thinking?: unknown };
+          usage?: unknown;
+          content_block?: { type?: string };
+        };
         // The SDK drops its snapshot when a body ends without a message_stop, and this keeps the last one.
         seen.snapshot = snapshot;
-        if (event.type === 'message_delta' && delta?.stop_details) seen.stopDetails = delta.stop_details;
+        if (event.type === 'message_delta') {
+          if (delta?.stop_details) seen.stopDetails = delta.stop_details;
+          if (usage) seen.outputReported = true;
+        }
+        if (event.type === 'content_block_start' && (block?.type === 'thinking' || block?.type === 'redacted_thinking')) seen.thinking = true;
         if (event.type === 'content_block_delta') {
           // A stream reports its output total only at the end; a failed one is charged what it sent.
           // Counted as it arrives: the snapshot is the SDK's, and a server may leave its fields out.
@@ -322,6 +333,9 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
         const failure = providerError(err, req.model, timeoutMs, { head: seen.headArrived, started: Boolean(partial?.usage) });
         const chars = Math.max(seen.streamedChars, snapshotChars(partial));
         failure.usage = withStreamedOutput(usageRows(partial, req.model), chars, partial?.model || req.model);
+        // Thinking is billed, and a stream sends none of it by default, so until a message_delta reports
+        // the output total the output charged is short of what was used.
+        failure.outputUncounted = seen.thinking && !seen.outputReported;
         throw failure;
       }
 

@@ -100,6 +100,12 @@ export class GenerationError extends Error {
    * call is charged its estimate, so the cost cap still sees it.
    */
   readonly mayHaveBilled: boolean;
+  /**
+   * `usage` is short of what the call used: the stream failed while the model
+   * was thinking, which a stream does not send, before it reported its output
+   * total. complete() raises the output to what the step is expected to use.
+   */
+  outputUncounted = false;
   constructor(code: string, message: string, exitCode = 1, options?: { cause?: unknown; mayHaveBilled?: boolean }) {
     super(message, options);
     this.name = 'GenerationError';
@@ -236,6 +242,17 @@ export function brokenConnectionError(where: string, detail: string, cause: unkn
 }
 
 /**
+ * `rows` with the last row's output raised to `tokens`, where it is less: the
+ * floor for a stream that failed while the model was thinking (see
+ * GenerationError.outputUncounted).
+ */
+export function withOutputFloor(rows: readonly UsageRow[], tokens: number): UsageRow[] {
+  if (rows.length === 0) return [];
+  const last = rows[rows.length - 1]!;
+  return [...rows.slice(0, -1), { ...last, outputTokens: Math.max(last.outputTokens, tokens) }];
+}
+
+/**
  * `rows` (what a failed stream reported) with the last row's output raised to
  * what `streamedChars` characters of answer and thinking come to. A stream
  * reports its output total only in its last event, so one that failed partway
@@ -245,6 +262,5 @@ export function withStreamedOutput(rows: readonly UsageRow[], streamedChars: num
   if (streamedChars <= 0) return [...rows];
   const streamed = estimateTokens(streamedChars);
   if (rows.length === 0) return [{ model, inputTokens: 0, outputTokens: streamed, cacheReadTokens: 0, cacheWriteTokens: 0 }];
-  const last = rows[rows.length - 1]!;
-  return [...rows.slice(0, -1), { ...last, outputTokens: Math.max(last.outputTokens, streamed) }];
+  return withOutputFloor(rows, streamed);
 }
