@@ -198,6 +198,17 @@ export function unansweredError(kind: ProviderErrorKind, message: string, cause?
 }
 
 /**
+ * The error for a server's 5xx answer (every one but 529, which says the
+ * server was too busy to start). The server may have sent it after working on
+ * the request, as a gateway does for the server behind it, so the request is
+ * not sent again and complete() charges its estimate.
+ */
+export function serverStatusError(status: number, host: string, detail: string, cause?: unknown): ProviderError {
+  return unansweredError('server', `${host} answered HTTP ${status}, which can come after the model worked on the request, so it may still be billed; ` +
+    `it was not sent again, and its estimated cost is counted in .paper/COSTS.jsonl: ${detail}`, cause, status);
+}
+
+/**
  * What a failure says, on one line: the OpenSSL text that a TLS failure
  * carries has a process-specific prefix, a source location and a newline.
  */

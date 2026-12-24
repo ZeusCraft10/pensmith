@@ -10,10 +10,12 @@
 // Every request streams and waits for finalMessage(): a long draft on a
 // thinking model takes minutes, and a non-streaming request sends nothing
 // until it is done. Current models put thinking blocks before the text, so
-// the answer is the text blocks, read by type. The SDK retries 429, 529 and
-// 5xx answers, honouring retry-after; http.ts refuses to hand it back a
-// request that may have reached the API with no answer. A request that never
-// left (a refused certificate or tunnel) is not charged. A stream that fails
+// the answer is the text blocks, read by type. The SDK retries 429 and 529
+// answers, honouring retry-after; http.ts refuses to hand it back a request
+// that may have reached the API with no answer, or that the API (or a gateway
+// before it) answered with another 5xx, which may have come after the model
+// worked on it. A request that never left (a refused certificate or tunnel)
+// is neither sent again nor charged. A stream that fails
 // partway is charged the usage it reported, its output raised to what it had
 // streamed (its total arrives only in its last event).
 //
@@ -33,6 +35,7 @@ import {
   ProviderError,
   brokenConnectionError,
   failureText,
+  serverStatusError,
   timeoutError,
   withStreamedOutput,
   type Effort,
@@ -240,7 +243,7 @@ function providerError(err: unknown, model: string, timeoutMs: number): Generati
         `Run the step again${overloaded ? ' in a few minutes' : ''}.`, { cause: err });
     }
     if (status === 529 || overloaded) return new ProviderError('overloaded', status, `the Anthropic API is overloaded and kept refusing after retries (HTTP ${status}). Try again in a few minutes.`, { cause: err });
-    if (status >= 500) return new ProviderError('server', status, `the Anthropic API failed (HTTP ${status}): ${detail}`, { cause: err });
+    if (status >= 500) return serverStatusError(status, 'the Anthropic API', detail, err);
     return new ProviderError('bad_request', status, `the Anthropic API refused the request${status ? ` (HTTP ${status})` : ''}: ${detail}`, { cause: err });
   }
   return new GenerationError('LLM_FAILED', `the Anthropic request failed: ${err instanceof Error ? err.message : String(err)}`, 1, { cause: err });

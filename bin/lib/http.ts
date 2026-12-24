@@ -286,6 +286,22 @@ export class RequestNotResentError extends Error {
   }
 }
 
+/**
+ * A server answered a POST with a 5xx. It may have sent that after it worked
+ * on the request (a gateway answers for the server behind it), so the request
+ * is not asked for again: a retried POST could start a second billed
+ * generation.
+ */
+export class ServerAnsweredError extends Error {
+  readonly code = 'PENSMITH_HTTP_SERVER_ANSWERED';
+  readonly status: number;
+  constructor(url: string, status: number) {
+    super(`http: ${new URL(url).host} answered HTTP ${status}; the request may have been worked on, so it is not sent again`);
+    this.name = 'ServerAnsweredError';
+    this.status = status;
+  }
+}
+
 /** `err` and the errors it was caused by, outermost first, at most six deep (an SDK wraps a fetch failure). */
 export function causeChain(err: unknown): Error[] {
   const out: Error[] = [];
@@ -371,8 +387,9 @@ function resendCannotHelp(err: unknown): boolean {
 
 /**
  * Whether the request `err` ended may have reached the server with no answer
- * back: the connection broke or the deadline passed after it was sent, or a
- * retry of such a request was refused. A provider may bill such a
+ * back: the connection broke or the deadline passed after it was sent, a
+ * server answered with a 5xx it may have sent after working on the request,
+ * or a retry of such a request was refused. A provider may bill such a
  * request. A retry that was refused (RequestNotResentError) proves nothing by
  * itself: it says what stopped the first try, and that failure is judged as
  * any other, so a request that never left is not charged, and one that may
@@ -382,7 +399,8 @@ export function mayHaveReachedServer(err: unknown): boolean {
   return causeChain(err).some((e) => {
     if (e instanceof RequestNotResentError) return !provablyNotSent((e as { cause?: unknown }).cause);
     const code = (e as { code?: unknown }).code;
-    return (e instanceof HttpDeadlineError && e.mayHaveReachedServer)
+    return e instanceof ServerAnsweredError
+      || (e instanceof HttpDeadlineError && e.mayHaveReachedServer)
       || (typeof code === 'string' && SENT_THEN_BROKEN_CODES.has(code));
   });
 }
@@ -1701,12 +1719,16 @@ function cappedStream(body: Dispatcher.ResponseData['body'], url: string, limit:
  * dispatcher, the rate bucket and the per-attempt deadline all apply, and the
  * response body is streamed, never buffered, under a size limit.
  *
- * It does not retry or cache: the SDK retries 429, 529, 5xx answers and
- * connection failures itself, honouring retry-after. What it adds is the rule
- * fetch() applies to a POST: once a request may have reached the server and got
- * no answer (its deadline passed, or the connection broke after it was sent),
- * this fetch refuses to send it again (RequestNotResentError), so an SDK retry
- * cannot start a second billed generation. A failure that sending again cannot change (the proxy
+ * It does not retry or cache: the SDK retries 429, 529 and connection
+ * failures itself, honouring retry-after. What it adds is the rule fetch()
+ * applies to a POST: once a request may have reached the server and got no
+ * answer (its deadline passed, or the connection broke after it was sent), or
+ * a server answered it with a 5xx (the SDK would send it again, and the server
+ * may have worked on it), this fetch refuses to send it again
+ * (RequestNotResentError, and `x-should-retry: false` on the answer, which the
+ * SDK obeys before its status rules), so an SDK retry cannot start a second
+ * billed generation. A 529 says the server was too busy to start, so it keeps
+ * the SDK's retry. A failure that sending again cannot change (the proxy
  * refused the tunnel, the server's certificate was refused) is given back
  * unchanged to a second ask of the same server, which is not made. Make one
  * per logical request, so that these rules cover exactly that request's
@@ -1715,6 +1737,13 @@ function cappedStream(body: Dispatcher.ResponseData['body'], url: string, limit:
 export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | URL | Request, init?: RequestInit) => Promise<Response> {
   let unanswered: { failure: unknown } | null = null;
   let refused: { origin: string; failure: unknown } | null = null;
+  /** Remember a POST's 5xx answer, and tell the SDK not to retry it. */
+  const answered = (url: string, method: string, status: number, headers: Headers): Headers => {
+    if (IDEMPOTENT_METHODS.has(method) || status < 500 || status === 529) return headers;
+    unanswered = { failure: new ServerAnsweredError(url, status) };
+    headers.set('x-should-retry', 'false');
+    return headers;
+  };
   return async (input, init = {}) => {
     if (typeof input !== 'string' && !(input instanceof URL)) {
       throw new TypeError('chokepointFetch: pass the URL and a RequestInit, not a Request');
@@ -1762,16 +1791,17 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
       throw e;
     }
     const { statusCode, headers: rh, body: resBody } = head;
+    const responseHead = answered(url, method, statusCode, responseHeaders(rh));
     if (bodyless(method, statusCode)) {
       // Not dump(): llhttp reads the body a 205 declares, and nothing here ends
       // that wait but the body going quiet, which a trickle never does.
       discardBody(resBody);
-      return new Response(null, { status: statusCode, headers: responseHeaders(rh) });
+      return new Response(null, { status: statusCode, headers: responseHead });
     }
     assertDeclaredLength(rh, resBody, url, opts.maxBodyBytes);
     return new Response(cappedStream(resBody, url, opts.maxBodyBytes), {
       status: statusCode,
-      headers: responseHeaders(rh),
+      headers: responseHead,
     });
   };
 }

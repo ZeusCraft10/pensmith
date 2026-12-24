@@ -7,11 +7,11 @@
 // no row, so the cost cap never saw that spend. The GPTZero POST went the same
 // way. Only a failure that proves nothing reached the server (a 429, no
 // address, no connection) is retried for a POST now. The Anthropic SDK still
-// retries its own answers (429, 529, 5xx); a POST that may have reached the
-// API is not handed back to it, and an attempt that may have been billed with
-// no usage reported is charged its estimate. A request that never left the
-// machine (a refused certificate, a proxy that refuses the tunnel) is charged
-// nothing.
+// retries its own answers (429, 529); a POST that may have reached the API,
+// or that a server answered with a 5xx, is not handed back to it, and an
+// attempt that may have been billed with no usage reported is charged its
+// estimate. A request that never left the machine (a refused certificate, a
+// proxy that refuses the tunnel) is charged nothing.
 
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MockAgent, setGlobalDispatcher, getGlobalDispatcher, type Dispatcher } from 'undici';
 import { complete, _setGeneratorForTest, ProviderError } from '../bin/lib/anthropic.js';
-import { fetch as httpFetch } from '../bin/lib/http.js';
+import { chokepointFetch, fetch as httpFetch, mayHaveReachedServer, RequestNotResentError } from '../bin/lib/http.js';
 import { anthropicGenerator } from '../bin/lib/generators/anthropic.js';
 import { openAiGenerator } from '../bin/lib/generators/openai.js';
 import { scoreHonestyWithOptions } from '../bin/lib/honesty.js';
@@ -64,7 +64,7 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-type Failure = 'reset' | 500 | 502 | 504;
+type Failure = 'reset' | 500 | 502 | 503 | 504 | 520 | 524;
 
 /**
  * A local server that reads each request's whole body and then fails as
@@ -96,8 +96,8 @@ async function failingServer<T>(failure: Failure, fn: (base: string, hits: () =>
 
 const ASK = { system: 'You draft academic prose.', messages: [{ role: 'user' as const, content: 'Write the introduction.' }], role: 'write' as const };
 
-for (const failure of ['reset', 500, 502, 504] as const) {
-  test(`an OpenAI-compatible server that fails (${failure}) after reading the request is sent it once`, async () => {
+for (const failure of ['reset', 500, 502, 503, 504, 520, 524] as const) {
+  test(`an OpenAI-compatible server that fails (${failure}) after reading the request is sent it once, and charged its estimate`, async () => {
     await failingServer(failure, async (base, hits) => {
       _setGeneratorForTest(openAiGenerator({ apiKey: 'sk-openai-test', baseUrl: `${base}/v1` }));
       await assert.rejects(complete(ASK), (e: unknown) => {
@@ -105,22 +105,19 @@ for (const failure of ['reset', 500, 502, 504] as const) {
         assert.match(e.message, /not sent again/, e.message);
         if (failure === 'reset') assert.doesNotMatch(e.message, /could not reach/, 'the server was reached');
         else assert.equal(e.status, failure);
-        if (failure !== 500) assert.match(e.message, /may still be billed/);
+        assert.match(e.message, /may still be billed/);
+        assert.equal(e.mayHaveBilled, true);
         return true;
       });
       assert.equal(hits(), 1, 'one billed generation was asked for');
     });
-    if (failure === 500) {
-      assert.equal(costRows(root).length, 0, 'the server answered that it failed; nothing is charged');
-    } else {
-      // A broken connection, or a gateway answering for the model behind it:
-      // the model may have worked on it, and nothing says what it used, so
-      // its estimate is charged.
-      const rows = costRows(root);
-      assert.equal(rows.length, 1, JSON.stringify(rows));
-      assert.equal(rows[0]!['estimated'], true);
-      assert.ok(Number(rows[0]!['outputTokens']) > 0);
-    }
+    // A broken connection, or an answer that came after the server (or the
+    // model behind a gateway) read the request: the model may have worked on
+    // it, and nothing says what it used, so its estimate is charged.
+    const rows = costRows(root);
+    assert.equal(rows.length, 1, JSON.stringify(rows));
+    assert.equal(rows[0]!['estimated'], true);
+    assert.ok(Number(rows[0]!['outputTokens']) > 0);
   });
 }
 
@@ -143,6 +140,26 @@ test('an Anthropic request reset after the API read it is not handed back to the
   assert.equal(rows.length, 1, JSON.stringify(rows));
   assert.equal(rows[0]!['estimated'], true);
 });
+
+// An Anthropic gateway's 5xx came after the origin may have run the model. The
+// SDK sent such a request three times; it is sent once, and charged.
+for (const failure of [500, 502, 503, 504] as const) {
+  test(`an Anthropic request answered ${failure} after the API read it is sent once, and charged its estimate`, async () => {
+    await failingServer(failure, async (base, hits) => {
+      const e = await anthropicFailure(base);
+      assert.equal(hits(), 1, 'the SDK was not let send it again');
+      assert.equal(e.kind, 'server');
+      assert.equal(e.status, failure);
+      assert.match(e.message, /not sent again/, e.message);
+      assert.match(e.message, /may still be billed/);
+      assert.equal(e.mayHaveBilled, true);
+    });
+    const rows = costRows(root);
+    assert.equal(rows.length, 1, JSON.stringify(rows));
+    assert.equal(rows[0]!['estimated'], true);
+    assert.equal(rows[0]!['outputTokens'], 10_000, 'the write role\'s expected output');
+  });
+}
 
 // A request that never left the machine is not billed. The SDK's failure for
 // it was reported as "broke after the request was sent", and charged.
@@ -323,6 +340,45 @@ test('an answer that is not HTTP, after the API read the request, is sent once a
   const rows = costRows(root);
   assert.equal(rows.length, 1, JSON.stringify(rows));
   assert.equal(rows[0]!['estimated'], true);
+});
+
+// The SDK obeys `x-should-retry` before its own status rules, so the fetch it
+// is given says "do not retry" on a POST a server answered with a 5xx, and the
+// next ask of that POST is refused in case the SDK does not obey.
+test('a POST answered with a 5xx is marked not to be retried, and a second ask of it is refused as one that may be billed', async () => {
+  const answers = new Map<string, number>([['/500', 500], ['/503', 503], ['/529', 529], ['/400', 400]]);
+  const server = createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(answers.get(req.url ?? '') ?? 200, { 'content-type': 'application/json', 'x-should-retry': 'true' });
+      res.end('{}');
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    await withNetworkEnv({ NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }, async () => {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const fresh = () => chokepointFetch({ source: 'generic', timeoutMs: 5_000, maxBodyBytes: 1024, untrusted: false });
+      const shouldRetry = async (method: string, path: string): Promise<string | null> => {
+        const res = await fresh()(`${base}${path}`, { method, ...(method === 'POST' ? { body: '{}' } : {}) });
+        return res.headers.get('x-should-retry');
+      };
+      assert.equal(await shouldRetry('POST', '/503'), 'false', 'a gateway\'s own "retry" is overridden: it may have sent the 5xx after the model worked');
+      assert.equal(await shouldRetry('POST', '/500'), 'false');
+      assert.equal(await shouldRetry('POST', '/529'), 'true', 'a 529 is the server too busy to start; the SDK may retry it');
+      assert.equal(await shouldRetry('POST', '/400'), 'true', 'only a 5xx is touched');
+      assert.equal(await shouldRetry('GET', '/503'), 'true', 'a GET may be sent twice');
+
+      const f = fresh();
+      assert.equal((await f(`${base}/503`, { method: 'POST', body: '{}' })).status, 503);
+      const again = await f(`${base}/503`, { method: 'POST', body: '{}' }).then(() => null, (e: unknown) => e);
+      assert.ok(again instanceof RequestNotResentError, `got ${String(again)}`);
+      assert.equal(mayHaveReachedServer(again), true, 'the server answered it, so it may be billed');
+    });
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
 });
 
 test('a POST is retried only when the failure proves nothing reached the server', async () => {
