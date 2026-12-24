@@ -127,14 +127,14 @@ test('export confirmation: a section compile re-checked after its draft changed 
   assert.doesNotMatch(pending.summary, /No advisory issues were found/);
 });
 
-test('export confirmation: at a terminal the not-judged line names a changed section as a cause, beside no model answering', async () => {
+test('export confirmation: at a terminal the not-judged line names a change after verify as a cause, beside no model answering', async () => {
   const { root } = await recheckedPaper();
   const r = runAtTerminal(root, ['done', '--format', 'md', '--no-score'], 'n\n');
   assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
   assert.match(r.stderr, /Export the paper\?/, 'the question was asked');
   assert.match(
     r.stdout,
-    /1 claim\(s\) Pass 2 could not judge \(no model answered, or the section changed after verify\), so they do not show the claims are supported/,
+    /1 claim\(s\) Pass 2 could not judge \(no model answered, or the section, its sources or pensmith changed after verify\), so they do not show the claims are supported/,
   );
 });
 

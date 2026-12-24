@@ -80,7 +80,7 @@ import { printableLine, quotations } from '../lib/verify/verdict-rows.js';
 export interface GateIssues {
   /** Pass-2 rows whose verdict is UNSUPPORTED. */
   unsupported: Pass2Result[];
-  /** Pass-2 claims nobody judged (UNCLEAR): no model answered, or the section changed after verify. Claim support is not checked for them, which is not clean. */
+  /** Pass-2 claims nobody judged (UNCLEAR): no model answered, or the section, its sources or pensmith changed after verify. Claim support is not checked for them, which is not clean. */
   claimsUnjudged: number;
   /** Pass-4 paragraphs carrying at least one HIGH-confidence orphan claim. */
   orphanClaims: Pass4Result[];
@@ -125,7 +125,7 @@ export interface GateInputs {
  * deterministic, never throws:
  *   - UNSUPPORTED  ← Pass2Result.verdict === 'UNSUPPORTED'
  *   - not judged   ← Pass2Result.verdict === 'UNCLEAR' (no model answered, or
- *                    the section changed after verify)
+ *                    the section, its sources or pensmith changed after verify)
  *   - orphan       ← Pass4Result.orphanCount > 0
  *   - plagiarism   ← PlagiarismResult.matches.length > 0, a phrase not searched,
  *                    or nothing searched because the text is quotations
@@ -185,7 +185,7 @@ function writeGateSummary(issues: GateIssues): void {
   }
   if (issues.claimsUnjudged > 0) {
     process.stdout.write(
-      `  - ${issues.claimsUnjudged} claim(s) Pass 2 could not judge (no model answered, or the section changed after verify), so they do not show the claims are supported\n`,
+      `  - ${unjudgedStem(issues.claimsUnjudged)} (no model answered, or the section, its sources or pensmith changed after verify), so they do not show the claims are supported\n`,
     );
   }
   if (issues.orphanClaims.length > 0) {
@@ -652,9 +652,14 @@ export const EXPORT_CONFIRM_QUESTION = {
   default: false,
 } as const satisfies PromptQuestion;
 
-/** How many claims Pass 2 could not judge, as the confirmation says it. */
+/** The words that both of the confirmation's lines about claims Pass 2 could not judge begin with. */
+function unjudgedStem(n: number): string {
+  return `${n} claim(s) Pass 2 could not judge`;
+}
+
+/** How many claims Pass 2 could not judge, as the confirmation's question says it. */
 function unjudgedClaims(n: number): string {
-  return `${n} claim(s) Pass 2 could not judge, so their support is not checked`;
+  return `${unjudgedStem(n)}, so their support is not checked`;
 }
 
 /**
