@@ -31,7 +31,7 @@ import path from 'node:path';
 import { paperDir, projectRoot } from './paths.js';
 import { atomicAppendFile, readFileGuarded } from './atomic-write.js';
 import { quotedText } from './printable.js';
-import { ConfigFileError, readPaperConfigDocumentStrict } from './project-config.js';
+import { ConfigFileError, isTable, readPaperConfigDocumentStrict } from './project-config.js';
 
 export interface BudgetSpec {
   scope: 'paper' | 'section' | 'task';
@@ -213,8 +213,7 @@ export class CostCapConfigError extends Error {
   /** .paper/config.toml exists but cannot be read or parsed. */
   static unreadable(err: ConfigFileError): CostCapConfigError {
     return new CostCapConfigError(
-      `.paper/config.toml ${err.detail}, so the paper's cost cap is unknown and nothing ` +
-      'was sent. Fix the file (the cap is cost_cap_usd under [budget]) and run the step again.',
+      err.refusal('cost cap', 'the cap is cost_cap_usd under [budget]', ' and nothing was sent'),
       { cause: err },
     );
   }
@@ -274,16 +273,8 @@ export function isCostCapRefusal(e: unknown): e is CostCapExceededError | CostCa
   return e instanceof CostCapExceededError || e instanceof CostCapConfigError;
 }
 
-/** Whether `v` is a table of a TOML document (an array of tables is not one). */
-function isTable(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
-}
-
-/** A key as the cap's settings are matched: lower case, with `-` as `_`. */
-const normalizedKey = (key: string): string => key.toLowerCase().replace(/-/g, '_');
-
 /** Whether `key` is spelt like one of the cap's two settings, in any case or with dashes. */
-const looksLikeCapSetting = (key: string): boolean => /^(?:cost_cap|warn_at)/.test(normalizedKey(key));
+const looksLikeCapSetting = (key: string): boolean => /^(?:cost[_-]cap|warn[_-]at)/i.test(key);
 
 /** Where `trail` (table names from the top) is, as a reader of the file would say it. */
 function placeOf(trail: readonly string[], inList: boolean): string {
@@ -303,11 +294,9 @@ function misplacedSetting(table: Record<string, unknown>, trail: readonly string
   for (const [key, value] of Object.entries(table)) {
     if (trail.length === 0 && key === 'budget') continue;
     if (looksLikeCapSetting(key)) return CostCapConfigError.outsideBudget(key, placeOf(trail, inList));
-    const below: Array<[Record<string, unknown>, boolean]> = isTable(value)
-      ? [[value, false]]
-      : Array.isArray(value) ? value.filter(isTable).map((t): [Record<string, unknown>, boolean] => [t, true]) : [];
-    for (const [inner, innerInList] of below) {
-      const found = misplacedSetting(inner, [...trail, key], innerInList);
+    const tables = Array.isArray(value) ? value.filter(isTable) : isTable(value) ? [value] : [];
+    for (const inner of tables) {
+      const found = misplacedSetting(inner, [...trail, key], Array.isArray(value));
       if (found) return found;
     }
   }
@@ -315,26 +304,26 @@ function misplacedSetting(table: Record<string, unknown>, trail: readonly string
 }
 
 /**
- * Refuse a document that holds the cap or the warning level anywhere but in
- * the one `[budget]` table: `budget` is not a table, a table is named
- * `budget` in other letters, `[budget]` holds a key that is neither
- * `cost_cap_usd` nor `warn_at_usd`, or a key spelt like one of them is
- * elsewhere. Each used to be ignored without a word, which ran the paper under
- * the default cap.
+ * The `[budget]` table of `doc` ({} when it has none), refusing a document
+ * that holds the cap or the warning level anywhere but in it: `budget` is not
+ * a table, a table is named `budget` in other letters, `[budget]` holds a key
+ * that is neither `cost_cap_usd` nor `warn_at_usd`, or a key spelt like one of
+ * them is elsewhere. Each used to be ignored without a word, which ran the
+ * paper under the default cap.
  */
-function refuseMisplacedSettings(doc: Record<string, unknown>): void {
-  if ('budget' in doc && !isTable(doc['budget'])) throw CostCapConfigError.budgetNotTable(doc['budget']);
+function budgetTableOf(doc: Record<string, unknown>): Record<string, unknown> {
+  // TOML has no null, so `??` only catches a document with no `budget`.
+  const budget = doc['budget'] ?? {};
+  if (!isTable(budget)) throw CostCapConfigError.budgetNotTable(budget);
   for (const name of Object.keys(doc)) {
     if (name !== 'budget' && name.toLowerCase() === 'budget') throw CostCapConfigError.budgetSpelling(name);
   }
-  const budget = doc['budget'];
-  if (isTable(budget)) {
-    for (const key of Object.keys(budget)) {
-      if (key !== 'cost_cap_usd' && key !== 'warn_at_usd') throw CostCapConfigError.unreadKey(key);
-    }
+  for (const key of Object.keys(budget)) {
+    if (key !== 'cost_cap_usd' && key !== 'warn_at_usd') throw CostCapConfigError.unreadKey(key);
   }
   const elsewhere = misplacedSetting(doc, [], false);
   if (elsewhere) throw elsewhere;
+  return budget;
 }
 
 /** `key` under [budget]: absent (null), or an amount in dollars; anything else refuses. */
@@ -353,7 +342,7 @@ function setting(table: Record<string, unknown>, key: 'cost_cap_usd' | 'warn_at_
  *
  * @throws CostCapConfigError — .paper/config.toml exists but does not parse,
  *   holds a cap or a warning level where it is not read (see
- *   refuseMisplacedSettings), or `cost_cap_usd`, `warn_at_usd` or
+ *   budgetTableOf), or `cost_cap_usd`, `warn_at_usd` or
  *   PENSMITH_COST_CAP_USD is set to something that is not an amount in
  *   dollars (a mistake in the file is reported whatever the variable says:
  *   the file's other values are unread or wrong too)
@@ -366,8 +355,7 @@ export function resolveCostCap(root: string = projectRoot()): CostCap {
     if (e instanceof ConfigFileError) throw CostCapConfigError.unreadable(e);
     throw e;
   }
-  refuseMisplacedSettings(doc);
-  const table = isTable(doc['budget']) ? doc['budget'] : {};
+  const table = budgetTableOf(doc);
   const warnAtUsd = setting(table, 'warn_at_usd');
   const configured = setting(table, 'cost_cap_usd');
   const variable = process.env['PENSMITH_COST_CAP_USD'];

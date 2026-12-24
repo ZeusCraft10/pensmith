@@ -23,7 +23,7 @@ import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { atomicWriteFile, isDryRun, readFileGuardedSync, removePath } from '../atomic-write.js';
 import { withLock } from '../lock.js';
 import { ensurePaperGitignore } from '../paper-gitignore.js';
-import { parseDetail } from '../project-config.js';
+import { isTable, parseDetail } from '../project-config.js';
 import {
   isInPaperFolder,
   legacyConfigFile,
@@ -39,10 +39,6 @@ import {
 const PENSMITH_CONFIG_KEYS = new Set([
   'schema_version', 'project', 'sources', 'verification', 'humanizer', 'style', 'runtime', 'budget', 'network',
 ]);
-
-function isTable(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);
-}
 
 /** What the move takes from a config.toml in the project root. */
 interface LegacyConfig {

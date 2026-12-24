@@ -21,7 +21,7 @@
 // bin/lib/capabilities.ts, which applies the pattern internally.
 
 import type { Probe, ProbeResult } from '../probes.js';
-import { loadProviderCapabilities } from '../../capabilities.js';
+import { loadProviderCapabilities, type ProviderCapability } from '../../capabilities.js';
 import { RuntimeConfigError } from '../../runtime.js';
 
 export const runtimeConfigPresenceProbe: Probe = {
@@ -34,7 +34,7 @@ export const runtimeConfigPresenceProbe: Probe = {
     // of { name, api_key_env, present }, and nothing else: the ecosystem
     // facts loadCapabilityFacts() adds are doctor probes of their own. A
     // runtime.json it cannot read is a row of its own, not a crashed probe.
-    let capabilities: Awaited<ReturnType<typeof loadProviderCapabilities>>;
+    let capabilities: readonly ProviderCapability[];
     try {
       capabilities = await loadProviderCapabilities();
     } catch (e) {

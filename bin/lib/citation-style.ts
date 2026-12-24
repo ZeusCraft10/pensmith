@@ -46,7 +46,7 @@ function strictConfiguredStyle(paperRoot: string): string | null {
   try {
     return styleOf(readPaperConfigStrict(paperRoot, 'project'));
   } catch (e) {
-    if (e instanceof ConfigFileError) throw new ProjectConfigError(e);
+    if (e instanceof ConfigFileError) throw new ProjectConfigError(e, { what: 'citation style', fix: 'the style is citation_style under [project]' });
     throw e;
   }
 }

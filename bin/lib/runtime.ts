@@ -83,6 +83,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { atomicWriteFile, readFileGuarded } from './atomic-write.js';
+import { EXIT_REFUSED } from './exit-codes.js';
 import { withLock } from './lock.js';
 import { ForwardIncompatError, loadAndMigrate, SchemaValidationError } from './migrations/loader.js';
 import {
@@ -118,7 +119,7 @@ export class MissingApiKeyError extends Error {
  * pasted where an env var's name goes is not printed back.
  */
 export class RuntimeConfigError extends Error {
-  readonly exitCode = 2;
+  readonly exitCode = EXIT_REFUSED;
   /** What is wrong, with the file's path: the message without the way on. */
   readonly problem: string;
   /** The way on, for a file that is wrong. */
@@ -157,8 +158,9 @@ function jsonProblem(text: string, err: SyntaxError): string {
   const message = err.message;
   const at = /^(.*?)(?: in JSON)? at position (\d+)(?: \(line \d+ column \d+\))?$/s.exec(message);
   const token = /^Unexpected token '(.*?)',? /s.exec(message);
-  const reason = at ? at[1]! : token ? `Unexpected token ${quotedText(token[1])}` : /end of JSON input/.test(message) ? 'The file ends before the JSON does' : 'Not JSON';
-  const position = at ? Number(at[2]) : /end of JSON input/.test(message) ? text.length : null;
+  const atEnd = /end of JSON input/.test(message);
+  const reason = at ? at[1]! : token ? `Unexpected token ${quotedText(token[1])}` : atEnd ? 'The file ends before the JSON does' : 'Not JSON';
+  const position = at ? Number(at[2]) : atEnd ? text.length : null;
   if (position === null) return `is not valid JSON (${reason})`;
   const { line, column } = lineAndColumn(text, position);
   return `is not valid JSON (line ${line} column ${column}: ${reason})`;

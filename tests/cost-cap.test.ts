@@ -211,6 +211,7 @@ const MISPLACED_CAPS = [
   ['a cost_cap_usd at the top level', 'cost_cap_usd = 0.10\n', /cost_cap_usd is set outside \[budget\] in \.paper\/config\.toml/],
   ['a budget that is a number', 'budget = 0.10\n', /budget in \.paper\/config\.toml is 0\.1, not a \[budget\] table/],
   ['a budget that is text', 'budget = "0.10"\n', /budget in \.paper\/config\.toml is "0\.10", not a \[budget\] table/],
+  ['a budget that is a date', 'budget = 1979-05-27\n', /budget in \.paper\/config\.toml is "1979-05-27", not a \[budget\] table/],
   ['a list of budget tables', '[[budget]]\ncost_cap_usd = 0.10\n', /budget in \.paper\/config\.toml is a list of tables \(\[\[budget\]\]\), not one \[budget\] table/],
   ['a table written [Budget]', '[Budget]\ncost_cap_usd = 0.10\n', /\[Budget\] in \.paper\/config\.toml is not \[budget\]/],
   ['a table written [BUDGET]', '[BUDGET]\ncost_cap_usd = 0.10\n', /\[BUDGET\] in \.paper\/config\.toml is not \[budget\]/],

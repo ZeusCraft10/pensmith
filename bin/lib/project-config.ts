@@ -18,6 +18,7 @@
 
 import { existsSync } from 'node:fs';
 import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
+import { EXIT_REFUSED } from './exit-codes.js';
 import { parse as parseToml } from 'smol-toml';
 import { paperConfigFile } from './paths.js';
 
@@ -30,30 +31,42 @@ export class ConfigFileError extends Error {
     this.name = 'ConfigFileError';
     this.detail = detail;
   }
+
+  /**
+   * The sentence a refusal over this file is made of: what is wrong with it,
+   * what that leaves unknown (`what`, such as "cost cap"), what follows
+   * (`consequence`, such as " and nothing was sent"), and where the setting is
+   * written (`fix`, such as "the cap is cost_cap_usd under [budget]").
+   */
+  refusal(what: string, fix: string, consequence = ''): string {
+    return `.paper/config.toml ${this.detail}, so the paper's ${what} is unknown${consequence}. Fix the file (${fix}) and run the step again.`;
+  }
 }
 
 /**
- * The paper's citation style cannot be known, because the `[project]` table of
- * .paper/config.toml cannot be read. The export is refused (exit 2) rather
- * than made in a style the user did not choose. It is worded as the cost
- * cap's refusal is (CostCapConfigError).
+ * A setting in the `[project]` table of .paper/config.toml cannot be known,
+ * because the file cannot be read: `setting` names it (`what`, such as
+ * "citation style") and says where it is written (`fix`). The step is refused
+ * (exit 2) rather than run on a default the user did not choose. It is worded
+ * as the cost cap's refusal is (CostCapConfigError).
  */
 export class ProjectConfigError extends Error {
-  readonly exitCode = 2;
-  constructor(err: ConfigFileError) {
-    super(
-      `.paper/config.toml ${err.detail}, so the paper's citation style is unknown. ` +
-      'Fix the file (the style is citation_style under [project]) and run the step again.',
-      { cause: err },
-    );
+  readonly exitCode = EXIT_REFUSED;
+  constructor(err: ConfigFileError, setting: { what: string; fix: string }) {
+    super(err.refusal(setting.what, setting.fix), { cause: err });
     this.name = 'ProjectConfigError';
   }
+}
+
+/** Whether `v` is a table of a TOML document: not a list of tables, and not a date, which smol-toml hands over as a Date. */
+export function isTable(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);
 }
 
 /** The `[table]` table of a parsed document, or {} when it has none. */
 function tableOf(doc: Record<string, unknown>, table: string): Record<string, unknown> {
   const value = doc[table];
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  return isTable(value) ? value : {};
 }
 
 /** Where and why smol-toml refused the text: its first line, with the line and column it gives. */

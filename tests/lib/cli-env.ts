@@ -52,7 +52,7 @@ export interface CliStreams { status: number | null; stdout: string; stderr: str
 export type Cli = (cwd: string, args: readonly string[], env?: Record<string, string>) => CliStreams;
 
 /** The environment of a spawned CLI: isolatedCliEnv's, with the Windows spellings of the home folder set to the same one. */
-function spawnedEnv(overrides: Record<string, string | undefined>, homePrefix: string): Record<string, string> {
+export function spawnedEnv(overrides: Record<string, string | undefined>, homePrefix: string): Record<string, string> {
   const env = isolatedCliEnv(overrides, homePrefix);
   env['USERPROFILE'] = env['APPDATA'] = env['HOME']!;
   return env;

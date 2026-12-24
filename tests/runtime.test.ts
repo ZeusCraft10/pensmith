@@ -34,7 +34,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { isolatedCliEnv } from './lib/cli-env.js';
+import { spawnedEnv } from './lib/cli-env.js';
+import { newPaper, sectionDir } from './lib/planned-paper.js';
+import { escapeRe } from '../bin/lib/citation-grammar.js';
 import { pensmithDataDir } from '../bin/lib/paths.js';
 
 function mkPaperRoot(): string {
@@ -283,7 +285,7 @@ test('the line and column of a runtime.json error count the lines before it', as
   const { loadRuntimeConfig, RuntimeConfigError } = await import('../bin/lib/runtime.js');
   await assert.rejects(() => loadRuntimeConfig(), (e: unknown) => {
     assert.ok(e instanceof RuntimeConfigError, String(e));
-    assert.match(e.message, new RegExp(`^${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is not valid JSON \\(line 5 column 3: `), e.message);
+    assert.match(e.message, new RegExp(`^${escapeRe(file)} is not valid JSON \\(line 5 column 3: `), e.message);
     return true;
   });
   // A file that stops short is refused at its end.
@@ -379,12 +381,10 @@ const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url)
 
 /** The real CLI in `cwd`, with `runtimeJson` as the global runtime.json of a data folder of its own and a key that is never sent. */
 function cliWithRuntime(runtimeJson: string, cwd: string, args: readonly string[]): { status: number | null; stdout: string; stderr: string; file: string } {
-  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-runtime-cli-'));
-  const env = isolatedCliEnv({
+  const env = spawnedEnv({
     ANTHROPIC_API_KEY: 'sk-ant-dummy', PENSMITH_NO_LLM: undefined, PENSMITH_OFFLINE: undefined, PENSMITH_COST_CAP_USD: undefined,
     PENSMITH_TEST_CASSETTES: '1',
-    HOME: data, USERPROFILE: data, APPDATA: data, XDG_DATA_HOME: data, XDG_CONFIG_HOME: data, XDG_CACHE_HOME: data, LOCALAPPDATA: data,
-  });
+  }, 'pensmith-runtime-cli-');
   const file = path.join(pensmithDataDir(process.platform, env), 'runtime.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, runtimeJson);
@@ -392,41 +392,26 @@ function cliWithRuntime(runtimeJson: string, cwd: string, args: readonly string[
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', file };
 }
 
-/** A folder with one planned section, so that `write` goes as far as asking the model. */
-function plannedFolder(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-runtime-paper-'));
-  const sec = path.join(dir, '.paper', 'sections', '01-intro');
-  fs.mkdirSync(sec, { recursive: true });
-  fs.writeFileSync(path.join(dir, '.paper', 'OUTLINE.md'),
-    '# Paper\n\n| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n| 1 | intro | intro | | 300 | |\n');
-  fs.writeFileSync(path.join(sec, 'PLAN.md'), '---\nsection: 1\nslug: intro\ntitle: intro\nstatus: planned\nassigned_sources: []\n---\n# intro\n\nBrief.\n');
-  return dir;
-}
-
 /** The lines of `text` that say a runtime.json was refused. */
 const refusalLines = (text: string): string[] => text.split('\n').filter((l) => /runtime\.json/.test(l));
 
-for (const [what, text, says] of [
-  ['a trailing comma', TRAILING_COMMA, / is not valid JSON \(line 1 column 98: /],
-  ['a baseUrl with no scheme', NO_SCHEME, /providers\.anthropic\.baseUrl: /],
-  ['a version from a newer pensmith', NEWER, / was written by a newer pensmith \(version 99; this one reads version 1\)\. Upgrade pensmith/],
-] as const) {
-  test(`write over a runtime.json with ${what} exits 2 with one line naming the file, and no stack trace`, () => {
-    const dir = plannedFolder();
-    try {
-      const r = cliWithRuntime(text, dir, ['write']);
-      assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
-      const lines = refusalLines(r.stderr);
-      assert.equal(lines.length, 1, r.stderr);
-      assert.ok(lines[0]!.startsWith(`pensmith: REFUSED — ${r.file} `), lines[0]);
-      assert.match(lines[0]!, says);
-      assert.doesNotMatch(r.stderr, /\n\s+at |SyntaxError|SchemaValidationError|ForwardIncompatError|diskVersion/);
-      assert.ok(!fs.existsSync(path.join(dir, '.paper', 'sections', '01-intro', 'DRAFT.md')), 'nothing was drafted');
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-}
+// One run of the real CLI shows the wiring (describeFailure maps the error to one line and exit 2); what each
+// kind of mistake says is checked in-process by the tests above, since the wiring depends only on the class.
+test('write over a runtime.json with a trailing comma exits 2 with one line naming the file, and no stack trace', async () => {
+  const dir = await newPaper();
+  try {
+    const r = cliWithRuntime(TRAILING_COMMA, dir, ['write']);
+    assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
+    const lines = refusalLines(r.stderr);
+    assert.equal(lines.length, 1, r.stderr);
+    assert.ok(lines[0]!.startsWith(`pensmith: REFUSED — ${r.file} `), lines[0]);
+    assert.match(lines[0]!, / is not valid JSON \(line 1 column 98: /);
+    assert.doesNotMatch(r.stderr, /\n\s+at |SyntaxError|SchemaValidationError|ForwardIncompatError|diskVersion/);
+    assert.ok(!fs.existsSync(path.join(sectionDir(dir, 1, 'arrays'), 'DRAFT.md')), 'nothing was drafted');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('bare pensmith over a runtime.json that cannot be read gives the same line, not "dispatch of \'new\' failed"', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-runtime-bare-'));
@@ -443,22 +428,36 @@ test('bare pensmith over a runtime.json that cannot be read gives the same line,
   }
 });
 
+/** What the doctor's runtime-config row says of a runtime.json at `file` that cannot be read: a FAIL that names the file and the mistake (`says`) and the way on. */
+function assertUnreadableRuntimeRow(probe: { severity: string; summary: string; detail?: string; fix?: string }, file: string, says: RegExp, newer: boolean): void {
+  assert.equal(probe.severity, 'FAIL', JSON.stringify(probe));
+  assert.equal(probe.summary, 'runtime.json cannot be read');
+  assert.ok(probe.detail?.startsWith(`${file} `), probe.detail);
+  assert.match(probe.detail!, says);
+  assert.match(probe.fix ?? '', newer ? /^Upgrade pensmith/ : /^Fix the file, or delete it to use the defaults\./);
+  assert.doesNotMatch(`${probe.summary} ${probe.detail}`, /crashed|\n\s+at /);
+}
+
 test('doctor shows a FAIL row for the runtime config that names the file, not "crashed"', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-runtime-doctor-'));
   try {
-    for (const [text, says] of [[TRAILING_COMMA, / is not valid JSON \(line 1 column 98: /], [NO_SCHEME, /providers\.anthropic\.baseUrl: /], [NEWER, / was written by a newer pensmith \(version 99; this one reads version 1\)/]] as const) {
-      const r = cliWithRuntime(text, dir, ['doctor', '--json']);
-      const probes = (JSON.parse(r.stdout) as { probes: Record<string, { severity: string; summary: string; detail?: string; fix?: string }> }).probes;
-      const probe = probes['runtime-config-presence']!;
-      assert.equal(probe.severity, 'FAIL', r.stdout);
-      assert.equal(probe.summary, 'runtime.json cannot be read');
-      assert.ok(probe.detail?.startsWith(`${r.file} `), probe.detail);
-      assert.match(probe.detail!, says);
-      assert.match(probe.fix ?? '', text === NEWER ? /^Upgrade pensmith/ : /^Fix the file, or delete it to use the defaults\./);
-      assert.doesNotMatch(`${probe.summary} ${probe.detail}`, /crashed|\n\s+at /);
-      assert.equal(r.status, 1, 'a FAIL row fails the doctor, as it does for any probe');
-    }
+    const r = cliWithRuntime(TRAILING_COMMA, dir, ['doctor', '--json']);
+    const probes = (JSON.parse(r.stdout) as { probes: Record<string, { severity: string; summary: string; detail?: string; fix?: string }> }).probes;
+    assertUnreadableRuntimeRow(probes['runtime-config-presence']!, r.file, / is not valid JSON \(line 1 column 98: /, false);
+    assert.equal(r.status, 1, 'a FAIL row fails the doctor, as it does for any probe');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the doctor\'s runtime config row is a FAIL that names the file for a baseUrl with no scheme and for a newer pensmith\'s file', async () => {
+  mkPaperRoot();
+  const { runtimeConfigPresenceProbe } = await import('../bin/lib/doctor/probes/runtime-config-presence.js');
+  for (const [text, says, newer] of [
+    [NO_SCHEME, /providers\.anthropic\.baseUrl: /, false],
+    [NEWER, / was written by a newer pensmith \(version 99; this one reads version 1\)/, true],
+  ] as const) {
+    const file = writeGlobalRuntime(text);
+    assertUnreadableRuntimeRow(await runtimeConfigPresenceProbe.run(), file, says, newer);
   }
 });
