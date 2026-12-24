@@ -1522,3 +1522,33 @@ test('verify: a title on the line of the closing parenthesis is a link title, no
     assert.deepEqual(v.record.quotes, [], JSON.stringify(v.record.quotes));
   }
 });
+
+test('cross-check: a quotation read without a footnote mark that Pandoc prints as typed is reported, each on its own', needsTool('pandoc'), async () => {
+  const quoted = (words: string): string => `They write "${words}" [@${KEY}].`;
+  const md = `${quoted('a point set holds an island[^1] of every size')}\n\n${quoted('no other point[^2] set holds one of its own')}\n\n[^1]: A note.\n`;
+  const reading = await readWithPandoc(md);
+  const cites = findCitations(md);
+  const quotes = findQuotes(md, cites);
+  assert.deepEqual(quotes.map((q) => q.notes), [['1'], undefined]);
+  assert.deepEqual(compareReadings(md, reading, { cites, quotes }).rows, [], 'the mark Pandoc prints is in the words the grammar reads');
+  // Were the second mark left out as well, only that quotation would be reported.
+  const wrong = quotes.map((q) => (q.notes ? q : { ...q, text: q.text.replace('[^2]', ''), notes: ['2'] }));
+  const { rows } = compareReadings(md, reading, { cites, quotes: wrong });
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!.verdict, 'UNPARSEABLE');
+  assert.match(rows[0]!.citekey, /no other point/);
+  assert.match(rows[0]!.reason, /footnote mark in this quotation on line 3 as typed/);
+});
+
+test('cross-check: a footnote mark right after an opening quotation mark does not hide the quotation Pandoc prints there', needsTool('pandoc'), async () => {
+  for (const [open, close] of [['&ldquo;', '&rdquo;'], ['„', '“'], ['«', '»'], ['“', '”']] as const) {
+    const md = `They write ${open}[^1]${MADE}${close} [@${KEY}].\n\n[^1]: A note.\n`;
+    const reading = await readWithPandoc(md);
+    assert.ok(reading.status === 'read');
+    assert.equal(reading.quotes.length, 1, open);
+    // A grammar that reads none there is told of it.
+    const { rows } = compareReadings(md, reading, { cites: findCitations(md), quotes: [] });
+    assert.deepEqual(rows.map((r) => r.verdict), ['UNPARSEABLE'], open);
+    assert.deepEqual(compareReadings(md, reading).rows, [], open);
+  }
+});

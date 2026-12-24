@@ -952,7 +952,7 @@ const listDocArb = fc.array(fc.tuple(fc.constantFrom('', '', '', '', '', '', '  
   .map((ls) => ls.flat().join(''));
 
 test('pandoc parity: no key Pandoc cites is taken for an example label or code, and no footnote mark it prints as typed is left out, on generated drafts', needsTool('pandoc'), async () => {
-  const docs = fc.sample(listDocArb, { numRuns: 600, seed: 20261224 });
+  const docs = fc.sample(listDocArb, { numRuns: 2000, seed: 20261224 });
   let labels = 0;
   let marks = 0;
   await mapPool(docs, 4, async (md) => {
@@ -965,5 +965,5 @@ test('pandoc parity: no key Pandoc cites is taken for an example label or code, 
     if (findQuotes(md).some((q) => q.notes)) marks += 1;
   });
   // The drafts hold what the test is about.
-  assert.ok(labels > 20 && marks > 10, `${labels} drafts with a label left out, ${marks} with a mark left out`);
+  assert.ok(labels > 100 && marks > 15, `${labels} drafts with a label left out, ${marks} with a mark left out`);
 });

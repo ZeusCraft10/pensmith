@@ -2411,16 +2411,47 @@ function keysAt(md: string, skip: readonly Range[]): Array<{ start: number; end:
 const PLAIN_IN_BRACKETS = String.raw`(?:[^\[\]\\\x60$<>"'“”‘’*_^~{}|]|(?<=[\p{L}\p{N}])['’_](?=[\p{L}\p{N}]))*`;
 const CLOSED_BRACKETS = new RegExp(String.raw`(?<!\\)\[(?:\^${PLAIN_NOTE_LABEL}|${PLAIN_IN_BRACKETS})\]`, 'gu');
 
-/** Whether a bracket of `text`, a paragraph up to some point in it, may still be open at its end: a citation's, a link's or a note's. */
-function mayBeInBrackets(text: string): boolean {
-  const rest = text.replace(CLOSED_BRACKETS, '\uFFFF');
-  for (let i = rest.indexOf('['); i !== -1; i = rest.indexOf('[', i + 1)) if (!escapedAt(rest, i)) return true;
-  return false;
+/** What of a paragraph can make a key or a footnote's mark in it uncertain (paragraphsOf). */
+interface Paragraph {
+  /** Where it starts and ends. */
+  from: number;
+  to: number;
+  /** It may be part of a table, which cuts its lines into cells before it reads them: it has a bar, or a line that may be a table's rule. */
+  table: boolean;
+  /** The brackets in it that surely close, and where the first that may not opens (Infinity where none does). */
+  closed: readonly Range[];
+  open: number;
+  /** Where the first character stands that may open code, a formula, markup or attributes, or that a tab or a run of spaces sets apart. */
+  other: number;
 }
 
-/** Whether `text`, a paragraph, may be part of a table, which cuts its lines into cells before it reads them: it has a bar, or a line that may be a table's rule. */
-function mayBeInTable(text: string): boolean {
-  return text.includes('|') || text.split('\n').some((line) => DASHES_END.test(line) && !STARTS_WITH_WORD.test(line));
+/** A reader of the paragraphs of `md`, each read once: the one that holds an offset. */
+function paragraphsOf(md: string): (at: number) => Paragraph {
+  const breaks = paragraphBreaks(md);
+  const known = new Map<number, Paragraph>();
+  return (at) => {
+    const i = upperBound(breaks, at);
+    let p = known.get(i);
+    if (!p) {
+      const from = i > 0 ? breaks[i - 1]! : 0;
+      const to = breaks[i] ?? md.length;
+      const text = md.slice(from, to);
+      const closed = [...text.matchAll(CLOSED_BRACKETS)].map((m): Range => [from + m.index, from + m.index + m[0].length]);
+      let open = text.indexOf('[');
+      while (open !== -1 && (escapedAt(text, open) || inSorted(closed, from + open))) open = text.indexOf('[', open + 1);
+      const table = text.includes('|') || text.split('\n').some((line) => DASHES_END.test(line) && !STARTS_WITH_WORD.test(line));
+      const other = text.search(/[\x60$<{\t]| {4}/);
+      p = { from, to, table, closed, open: open === -1 ? Infinity : from + open, other: other === -1 ? Infinity : from + other };
+      known.set(i, p);
+    }
+    return p;
+  };
+}
+
+/** Whether a bracket opened before `at` in its paragraph `p` may still be open there: a citation's, a link's or a note's. */
+function mayBeInBrackets(p: Paragraph, at: number): boolean {
+  const k = sortedIndex(p.closed, at);
+  return at > p.open || (k >= 0 && p.closed[k]![0] < at);
 }
 
 /** Whether `md` writes `key` as an example list's marker at the start of a line, wherever the line stands: `(@good) ...`, `@good. ...`. */
@@ -2450,21 +2481,25 @@ const KEY_ENDS = new RegExp(String.raw`^${KEY_PUNCT}?(?:$|[\x00-\x7F\p{P}\p{S}\s
 function exampleLabelsAt(md: string, keys: ReturnType<typeof keysAt>): ReadonlySet<number> {
   const { sure, notProse } = structureOf(md);
   if (sure.examples.size === 0) return new Set();
+  let line = 0; // where the line of the key read last starts, and where it ends
+  let lineEnd = md.indexOf('\n');
   for (const [a, b] of notProse) {
     for (const m of md.slice(a, b).matchAll(KEY_AFTER_AT)) {
       const at = a + m.index;
+      while (lineEnd !== -1 && lineEnd < at) {
+        line = lineEnd + 1;
+        lineEnd = md.indexOf('\n', line);
+      }
       if (inSorted(sure.code, at) || escapedAt(md, at) || WORD_BEFORE_AT.test(md[at - 1] ?? '')) continue;
-      if (at >= sure.limit || indentWidth(md.slice(md.lastIndexOf('\n', at - 1) + 1, at)) >= 4) return new Set();
+      if (at >= sure.limit || indentWidth(md.slice(line, at)) >= 4) return new Set();
     }
   }
-  const breaks = paragraphBreaks(md);
+  const paragraph = paragraphsOf(md);
   return new Set(keys.filter(({ start, end, key }) => {
     if (sure.markers.has(start)) return true;
-    if (start >= sure.limit || !sure.examples.has(key) || md[start + 1] === '{') return false;
-    const from = paragraphStart(breaks, start);
-    const to = breaks[upperBound(breaks, start)] ?? md.length;
-    return KEY_ENDS.test(md.slice(end, end + 3)) && !/^\s*\[/.test(md.slice(end, to)) &&
-      !mayBeInTable(md.slice(from, to)) && !mayBeInBrackets(md.slice(from, start));
+    if (start >= sure.limit || !sure.examples.has(key) || md[start + 1] === '{' || !KEY_ENDS.test(md.slice(end, end + 3))) return false;
+    const p = paragraph(start);
+    return !p.table && !mayBeInBrackets(p, start) && !/^\s*\[/.test(md.slice(end, p.to));
   }).map(({ start }) => start));
 }
 
@@ -4961,26 +4996,19 @@ const NOTE_MARKS = new RegExp(String.raw`(?:\[\^${PLAIN_NOTE_LABEL}\])+`, 'gu');
  * block that is indented. Pandoc prints a mark there as typed.
  */
 function mayBeNoteText(ls: readonly MdLine[]): Range[] {
-  const out: Range[] = [];
-  const blockEnd = (i: number): number => {
-    let j = i;
-    while (j + 1 < ls.length && !BLANK_TEXT.test(ls[j + 1]!.text)) j += 1;
-    return j;
-  };
-  for (let i = 0; i < ls.length; i += 1) {
-    const { start, text } = ls[i]!;
-    if (!NOTE_DEFINED.test(text)) continue;
-    let last = blockEnd(i);
-    let takes = NOTE_DEFINED_BELOW.test(text);
-    for (;;) {
-      let j = last + 1;
-      while (j < ls.length && BLANK_TEXT.test(ls[j]!.text)) j += 1;
-      if (j >= ls.length || !(takes || indentWidth(ls[j]!.text) > 0)) break;
-      takes = false;
-      last = blockEnd(j);
-    }
-    out.push([start, ls[last]!.end]);
+  // For each line, the first line of the block under its own, and the last
+  // line of its block and of the indented ones right under it.
+  const under = new Int32Array(ls.length + 1).fill(ls.length);
+  const last = new Int32Array(ls.length + 1).fill(ls.length - 1);
+  for (let i = ls.length - 1, next = ls.length; i >= 0; i -= 1) {
+    if (BLANK_TEXT.test(ls[i]!.text)) continue;
+    const inBlock = next === i + 1 && next < ls.length;
+    under[i] = inBlock ? under[next]! : next;
+    last[i] = inBlock || (next < ls.length && indentWidth(ls[next]!.text) > 0) ? last[next]! : i;
+    next = i;
   }
+  const out = ls.flatMap(({ start, text }, i): Range[] =>
+    (NOTE_DEFINED.test(text) ? [[start, ls[NOTE_DEFINED_BELOW.test(text) ? last[under[i]!]! : last[i]!]!.end]] : []));
   return mergeRanges(out);
 }
 
@@ -4996,7 +5024,7 @@ function noteMarksOf(md: string): Array<{ start: number; end: number; labels: st
   const { sure, notProse, pandocNotProse } = structureOf(md);
   if (sure.notes.size === 0 || md.includes(MARK_LEFT_OUT)) return [];
   const noteText = mayBeNoteText(mdLines(md));
-  const breaks = paragraphBreaks(md);
+  const paragraph = paragraphsOf(md);
   const out: Array<{ start: number; end: number; labels: string[] }> = [];
   for (const m of md.matchAll(NOTE_MARKS)) {
     const start = m.index;
@@ -5007,9 +5035,8 @@ function noteMarksOf(md: string): Array<{ start: number; end: number; labels: st
     if (end > sure.limit || !labels.every((l) => sure.notes.has(l)) || escapedAt(md, start) || '^!]['.includes(before) || /^[([{]/.test(after)) continue;
     if (!/[\s"“‘«„‚»‹›>]/u.test(before) && /^(?:[\p{L}\p{N}]|[^\s\p{L}\p{N}]+\p{N})/u.test(after)) continue;
     if ([notProse, pandocNotProse, noteText].some((ranges) => inSorted(ranges, start))) continue;
-    const from = paragraphStart(breaks, start);
-    const leading = md.slice(from, start);
-    if (/[\x60$<{\t]| {4}/.test(leading) || mayBeInBrackets(leading) || mayBeInTable(md.slice(from, breaks[upperBound(breaks, start)] ?? md.length))) continue;
+    const p = paragraph(start);
+    if (p.table || p.other < start || mayBeInBrackets(p, start)) continue;
     out.push({ start, end, labels });
   }
   return out;
@@ -5436,10 +5463,12 @@ function quotesIn(
   // The draft with each footnote mark a quotation leaves out as MARK_LEFT_OUT,
   // as long as it was, and the labels of those from `a` to `b`.
   const marks = noteMarksOf(md);
-  let worded = md;
-  for (const m of marks) worded = worded.slice(0, m.start) + MARK_LEFT_OUT.repeat(m.end - m.start) + worded.slice(m.end);
+  const markStarts = marks.map((m) => m.start);
+  let worded = '';
+  for (const m of marks) worded += md.slice(worded.length, m.start) + MARK_LEFT_OUT.repeat(m.end - m.start);
+  worded += md.slice(worded.length);
   const notesIn = (a: number, b: number): Pick<Quote, 'notes'> => {
-    const notes = marks.filter((m) => m.start >= a && m.end <= b).flatMap((m) => m.labels);
+    const notes = marks.slice(upperBound(markStarts, a - 1), upperBound(markStarts, b - 1)).flatMap((m) => m.labels);
     return notes.length > 0 ? { notes } : {};
   };
   const blocks = blockQuoteSpans(worded, notProse);

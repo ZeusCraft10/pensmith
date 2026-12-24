@@ -72,3 +72,4 @@ jobs:
           tests/tex-math-names.test.ts
           tests/journey.test.ts
           tests/typed-reference-false-blocks.test.ts
+          tests/citation-text-false-blocks.test.ts
