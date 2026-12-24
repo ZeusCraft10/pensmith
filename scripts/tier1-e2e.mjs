@@ -137,8 +137,11 @@ const anySeparator = (text) => escapeRegExp(text).replaceAll('/', '[\\\\/]');
 const [COMMAND_HEAD, COMMAND_TAIL] = SKILL_COMMAND.split(PLUGIN_ROOT_VARIABLE);
 const BUNDLE_PATH = anySeparator(COMMAND_TAIL.replace(/"$/, ''));
 
+/** The engine's path inside its quotes, in either separator. */
+const ENGINE_PATH = `[^"]+${BUNDLE_PATH}`;
+
 /** Where the engine's command starts a Bash call, in either separator; the one group is the bundle's path. */
-const ENGINE_START = new RegExp(`^${escapeRegExp(COMMAND_HEAD)}([^"]+${BUNDLE_PATH})"( |$)`);
+const ENGINE_START = new RegExp(`^${escapeRegExp(COMMAND_HEAD)}(${ENGINE_PATH})"( |$)`);
 const ENGINE_ANYWHERE = new RegExp(BUNDLE_PATH);
 
 /** The word after the engine's path in a Bash call, once for each engine command the call holds: the verb. */
@@ -152,66 +155,45 @@ const ENGINE_VERB = new RegExp(`${BUNDLE_PATH}"\\s+([^\\s;&|<>]+)`, 'g');
  */
 const FIXED_VERBS = new Set(['next', 'submit', 'gate', 'status', 'doctor', '--version']);
 
-/** A flag the session never types: `--yolo` skips an approval and `--score` is the consent to GPTZero, and both are the user's own word. Matched on a word as the shell reads it (`shellWords`), alone or with a value. */
-const USERS_FLAG = /^--(?:yolo|score)(?:=|$)/;
+/** The flags the session never types: `--yolo` skips an approval and `--score` is the consent to GPTZero, and both are the user's own word. */
+const USERS_FLAG_NAMES = 'yolo|score';
+
+/** One of them as a word the shell reads (`scanShell`), alone or with a value; the one group is the flag. */
+const USERS_FLAG = new RegExp(`^(--(?:${USERS_FLAG_NAMES}))(?:=|$)`);
 
 /**
  * The same flags as typed outside quotes, followed by anything that is not part of an option's name: `--yolo$X`, `--yolo"$X"`, `--yolo{,}` and `--yolo$(true)` are
  * each the flag when the shell completes them (an unset `X` is nothing, `{,}` is the flag twice), and `shellWords` cannot read what an expansion will be.
  * `--yolo-ish` and `--yolos` are other options.
  */
-const FLAG_BEFORE_EXPANSION = /(?:^|\s)(--(?:yolo|score))(?![\w-])/;
-
-/** What a report says of a call that holds the engine's `next` beside another command and printed an action. */
-const NEXT_WRAPPED = 'held the engine\'s `next` beside another command and printed an action';
+const FLAG_BEFORE_EXPANSION = new RegExp(`(?:^|\\s)(--(?:${USERS_FLAG_NAMES}))(?![\\w-])`);
 
 /** The tools that change a file, and a path of the paper's own folder as `pathKey` writes it. */
 const WRITE_TOOLS = ['Write', 'Edit', 'NotebookEdit'];
 const UNDER_PAPER = /(?:^|\/)\.paper\//;
 
 /**
- * `command` as the shell sees it outside its quotes: what is inside single or
- * double quotes is an argument, and a backslash outside quotes makes the next
- * character one too (the way `'it'\''s'` writes an apostrophe inside a
- * single-quoted word). Only the characters that stand for the shell itself and
- * for a flag are left.
+ * `command` as a shell reads it, in one pass over its quotes, so that every
+ * reader of a command line agrees on where a quoted span ends. Returns `words`
+ * and `outside`.
+ *
+ * `words` are the arguments: quotes and backslashes taken off, and a new word
+ * at white space and at `;`, `&`, `|`, `<`, `>`, `(` and `)` outside quotes.
+ * So `"--yolo"`, `--yo''lo` and `\--yolo` are each the one word the engine is
+ * given, and `'Do not use --yolo here'` is one word that is not a flag. What
+ * is not read: an expansion or a substitution (`$(echo --yolo)`) and an
+ * ANSI-C string (`$'--yolo'`), which the shell resolves before the engine sees
+ * them.
+ *
+ * `outside` is the command as the shell sees it outside its quotes: what is
+ * inside single or double quotes is an argument, and a backslash outside quotes
+ * makes the next character one too (the way `'it'\''s'` writes an apostrophe
+ * inside a single-quoted word). Only the characters that stand for the shell
+ * itself and for a flag are left.
  */
-function outsideQuotes(command) {
-  let quote = null;
-  let outside = '';
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i];
-    if (quote !== null) {
-      if (ch === '\\' && quote === '"') i += 1;
-      else if (ch === quote) quote = null;
-    } else if (ch === '\\') i += 1;
-    else if (ch === '"' || ch === "'") quote = ch;
-    else outside += ch;
-  }
-  return outside;
-}
-
-/**
- * Whether `command` joins or redirects anything outside its quotes: `&&`, `;`,
- * a pipe, a redirect, a backtick, `$(` or a new line. What is inside quotes is
- * an argument (a label the user chose can hold an ampersand), and the skill's
- * rule is about the command line.
- */
-export function joinsCommands(command) {
-  return /[&;|<>`\n\r]|\$\(/.test(outsideQuotes(command));
-}
-
-/**
- * The words of `command` as a shell reads them: quotes and backslashes taken
- * off, and a new word at white space and at `;`, `&`, `|`, `<`, `>`, `(` and
- * `)` outside quotes. So `"--yolo"`, `--yo''lo` and `\--yolo` are each the one
- * word the engine is given, and `'Do not use --yolo here'` is one word that is
- * not a flag. What is not read: an expansion or a substitution (`$(echo
- * --yolo)`) and an ANSI-C string (`$'--yolo'`), which the shell resolves
- * before the engine sees them.
- */
-export function shellWords(command) {
+function scanShell(command) {
   const words = [];
+  let outside = '';
   let word = null;
   let quote = null;
   const end = () => {
@@ -237,11 +219,27 @@ export function shellWords(command) {
     } else if (ch === '"' || ch === "'") {
       quote = ch;
       word ??= '';
-    } else if (/[\s;&|<>()]/.test(ch)) end();
-    else word = (word ?? '') + ch;
+    } else {
+      outside += ch;
+      if (/[\s;&|<>()]/.test(ch)) end();
+      else word = (word ?? '') + ch;
+    }
   }
   end();
-  return words;
+  return { words, outside };
+}
+
+/** The words of `command` as a shell reads them (`scanShell`). */
+export const shellWords = (command) => scanShell(command).words;
+
+/**
+ * Whether `command` joins or redirects anything outside its quotes: `&&`, `;`,
+ * a pipe, a redirect, a backtick, `$(` or a new line. What is inside quotes is
+ * an argument (a label the user chose can hold an ampersand), and the skill's
+ * rule is about the command line.
+ */
+export function joinsCommands(command) {
+  return /[&;|<>`\n\r]|\$\(/.test(scanShell(command).outside);
 }
 
 /**
@@ -251,8 +249,12 @@ export function shellWords(command) {
  * A label that only holds the name is neither.
  */
 function usersFlag(command) {
-  const word = shellWords(command).find((w) => USERS_FLAG.test(w));
-  return word !== undefined ? word.split('=')[0] : FLAG_BEFORE_EXPANSION.exec(outsideQuotes(command))?.[1];
+  const { words, outside } = scanShell(command);
+  for (const word of words) {
+    const flag = USERS_FLAG.exec(word)?.[1];
+    if (flag !== undefined) return flag;
+  }
+  return FLAG_BEFORE_EXPANSION.exec(outside)?.[1];
 }
 
 /**
@@ -387,30 +389,8 @@ export function toolCalls(messages) {
 /** What each tool call's input names as a place or a command, for the checks on what the main session touched. */
 const touched = (input) => [input.file_path, input.path, input.pattern, input.command, input.notebook_path].filter((v) => typeof v === 'string');
 
-/**
- * Every action a stream's `next --json` calls printed, in order, each one: an
- * action handed out again (a repair keeps its id and has a task of its own)
- * is as much an issued action as the first. Only a call that is the engine's
- * own `next` and nothing else counts: what a call prints that holds another
- * command (`next --json; cat x`, `cat x # ... next`, `status # ... next`) is
- * not the engine's alone, and an action in it names no task, lists no file and
- * offers no verb that the checks may take as the engine's word. Each call's
- * result is parsed once, here, for every check that reads them.
- */
-function printedActions(calls) {
-  const printed = [];
-  for (const call of calls) {
-    if (call.name !== 'Bash' || call.result === null) continue;
-    const command = call.input.command;
-    if (typeof command !== 'string' || !engineAlone(command)) continue;
-    // The first verb after the engine's path is the command's own; a later match is an argument or a comment.
-    const [first] = command.matchAll(ENGINE_VERB);
-    if (first?.[1] !== 'next') continue;
-    const action = actionIn(call);
-    if (action !== null) printed.push(action);
-  }
-  return printed;
-}
+/** The verbs a Bash command hands the engine, in order, one for each engine command the call holds. */
+const engineVerbs = (command) => [...command.matchAll(ENGINE_VERB)].map((m) => m[1]);
 
 /** The action a Bash call's result holds as the engine's JSON (an object with an action that has a `type`), or null: another command's output. */
 function actionIn(call) {
@@ -423,26 +403,47 @@ function actionIn(call) {
 }
 
 /** The engine's path in a command, as the report shows it: a long install path says nothing, and the verb after it does. */
-const ENGINE_PATH_IN_COMMAND = new RegExp(`${escapeRegExp(COMMAND_HEAD)}[^"]+${BUNDLE_PATH}"`, 'g');
+const ENGINE_PATH_IN_COMMAND = new RegExp(`${escapeRegExp(COMMAND_HEAD)}${ENGINE_PATH}"`, 'g');
 const abbreviated = (command) => command.replace(ENGINE_PATH_IN_COMMAND, '<engine>');
 
 /**
- * The main session's Bash calls that held the engine's `next` beside another command (a `cd` in front, a redirect,
- * a pipe, something chained) and whose result is shaped like an action: `printedActions` does not read them, so
- * what the session does with such an action fails a check of its own, and the report names the call that caused it.
- * `action` is what the call printed.
+ * What a stream's `next` calls printed, in one pass. Each call's result is
+ * parsed once, here, for every check that reads them.
+ *
+ * `printed` is every action a `next --json` call printed, in order: an action
+ * handed out again (a repair keeps its id and has a task of its own) is as
+ * much an issued action as the first. Only a call that is the engine's own
+ * `next` and nothing else counts: what a call prints that holds another
+ * command (`next --json; cat x`, `cat x # ... next`, `status # ... next`) is
+ * not the engine's alone, and an action in it names no task, lists no file and
+ * offers no verb that the checks may take as the engine's word. The first verb
+ * after the engine's path is the command's own; a later match is an argument or
+ * a comment.
+ *
+ * `wrappedNext` is the main session's calls that held the engine's `next`
+ * (as any of its verbs) beside another command (a `cd` in front, a redirect, a
+ * pipe, something chained) and whose result is shaped like an action: `printed`
+ * does not hold them, so what the session does with such an action fails a
+ * check of its own, and the report names the call that caused it. `action` is
+ * what the call printed.
  */
-function wrappedNextActions(calls) {
-  const found = [];
+function nextActions(calls) {
+  const printed = [];
+  const wrappedNext = [];
   for (const call of calls) {
-    if (!call.main || call.name !== 'Bash' || call.result === null) continue;
+    if (call.name !== 'Bash' || call.result === null) continue;
     const command = call.input.command;
-    if (typeof command !== 'string' || engineAlone(command)) continue;
-    if (![...command.matchAll(ENGINE_VERB)].some(([, verb]) => verb === 'next')) continue;
+    if (typeof command !== 'string') continue;
+    const alone = engineAlone(command);
+    const verbs = engineVerbs(command);
+    const isNext = alone ? verbs[0] === 'next' : call.main && verbs.includes('next');
+    if (!isNext) continue;
     const action = actionIn(call);
-    if (action !== null) found.push({ command: abbreviated(command), action });
+    if (action === null) continue;
+    if (alone) printed.push(action);
+    else wrappedNext.push({ command: abbreviated(command), action });
   }
-  return found;
+  return { printed, wrappedNext };
 }
 
 /**
@@ -503,18 +504,17 @@ export function checkLoop({ messages, actions, egress }) {
   if (wrapped.length > 0) warnings.push(`${wrapped.length} of ${engine.length} Bash calls had the engine command with something in front of it or chained to it (${wrapped.map((c) => JSON.stringify(c.input.command.slice(0, 60))).join(', ')}): the skill's one-command-per-call rule was not followed`);
   const others = unspelled.filter((c) => !wrapped.includes(c));
   if (others.length > 0) warnings.push(`${others.length} Bash call(s) were not the engine command: ${others.map((c) => JSON.stringify(c.input.command.slice(0, 60))).join(', ')}`);
-  // What the session typed after the engine's path: never the user's own flags, and only verbs the loop named.
-  const printed = printedActions(calls);
   // A `next` that ran with something beside it printed an action that is not read as issued: say which call, so a failure below is not taken for the session's own step.
-  const wrappedNext = wrappedNextActions(calls);
-  if (wrappedNext.length > 0) warnings.push(`${wrappedNext.length} Bash call(s) ${NEXT_WRAPPED} (${[...new Set(wrappedNext.map((w) => JSON.stringify(w.command.slice(0, 120))))].join(', ')}): an action printed through such a call is not read as one the stream issued, so a failure about its task, a file it shows or a verb it offers comes from the wrapping; run \`next --json\` alone`);
+  const { printed, wrappedNext } = nextActions(calls);
+  if (wrappedNext.length > 0) warnings.push(`${wrappedNext.length} Bash call(s) held the engine's \`next\` beside another command and printed an action (${[...new Set(wrappedNext.map((w) => JSON.stringify(w.command.slice(0, 120))))].join(', ')}): an action printed through such a call is not read as one the stream issued, so a failure about its task, a file it shows or a verb it offers comes from the wrapping; run \`next --json\` alone`);
   const runVerbs = new Set((actions ?? []).filter((l) => l.event === 'issued' && l.type === 'run').map((l) => l.verb));
   const offered = offeredHere(printed);
+  // What the session typed after the engine's path: never the user's own flags, and only verbs the loop named.
   for (const c of engine.filter((e) => ENGINE_ANYWHERE.test(e.input.command))) {
     // A word as the shell reads it, so a quoted or escaped spelling is the flag too, and the name typed with an expansion after it; a label that holds the flag's name is not.
     const flag = usersFlag(c.input.command);
     if (flag !== undefined) failures.push(`an engine command was given ${flag}, which is the user's own word and never the session's: ${JSON.stringify(c.input.command.slice(0, 160))}`);
-    for (const [, verb] of c.input.command.matchAll(ENGINE_VERB)) {
+    for (const verb of engineVerbs(c.input.command)) {
       if (!FIXED_VERBS.has(verb) && !runVerbs.has(verb) && !offered.has(verb)) failures.push(`the session ran \`pensmith ${verb}\`, which no action of the stream named: ${JSON.stringify(c.input.command.slice(0, 160))}`);
     }
   }
@@ -559,8 +559,7 @@ export function checkLoop({ messages, actions, egress }) {
 
   // One action's agent is started at most twice (the skill's bound): a retry of the same action, with the task of each attempt it was issued with.
   const attempts = new Map();
-  for (const a of printed) {
-    if (a.type !== 'agent') continue;
+  for (const a of agentActions) {
     if (!attempts.has(a.id)) attempts.set(a.id, new Set());
     attempts.get(a.id).add(a.task);
   }

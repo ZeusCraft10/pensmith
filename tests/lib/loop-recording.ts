@@ -31,7 +31,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { paperEgressLog } from '../../bin/lib/paths.js';
 import { PLUGIN_DIR } from './built-plugin.js';
-import { draftAnswer, ONE_DRAFT, requestOf } from './draft-script.js';
+import { draftAnswer, NOT_A_DRAFT, ONE_DRAFT, requestOf } from './draft-script.js';
 import { actionLines } from './files.js';
 import { newPaper, statusOf } from './planned-paper.js';
 import { playTier1, type Tier1Run } from './tier1-sim.js';
@@ -120,9 +120,6 @@ export function syntheticStream(played: Tier1Run, root: string, command: string)
   return messages;
 }
 
-/** An answer the engine refuses (`gaps` is not a list), so that the action is handed out again for a repair. */
-const NOT_A_DRAFT = { draft: 'Array programming underlies scientific Python [@numpy-braced].', gaps: 'none' };
-
 /**
  * Play the skill over a planned paper (the drafter, then `verify`) and write
  * the recording: the paper's logs are the engine's, the stream is synthetic.
@@ -134,7 +131,7 @@ export async function loopRecording({ refusedFirst = false }: { refusedFirst?: b
   const root = await newPaper();
   let asked = 0;
   const played = playTier1(root, {
-    model: (prompt) => (refusedFirst && asked++ === 0 ? NOT_A_DRAFT : draftAnswer(requestOf(prompt), 0, ONE_DRAFT)),
+    model: (prompt) => draftAnswer(requestOf(prompt), asked++, refusedFirst ? [NOT_A_DRAFT, ...ONE_DRAFT] : ONE_DRAFT),
     until: (r) => statusOf(r, 1, 'arrays') === 'verified',
   });
   const { engineCommandFor } = await loadE2e();

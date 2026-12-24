@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { ActionRecordSchema } from '../bin/lib/actions/store.js';
 import { actionRecordFile } from '../bin/lib/paths.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
+import { NOT_A_DRAFT } from './lib/draft-script.js';
 import { actionLines, changedFiles, fileHashes } from './lib/files.js';
 import { answer, asAgent, asStop, callsFile, nextAction, recordOf } from './lib/next-action.js';
 import { newPaper, ONE, paperIn, planOf, sectionDir, statusOf, THREE } from './lib/planned-paper.js';
@@ -89,7 +90,6 @@ function writeRecord(root: string, over: { id: string; role: string; section: { 
 
 // ---- the worker's part ----
 
-const NOT_A_DRAFT = { draft: 'Array programming underlies scientific Python [@numpy-braced].', gaps: 'none' };
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 
 // ---- in a terminal: write <n> ----
