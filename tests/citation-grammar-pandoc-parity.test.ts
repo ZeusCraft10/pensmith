@@ -32,6 +32,11 @@ import { decodeEntities } from '../bin/lib/csl-html.js';
 import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
 import {
+  EXAMPLE_LISTS, EXAMPLE_LISTS_READ_AS_CITATIONS, FAILED_FENCES, FAILED_FENCES_OF_TEXT, FAILED_FENCES_READ_AS_TEXT, KEYS_CUT_SHORT, KEYS_THAT_ONLY_LOOK_DEFINED,
+  MARKERS_UNDER_A_QUOTE_LINE, NOTE_MARKS_KEPT, NOTE_MARKS_LEFT_OUT, NOTE_MARKS_PRINTED,
+} from './lib/citation-text-forms.js';
+import { mapPool } from './lib/map-pool.js';
+import {
   AFTER_A_RULE, CITATION_COUNTS, PLACE_AUTHOR_ENTRIES, PLACES, PLACES_DRAFT, PROSE_LIST_ITEMS, PROSE_LISTS_DRAFT, REFERENCE_LIST_ITEMS, SOURCES_THEN_FINDINGS, SOURCES_THEN_FINDINGS_SETEXT, STATISTICS,
   STATISTICS_DRAFT, VOLUME_ENTRIES,
 } from './lib/typed-reference-forms.js';
@@ -132,6 +137,19 @@ const CORPUS = [
   '~~~ R`x\nfoo [@a]\n~~~\n',
   '``` python\nfoo [@a]\n```\n\n```python {.x}\nfoo [@b]\n```\n\n~~~R~~~\nfoo [@c]\n~~~\n\n```{=latex}\nfoo [@d]\n```\n\nafter [@e]',
   '````\nfoo [@a]\n```\nstill [@b]\n````\n\n```\nfoo [@c]\n``` trailing\nstill [@d]\n```\n\nafter [@e]\n',
+  // An info string Pandoc does not read opens a code span, which ends at the
+  // next run as long in the paragraph; past a blank line there is none.
+  '```{r, echo=FALSE}\nfoo [@a]\n```\n',
+  ...['{r}', '{r setup, include=FALSE}', '{python}', 'python title="islands.py"', 'python linenums="1"', 'js filename']
+    .map((info) => `Text [@z].\n\n\`\`\`${info}\nfoo [@a] and @lru_cache\n\`\`\`\n\nafter [@b]\n`),
+  '```{r}\nfoo [@a]\n\nbar [@b]\n```\n',
+  // An example list's label is no citation, before the list and after it,
+  // unless a bracket holds it; a label no list defines is one.
+  'Our examples follow [@islands].\n\n(@good) The cat sat on the mat.\n\nAs (@good) shows, the cat sat.\n',
+  'As (@later) shows, and [@islands] says.\n\n(@later) The cat sat on the mat.\n',
+  '(@good) The cat sat.\n\nSee [@good] and [see @good, p. 2] and (@ghost).\n',
+  '@ex1. The cat sat.\n\n@ex2) The dog lay.\n\nAs @ex1 and (@ex2) show [@islands].\n',
+  ...EXAMPLE_LISTS.map(([, draft]) => draft),
   // A backtick fence interrupts a paragraph; a tilde fence does not.
   'para line [@z]\n```\nfoo [@a]\n```\nafter [@b]\n',
   'para line [@z]\n~~~\nfoo [@a]\n~~~\nafter [@b]\n',
@@ -229,7 +247,6 @@ const QUOTE_WITH_FENCE = [
 // move it to CORPUS then.
 const READS_MORE = [
   'a `x [@k]\ny` b',
-  '```{r, echo=FALSE}\nfoo [@a]\n```\n',
   '```\nfoo [@a]\n    ```\n\nafter [@b]\n',
   'para `x\n```\ncode [@a]\n```\ny` z [@b] and `w`\n',
   '| a | b |\n|---|---|\n| ``Yes\'\' | [@k] |\n| ``No\'\' | [@m] |\n',
@@ -879,4 +896,74 @@ test('pandoc parity: on any generated draft, the grammar reads every key and quo
     assert.ok(isSubsequence(p, g), `${md}\npandoc ${JSON.stringify(p)}\ngrammar ${JSON.stringify(g)}`);
     assert.deepEqual(await quotesMissed(md), [], md);
   }
+});
+
+// Text that only looks like a citation (tests/lib/citation-text-forms.ts): the
+// grammar takes a label, a footnote's mark and a chunk's body out of what it
+// checks only where Pandoc surely reads them as such.
+
+test('pandoc parity: each form of an example list, a chunk and a marker under a quote line is what its table says it is', needsTool('pandoc'), () => {
+  const cites = (md: string): string[] => [...new Set(pandocKeys(md))].filter((k) => k !== 'islands');
+  for (const [name, draft] of [...EXAMPLE_LISTS, ...EXAMPLE_LISTS_READ_AS_CITATIONS, ...FAILED_FENCES, ...FAILED_FENCES_READ_AS_TEXT, ...MARKERS_UNDER_A_QUOTE_LINE]) {
+    assert.deepEqual(cites(draft), [], name);
+  }
+  for (const [name, draft] of [...KEYS_THAT_ONLY_LOOK_DEFINED, ...FAILED_FENCES_OF_TEXT]) {
+    const p = pandocKeys(draft);
+    // A row may stand for a reading plain Pandoc has and the export's has not.
+    assert.ok(p.every((k) => grammarKeys(draft).includes(k)), `${name}: ${p.join()}`);
+  }
+  for (const [name, draft, cut] of KEYS_CUT_SHORT) assert.deepEqual(cites(draft), [cut], name);
+});
+
+/** How many notes Pandoc reads in `md`, and whether it prints the mark `[^not]` as typed anywhere. */
+function notesIn(md: string): { notes: number; typed: boolean } {
+  const json = JSON.stringify(pandocAst(md));
+  return { notes: json.split('"t":"Note"').length - 1, typed: json.includes('[^not]') };
+}
+
+test('pandoc parity: a footnote mark left out of a quotation is a note Pandoc prints, and one it prints as typed is kept', needsTool('pandoc'), async () => {
+  for (const [name, draft] of NOTE_MARKS_LEFT_OUT) {
+    const { notes, typed } = notesIn(draft);
+    assert.ok(notes > 0 && !typed, name);
+    assert.ok(findQuotes(draft).every((q) => q.notes !== undefined && !q.text.includes('[^')), name);
+    assert.deepEqual(await quotesMissed(draft), [], name);
+  }
+  for (const [name, draft] of NOTE_MARKS_PRINTED) assert.ok(notesIn(draft).typed, name);
+  for (const [name, draft] of NOTE_MARKS_KEPT) assert.ok(!notesIn(draft).typed, name);
+  for (const [name, draft] of [...NOTE_MARKS_PRINTED, ...NOTE_MARKS_KEPT]) {
+    assert.ok(findQuotes(draft).some((q) => q.notes === undefined && q.text.includes('[^not]')), name);
+  }
+});
+
+// Generated drafts of example lists, notes and chunks beside what may hold
+// them open, a line at a time: a tag, a comment, a fence, a rule, a table, a
+// heading, an item, a quote, a carriage return.
+const lineArb = fc.constantFrom(
+  '(@g) The cat sat.', '(@g) The cat sat.', '@h. The dog lay.', '@h) As (@g) says', '(@g) `code', '(@g) <b>x</b>',
+  'As (@g) shows, and @h.', 'See @g [p. 3] here.', '[see @h]', '[a @g] b', '@g', 'text [ @h b', '[p. 4] is', "@g's and @h-x",
+  '[^n]: Emphasis added.', '[^n]: Emphasis added.', '[^n]:', '  [^n]: Indented.', 'text [^n]: here',
+  '"we show[^n] that islands do so" [@k].', '&ldquo;[^n]we show that islands do so&rdquo; [@k].', '„we show[^n] that islands do so“ [@k].',
+  '> we show[^n] that islands do so [@k]', '"we show 5[^n]3 islands do so" [@k].', '"we [show[^n]] that islands do so" [@k].', '"we show that --- islands do 3--4" [@k].',
+  '```{r}', '```{r}', '```', '```', '```r', '```{=latex}', '```}', '~~~', '````', 'x <- lru_cache(@g)', '# comment @h', 'z [@k] y',
+  'Some text.', '# Title', '# T `c`', '- item', '> quoted', '  indented', '    four', '---', '----- -----', '===', '| a | b |', '|---|---|', 'a | b',
+  '<div>', '</div>', '<!-- c -->', '<!-- open', '-->', '<pre>', '</pre>', '<div>```', '<!-- c -->-----', '\\foo{', '$x', ': def', ':::', '`code', 'end \\', '[', ']', 'a\rb',
+);
+const listDocArb = fc.array(fc.tuple(fc.constantFrom('', '', '', '', '', '', '  ', '- ', '> '), lineArb, fc.constantFrom('\n', '\n\n', '\n\n', '\n \n')), { minLength: 2, maxLength: 8 })
+  .map((ls) => ls.flat().join(''));
+
+test('pandoc parity: no key Pandoc cites is taken for an example label or code, and no footnote mark it prints as typed is left out, on generated drafts', needsTool('pandoc'), async () => {
+  const docs = fc.sample(listDocArb, { numRuns: 600, seed: 20261224 });
+  let labels = 0;
+  let marks = 0;
+  await mapPool(docs, 4, async (md) => {
+    const reading = await readWithPandoc(md);
+    assert.ok(reading.status === 'read', md);
+    const cross = compareReadings(md, reading);
+    assert.deepEqual(cross.pandocOnlyKeys, [], JSON.stringify(md));
+    assert.deepEqual(cross.rows.filter((r) => /footnote mark/.test(r.reason)), [], JSON.stringify(md));
+    if (/\(@g\)/.test(md) && !grammarKeys(md).includes('g')) labels += 1;
+    if (findQuotes(md).some((q) => q.notes)) marks += 1;
+  });
+  // The drafts hold what the test is about.
+  assert.ok(labels > 20 && marks > 10, `${labels} drafts with a label left out, ${marks} with a mark left out`);
 });

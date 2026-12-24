@@ -808,6 +808,9 @@ function contextOf(x: DraftIndex, before: readonly string[], after: readonly str
   return (place) => back(place[0]! - 1) !== null && on(place.at(-1)! + 1) !== null;
 }
 
+/** How many footnote marks (`[^1]`) `text` holds as typed. */
+const marksIn = (text: string): number => text.split('[^').length - 1;
+
 /**
  * The quotations Pandoc reads in `md` that no quotation the grammar reads
  * covers, each with the lines it may stand on.
@@ -822,12 +825,16 @@ function contextOf(x: DraftIndex, before: readonly string[], after: readonly str
  * is none (a word read differently there), any place is. A quotation inside
  * another is covered with it, the plain marks of one Pandoc prints as they
  * stand included (PandocQuote's `plain`).
+ *
+ * One that is covered is given too, as `printsMark`, where Pandoc prints a
+ * footnote's mark in it as typed and the grammar left the mark out of the
+ * words it checks (Quote's `notes`): the words printed are others.
  */
 function uncoveredQuotes(
   md: string,
   quotes: readonly PandocQuote[],
   grammar: { cites: readonly Citation[]; quotes: readonly Quote[] },
-): Array<{ q: PandocQuote; line: number | null }> {
+): Array<{ q: PandocQuote; line: number | null; printsMark: boolean }> {
   const d = draftWords(md, unprintedRanges(md, grammar.cites));
   const x = indexDraft(d);
   // The citations inside each quotation the grammar reads, found once.
@@ -855,10 +862,10 @@ function uncoveredQuotes(
   // The quotation the grammar reads that holds `place` in its checked text,
   // with how many of its own words lie outside the place: the fewer, the
   // closer the two readings are.
-  const coverOf = (place: readonly number[]): number | null => {
+  const coverOf = (place: readonly number[]): { g: Quote; spare: number } | null => {
     const s = d[place[0]!]!.start;
     const e = d[place.at(-1)!]!.end;
-    let best: number | null = null;
+    let best: { g: Quote; spare: number } | null = null;
     for (const g of grammar.quotes) {
       if (g.start > s || e > g.end) continue;
       const inside = citesInside(g);
@@ -868,11 +875,11 @@ function uncoveredQuotes(
         const w = d[k]!;
         if (w.end <= g.end && !w.unprinted && (w.start < s || w.end > e)) spare += 1;
       }
-      if (best === null || spare < best) best = spare;
+      if (best === null || spare < best.spare) best = { g, spare };
     }
     return best;
   };
-  const out: Array<{ q: PandocQuote; line: number | null }> = [];
+  const out: ReturnType<typeof uncoveredQuotes> = [];
   const taken = new Set<number>();
   const checked = quotes
     .map((q) => ({ q, words: wordsOf(q.text) }))
@@ -882,16 +889,17 @@ function uncoveredQuotes(
     const free = placesOf(x, words).filter((p) => !p.some((i) => taken.has(i)));
     const located = free.filter(contextOf(x, q.before, q.after));
     const candidates = located.length > 0 ? located : free;
-    let best: { place: number[]; spare: number } | null = null;
+    let best: { place: number[]; g: Quote; spare: number } | null = null;
     for (const place of candidates) {
-      const spare = coverOf(place);
-      if (spare !== null && (best === null || spare < best.spare)) best = { place, spare };
+      const cover = coverOf(place);
+      if (cover !== null && (best === null || cover.spare < best.spare)) best = { place, ...cover };
     }
     // Not covered: it stands where its words and those around it are, or
     // else at the first place its words are.
     const place = best?.place ?? candidates[0] ?? null;
     if (place && (best || located.length > 0)) for (const i of place) taken.add(i);
-    if (!best) out.push({ q, line: place ? lineAt(md, d[place[0]!]!.start) : null });
+    const printsMark = best !== null && best.g.notes !== undefined && marksIn(q.text) > marksIn(best.g.text);
+    if (!best || printsMark) out.push({ q, line: place ? lineAt(md, d[place[0]!]!.start) : null, printsMark });
   }
   return out;
 }
@@ -946,17 +954,21 @@ export function compareReadings(
   const known = new Set(citedKeys(grammar.cites));
   const pandocOnlyKeys = [...new Set(reading.keys.filter((k) => !known.has(k)))];
   // One row for each text quoted, with every line it is quoted on.
-  const byKey = new Map<string, { block: boolean; lines: Set<number> }>();
-  for (const { q, line } of uncoveredQuotes(md, reading.quotes, grammar)) {
+  const byKey = new Map<string, { block: boolean; printsMark: boolean; lines: Set<number> }>();
+  for (const { q, line, printsMark } of uncoveredQuotes(md, reading.quotes, grammar)) {
     const shown = q.text.length > KEY_CHARS ? `${q.text.slice(0, KEY_CHARS).trimEnd()}…` : q.text;
     const citekey = oneLine(`“${shown}”`);
-    const entry = byKey.get(citekey) ?? { block: q.block, lines: new Set<number>() };
+    const entry = byKey.get(citekey) ?? { block: q.block, printsMark, lines: new Set<number>() };
     if (line !== null) entry.lines.add(line);
     byKey.set(citekey, entry);
   }
-  const rows: Pass1Result[] = [...byKey].map(([citekey, { block, lines }]) => ({
+  const rows: Pass1Result[] = [...byKey].map(([citekey, { block, printsMark, lines }]) => ({
     citekey, verdict: 'UNPARSEABLE', titleJW: 0, authorJW: 0,
-    reason: `Pandoc prints a ${block ? 'block quotation' : 'quotation'}${onLines([...lines].sort((a, b) => a - b))} that the verifier did not read as one, ` +
+    reason: printsMark
+      ? `Pandoc prints a footnote mark in this quotation${onLines([...lines].sort((a, b) => a - b))} as typed, and the verifier read a note there, ` +
+        'so its words were not checked as they print — write the note at the start of a line of its own, after a blank line ' +
+        '(`[^1]: The note.`), or take the mark out of the quotation'
+      : `Pandoc prints a ${block ? 'block quotation' : 'quotation'}${onLines([...lines].sort((a, b) => a - b))} that the verifier did not read as one, ` +
       'so it was not checked against its source — if it quotes a source, write it in double quotes (or as a `>` block quote) ' +
       'with its [@key] citation right after it; if its single marks are apostrophes (’90s, ’em), type them as ’ or \\\'',
   }));

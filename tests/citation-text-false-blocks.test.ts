@@ -48,7 +48,7 @@ test('a key Pandoc cites is read wherever an example list only seems to define i
 test('a bracketed citation of a label a list defines stays a citation, and so does a key no list defines', () => {
   assert.deepEqual(keysOf('(@g) The cat sat.\n\nSee [@g], [@h; @g] and (@ghost).\n'), ['g', 'h', 'ghost']);
   // A label is the whole word: a longer key is another.
-  assert.deepEqual(keysOf('(@g) The cat sat.\n\nSee @g2, @g:1, @{g} and @G.\n'), ['g', 'g2', 'g:1', 'G']);
+  assert.deepEqual(keysOf('(@g) The cat sat.\n\nSee @g2, @g:1, @{g} and @G.\n'), ['g2', 'g:1', 'g', 'G']);
 });
 
 test('the body of a chunk Pandoc reads as a code span holds no citation', () => {

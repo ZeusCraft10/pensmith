@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   findCitations,
+  findFailedFences,
   findQuotes,
   findRawCitations,
   findUnparseableCitations,
@@ -487,6 +488,46 @@ test('quotes: a braced key that wraps a cluster leaves no citation text in the q
   }
   // Fewer than three quoted words are left, so no source is checked for it.
   assert.deepEqual(extractQuotes('Then "@{x [@y] z} two words" [@k].'), []);
+});
+
+test('quotes: the text of a quotation is as Pandoc prints it: its dashes, line breaks and footnote marks', () => {
+  const text = (quoted: string, rest = ''): string | undefined => findQuotes(`"${quoted}" [@k].${rest}`)[0]?.text;
+  assert.equal(text('a 3--20 b c d'), 'a 3–20 b c d');
+  assert.equal(text('a---b c d'), 'a—b c d');
+  assert.equal(text('a ---- b c d'), 'a —- b c d');
+  assert.equal(text('a \\-- b c d'), 'a -- b c d');
+  // Code and a formula keep theirs, and an entity's dash is what it names.
+  assert.equal(text('a `x--y` b c d'), 'a `x--y` b c d');
+  assert.equal(text('a $x--y$ b--c d'), 'a $x--y$ b–c d');
+  assert.equal(text('it cost $5--10 and $6 b'), 'it cost $5–10 and $6 b');
+  assert.equal(text('a &ndash; b c'), 'a – b c');
+  // A <br> is a space where one stands beside it, and as typed where none does.
+  assert.equal(text('a b <br> c d'), 'a b c d');
+  assert.equal(text('a b<br/>\nc d'), 'a b c d');
+  assert.equal(text('a b<br>c d'), 'a b<br>c d');
+  // A mark a definition surely defines prints a number there, and joins nothing on its two sides.
+  const NOTE = '\n\n[^n]: A note.\n[^1]: Another.\n';
+  assert.equal(text('a b[^n] c d', NOTE), 'a b c d');
+  assert.equal(text('a b c d.[^n]', NOTE), 'a b c d');
+  assert.equal(text('a b-[^n]- c d', NOTE), 'a b-- c d');
+  assert.equal(text('a b[^n][^1], c d', NOTE), 'a b, c d');
+  assert.deepEqual(findQuotes(`"a b[^n] c[^1] d" [@k].${NOTE}`)[0]?.notes, ['n', '1']);
+  // A mark with no definition, one between a number's digits or a word's
+  // letters, before a sign and its number, in code, in a formula and in a
+  // bracket stay as typed.
+  assert.equal(text('a b[^n] c d'), 'a b[^n] c d');
+  assert.equal(findQuotes('"a b[^n] c d" [@k].')[0]?.notes, undefined);
+  for (const kept of ['a 5[^n]3 c d', 'a b[^n]c d', 'a b[^n]-3 c d', 'a `b[^n]` c d', 'a $b[^n]$ c d', 'a [b[^n]] c d', 'a b\\[^n] c d', 'a b^[^n] c d', 'a b[^n](c) d']) {
+    assert.match(text(kept, NOTE) ?? '', /\[\^n\]/, kept);
+  }
+});
+
+test('failed fences: each is found with its line and the fence to write, and a fence inside a code block is not', () => {
+  assert.deepEqual(findFailedFences('Text.\n\n```{r, echo=FALSE}\nx\n```\n\n- ~~~ {python}\n'), [
+    { line: 3, typed: '```{r, echo=FALSE}', write: '```r' },
+    { line: 7, typed: '~~~ {python}', write: '~~~python' },
+  ]);
+  assert.deepEqual(findFailedFences('```r\nx\n```\n\n```{.r}\n~~~{r}\n```\n\n    ```{r}\n'), []);
 });
 
 // A DOI, an arXiv ID or a PubMed ID in a link is the identifier of a work

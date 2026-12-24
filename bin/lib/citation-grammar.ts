@@ -1379,6 +1379,25 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
   return out;
 }
 
+// A line that opens with a fence's run, in a list item or a quote too, up to
+// its info string; and the first name in one that is no info string.
+const ANY_FENCE = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*(`{3,}(?!`)(?=[^`]*$)|~{3,}(?!~))(.*)$/;
+const FENCE_LANGUAGE = /[\p{L}][\p{L}\p{N}_+#-]*/u;
+
+/**
+ * The fences of `md` that open no code block, for what stands after their run
+ * (FENCE_INFO): Pandoc prints the lines under one as text or as a code span.
+ * Each with its line, what is typed there, and the fence that would open one.
+ */
+export function findFailedFences(md: string): Array<{ line: number; typed: string; write: string }> {
+  const { blockCode } = structureOf(md);
+  return mdLines(md).flatMap(({ start, text }, i) => {
+    const fence = ANY_FENCE.exec(text);
+    if (!fence || FENCE_INFO.test(fence[2]!) || inSorted(blockCode, start)) return [];
+    return [{ line: i + 1, typed: `${fence[1]}${fence[2]}`.trim(), write: `${fence[1]}${FENCE_LANGUAGE.exec(fence[2]!)?.[0] ?? ''}` }];
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Where a block surely opens
 // ---------------------------------------------------------------------------
@@ -2402,6 +2421,12 @@ function mayBeInBrackets(text: string): boolean {
 /** Whether `text`, a paragraph, may be part of a table, which cuts its lines into cells before it reads them: it has a bar, or a line that may be a table's rule. */
 function mayBeInTable(text: string): boolean {
   return text.includes('|') || text.split('\n').some((line) => DASHES_END.test(line) && !STARTS_WITH_WORD.test(line));
+}
+
+/** Whether `md` writes `key` as an example list's marker at the start of a line, wherever the line stands: `(@good) ...`, `@good. ...`. */
+export function writtenAsExample(md: string, key: string): boolean {
+  const label = key.replace(/[^\p{L}\p{N}]/gu, '\\$&');
+  return new RegExp(String.raw`^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*(?:\(@${label}\)|@${label}[.)])(?=\s|$)`, 'm').test(md);
 }
 
 // What surely ends a key right after it: nothing, or a character that neither
@@ -4666,12 +4691,15 @@ const SENTENCE_CLOSERS: ReadonlySet<string> = new Set([...CLOSING_MARKS, ')', ']
  * typed) and whether it is typed as a character reference; null where none
  * may. In a draft (`references`) a mark may be typed as a character
  * reference; Pandoc's printed prose holds none. No mark opens at the end of
- * a line, or before a space unless its language sets it off with one.
+ * a line, or before a space unless its language sets it off with one. A note
+ * right after the mark (`notes`, as quotationsInPlainMarks has them) prints
+ * its number there, so the mark opens.
  */
 function markOpeningAt(
   md: string,
   i: number,
   references: boolean,
+  notes?: ReadonlyMap<number, number>,
 ): { mark: QuoteMark; width: number; key: string; reference: boolean } | null {
   let key = md[i]!;
   let width = 1;
@@ -4685,6 +4713,7 @@ function markOpeningAt(
     mark = QUOTE_MARKS[key];
   }
   if (!mark) return null;
+  if (notes?.has(i + width)) return { mark, width, key, reference };
   const next = md[i + width];
   if (next === undefined || next === '\n' || (!mark.spaced && /\s/.test(next))) return null;
   return { mark, width, key, reference };
@@ -4793,7 +4822,7 @@ export function quotationsInPlainMarks(
   const opensNestedDouble = (i: number, within: readonly [number, number] | undefined): boolean => {
     if (!within || (i > within[0] && !/[\s(\[,;:]/.test(text[i - 1]!))) return false;
     const next = text[i + 1];
-    return next !== undefined && !/[\s”]/.test(next) && inPandocQuotation(within);
+    return next !== undefined && (notes.has(i + 1) || !/[\s”]/.test(next)) && inPandocQuotation(within);
   };
   // Most prose holds none of those marks, or only in quotations Pandoc reads,
   // and then no character need be read.
@@ -4812,7 +4841,7 @@ export function quotationsInPlainMarks(
         i = noteEnd - 1;
         continue;
       }
-      const plain = markOpeningAt(text, i, false);
+      const plain = markOpeningAt(text, i, false, notes);
       if (!plain && text[i] !== '”') continue;
       const within = citationTextAt(i);
       const opening = plain ?? (opensNestedDouble(i, within) ? NESTED_DOUBLE_OPENING : null);

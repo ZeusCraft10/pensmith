@@ -18,8 +18,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FABRICATED_QUOTE, JSLIS_BIB, verifySection, VISIBLE_ISLANDS_BIB, WROCHNA_NOTE_BIB, type VerifiedSection } from './lib/verify-cli.js';
+import { FABRICATED_QUOTE, JSLIS_BIB, verifySection, verifySectionAsync, VISIBLE_ISLANDS_BIB, WROCHNA_NOTE_BIB, type VerifiedSection } from './lib/verify-cli.js';
 import { needsTool, pathWithoutPandoc } from './lib/export-fixture.js';
+import { NOTE_MARKS_KEPT, NOTE_MARKS_LEFT_OUT, NOTE_MARKS_PRINTED, type Form } from './lib/citation-text-forms.js';
+import { mapPool } from './lib/map-pool.js';
 
 const BIB = VISIBLE_ISLANDS_BIB('islands') + WROCHNA_NOTE_BIB;
 
@@ -597,5 +599,55 @@ for (const [label, env] of LEGS) {
   });
   test(`verify ${label}: a stop inside another quotation's words ends no sentence, and one that closes the quotation does`, tool, () => {
     verifyCases(INSIDE_A_QUOTATION, env);
+  });
+
+  test(`verify ${label}: a range typed with -- is compared with the source as the dash Pandoc prints`, tool, () => {
+    const pages = (range: string): VerifiedSection => verifySection(
+      '# Introduction\n\nThe note cites a symposium paper printed in ' +
+        `"Salt Lake City, UT, USA, January 5-8, 2020. SIAM, 2020, pp. ${range}" [@wrochna2022, p. 9].\n`, BIB, env);
+    const faithful = pages('1479--1495');
+    assert.equal(faithful.status, 0, faithful.out);
+    assert.deepEqual(rows(faithful), [['wrochna2022', 'OK']], faithful.out);
+    const changed = pages('1479--1496');
+    assert.equal(changed.status, 2, changed.out);
+    assert.deepEqual(rows(changed), [['wrochna2022', 'NOT_FOUND']], changed.out);
+  });
+
+  test(`verify ${label}: a line break typed as <br> with a space beside it is the space Pandoc prints`, tool, () => {
+    const broken = ISLANDS_SAYS.replace('question by', 'question <br> by');
+    const v = verifySection(`# Introduction\n\nThey write "${broken}" [@islands].\n`, BIB, env);
+    assert.equal(v.status, 0, v.out);
+    assert.deepEqual(rows(v), [['islands', 'OK']], v.out);
+  });
+
+  const quotationsOf = async (forms: readonly Form[], check: (v: VerifiedSection, name: string) => void): Promise<void> => {
+    await mapPool(forms, 4, async ([name, draft]) => check(await verifySectionAsync(`# Introduction\n\n${draft}`, BIB, env), name));
+  };
+
+  test(`verify ${label}: a footnote mark is no word of the quotation it stands in where Pandoc surely reads the note`, tool, async () => {
+    await quotationsOf(NOTE_MARKS_LEFT_OUT, (v, name) => {
+      assert.equal(v.status, 0, `${name}: ${v.out}`);
+      assert.deepEqual(rows(v), [['islands', 'OK']], name);
+    });
+    const end = verifySection(`# Introduction\n\nThey write "${ISLANDS_SAYS}[^1]" [@islands].\n\n[^1]: Emphasis added.\n`, BIB, env);
+    assert.equal(end.status, 0, end.out);
+    assert.deepEqual(rows(end), [['islands', 'OK']], end.out);
+  });
+
+  test(`verify ${label}: a footnote mark Pandoc prints as typed, or may, is part of the quotation, which is not in the source`, tool, async () => {
+    await quotationsOf([...NOTE_MARKS_PRINTED, ...NOTE_MARKS_KEPT], (v, name) => {
+      assert.equal(v.status, 2, `${name}: ${v.out}`);
+      assert.ok(v.record.quotes.some((q) => q.citekey === 'islands' && q.verdict === 'NOT_FOUND'), `${name}: ${JSON.stringify(rows(v))}`);
+    });
+  });
+
+  test(`verify ${label}: a made-up quotation that opens with a footnote mark is read, whatever its quotation marks`, tool, async () => {
+    const [first, ...rest] = FABRICATED_QUOTE.split(' ');
+    const madeUp = `[^1]${first} ${rest.slice(0, 2).join(' ')}[^1] ${rest.slice(2).join(' ')}`;
+    const marks = [['"', '"'], ['“', '”'], ['&ldquo;', '&rdquo;'], ['„', '“'], ['«', '»']] as const;
+    await quotationsOf(marks.map(([a, b]): Form => [a, `They write ${a}${madeUp}${b} [@islands].\n\n[^1]: A note.\n`]), (v, name) => {
+      assert.equal(v.status, 2, `${name}: ${v.out}`);
+      assert.deepEqual(rows(v), [['islands', 'NOT_FOUND']], name);
+    });
   });
 }

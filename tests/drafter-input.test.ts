@@ -85,6 +85,25 @@ test('draft problems: keys outside the section\'s sources, citations typed as te
   assert.deepEqual(draftProblems({ draft: 'The argument in brief.', gaps: [] }, []), [], 'a section with no sources may cite none');
 });
 
+test('draft problems: a code fence Pandoc does not read is named, with the fence to write', () => {
+  const draft = (fence: string, close = '```'): { draft: string; gaps: [] } => ({ draft: `Attention replaced recurrence [@vaswani2017].\n\n${fence}\nx <- lru_cache(y)\n${close}\n`, gaps: [] });
+  for (const [typed, write] of [
+    ['```{r}', '```r'], ['```{r setup, include=FALSE}', '```r'], ['```{python}', '```python'], ['```python title="islands.py"', '```python'],
+    ['```js filename', '```js'], ['```{=latex}', '```latex'], ['```}', '```'], ['  ```{r}', '```r'], ['- ```{r}', '```r'], ['> ```{r}', '```r'],
+  ] as const) {
+    const problems = draftProblems(draft(typed), ['vaswani2017']);
+    assert.equal(problems.length, 1, `${typed}: ${problems.join('\n')}`);
+    assert.ok(problems[0]!.startsWith('line 3\'s ```') && problems[0]!.includes('is not a code fence'), problems[0]);
+    assert.ok(problems[0]!.includes(`write ${write}`), problems[0]);
+  }
+  assert.match(draftProblems(draft('~~~{r}', '~~~'), ['vaswani2017']).join(), /write ~~~r/);
+  // What it says to write is a fence.
+  for (const fence of ['```', '```r', '```{.r}', '```{.r .numberLines}', '``` python']) assert.deepEqual(draftProblems(draft(fence), ['vaswani2017']), [], fence);
+  // A chunk typed inside a code block is code, and so is a span on one line.
+  assert.deepEqual(draftProblems(draft('````\n```{r}', '```\n````'), ['vaswani2017']), []);
+  assert.deepEqual(draftProblems({ draft: '```{r}``` opens a chunk [@vaswani2017].', gaps: [] }, ['vaswani2017']), []);
+});
+
 test('the section-drafter prompt\'s own example is a draft the schema and the checks accept', () => {
   const text = readFileSync(new URL('../templates/prompts/section-drafter.md', import.meta.url), 'utf8');
   const example = /```json\n([\s\S]*?)\n```/.exec(text)?.[1];

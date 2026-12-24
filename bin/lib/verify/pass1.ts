@@ -65,6 +65,7 @@ import {
   rawCitationsInProse,
   rawCitationsInTypedMath,
   volumesInFormulas,
+  writtenAsExample,
   type PrintedProse,
   type RawCitation,
   type RawCitationKind,
@@ -761,6 +762,14 @@ export async function runPass1(
     // text (a handle), the fix is an escape, not a new source.
     if (r.verdict === 'FABRICATED' && !bib.entries.has(ck) && !bracketed.has(ck)) {
       r.reason += ` — if @${ck} is not a citation, write it as \\@${ck}`;
+    }
+    // An example list's label is no citation only where a list surely starts
+    // and the label stands outside brackets: say so where the key is written
+    // as one, since that is what the author can change.
+    if (r.verdict === 'FABRICATED' && !bib.entries.has(ck) && writtenAsExample(draftMd, ck)) {
+      r.reason += ` — if (@${ck}) labels an example list, start the list at the margin after a blank line, ` +
+        'with no raw HTML, TeX command, or unclosed table, fence or rule line above it, give it a label of letters and digits, ' +
+        'and refer to it outside square brackets';
     }
     if (i >= keys.length) r.reason += ' (Pandoc reads this citation where the verifier did not, so it was checked from Pandoc\'s reading)';
     results.push(r);
