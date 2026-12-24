@@ -55,7 +55,11 @@ const proseArb: fc.Arbitrary<Piece> = fc
 const docArb = fc.array(fc.oneof(clusterArb, narrativeArb, proseArb, proseArb), { minLength: 1, maxLength: 12 }).chain((pieces) =>
   fc.array(fc.constantFrom(' ', ' ', '\n\n'), { minLength: pieces.length, maxLength: pieces.length }).map((seps) => {
     let text = '';
-    for (let i = 0; i < pieces.length; i += 1) text += pieces[i]!.text + seps[i]!;
+    for (let i = 0; i < pieces.length; i += 1) {
+      // `@key. ` with text after it opens an example list where it opens a block, and is no citation there.
+      const opensList = /(?:^|\n\n)$/.test(text) && /^@[\w-]+\. /.test(pieces[i]!.text);
+      text += (opensList ? 'As ' : '') + pieces[i]!.text + seps[i]!;
+    }
     return { text, keys: [...new Set(pieces.flatMap((p) => p.keys))] };
   }),
 );
