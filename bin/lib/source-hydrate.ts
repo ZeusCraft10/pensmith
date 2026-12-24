@@ -1900,7 +1900,9 @@ const FOOTNOTE_REST = new RegExp(String.raw`${THIS_WORK}|\b(?:${FOOTNOTE_WORDS})
 function footnoteRest(lines: readonly string[], i: number): boolean {
   const kind = i > 0 ? supplementToKind(lines[i - 1]!) : undefined;
   if (kind === undefined) return false;
-  return kind === 'spaced' ? FOOTNOTE_REST.test(lines[i]!) : THIS_WORK_RUN.test(runKey(lines[i]!)) || LABEL_FOOTNOTE_RUN.test(runKey(lines[i]!));
+  if (kind === 'spaced') return FOOTNOTE_REST.test(lines[i]!);
+  const run = runKey(lines[i]!);
+  return THIS_WORK_RUN.test(run) || LABEL_FOOTNOTE_RUN.test(run);
 }
 
 /**
