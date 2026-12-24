@@ -15,9 +15,10 @@
 // that may have reached the API with no answer, or that the API (or a gateway
 // before it) answered with another 5xx, which may have come after the model
 // worked on it. A request that never left (a refused certificate or tunnel)
-// is neither sent again nor charged. A stream that fails
-// partway is charged the usage it reported, its output raised to what it had
-// streamed (its total arrives only in its last event).
+// is neither sent again nor charged. A stream that fails after its head arrived
+// is charged the usage it reported, its output raised to what it had streamed
+// (its total arrives only in its last event); one that reported nothing is
+// charged the call's estimate.
 //
 // No temperature, top_p or top_k is sent (current models refuse them), and the
 // last turn is always the user's (no prefill). Thinking is left at the
@@ -37,6 +38,7 @@ import {
   failureText,
   serverStatusError,
   timeoutError,
+  unansweredError,
   withStreamedOutput,
   type Effort,
   type GenerateRequest,
@@ -214,8 +216,26 @@ function firstFailure(err: unknown): string {
   return failureText(causeChain(err).at(-1)?.message ?? String(err));
 }
 
+/** The error for an answer whose head arrived and that then stopped before it was whole (`detail` says how). */
+function stoppedPartwayError(model: string, detail: string, cause: unknown): ProviderError {
+  return unansweredError(
+    mayHaveReachedServer(cause) ? 'connection' : 'server',
+    `the Anthropic API's answer from ${model} stopped partway (${detail}); nothing was saved. The request was not sent again, ` +
+    'because it may still be billed; what it used so far, or failing that its estimated cost, is counted in .paper/COSTS.jsonl. Run the step again.',
+    cause,
+  );
+}
+
+/** How far a stream had got when it failed. */
+interface Reached {
+  /** The response head arrived, so the request reached the API. */
+  head: boolean;
+  /** message_start arrived and reported what the call used so far. */
+  started: boolean;
+}
+
 /** A pensmith error for what the SDK threw. */
-function providerError(err: unknown, model: string, timeoutMs: number): GenerationError {
+function providerError(err: unknown, model: string, timeoutMs: number, reached: Reached): GenerationError {
   if (err instanceof GenerationError) return err;
   const missed = missedDeadline(err);
   if (missed) return timeoutError(missed, model, timeoutMs, err);
@@ -236,17 +256,26 @@ function providerError(err: unknown, model: string, timeoutMs: number): Generati
     if (status === 404) return new ProviderError('not_found', status, `the Anthropic API does not know the model "${model}" (HTTP 404). Check defaultModel and the role models in runtime.json.`, { cause: err });
     if (status === 429) return new ProviderError('rate_limited', status, `the Anthropic API is rate limiting this key and kept refusing after retries (HTTP 429): ${detail}`, { cause: err });
     if (status === null) {
-      // An error event in a stream that had started: the SDK does not retry it.
+      // An error event in a stream whose head had arrived: the SDK does not retry it. Before message_start
+      // an overloaded_error says the API was too busy to begin, as a 529 does; any other error may have
+      // come after the model worked, so its estimate is charged where the stream reported nothing.
+      const counted = reached.started ? 'what it used so far is counted in .paper/COSTS.jsonl'
+        : overloaded ? 'as it had not started its answer, nothing is charged'
+          : 'as it had not reported what it used, its estimated cost is counted in .paper/COSTS.jsonl';
       return new ProviderError(overloaded ? 'overloaded' : 'server', null,
         `the Anthropic API stopped ${model}'s answer partway with ${apiType ?? 'an error'}${overloaded ? ' (it is overloaded)' : ''}; ` +
-        'nothing was saved, and what it used so far is counted in .paper/COSTS.jsonl. ' +
-        `Run the step again${overloaded ? ' in a few minutes' : ''}.`, { cause: err });
+        `nothing was saved, and ${counted}. ` +
+        `Run the step again${overloaded ? ' in a few minutes' : ''}.`, { cause: err, mayHaveBilled: !reached.started && !overloaded });
     }
     // The status decides: only a 529 is the API too busy to start. Any other 5xx may have come after the model worked, whatever its body says.
     if (mayFollowWork(status)) return serverStatusError(status, 'the Anthropic API', detail, err);
     if (status === 529 || overloaded) return new ProviderError('overloaded', status, `the Anthropic API is overloaded and kept refusing after retries (HTTP ${status}). Try again in a few minutes.`, { cause: err });
     return new ProviderError('bad_request', status, `the Anthropic API refused the request${status ? ` (HTTP ${status})` : ''}: ${detail}`, { cause: err });
   }
+  // Whatever else fails once the head has arrived (the body ends before message_stop, or breaks) stopped an
+  // answer the API had begun. One that breaks before any head may still have been sent.
+  if (reached.head) return stoppedPartwayError(model, firstFailure(err), err);
+  if (mayHaveReachedServer(err)) return brokenConnectionError('the Anthropic API', firstFailure(err), err);
   return new GenerationError('LLM_FAILED', `the Anthropic request failed: ${err instanceof Error ? err.message : String(err)}`, 1, { cause: err });
 }
 
@@ -265,13 +294,22 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
       });
       const stream = client.beta.messages.stream(anthropicParams(req));
       // This SDK's stream does not keep stop_details, which says why a refusal happened.
-      const seen: { stopDetails: StopDetails | null; streamedChars: number } = { stopDetails: null, streamedChars: 0 };
-      stream.on('streamEvent', (event) => {
-        const delta = (event as { delta?: { stop_details?: StopDetails | null; text?: unknown; thinking?: unknown } }).delta;
+      const seen: {
+        stopDetails: StopDetails | null;
+        streamedChars: number;
+        /** The SDK's running snapshot of the message, as the last event left it. */
+        snapshot: { model?: string; usage?: RawUsage | null; content?: ReadonlyArray<{ type: string }> } | undefined;
+        headArrived: boolean;
+      } = { stopDetails: null, streamedChars: 0, snapshot: undefined, headArrived: false };
+      stream.on('connect', () => { seen.headArrived = true; });
+      stream.on('streamEvent', (event, snapshot) => {
+        const { delta } = event as { delta?: { stop_details?: StopDetails | null; text?: unknown; thinking?: unknown } };
+        // The SDK drops its snapshot when a body ends without a message_stop, and this keeps the last one.
+        seen.snapshot = snapshot;
         if (event.type === 'message_delta' && delta?.stop_details) seen.stopDetails = delta.stop_details;
         if (event.type === 'content_block_delta') {
           // A stream reports its output total only at the end; a failed one is charged what it sent.
-          // Counted as it arrives: the SDK drops its snapshot of the message when a body ends without one.
+          // Counted as it arrives: the snapshot is the SDK's, and a server may leave its fields out.
           for (const part of [delta?.text, delta?.thinking]) if (typeof part === 'string') seen.streamedChars += part.length;
         }
       });
@@ -280,8 +318,8 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
       try {
         message = await stream.finalMessage();
       } catch (err) {
-        const failure = providerError(err, req.model, timeoutMs);
-        const partial = stream.currentMessage;
+        const partial = stream.currentMessage ?? seen.snapshot;
+        const failure = providerError(err, req.model, timeoutMs, { head: seen.headArrived, started: Boolean(partial?.usage) });
         const chars = Math.max(seen.streamedChars, snapshotChars(partial));
         failure.usage = withStreamedOutput(usageRows(partial, req.model), chars, partial?.model || req.model);
         throw failure;

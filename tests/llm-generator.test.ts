@@ -202,15 +202,17 @@ test('an answer that does not start within the deadline is a timeout, and the re
 
 /**
  * Run `fn` against a local server on 127.0.0.1 that answers every request
- * with `events` and then goes quiet (MockAgent cannot stall a body halfway).
- * `fn` gets the server's base URL; the requests go to it directly.
+ * with `events` and then goes quiet, or, with `ending: 'reset'`, hangs up
+ * once they are sent (MockAgent cannot stall or cut a body halfway). `fn`
+ * gets the server's base URL; the requests go to it directly.
  */
-async function quietServer<T>(events: string, fn: (base: string) => Promise<T>): Promise<T> {
+async function quietServer<T>(events: string, fn: (base: string) => Promise<T>, ending: 'quiet' | 'reset' = 'quiet'): Promise<T> {
   const server = createServer((req, res) => {
     req.resume();
     req.on('end', () => {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.write(events);
+      // The hang-up comes after the head and the events are on the wire.
+      res.write(events, () => { if (ending === 'reset') setTimeout(() => req.socket.destroy(), 50); });
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -410,7 +412,84 @@ test('a stream whose body ends partway, with no message_stop, is charged the out
   });
   const rows = costRows(root);
   assert.equal(rows.length, 1, 'the partial answer is on the ledger');
+  assert.equal(rows[0]!['inputTokens'], 1200, 'the input message_start reported is charged too');
   assert.ok(Number(rows[0]!['outputTokens']) >= Math.ceil(text.length / CHARS_PER_TOKEN), `output charged: ${JSON.stringify(rows[0])}`);
+});
+
+// Where a stream that failed after its head is charged: what message_start and
+// message_delta reported is kept even when the SDK has dropped its snapshot, and
+// a stream that never got as far as a message_start is charged its estimate.
+const STARTED = messageStream({ blocks: [], stopReason: 'end_turn', inputTokens: 1200 }).split('event: message_delta')[0]!;
+
+test('a stream whose body ends right after message_start is charged its input, and says it stopped partway', async () => {
+  answerMessages({ body: STARTED });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
+    assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+    assert.match(e.message, /partway/, e.message);
+    assert.match(e.message, /stream ended without producing a Message/, 'the SDK\'s words are kept as the detail');
+    assert.equal(e.mayHaveBilled, true);
+    return true;
+  });
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['inputTokens'], 1200);
+});
+
+test('a stream that reported its output and lost only message_stop is charged what it reported, thinking or not', async () => {
+  const body = messageStream({
+    blocks: [{ type: 'thinking', thinking: '' }, { type: 'text', text: 'Coherence persists.' }],
+    stopReason: 'end_turn', inputTokens: 20_000, outputTokens: 500,
+  }).split('event: message_stop')[0]!;
+  answerMessages({ body });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => e instanceof ProviderError && /partway/.test(e.message));
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['inputTokens'], 20_000);
+  assert.equal(rows[0]!['outputTokens'], 500, 'the total message_delta reported, not the step\'s expected output');
+  assert.equal(rows[0]!['estimated'], undefined, 'nothing about it is estimated');
+});
+
+test('an answer whose head arrives and whose body is empty is charged its estimate', async () => {
+  answerMessages({ body: '' });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
+    assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+    assert.match(e.message, /partway/, e.message);
+    assert.equal(e.mayHaveBilled, true);
+    return true;
+  });
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['estimated'], true);
+  assert.equal(rows[0]!['outputTokens'], 10_000, 'the write role\'s expected output');
+});
+
+// An error event is the API saying it stopped. Before message_start, an
+// overloaded_error says it was too busy to begin, as a 529 does; any other
+// type may have come after the model worked on the request.
+test('an overloaded_error before message_start is not charged, and says so', async () => {
+  answerMessages({ body: sse([{ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }]) });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
+    assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+    assert.equal(e.kind, 'overloaded');
+    assert.equal(e.mayHaveBilled, false);
+    assert.doesNotMatch(e.message, /counted in/, 'it claims no row');
+    assert.match(e.message, /nothing is charged/);
+    return true;
+  });
+  assert.deepEqual(costRows(root), []);
+});
+
+test('an api_error before message_start is charged its estimate, and says so', async () => {
+  answerMessages({ body: sse([{ type: 'error', error: { type: 'api_error', message: 'Internal server error' } }]) });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
+    assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+    assert.equal(e.mayHaveBilled, true);
+    assert.match(e.message, /estimated cost is counted in \.paper\/COSTS\.jsonl/);
+    return true;
+  });
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['estimated'], true);
 });
 
 // A server that only claims to speak the Messages API (one reached through a

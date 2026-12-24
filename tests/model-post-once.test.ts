@@ -245,6 +245,20 @@ test('an Anthropic answer that stalls after its head, with no event, is sent onc
   assert.equal(rows[0]!['outputTokens'], 10_000);
 });
 
+test('an Anthropic connection that closes after its head, with no event, is sent once, and charged its estimate', async () => {
+  await failingServer('close-after-head', async (base, hits) => {
+    const e = await anthropicFailure(base);
+    assert.match(e.message, /partway/, e.message);
+    assert.match(e.message, /counted in \.paper\/COSTS\.jsonl/);
+    assert.doesNotMatch(e.message, /could not reach|did not answer within/);
+    assert.equal(e.mayHaveBilled, true);
+    assert.equal(hits(), 1, 'the SDK was not let send it again');
+  });
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['estimated'], true);
+});
+
 // A request that never left the machine is not billed. The SDK's failure for
 // it was reported as "broke after the request was sent", and charged.
 const ANTHROPIC_HOST_TEXT = /could not reach the Anthropic API/;
