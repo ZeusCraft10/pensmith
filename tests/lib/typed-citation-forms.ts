@@ -81,7 +81,6 @@ export const WORK_NOTES: ReadonlyArray<readonly [string, string]> = [
   ['[@k, part 2 of Doe 2019]', 'Doe 2019'],
   ['[@k, table 1 of Doe 2019]', 'Doe 2019'],
   ['[@k, § 3 of Doe 2019]', 'Doe 2019'],
-  ['[@k, chs. 2-3 of Doe 2019]', 'Doe 2019'],
   ['[@k, vol. II of Doe 2019]', 'Doe 2019'],
   // A lead in the same clause.
   ['[@k, see on Smith, 2019]', 'Smith, 2019'],

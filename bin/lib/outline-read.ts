@@ -17,7 +17,7 @@ import { existsSync } from 'node:fs';
 import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomic-write.js';
 import path from 'node:path';
 import { z } from 'zod';
-import { findCitations, findRawCitations, findUnparseableCitations, isReferenceHeading } from './citation-grammar.js';
+import { bracketEscape, findCitations, findRawCitations, findUnparseableCitations, isReferenceHeading } from './citation-grammar.js';
 import { parseOutline, type ParsedOutline, type ParsedOutlineSection } from './outline-parse.js';
 import { paperDir, paperOutlineFile, SLUG_MAX, SLUG_RE } from './paths.js';
 import { isPlaceholderText } from './placeholder.js';
@@ -105,9 +105,34 @@ export function citationIn(text: string): string | null {
   const cites = findCitations(text);
   if (cites.length > 0) return `holds the citation ${cites[0]!.raw}`;
   const raw = findRawCitations(text, cites)[0];
-  if (raw) return `reads as a citation (${raw.kind}: ${raw.raw})`;
+  if (raw) {
+    const escape = escapeThatClears(text);
+    return `reads as a citation (${raw.kind}: ${raw.raw})${escape === null ? '' : `; if it is not a citation, write its bracket as ${escape}`}`;
+  }
   const broken = findUnparseableCitations(text, cites)[0];
   if (broken) return `holds a citation bracket (${broken.raw})`;
+  return null;
+}
+
+/**
+ * How to write the brackets of `text`, a heading that reads as a typed
+ * citation, so that it holds none, or null where no escaped bracket does that.
+ */
+function escapeThatClears(text: string): string | null {
+  const escapes = new Set<string>();
+  let escaped = text;
+  // A heading holds few brackets: each round escapes one.
+  for (let round = 0; round < 10; round += 1) {
+    const cites = findCitations(escaped);
+    if (cites.length > 0 || findUnparseableCitations(escaped, cites).length > 0) return null;
+    const row = findRawCitations(escaped, cites)[0];
+    if (row === undefined) return [...escapes].map((e) => `\`${e}\``).join(' or ');
+    const escape = bracketEscape(row.raw);
+    if (escape === null) return null;
+    const at = row.start + row.raw.indexOf(escape[1]!);
+    escaped = `${escaped.slice(0, at)}\\${escaped.slice(at)}`;
+    escapes.add(escape);
+  }
   return null;
 }
 
@@ -288,9 +313,18 @@ export function readOutline(root: string): OutlineRead {
  * as last checked. Null when there is no usable list.
  */
 export function lastCheckedOutline(root: string): (ParsedOutline & { stored: StoredOutline | null }) | null {
-  const r = readOutline(root);
+  return checkedList(readOutline(root));
+}
+
+/** lastCheckedOutline of an outline already read. */
+export function checkedList(r: OutlineRead): (ParsedOutline & { stored: StoredOutline | null }) | null {
   if (r.ok) return r.outline;
   return r.problem === 'edited' ? asParsed(r.stored) : null;
+}
+
+/** Why an outline that is there cannot be used, with its file's problem, or null for any other. */
+export function unusableOutlineWhy(r: OutlineRead): string | null {
+  return !r.ok && r.problem === 'invalid' ? `the outline cannot be used: ${r.detail} — fix it, or run \`pensmith outline\`` : null;
 }
 
 /** readOutline, for callers that stop on any problem: the list, or an Error naming the reason. */

@@ -85,7 +85,7 @@ export const argumentChecks: ArgumentChecks = {
     if (waveModeOf(args['n'])) return maxParallelProblem(args['max-parallel']);
     const num = sectionNumberOrWhy('write', args['n']);
     if (num.n === null) return num.why;
-    return maxParallelProblem(args['max-parallel']) ?? sectionSlugProblem('write', root, num.n, args['slug'], outline?.());
+    return maxParallelProblem(args['max-parallel']) ?? sectionSlugProblem('write', root, num.n, args['slug'], outline);
   },
   reads: readDrafts,
 };

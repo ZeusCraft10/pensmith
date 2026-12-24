@@ -13,7 +13,7 @@
 
 import { isEngineSlug } from './actions/attention.js';
 import { EXIT_REFUSED } from './exit-codes.js';
-import { lastCheckedOutline } from './outline-read.js';
+import { checkedList, lastCheckedOutline, readOutline, unusableOutlineWhy, type OutlineRead } from './outline-read.js';
 import { SLUG_MAX, SLUG_RE, projectRoot } from './paths.js';
 import { quotedText } from './printable.js';
 
@@ -60,6 +60,9 @@ export function sectionNumberArg(verb: string, raw: unknown): number | null {
 
 type OutlineList = { sections: ReadonlyArray<{ n: number; slug: string }> } | null;
 
+/** A reader of the paper's section list, and why there is none where the outline is unusable. */
+export type OutlineReader = (() => ReturnType<typeof lastCheckedOutline>) & { unusable: () => string | null };
+
 /**
  * A reader of the paper's section list (lastCheckedOutline) that reads it once,
  * when first asked, and hands the same list to every later ask. A command that
@@ -67,9 +70,16 @@ type OutlineList = { sections: ReadonlyArray<{ n: number; slug: string }> } | nu
  * a list that changes in between cannot pass the check and then be found
  * without the section.
  */
-export function outlineReadOnce(root: string): () => ReturnType<typeof lastCheckedOutline> {
-  let read: { list: ReturnType<typeof lastCheckedOutline> } | undefined;
-  return () => (read ??= { list: lastCheckedOutline(root) }).list;
+export function outlineReadOnce(root: string): OutlineReader {
+  let read: { outline: OutlineRead; list: ReturnType<typeof lastCheckedOutline> } | undefined;
+  const once = (): NonNullable<typeof read> => {
+    if (read === undefined) {
+      const outline = readOutline(root);
+      read = { outline, list: checkedList(outline) };
+    }
+    return read;
+  };
+  return Object.assign(() => once().list, { unusable: () => unusableOutlineWhy(once().outline) });
 }
 
 /**
@@ -81,6 +91,8 @@ export function sectionSlugOrWhy(
   n: number,
   explicitSlug?: unknown,
   outline?: OutlineList,
+  /** Why `outline` is no list, where its reader knows (outlineReadOnce). */
+  unusable?: () => string | null,
 ): { slug: string } | { slug: null; why: string } {
   const explicit = typeof explicitSlug === 'string' && explicitSlug.length > 0 ? explicitSlug : null;
   // A folder name is made from the slug, so one that is not a bare slug is
@@ -99,9 +111,17 @@ export function sectionSlugOrWhy(
   if (explicit !== null && !isEngineSlug(explicit)) {
     return { slug: null, why: `--slug is longer than ${SLUG_MAX} characters (it has ${explicit.length}): use a shorter section slug` };
   }
-  const list = outline === undefined ? lastCheckedOutline(paperRoot ?? projectRoot()) : outline;
+  let list = outline;
+  let why = unusable;
+  if (list === undefined) {
+    const read = readOutline(paperRoot ?? projectRoot());
+    list = checkedList(read);
+    why = () => unusableOutlineWhy(read);
+  }
   if (list === null) {
     if (explicit !== null) return { slug: explicit };
+    const problem = why?.() ?? null;
+    if (problem !== null) return { slug: null, why: `section ${n}: ${problem}` };
     return {
       slug: null,
       why: `section ${n} is not in the outline, so there is no such section — ` +
@@ -157,7 +177,7 @@ export interface ArgumentChecks {
    * `outline` is the section list, for a command that goes on to work with the list it was checked against
    * (outlineReadOnce); asked only if the check gets as far as a slug. Left out, the check reads the list itself.
    */
-  refusals: (args: Record<string, unknown>, root: string, outline?: () => OutlineList) => string | null;
+  refusals: (args: Record<string, unknown>, root: string, outline?: OutlineReader) => string | null;
   /**
    * The reads the command makes of the paper's files before it asks a model for anything, which refuse one that
    * is not where it belongs (a folder, a link out of `.paper/`) by throwing, as the command's own read does. A dry
@@ -174,8 +194,8 @@ const slugRefusal = (verb: string, why: string): string => `pensmith ${verb}: ${
  * `pensmith <verb> <n>`, or null when there is one (sectionSlugOrWhy). The
  * command prints it, and a dry run says it.
  */
-export function sectionSlugProblem(verb: string, paperRoot: string, n: number, explicitSlug?: unknown, outline?: OutlineList): string | null {
-  const r = sectionSlugOrWhy(paperRoot, n, explicitSlug, outline);
+export function sectionSlugProblem(verb: string, paperRoot: string, n: number, explicitSlug?: unknown, outline?: OutlineReader): string | null {
+  const r = sectionSlugOrWhy(paperRoot, n, explicitSlug, outline?.(), outline?.unusable);
   return r.slug === null ? slugRefusal(verb, r.why) : null;
 }
 

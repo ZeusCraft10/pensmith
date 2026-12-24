@@ -52,7 +52,9 @@ import {
   ESCAPED_PUNCT,
   escapedAt,
   findCitations,
+  bracketEscape,
   findRawCitations,
+  upperBound,
   findUnparseableCitations,
   identifiersInAddress,
   inSorted,
@@ -511,16 +513,38 @@ const FROM_BIB = 'from CITATIONS.bib (add it with `pensmith add` if it is missin
 const typedReason = (what: string, escape: string): string =>
   `${what}, which nothing checks — cite the work as [@key] ${FROM_BIB}; if it is not a citation, ${escape}`;
 
-/** Why each kind of citation typed as text blocks, and how to fix it. */
-const RAW_REASON: Readonly<Record<RawCitationKind, string>> = {
-  'doi': typedReason('a DOI typed as text', 'put it in backticks'),
-  'arxiv': typedReason('an arXiv ID typed as text', 'put it in backticks'),
-  'pmid': typedReason('a PubMed ID typed as text', 'put it in backticks'),
-  'author-year': typedReason('an author-year citation typed as text', 'write its bracket as \\('),
-  'numeric': typedReason('a numeric citation marker typed as text', 'write its bracket as \\['),
-  'reference': `a reference list typed into the draft, which nothing checks — cite each work it lists as [@key] ${FROM_BIB} ` +
-    `and leave it out: pensmith writes the reference list from CITATIONS.bib; ${NOT_A_REFERENCE_LIST}`,
+/** What a row of each kind that is no reference list is, as its reason names it. */
+const TYPED_WHAT: Readonly<Record<Exclude<RawCitationKind, 'reference'>, string>> = {
+  'doi': 'a DOI typed as text',
+  'arxiv': 'an arXiv ID typed as text',
+  'pmid': 'a PubMed ID typed as text',
+  'author-year': 'an author-year citation typed as text',
+  'numeric': 'a numeric citation marker typed as text',
 };
+
+const REFERENCE_REASON = `a reference list typed into the draft, which nothing checks — cite each work it lists as [@key] ${FROM_BIB} ` +
+  `and leave it out: pensmith writes the reference list from CITATIONS.bib; ${NOT_A_REFERENCE_LIST}`;
+
+/** How to write an author and year with no bracket that only looks like a citation. */
+const A_WORD_BETWEEN = 'put a word between the name and the year';
+
+/**
+ * Why `row`, a citation typed as text, blocks, and how to fix it. The way to
+ * write text that only looks like one fits the row: backticks for an
+ * identifier, the bracket the row has, and, for a name and year with no
+ * bracket, a word between them; an escaped comma is advised only where it
+ * clears the row (a name nothing marks as a work).
+ */
+function rawReason(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork'>): string {
+  if (row.kind === 'reference') return REFERENCE_REASON;
+  const what = TYPED_WHAT[row.kind];
+  if (isIdentifierKind(row.kind)) return typedReason(what, 'put it in backticks');
+  const bracket = row.bare ? null : bracketEscape(row.raw);
+  if (bracket !== null) return typedReason(what, `write its bracket as ${bracket}`);
+  if (row.kind === 'numeric') return typedReason(what, 'write its bracket as \\[');
+  const escape = row.bare && !row.namesWork ? `write \\, before the year, or ${A_WORD_BETWEEN}` : A_WORD_BETWEEN;
+  return typedReason(what, escape);
+}
 
 /**
  * Text as Pandoc prints it, to compare a spelling in the draft with the
@@ -569,18 +593,35 @@ const passesOnce = (left: Map<string, number>) => (printed: string): boolean => 
  * that wraps there.
  */
 function escapedBrackets(md: string): (printed: string) => boolean {
+  return escapedMarks(md, /\\[()[\]]/g);
+}
+
+/**
+ * The commas `md` escapes (`\,`), to tell which names and years in a
+ * citation's own text Pandoc prints that the draft says are none, as
+ * escapedBrackets does for brackets.
+ */
+function escapedCommas(md: string): (printed: string) => boolean {
+  return escapedMarks(md, /\\,/g);
+}
+
+/** The reading behind escapedBrackets and escapedCommas: the marks `escapes` matches, each escaped once. */
+function escapedMarks(md: string, escapes: RegExp): (printed: string) => boolean {
   let text = '';
   let from = 0;
-  // Where in `text` each escaped bracket stands that has passed no token yet.
-  let brackets: number[] = [];
+  // Where in `text` each escaped mark stands, in order, and which of them have passed a token.
+  const marks: number[] = [];
+  const passed = new Set<number>();
+  // Where the next search for a token starts: no earlier copy of it holds a mark left to pass it.
+  const searched = new Map<string, number>();
   const code = codeRanges(md);
   // An escaped space or line break is a space Pandoc prints.
   const printedPart = (part: string): string =>
     unspaced(printedText(part.replace(QUOTE_MARKERS, '\n').replace(/\\([\s\S])/g, (pair, c: string) => (/\s/.test(c) ? c : pair))));
-  for (const m of md.matchAll(/\\[()[\]]/g)) {
+  for (const m of md.matchAll(escapes)) {
     if (escapedAt(md, m.index) || inSorted(code, m.index)) continue;
     text += printedPart(md.slice(from, m.index));
-    brackets.push(text.length);
+    marks.push(text.length);
     text += m[0][1];
     from = m.index + 2;
   }
@@ -588,12 +629,18 @@ function escapedBrackets(md: string): (printed: string) => boolean {
   return (printed) => {
     const token = unspaced(printed);
     if (token === '') return false;
-    for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + 1)) {
-      const within = (b: number): boolean => b >= at && b < at + token.length;
-      if (!brackets.some(within)) continue;
-      brackets = brackets.filter((b) => !within(b));
+    for (let at = text.indexOf(token, searched.get(token) ?? 0); at >= 0; at = text.indexOf(token, at + 1)) {
+      let found = false;
+      for (let i = upperBound(marks, at - 1); i < marks.length && marks[i]! < at + token.length; i += 1) {
+        if (passed.has(i)) continue;
+        passed.add(i);
+        found = true;
+      }
+      if (!found) continue;
+      searched.set(token, at + 1);
       return true;
     }
+    searched.set(token, text.length);
     return false;
   };
 }
@@ -651,20 +698,34 @@ function escapedStops(md: string): (printed: string) => boolean {
   };
 }
 
+/** The draft's escapes, each passing the token it is asked about once. */
+interface DraftEscapes {
+  stopped: (printed: string) => boolean;
+  bracketed: (printed: string) => boolean;
+  commaed: (printed: string) => boolean;
+}
+
+/** The escapes of `md`, each kind read when first asked about. */
+function draftEscapes(md: string): DraftEscapes {
+  const lazy = (read: (md: string) => (printed: string) => boolean): ((printed: string) => boolean) => {
+    let passes: ((printed: string) => boolean) | undefined;
+    return (printed) => (passes ??= read(md))(printed);
+  };
+  return { stopped: lazy(escapedStops), bracketed: lazy(escapedBrackets), commaed: lazy(escapedCommas) };
+}
+
 /**
  * Whether the draft's escapes clear `row`, a row of Pandoc's prose, whose
  * token prints as `printed` (asPrinted): a row read whole is cleared by an
- * escaped full stop (`stopped`), any other that is no identifier by an
- * escaped bracket (`bracketed`). Each predicate passes the token it is asked
- * about once.
+ * escaped full stop, a name and year with no bracket that nothing marks as a
+ * work by an escaped comma, and any other that is no identifier by an escaped
+ * bracket.
  */
-function clearedByEscape(
-  row: RawCitation,
-  printed: string,
-  stopped: (printed: string) => boolean,
-  bracketed: (printed: string) => boolean,
-): boolean {
-  return row.whole === true ? row.kind === 'reference' && stopped(printed) : !isIdentifierKind(row.kind) && bracketed(printed);
+function clearedByEscape(row: RawCitation, printed: string, escapes: DraftEscapes): boolean {
+  if (row.whole === true) return row.kind === 'reference' && escapes.stopped(printed);
+  if (isIdentifierKind(row.kind)) return false;
+  if (row.bare && !row.namesWork && escapes.commaed(printed)) return true;
+  return escapes.bracketed(printed);
 }
 
 /**
@@ -680,13 +741,12 @@ function headingsOfEscapedEntries(rows: readonly RawCitation[], md: string): Rea
   const out = new Set<RawCitation>();
   // Only a row that heads a scope is read, and few drafts have one.
   if (!rows.some((row) => row.scopeEnd !== undefined)) return out;
-  const stopped = escapedStops(md);
-  const bracketed = escapedBrackets(md);
+  const escapes = draftEscapes(md);
   for (const row of rows) {
     if (row.scopeEnd === undefined) continue;
     const entries = rows.filter((r) => r.start >= row.end && r.start < row.scopeEnd!);
     const escapedEntry = (entry: RawCitation): boolean =>
-      clearedByEscape(entry, asPrinted(oneLine(entry.raw)), stopped, bracketed);
+      clearedByEscape(entry, asPrinted(oneLine(entry.raw)), escapes);
     if (entries.length > 0 && entries.every(escapedEntry)) out.add(row);
   }
   return out;
@@ -772,7 +832,7 @@ export async function runPass1(
   for (const raw of rawRows) {
     results.push({
       citekey: oneLine(raw.raw), verdict: 'RAW_CITATION', titleJW: 0, authorJW: 0,
-      reason: RAW_REASON[raw.kind],
+      reason: rawReason(raw),
     });
   }
   // Pandoc prints a formula its math reader cannot convert as typed, so a
@@ -785,20 +845,21 @@ export async function runPass1(
   // the draft holds it or as Pandoc prints it. `passes` says whether one
   // that no row names is no citation all the same.
   const named = rawRows.map((r) => asPrinted(oneLine(r.raw)));
-  const report = (kind: RawCitationKind, raw: string, where: string, passes?: (printed: string) => boolean): void => {
+  const report = (row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork'>, where: string, passes?: (printed: string) => boolean): void => {
+    const { raw } = row;
     const printed = asPrinted(oneLine(raw));
     const parts = printed.split(OBJECT_MARK).map((part) => part.trim());
     if (named.some((n) => holdsPrinted(n, parts)) || passes?.(printed)) return;
     named.push(printed);
     // A whole entry may hold a formula or a code span, which stands in its row as `…`.
     const citekey = oneLine(raw.replaceAll(OBJECT_MARK, '…'));
-    results.push({ citekey, verdict: 'RAW_CITATION', titleJW: 0, authorJW: 0, reason: `${RAW_REASON[kind]} (${where})` });
+    results.push({ citekey, verdict: 'RAW_CITATION', titleJW: 0, authorJW: 0, reason: `${rawReason(row)} (${where})` });
   };
   for (const tex of opts.unconvertedMath ?? []) {
     const formula = oneLine(tex).trim();
     const where = `it stands in the formula \`${formula.length > 80 ? `${formula.slice(0, 79)}…` : formula}\`, ` +
       "which Pandoc's math reader cannot convert, so Pandoc prints it as typed";
-    for (const raw of rawCitationsInTypedMath(tex)) report(raw.kind, raw.raw, where);
+    for (const raw of rawCitationsInTypedMath(tex)) report(raw, where);
   }
   // Pandoc's prose is read for every kind of typed citation as well, as the
   // grammar reads the draft: one no row names stands where the grammar read
@@ -815,10 +876,7 @@ export async function runPass1(
   if (opts.pandocProse) {
     const prose = opts.pandocProse;
     const shown = prose.text.replaceAll(OBJECT_MARK, '…');
-    let escaped: ((printed: string) => boolean) | undefined;
-    const isEscaped = (printed: string): boolean => (escaped ??= escapedBrackets(draftMd))(printed);
-    let stopped: ((printed: string) => boolean) | undefined;
-    const isStopEscaped = (printed: string): boolean => (stopped ??= escapedStops(draftMd))(printed);
+    const escapes = draftEscapes(draftMd);
     const quotedInProse: string[] = [];
     // The volumes the draft types in a formula it read as math: its reading
     // passes them over, and Pandoc's prose, which holds no math there, reads
@@ -833,8 +891,8 @@ export async function runPass1(
       const where = `Pandoc prints it as text: "${excerpt(shown, raw.start, raw.raw.length)}", where the verifier's own reading of the draft found none`;
       const quoted = raw.kind === 'numeric' && inSorted(prose.plainQuotations, raw.start);
       const passes = (printed: string): boolean =>
-        unheaded.has(raw) || (quoted && isQuoted(printed)) || clearedByEscape(raw, printed, isStopEscaped, isEscaped);
-      report(raw.kind, raw.raw, where, passes);
+        unheaded.has(raw) || (quoted && isQuoted(printed)) || clearedByEscape(raw, printed, escapes);
+      report(raw, where, passes);
     }
   }
   // A link's address stands in no text Pandoc prints, so the targets of the
@@ -845,7 +903,7 @@ export async function runPass1(
     const where = "Pandoc reads it as a link's address, where the verifier's own reading of the draft found none";
     for (const [kind, raw] of identifiersInAddress(url)) {
       // A character reference in the address made Pandoc's text: it may hold a control character, which a row never prints.
-      report(kind, raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), where, (printed) => named.some((n) => printed.includes(n)));
+      report({ kind, raw: raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ') }, where, (printed) => named.some((n) => printed.includes(n)));
     }
   }
   for (const u of findUnparseableCitations(draftMd, cites)) {

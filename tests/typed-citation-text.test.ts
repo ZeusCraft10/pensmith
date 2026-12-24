@@ -175,6 +175,8 @@ const LONG_NOTES: ReadonlyArray<readonly [string, (n: number) => string]> = [
   ['escaped works', (n) => 'WHO\\, 2021 and '.repeat(n / 15)],
   ['one page list', (n) => `p. ${'3, '.repeat(n / 3)}of Doe 2019`],
   ['one run of spaces', (n) => `on${' '.repeat(n)}Smith 2019`],
+  ['a list of names with no year', (n) => `${'Smith, '.repeat(n / 7)}x`],
+  ['names joined by and', (n) => `${'Smith and '.repeat(n / 10)}x`],
   ['sentences', (n) => 'See it. On Smith 2019 '.repeat(n / 22)],
   ['bracketed numbers in names', (n) => '[3,3]-shift '.repeat(n / 12)],
 ];
@@ -188,4 +190,15 @@ test('a long note is read in under a second', () => {
     const ms = performance.now() - start;
     assert.ok(ms < (process.env['NODE_V8_COVERAGE'] ? 5000 : 1000), `${name}: ${Math.round(ms)} ms`);
   }
+});
+
+test('a list of more names than are read at once is still a typed citation', () => {
+  const names = 'Ada, Bea, Cal, Dee, Eve, Fay, Gil, Hal, '.repeat(10);
+  for (const md of [`A claim [@k, ${names}Ivy, 2019].`, `As ${names}Ivy (2019) says.`]) {
+    assert.ok(findRawCitations(md).some((r) => r.raw.includes('Ivy') && r.raw.includes('2019')), md);
+  }
+});
+
+test('a volume and its pages in an entry are still read where the reader skips ahead to them', () => {
+  assert.deepEqual(raws('Ghost. "A Title." Journal, vol. 3, pp. 1-10, 2021.'), ['vol. 3, pp. 1-10']);
 });
