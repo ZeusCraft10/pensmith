@@ -264,11 +264,23 @@ test('classifyPii: runs of a single pattern\'s own pieces finish inside the time
     ['US numbers', '212 555 0100 '.repeat(800)],
     ['national and US numbers', '0800 028 0000 212-555-0100 '.repeat(400)],
     ['short groups that start with 0', '0613 0044 '.repeat(1_000)],
+    ['stray groups that start with 0', '0412 '.repeat(2_000)],
+    ['groups of three', '123 '.repeat(2_500)],
+    ['US numbers and line breaks', '212 555 1234\n020 7946 0958\n'.repeat(370)],
+    ['US numbers and tabs', '212\t555\t0100\t'.repeat(770)],
+    ['stray groups and an exit prefix', '100 200 0044 20 7946 0958 '.repeat(380)],
   ];
   for (const [what, text] of runs) {
     const ms = timed(text);
     assert.ok(ms < COST_LIMIT_MS, `classifyPii took ${ms.toFixed(0)} ms on ${what} (${text.length} characters)`);
   }
+});
+
+test('classifyPii: the time a text of short groups takes grows with its length, not with its square', () => {
+  // A search for the next plain number that starts over at every number found reads the rest of the text each time.
+  const text = '0123 '.repeat(80_000);
+  const ms = timed(text);
+  assert.ok(ms < 5_000, `classifyPii took ${ms.toFixed(0)} ms on ${text.length} characters`);
 });
 
 test('classifyPii: a text with hundreds of thousands of numbers is read whole instead of overflowing the call stack', () => {
@@ -389,6 +401,7 @@ test('redactPii: a US number written right after a number is redacted whole, and
     ['00298 123456', '212-555-0100'],
     ['00298 123456', '020 7946 0958'],
     ['00298 123456', '02079460958'],
+    ['00298 123456', '07509 508148'],
   ];
   for (const [first, second] of pairs) {
     assert.equal(redactPii(`${first} ${second}`), '[REDACTED:PHONE] [REDACTED:PHONE]', `${first} ${second}`);
@@ -402,10 +415,14 @@ test('redactPii: a US number whose last group starts with 0 is redacted whole wh
   assert.equal(redactPii('212 555 0100 0044 (0)20 7946 0958'), '[REDACTED:PHONE] [REDACTED:PHONE]');
   assert.equal(redactPii('212-555-0100-020-7946-0958'), '[REDACTED:PHONE]-[REDACTED:PHONE]');
   assert.equal(redactPii('00298 123456-+44 20 7946 0958'), '[REDACTED:PHONE]-[REDACTED:PHONE]');
-  // Accepted: the years go with the number, on the safe side.
-  assert.equal(redactPii('212 555 0100 2024 2025'), '[REDACTED:PHONE] [REDACTED:PHONE]');
-  // The US reading of the first three groups does not hide the national number that starts at the second.
-  assert.equal(redactPii('123 020 7946 0958'), '[REDACTED:PHONE] [REDACTED:PHONE]');
+  assert.equal(redactPii('00298 123456-02079460958'), '[REDACTED:PHONE]-[REDACTED:PHONE]');
+  // Three in a row: the seam before the third is not the first one's end.
+  assert.equal(redactPii('00298 760949 0800 681 4631-1-215-367-8863'), '[REDACTED:PHONE] [REDACTED:PHONE]-[REDACTED:PHONE]');
+  // Accepted: the years go with the number, on the safe side. 0100 2024 2025 has the digits of a number of its own.
+  assert.equal(redactPii('212 555 0100 2024 2025'), '[REDACTED:PHONE]');
+  // The US reading of the first three groups does not hide the national number that starts at the second. Which reading
+  // is right cannot be told, so both are covered, by one tag.
+  assert.equal(redactPii('123 020 7946 0958'), '[REDACTED:PHONE]');
 });
 
 test('redactPii: a match that straddles two numbers and loses to the second does not leave the first in the text', () => {
@@ -437,6 +454,134 @@ test('redactPii: no-leak property — a US number and any other, in either order
     fc.property(us, fc.oneof(us, abroad), fc.boolean(), (a, b, swap) => {
       const text = swap ? `${b} ${a}` : `${a} ${b}`;
       assert.equal(redactPii(`Call ${text} today`), 'Call [REDACTED:PHONE] [REDACTED:PHONE] today', text);
+    }),
+    { numRuns: 1_000 },
+  );
+});
+
+/** The digits of `text` that no span covers. */
+const uncoveredDigits = (text: string): string => {
+  const left = [...text];
+  for (const { span } of classifyPii(text)) left.fill('', span[0], span[1]);
+  return left.join('').replace(/\D/g, '');
+};
+
+test('redactPii: stray groups between two numbers do not hide the end of the second', () => {
+  const cases: Array<[string, string]> = [
+    // One group: 555 020 7946 reads as a US-style number across the start of the second.
+    ['020 7946 0958 555 020 7946 0958', '555'],
+    ['07911 123456 101 020 7946 0958', '101'],
+    ['212-555-0100 555 020 7946 0958', '555'],
+    ['Office 020 7946 0958 350 030 1234 5678', '350'],
+    // Two groups: 100 200 0044 does, with the second number at its last group.
+    ['212-555-0100 100 200 0044 20 7946 0958', '100200'],
+    ['212 555 0100 100 200 0044 20 7946 0958', '100200'],
+    ['020 7946 0958 100 200 0800 028 0000', '100200'],
+    ['0049 84 8765740 3 500 000 0800 742 8819', '3500000'],
+    // The last group of the US-style number starts with 0, and reads on into the stray group and the number after it.
+    ['828 477 0428 555 0800 263 1632', '555'],
+    ['020 3581 0237 2024 020 6052 5604', '2024'],
+    // The last group of the first, or the stray group, starts a reading that is too long to hold a number.
+    ['07530 608 075 350 058 46081288', '350'],
+    ['0361 892 006 044 0049 13 5774702', ''],
+  ];
+  for (const [text, stray] of cases) {
+    const left = uncoveredDigits(text);
+    assert.ok(stray.includes(left), `leak: ${left} left of ${text}`);
+    assert.equal(redactPii(text).split('[REDACTED:PHONE]').length - 1, 2, text);
+  }
+});
+
+test('redactPii: a number that ends in a group of three is not cut before that group when another number follows', () => {
+  for (const first of ['0664 123 456 789', '+49 151 234 567 890', '+43 664 123 456 789']) {
+    for (const join of [' ', '-', '\t', '\n', '\r\n']) {
+      const text = `${first}${join}020 7946 0958`;
+      assert.equal(redactPii(text), `[REDACTED:PHONE]${join}[REDACTED:PHONE]`, text);
+    }
+  }
+  assert.deepEqual(classifyPii('0664 123 456 789 020 7946 0958').map((m) => m.raw), ['0664 123 456 789', '020 7946 0958']);
+  assert.deepEqual(classifyPii('212 555 0100 020 7946 0958').map((m) => m.raw), ['212 555 0100', '020 7946 0958']);
+});
+
+test('redactPii: numbers on lines of their own, or split by a tab, are each redacted whole', () => {
+  // 1234, the line break and 020 7946 read as a US-style number with a country code.
+  for (const join of ['\n', '\t', '\r\n']) {
+    assert.deepEqual(classifyPii(`212 555 1234${join}020 7946 0958`).map((m) => m.raw), ['212 555 1234', '020 7946 0958']);
+  }
+  // A US number broken over two lines keeps its first groups redacted when years follow it.
+  assert.equal(redactPii('212\n555 0100 2024 2025'), '[REDACTED:PHONE] [REDACTED:PHONE]');
+  // A count at the end of a line is not part of the number on the next one.
+  assert.equal(redactPii('Room 101\n020 7946 0958'), 'Room 101\n[REDACTED:PHONE]');
+});
+
+test('redactPii: a stray group that starts with 0 in front of a number does not cost the number its end', () => {
+  for (const text of [
+    'ext 0412 0049 30 12345678',
+    'ext 0412 0044 7700 900123',
+    'at 09 00 0044 20 7946 0958',
+    'ext 0412 011 44 20 7946 0958',
+    'ext 0412 0044 20 7946 0958',
+    'ext 0412 212 555 0100',
+    'ext 0412 06 12 34 56 78',
+    'ext 0412 2125550100',
+    'at 012 345 06 12 34 56 78',
+  ]) {
+    assert.match(redactPii(text), /^(?:ext|at) (?:0412 )?\[REDACTED:PHONE\]$/, text);
+  }
+  assert.match(redactPii('ext 0412 0044 20 7946 0958 2024'), /^ext \[REDACTED:PHONE\](?: 2024)?$/);
+});
+
+test('redactPii: a US number glued to the text before it keeps its first groups redacted when a number or years follow', () => {
+  // Read from 0100, the national number is the longer match.
+  assert.equal(redactPii('tel.212 555 0100 020 7946 0958'), 'tel.[REDACTED:PHONE] [REDACTED:PHONE]');
+  assert.equal(redactPii('ref-212 555 0100 020 7946 0958'), 'ref-[REDACTED:PHONE] [REDACTED:PHONE]');
+  assert.equal(redactPii('x212 555 0100 0044 20 7946 0958'), 'x[REDACTED:PHONE] [REDACTED:PHONE]');
+  assert.equal(redactPii('x212 555 0100 2024 2025'), 'x[REDACTED:PHONE]');
+  // Joined by a dash, the second is read from the seam.
+  assert.equal(redactPii('x907.621.2357-0044 20 6782 4009'), 'x[REDACTED:PHONE]-[REDACTED:PHONE]');
+});
+
+test('redactPii: a year after a number that ends like a US one goes with it', () => {
+  // Accepted: 922 476 2024 reads as a US number after a stray group, as 212 555 0100 does after 0412.
+  assert.equal(redactPii('Call 07587 922 476 2024 today'), 'Call [REDACTED:PHONE] today');
+  assert.equal(redactPii('Call 07587 922476 2024 today'), 'Call [REDACTED:PHONE] 2024 today');
+});
+
+test('redactPii: no-leak property — two numbers are both covered whatever joins them, with stray groups between them too', () => {
+  const us = fc.tuple(fc.integer({ min: 200, max: 999 }), fc.integer({ min: 200, max: 999 }), digits(4), fc.constantFrom(' ', '-', '.', ''))
+    .map(([a, b, c, sep]) => [a, b, c].join(sep));
+  const parts = fc.tuple(fc.integer({ min: 11, max: 99 }).map(String), digits(4), digits(4));
+  const abroad = fc
+    .tuple(fc.constantFrom('national', 'freephone', 'pairs', 'intl', 'bracket', 'faroe', ...EXIT_FORM_NAMES), parts)
+    .map(([form, [a, b, c]]) => {
+      if (isExitForm(form)) return EXIT_FORMS[form](a, b, c);
+      if (form === 'national') return `0${a} ${b} ${c}`;
+      if (form === 'freephone') return `0800 ${b.slice(1)} ${c}`;
+      if (form === 'pairs') return `06 ${b.slice(0, 2)} ${b.slice(2)} ${c.slice(0, 2)} ${c.slice(2)}`;
+      if (form === 'faroe') return `00298 ${b}${c.slice(0, 2)}`;
+      return form === 'intl' ? `+44 ${a} ${b} ${c}` : `+44 (0)${a} ${b} ${c}`;
+    });
+  // Thirteen digits, or close to it, that end in a group of three.
+  const long = fc.tuple(fc.constantFrom('0664', '+49 151', '+43 664', '0043 664'), digits(3), digits(3), digits(3)).map((groups) => groups.join(' '));
+  const join = fc.oneof(
+    fc.constantFrom(' ', '-', '\t', '\n', '\r\n'),
+    digits(3).map((d) => ` ${d} `),
+    fc.tuple(digits(3), digits(3)).map(([d, e]) => ` ${d} ${e} `),
+  );
+  fc.assert(
+    fc.property(fc.oneof(us, abroad, long), join, fc.oneof(us, abroad, long), (first, between, second) => {
+      const text = `${first}${between}${second}`;
+      const covered = new Set<number>();
+      let end = 0;
+      for (const { span, raw } of classifyPii(text)) {
+        assert.ok(span[0] >= end && raw === text.slice(...span), `bad span ${raw} in ${JSON.stringify(text)}`);
+        end = span[1];
+        for (let i = span[0]; i < end; i++) covered.add(i);
+      }
+      for (let i = 0; i < text.length; i++) {
+        const stray = i >= first.length && i < first.length + between.length;
+        assert.ok(stray || !/\d/.test(text[i] ?? '') || covered.has(i), `leak at ${i} of ${JSON.stringify(text)}: ${redactPii(text)}`);
+      }
     }),
     { numRuns: 1_000 },
   );
