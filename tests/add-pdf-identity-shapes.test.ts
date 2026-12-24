@@ -12,12 +12,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cli, projectWith, storedEntries } from './lib/export-fixture.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { opening, SOIL_PAGE } from './lib/pdf-openings.js';
 import { textPdf } from './lib/pdf-fixture.js';
+import { pdfIdentity } from '../bin/lib/source-hydrate.js';
 
 interface LibraryEntry {
   DOI?: string;
@@ -258,6 +259,26 @@ test('the e-mail address under a byline that runs on is never sent to Crossref',
   assert.equal(crossrefRequests(r.root).length, 1, JSON.stringify(crossrefRequests(r.root)));
 });
 
+// The label check changes no first page that prints none: every opening in
+// tests/fixtures/pdf-openings is still its work's PDF for Pass 3, and the ones
+// `add` could not take for another reason are not refused for a label.
+test('no first page in the opening fixtures reads as a supplement, for Pass 3 or for add', () => {
+  const names = readdirSync(new URL('./fixtures/pdf-openings/', import.meta.url))
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => f.replace(/\.json$/, ''));
+  assert.equal(names.length, 13);
+  for (const name of names) {
+    const { work, lines } = opening(name);
+    const identity = pdfIdentity(lines.join('\n'), { title: work.title, names: work.families.map((family) => ({ family })) });
+    assert.equal(identity.kind, 'confirmed', name);
+  }
+  // Refused today for want of a recorded registry answer, never for a label.
+  for (const name of ['arxiv-1812.00332', 'fphys-2022-982537', 's41598-021-84393-5']) {
+    const r = addPdf(opening(name).lines);
+    assert.doesNotMatch(r.out, /under its title is a/, `${name}: ${r.out}`);
+  }
+});
+
 // A supplement or a peer review file prints the work's title and byline, so a
 // DOI or an arXiv ID printed on it names the work, and the PDF is not the
 // work's text: its label under the title says so (Pass 3 passes it over for the
@@ -278,6 +299,9 @@ function assertRefusedFor(r: ReturnType<typeof addPdf>, label: string, what: str
   assert.equal(r.status, 2, `${what}: ${r.out}`);
   assert.equal(r.entries.length, 0, `${what}: ${r.out}`);
   assert.doesNotMatch(r.out, /\badded /, `${what}: ${r.out}`);
+  // The harm is the supplement's text kept as the work's own: nothing is kept.
+  const sources = join(r.root, '.paper', 'sources');
+  assert.deepEqual(existsSync(sources) ? readdirSync(sources) : [], [], `${what}: kept under .paper/sources`);
   assert.match(r.out, new RegExp(`"${label}" under its title is a`), `${what}: ${r.out}`);
   assert.match(r.out, WHAT, `${what}: ${r.out}`);
 }
@@ -302,9 +326,10 @@ test('add refuses a PDF that prints a label before the abstract of an article wh
 
 test('add refuses a run-together PDF that prints a label under its byline, spaced or run together', () => {
   const plos = opening('synthetic-plos-glued-doi').lines;
-  const abstract = lineStarting(plos, 'Abstract');
+  // Right under the authors' names, and under their affiliations, before the abstract.
+  const places = [lineStarting(plos, '1Departmentof'), lineStarting(plos, 'Abstract')];
   for (const label of ['Supplementary Material', 'SupplementaryMaterial', 'OnlineAppendix', 'ResponsetoReviewers']) {
-    assertRefusedFor(addPdf(withLabel(plos, abstract, label)), label, label);
+    for (const at of places) assertRefusedFor(addPdf(withLabel(plos, at, label)), label, `${label} before line ${at}`);
   }
 });
 
