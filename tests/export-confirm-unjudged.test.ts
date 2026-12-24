@@ -81,8 +81,16 @@ async function judgedPaper(sections: number): Promise<Judged> {
     })();
     judgedTemplates.set(sections, template);
   }
+  let source: string;
+  try {
+    source = await template;
+  } catch (error) {
+    // A build that failed fails the call that asked for it, and the next call builds again.
+    if (judgedTemplates.get(sections) === template) judgedTemplates.delete(sections);
+    throw error;
+  }
   const root = mkdtempSync(join(tmpdir(), 'pensmith-export-'));
-  cpSync(await template, root, { recursive: true });
+  cpSync(source, root, { recursive: true });
   return { root, run };
 }
 
