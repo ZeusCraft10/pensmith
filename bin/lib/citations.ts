@@ -585,7 +585,6 @@ export function renderCitationsInDocument(
   citations.forEach((c, i) => {
     const sharesNote = (noteOf[i] ?? -1) >= 0 && noteOf[i] === noteOf[i - 1];
     if (noteStyle && !sharesNote) noteIndex += 1;
-    const n = noteStyle ? noteIndex : 0;
     if (c.narrative) {
       const it = c.items[0]!;
       // The author part stays in the prose, so it is never a note itself.
@@ -593,10 +592,10 @@ export function renderCitationsInDocument(
       list.push({
         citationID: `c${i}`,
         citationItems: [toCiteprocItem(it, { 'suppress-author': true })],
-        properties: { noteIndex: n },
+        properties: { noteIndex },
       });
     } else {
-      list.push({ citationID: `c${i}`, citationItems: c.items.map((it) => toCiteprocItem(it)), properties: { noteIndex: n } });
+      list.push({ citationID: `c${i}`, citationItems: c.items.map((it) => toCiteprocItem(it)), properties: { noteIndex } });
     }
   });
 

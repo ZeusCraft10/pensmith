@@ -391,10 +391,20 @@ interface OfflineDoc {
  */
 function readingOrder(md: string, cites: readonly Citation[]): { order: number[]; standing: Standing[]; noteOf: number[] } {
   const notes = noteBodies(md);
-  const holds = (c: Citation) => (n: NoteBody): boolean => n.start <= c.start && c.end <= n.end;
   // Notes come in the order they start, so the first that holds a citation is the outermost and the last the innermost.
-  const held = cites.map((c) => notes.find(holds(c)));
-  const noteOf = cites.map((c) => notes.reduce((k, n, j) => (holds(c)(n) ? j : k), -1));
+  const held: Array<NoteBody | undefined> = [];
+  const noteOf: number[] = [];
+  for (const c of cites) {
+    let outer: NoteBody | undefined;
+    let inner = -1;
+    for (let j = 0; j < notes.length && notes[j]!.start <= c.start; j += 1) {
+      if (c.end > notes[j]!.end) continue;
+      outer ??= notes[j];
+      inner = j;
+    }
+    held.push(outer);
+    noteOf.push(inner);
+  }
   const at = (i: number): number => {
     const note = held[i];
     return note && note.at >= 0 ? note.at : cites[i]!.start;
@@ -471,6 +481,7 @@ function capitalize(html: string): string {
 
 /** `count` footnote labels 1, 2, ... skipping every label the manuscript already uses. */
 function freeNoteLabels(md: string, count: number): string[] {
+  if (count === 0) return [];
   const taken = new Set([...md.matchAll(NOTE_TOKEN)].map((m) => m[1]!.toLowerCase()));
   const out: string[] = [];
   for (let n = 1; out.length < count; n++) if (!taken.has(String(n))) out.push(String(n));

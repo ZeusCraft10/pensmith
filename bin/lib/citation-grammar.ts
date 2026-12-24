@@ -1831,30 +1831,31 @@ export interface NoteBody {
   at: number;
 }
 
+// One mark of a block quote, and the space after it.
+const QUOTE_MARK_SRC = String.raw` {0,3}>[ ]?`;
 // A footnote's definition at the margin of the text or in block quotes (one
 // in a list item is not read): the quote marks, then up to three spaces and
 // `[^label]:`.
-const NOTE_DEFINITION_LINE = /^((?: {0,3}>[ ]?)*) {0,3}\[\^([^\]\s]+)\]:/;
-// One mark of a block quote, and the space after it; and all the marks a line starts with.
-const QUOTE_MARK = /^ {0,3}>[ ]?/;
-const BLOCK_QUOTE_MARKS = /^(?: {0,3}>[ ]?)*/;
+const NOTE_DEFINITION_LINE = new RegExp(String.raw`^((?:${QUOTE_MARK_SRC})*) {0,3}\[\^([^\]\s]+)\]:`);
+// One mark of a block quote; and all the marks a line starts with.
+const QUOTE_MARK = new RegExp(`^${QUOTE_MARK_SRC}`);
+const BLOCK_QUOTE_MARKS = new RegExp(`^(?:${QUOTE_MARK_SRC})*`);
 // A link reference definition's opening (not a note's `[^label]:`), and a line of a pipe table or a line block, or a grid table's border
 // (a `+` that opens a list item is followed by a space).
-const REFERENCE_DEFINITION = /^\[(?!\^)[^\]]+\]:/;
+const REFERENCE_DEFINITION = new RegExp(`^${DEFINITION_LABEL_SRC}`);
 const TABLE_LINE = /^(?:\||\+[-=:])/;
-// A link reference definition's title (in quotes or parentheses) and the line that is only that. A definition's
-// address and title may stand on the lines under its label: the label with an address and a title after it
-// (both optional), and an address with a title after it.
-const REFERENCE_TITLE = String.raw`(?:"[^"]*"|'[^']*'|\([^()]*\))`;
-const REFERENCE_TITLE_LINE = new RegExp(String.raw`^${REFERENCE_TITLE}[ \t]*$`);
-const REFERENCE_LINE = new RegExp(String.raw`^\[(?!\^)[^\]]+\]:[ \t]*(?:(\S+)(?:[ \t]+(${REFERENCE_TITLE}))?)?[ \t]*$`);
-const REFERENCE_ADDRESS_LINE = new RegExp(String.raw`^\S+(?:[ \t]+(${REFERENCE_TITLE}))?[ \t]*$`);
+// A definition's address and title may stand on the lines under its label: the label with an address and a title
+// after it (both optional), the line that is only a title, and an address with a title after it.
+const REFERENCE_TITLE_LINE = new RegExp(String.raw`^${DEFINITION_TITLE_SRC}[ \t]*$`);
+const REFERENCE_LINE = new RegExp(String.raw`^${DEFINITION_LABEL_SRC}(?:(\S+)(?:[ \t]+(${DEFINITION_TITLE_SRC}))?)?[ \t]*$`);
+const REFERENCE_ADDRESS_LINE = new RegExp(String.raw`^\S+(?:[ \t]+(${DEFINITION_TITLE_SRC}))?[ \t]*$`);
+// One cell of a pipe table's rule row (`---`, `:-:`), as the readers of pipe tables share it.
+const PIPE_RULE_CELL = String.raw`[ \t]*:?-+:?[ \t]*`;
 // The delimiter row of a pipe table that has a bar in it (`--|--`, `:-|-:`, `|---|---|`, `--+--`).
-const PIPE_DELIMITER_LINE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:[|+][ \t]*:?-+:?[ \t]*)+\|?[ \t]*$/;
+const PIPE_DELIMITER_LINE = new RegExp(String.raw`^[ \t]*\|?${PIPE_RULE_CELL}(?:[|+]${PIPE_RULE_CELL})+\|?[ \t]*$`);
 // A list marker with nothing after it: an empty item, which no paragraph runs on from. A roman numeral must be
 // one (`Mild.` is a word), in capitals or in small letters.
-const ROMAN_SMALL = String.raw`(?=[mdclxvi])m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})`;
-const EMPTY_ORDINAL = String.raw`\d{1,9}|#|[A-Za-z]|${ROMAN_SMALL}|${ROMAN_SMALL.toUpperCase()}|@[\w-]*`;
+const EMPTY_ORDINAL = String.raw`\d{1,9}|#|[A-Za-z]|${ROMAN}|${ROMAN.toUpperCase()}|@[\w-]*`;
 const EMPTY_ITEM = new RegExp(String.raw`^(?:[-*+]|\((?:${EMPTY_ORDINAL})\)|(?:${EMPTY_ORDINAL})[.)])[ \t]*$`);
 // A line that ends with a block-level closing tag ends the paragraph or the HTML block it is in, whatever stands before the
 // tag, except the tags that Pandoc reads as part of a paragraph unless they open a block (`x</svg>`). One that opens a
@@ -2007,6 +2008,8 @@ function closingBracket(md: string, open: number, skip: readonly Range[]): numbe
  * a citation in it stands where `findCitations` finds it.
  */
 export function noteBodies(md: string): NoteBody[] {
+  // A definition and a footnote mark hold `[^`, an inline note `^[`.
+  if (!md.includes('[^') && !md.includes('^[')) return [];
   const skip = structureOf(md).notProse;
   const lines = mdLines(md);
   const out: NoteBody[] = [];
@@ -4481,7 +4484,7 @@ const CLEAN_BEFORE = /[\s([{«‹—–/'‘]/u;
 // multiline table of two or more columns (`---- ------`), which splits by
 // column, so that one space can end a cell.
 export const GRID_TABLE_RULE = /^[ \t]*\+(?:[-=:]+\+)+[ \t]*$/;
-const PIPE_TABLE_RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:[|+][ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const PIPE_TABLE_RULE = new RegExp(String.raw`^[ \t]*\|?${PIPE_RULE_CELL}(?:[|+]${PIPE_RULE_CELL})*\|?[ \t]*$`);
 export const COLUMNS_RULE = /^[ \t]*-+(?:[ \t]+-+)+[ \t]*$/;
 export const DASHED_LINE = /^[ \t]*-+(?:[ \t]+-+)*[ \t]*$/;
 
