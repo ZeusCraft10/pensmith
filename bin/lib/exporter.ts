@@ -37,7 +37,7 @@ import JSZip from 'jszip';
 import { PDFDict, PDFDocument, PDFName, PDFRef, PDFStream } from 'pdf-lib';
 import { cslFilePath, renderCitationsInDocument, SUPPORTED_STYLES, type RenderedCitations } from './citations.js';
 import { atomicRename, atomicWriteFile, ensureDir, makeTempDir, readdirGuarded, readFileGuarded, removePath, type AtomicWriteOptions } from './atomic-write.js';
-import { citedKeys, codeRanges, exportCitations, findCitations, headingsOf, inSorted, mdLines, noteBodies, type Citation } from './citation-grammar.js';
+import { citedKeys, codeRanges, exportCitations, findCitations, headingsOf, inSorted, mdLines, noteBodies, type Citation, type NoteBody } from './citation-grammar.js';
 import { cslHtmlToLatex, cslHtmlToMarkdown, escapeLatexText } from './csl-html.js';
 import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, type CslEntry } from './export-bib.js';
 import { isPandocPresent, isPdfEnginePresent, programToRun, relativeEntryReason, relativeEntryRemedy, relativePathProgram } from './ecosystem-presence.js';
@@ -379,8 +379,10 @@ interface OfflineDoc {
 
 /**
  * The order Pandoc reads the citations in, as indexes into `cites`, where
- * each stands, and which note of the author's holds it (an index into
- * `noteBodies`, -1 for none). A citation in a note is read where the note is
+ * each stands, and which note of the author's holds each (an index into
+ * `noteBodies`, -1 for none): the innermost, as that is the note Pandoc
+ * counts a citation in, where a note inside another is a note of its own.
+ * A citation in a note is read where the outermost note that holds it is
  * referred to (an inline note, where it stands), not where its text is
  * written, which is how a numbered style numbers a work and a note style
  * tells a first citation from a repeated one. A note that is referred to
@@ -389,9 +391,10 @@ interface OfflineDoc {
  */
 function readingOrder(md: string, cites: readonly Citation[]): { order: number[]; standing: Standing[]; noteOf: number[] } {
   const notes = noteBodies(md);
-  // The first note that holds a citation is the outermost: notes come in the order they start.
-  const noteOf = cites.map((c) => notes.findIndex((n) => n.start <= c.start && c.end <= n.end));
-  const held = noteOf.map((k) => notes[k]);
+  const holds = (c: Citation) => (n: NoteBody): boolean => n.start <= c.start && c.end <= n.end;
+  // Notes come in the order they start, so the first that holds a citation is the outermost and the last the innermost.
+  const held = cites.map((c) => notes.find(holds(c)));
+  const noteOf = cites.map((c) => notes.reduce((k, n, j) => (holds(c)(n) ? j : k), -1));
   const at = (i: number): number => {
     const note = held[i];
     return note && note.at >= 0 ? note.at : cites[i]!.start;
