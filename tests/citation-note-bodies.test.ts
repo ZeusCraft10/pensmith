@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { findCitations, noteBodies } from '../bin/lib/citation-grammar.js';
+import { PANDOC_READER } from '../bin/lib/pandoc.js';
 import { needsTool } from './lib/export-fixture.js';
 
 /** The notes of `md` as [label, text, where it is read], the text as it stands between its marks. */
@@ -139,6 +140,39 @@ const DEFINITION_LINES: ReadonlyArray<readonly [string, string, boolean]> = [
   ['in a block quote under its text', 'A.[^a]\n\n> Quoted words.\n> [^a]: x [@k].\n', false],
   ['in a block quote under a blank line of it', 'A.[^a]\n\n> Quoted words.\n>\n> [^a]: x [@k].\n', true],
   ['in a block quote under a heading of it', 'A.[^a]\n\n> # Heading\n> [^a]: x [@k].\n', true],
+  // A block that ends with its last line, with no blank line after it.
+  ['under a pipe table with no bar at the start of its rows', 'A.[^a]\n\na | b\n--|--\n1 | 2\n[^a]: x [@k].\n', true],
+  ['under the header and delimiter row of a pipe table with no bar', 'A.[^a]\n\na | b\n:-|-:\n[^a]: x [@k].\n', true],
+  ['under a pipe table row that holds a bar itself', 'A.[^a]\n\na | b\n--|--\n1 | 2\n[^a]: x | y [@k].\n', false],
+  ['under a pipe table row with no bar', 'A.[^a]\n\na | b\n--|--\n1 | 2\n3\n[^a]: x [@k].\n', false],
+  ['under a line of dashes whose line above has no bar', 'A.[^a]\n\na\n--|--\n[^a]: x [@k].\n', false],
+  ['under a pipe table that a paragraph\'s text opens', 'A.[^a]\n\ntext\na | b\n--|--\n[^a]: x [@k].\n', false],
+  ['under the closing fence of a div', 'A.[^a]\n\n::: note\nx\n:::\n[^a]: x [@k].\n', true],
+  ['under the closing fence of a div that has attributes', 'A.[^a]\n\n::: {.note #n}\nx\n\n:::\n[^a]: x [@k].\n', true],
+  ['under the closing fence of nested divs', 'A.[^a]\n\n:::: a\n::: b\nx\n:::\n::::\n[^a]: x [@k].\n', true],
+  ['under the opening fence of a div', 'A.[^a]\n\n::: note\n[^a]: x [@k].\n:::\n', false],
+  ['under three colons that close no div', 'A.[^a]\n\nx\n:::\n[^a]: x [@k].\n', false],
+  ['under three colons of a div that never closes', 'A.[^a]\n\n::: note\nx\n[^a]: x [@k].\n', false],
+  ['under an HTML block that opens and closes on its line', 'A.[^a]\n\n<p>x</p>\n[^a]: x [@k].\n', true],
+  ['under an HTML element with elements inside it on one line', 'A.[^a]\n\n<ul><li>x</li></ul>\n[^a]: x [@k].\n', true],
+  ['under an HTML block that follows a paragraph\'s text', 'A.[^a]\n\ntext\n<div>x</div>\n[^a]: x [@k].\n', true],
+  ['under an HTML element with text after it', 'A.[^a]\n\n<p>x</p> and text\n[^a]: x [@k].\n', false],
+  ['under an inline HTML element', 'A.[^a]\n\n<span>x</span>\n[^a]: x [@k].\n', false],
+  ['under an HTML comment that runs over lines', 'A.[^a]\n\n<!--\nx\n-->\n[^a]: x [@k].\n', true],
+  ['inside an HTML comment', 'A.[^a]\n\n<!--\n[^a]: x [@k].\n-->\n', false],
+  ['under an HTML comment with text after its end', 'A.[^a]\n\n<!--\nx\n--> and text\n[^a]: x [@k].\n', false],
+  ['under a link reference definition whose title is on the next line', 'A.[^a]\n\n[j]: http://example.org\n  "A title"\n[^a]: x [@k].\n', true],
+  ['under a link reference definition whose title is in single quotes on the next line', 'A.[^a]\n\n[j]: http://example.org\n\'A title\'\n[^a]: x [@k].\n', true],
+  ['under a link reference definition whose title has more text after it', 'A.[^a]\n\n[j]: http://example.org\n"A title" and more\n[^a]: x [@k].\n', false],
+  ['under a link reference definition whose address is on the next line', 'A.[^a]\n\n[j]:\nhttp://example.org\n[^a]: x [@k].\n', true],
+  ['under an empty bullet', 'A.[^a]\n\n-\n[^a]: x [@k].\n', true],
+  ['under an empty plus sign', 'A.[^a]\n\n+\n[^a]: x [@k].\n', true],
+  ['under an empty numbered item', 'A.[^a]\n\n1.\n[^a]: x [@k].\n', true],
+  ['under an empty lettered item in brackets', 'A.[^a]\n\n(a)\n[^a]: x [@k].\n', true],
+  ['under an empty numbered item that follows a paragraph\'s text', 'A.[^a]\n\ntext\n1.\n[^a]: x [@k].\n', false],
+  // The export reads a draft with raw TeX off, so a command is text, and a `[^a]:` line under it is read as under text.
+  ['under a TeX command', 'A.[^a]\n\n\\vspace{1cm}\n[^a]: x [@k].\n', false],
+  ['under a TeX command, in front of a quoted definition', 'A.[^a]\n\n\\newpage\n> [^a]: x [@k].\n', false],
 ];
 
 for (const [where, md, isNote] of DEFINITION_LINES) {
@@ -152,11 +186,11 @@ test('noteBodies: a definition line that is text puts nothing in the notes and l
   assert.deepEqual(read(md), [['b', ' a note [@j].', md.indexOf('[^b]')]]);
 });
 
-// Pandoc prints one note for each note the draft refers to that has a definition, so the notes noteBodies
-// reads and refers to must be as many.
+// Pandoc, read as the export reads a draft, prints one note for each note the draft refers to that has a
+// definition, so the notes noteBodies reads and refers to must be as many.
 for (const [where, md] of DEFINITION_LINES) {
   test(`noteBodies reads a definition ${where} as Pandoc does`, needsTool('pandoc'), () => {
-    const r = spawnSync('pandoc', ['-f', 'markdown', '-t', 'json'], { input: md.replace('[@k]', 'k').replace('[@j]', 'j'), encoding: 'utf8' });
+    const r = spawnSync('pandoc', [...PANDOC_READER, '-t', 'json'], { input: md.replace('[@k]', 'k').replace('[@j]', 'j'), encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     assert.equal((r.stdout.match(/"t":"Note"/g) ?? []).length, noteBodies(md).filter((n) => n.at >= 0).length, md);
   });
