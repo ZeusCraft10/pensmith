@@ -3,11 +3,7 @@
 // Not a test file (the runner collects only *.test.ts).
 
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { isolatedCliEnv } from './cli-env.js';
-
-const PENSMITH_TS = fileURLToPath(new URL('../../bin/pensmith.ts', import.meta.url));
-const TSX_LOADER = import.meta.resolve('tsx');
+import { isolatedCliEnv, PENSMITH_TS, RECORDED_ANSWERS, TSX } from './cli-env.js';
 
 /**
  * A module to load with `node --import`: it makes the CLI see a terminal on
@@ -25,10 +21,9 @@ export const FAKE_TERMINAL_STDERR = 'data:text/javascript,process.stdin.isTTY=tr
  */
 export function runAtTerminal(root: string, args: readonly string[], answer: string): SpawnSyncReturns<string> {
   const env = isolatedCliEnv({
-    ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, GPTZERO_API_KEY: undefined,
-    PENSMITH_NO_LLM: '1', PENSMITH_OFFLINE: undefined, PENSMITH_TEST_CASSETTES: '1', PENSMITH_PROMPT_MODE: 'numbered',
+    ...RECORDED_ANSWERS, ANTHROPIC_API_KEY: undefined, PENSMITH_NO_LLM: '1', PENSMITH_PROMPT_MODE: 'numbered',
   });
-  return spawnSync(process.execPath, ['--import', FAKE_TERMINAL_STDERR, '--import', TSX_LOADER, PENSMITH_TS, ...args], {
+  return spawnSync(process.execPath, ['--import', FAKE_TERMINAL_STDERR, '--import', TSX, PENSMITH_TS, ...args], {
     cwd: root, env, encoding: 'utf8', input: answer, stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000,
   });
 }

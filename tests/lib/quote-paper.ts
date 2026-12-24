@@ -4,12 +4,11 @@
 // Not a test file (the runner collects only *.test.ts).
 
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NO_PANDOC_WARNING } from '../../bin/lib/verify/pandoc-reading.js';
 import { VerificationRecordSchema } from '../../bin/lib/verify/verification-record.js';
-import { compiledPaper, hasTool, runCli } from './export-fixture.js';
+import { compiledPaper, copyOfBuiltOnce, hasTool, runCli } from './export-fixture.js';
 
 // A quotation from a work with no open-access text: nothing can check it, so
 // the section is "unverifiable" and the export is not blocked.
@@ -77,19 +76,5 @@ async function buildQuotePaper(prose: string): Promise<string> {
  * next call builds again.
  */
 export async function quotePaper(prose = ''): Promise<string> {
-  let template = built.get(prose);
-  if (template === undefined) {
-    template = buildQuotePaper(prose);
-    built.set(prose, template);
-  }
-  let source: string;
-  try {
-    source = await template;
-  } catch (error) {
-    if (built.get(prose) === template) built.delete(prose);
-    throw error;
-  }
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-export-'));
-  cpSync(source, root, { recursive: true });
-  return root;
+  return copyOfBuiltOnce(built, prose, () => buildQuotePaper(prose));
 }

@@ -57,7 +57,7 @@ export type Pass2BibEntry = {
   abstract?: string;
 };
 
-export interface ClaimPair {
+interface ClaimPair {
   citekey: string;
   claimSentence: string;
 }
@@ -75,10 +75,8 @@ function unclear(pair: ClaimPair, rationale: string): Pass2Result {
  * key the draft cites, in any Pandoc form, with the sentence of its first
  * citation. The sentence comes from the citation grammar, so a full stop in a
  * locator (`p. 4`) does not cut it short. Deterministic: no NLP, no LLM.
- * Exported so that a caller that knows a draft's recorded verdicts no longer
- * describe it can list the claims nobody has judged.
  */
-export function claimPairs(draftMd: string): ClaimPair[] {
+function collectClaimPairs(draftMd: string): ClaimPair[] {
   const cites = findCitations(draftMd);
   const breaks = paragraphBreaks(draftMd);
   const pairs = new Map<string, string>();
@@ -90,6 +88,14 @@ export function claimPairs(draftMd: string): ClaimPair[] {
     }
   }
   return [...pairs].map(([citekey, claimSentence]) => ({ citekey, claimSentence }));
+}
+
+/**
+ * Every claim of a draft as a claim nobody judged, each with `rationale`. For
+ * a caller that knows a draft's recorded verdicts no longer describe it.
+ */
+export function unjudgedClaimRows(draftMd: string, rationale: string): Pass2Result[] {
+  return collectClaimPairs(draftMd).map((pair) => unclear(pair, rationale));
 }
 
 /** Normalize a CSL-style title (string | string[]) to a single string. */
@@ -172,7 +178,7 @@ export async function runPass2(
   // is configured it throws and the per-call catch below yields UNCLEAR. (The
   // old `|| !ANTHROPIC_API_KEY` wrongly skipped valid non-Anthropic configs.)
   const noLlm = process.env['PENSMITH_NO_LLM'] === '1';
-  const pairs = claimPairs(draftMd);
+  const pairs = collectClaimPairs(draftMd);
   if (pairs.length === 0) return [];
 
   // Checked first: inside Claude Code neither a model nor its placeholder answers.

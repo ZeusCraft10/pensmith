@@ -31,7 +31,7 @@ import { runPass4, renderPass4Section, type Pass4Result } from '../lib/verify/pa
 import { runPass3 } from '../lib/verify/pass3.js';
 import { parseBibForPass1, readBibText, type Bib } from '../lib/verify/pass1.js';
 import { extractQuotes } from '../lib/quote-extractor.js';
-import { claimPairs, type Pass2Result, type Pass2Verdict } from '../lib/verify/pass2.js';
+import { unjudgedClaimRows, type Pass2Result, type Pass2Verdict } from '../lib/verify/pass2.js';
 import { PLAGIARISM_SKIPS, QUOTATIONS_ONLY_NOTE, runPlagiarism, renderPlagiarismSection, searchedNothingForQuotations, type PlagiarismResult } from '../lib/plagiarism.js';
 import { decideGptzeroConsent, HONESTY_SKIPS, scoreHonesty, renderHonestyReport, renderHonestySkipped, type HonestySkip } from '../lib/honesty.js';
 import {
@@ -185,7 +185,7 @@ function writeGateSummary(issues: GateIssues): void {
   }
   if (issues.claimsUnjudged > 0) {
     process.stdout.write(
-      `  - ${unjudgedStem(issues.claimsUnjudged)} (no model answered, or the section, its sources or pensmith changed after verify), so they do not show the claims are supported\n`,
+      `  - ${unjudgedClaims(issues.claimsUnjudged)} (no model answered, or the section, its sources or pensmith changed after verify), so they do not show the claims are supported\n`,
     );
   }
   if (issues.orphanClaims.length > 0) {
@@ -415,10 +415,14 @@ const CHANGED_AFTER_VERIFY = 'changed after verify; compile re-checked its citat
  */
 function changedSectionClaims(draftPath: string, entry: string): Pass2Result[] {
   const draft = readFileOrNullSync(draftPath, 'utf8');
-  const pairs = draft === null
-    ? [{ citekey: '<unreadable>', claimSentence: `${entry}/DRAFT.md could not be read` }]
-    : claimPairs(draft);
-  return pairs.map((p) => ({ ...p, verdict: 'UNCLEAR', rationale: CHANGED_AFTER_VERIFY, evidence: '' }));
+  if (draft !== null) return unjudgedClaimRows(draft, CHANGED_AFTER_VERIFY);
+  return [{
+    citekey: '<unreadable>',
+    claimSentence: `${entry}/DRAFT.md could not be read`,
+    verdict: 'UNCLEAR',
+    rationale: CHANGED_AFTER_VERIFY,
+    evidence: '',
+  }];
 }
 
 /**
@@ -652,14 +656,9 @@ export const EXPORT_CONFIRM_QUESTION = {
   default: false,
 } as const satisfies PromptQuestion;
 
-/** The words that both of the confirmation's lines about claims Pass 2 could not judge begin with. */
-function unjudgedStem(n: number): string {
-  return `${n} claim(s) Pass 2 could not judge`;
-}
-
-/** How many claims Pass 2 could not judge, as the confirmation's question says it. */
+/** How many claims Pass 2 could not judge, as both of the confirmation's lines about them begin. */
 function unjudgedClaims(n: number): string {
-  return `${unjudgedStem(n)}, so their support is not checked`;
+  return `${n} claim(s) Pass 2 could not judge`;
 }
 
 /**
@@ -672,7 +671,7 @@ function unjudgedClaims(n: number): string {
 function pendingExportSummary(issues: GateIssues, format: string, source: string): string {
   const count = issues.unsupported.length + issues.orphanClaimCount + issues.plagiarismHits.length;
   const unchecked: string[] = [];
-  if (issues.claimsUnjudged > 0) unchecked.push(` The claim check is incomplete: ${unjudgedClaims(issues.claimsUnjudged)}.`);
+  if (issues.claimsUnjudged > 0) unchecked.push(` The claim check is incomplete: ${unjudgedClaims(issues.claimsUnjudged)}, so their support is not checked.`);
   if (issues.plagiarismUnchecked > 0) {
     unchecked.push(` The plagiarism check is incomplete (${issues.plagiarismUnchecked} phrase(s) not searched).`);
   }

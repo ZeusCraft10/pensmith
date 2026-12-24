@@ -12,8 +12,9 @@ import { fileURLToPath } from 'node:url';
 import { HOST_ENV_VARS } from '../../bin/lib/host.js';
 import { builtPluginFile, PLUGIN_DIR } from './built-plugin.js';
 
-const PENSMITH_TS = fileURLToPath(new URL('../../bin/pensmith.ts', import.meta.url));
-const TSX = import.meta.resolve('tsx');
+/** The CLI's entry point, and the loader (a `node --import` module) that runs its TypeScript. */
+export const PENSMITH_TS = fileURLToPath(new URL('../../bin/pensmith.ts', import.meta.url));
+export const TSX = import.meta.resolve('tsx');
 
 /**
  * Environment for a spawned CLI: a copy of this process's without the
@@ -70,7 +71,7 @@ function cliOn(env: Record<string, string>, script: string, preload: readonly st
 }
 
 /** What a CLI that replays recorded registry answers does not inherit from the shell that started it (its switches, provider keys, contact address and cost cap), and the cassettes switched on. */
-const RECORDED_ANSWERS: Record<string, string | undefined> = {
+export const RECORDED_ANSWERS: Record<string, string | undefined> = {
   PENSMITH_NO_LLM: undefined,
   PENSMITH_OFFLINE: undefined,
   OPENAI_API_KEY: undefined,
