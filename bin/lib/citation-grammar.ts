@@ -2000,7 +2000,7 @@ function closingBracket(md: string, open: number, skip: readonly Range[]): numbe
 // block's lines above its first `[^label]:` line, and `note` what that line is
 // under them.
 const PLAIN_TEXT = /^["'“‘([*_]{0,3}[\p{L}\p{N}]/u;
-const isPlain = (t: string): boolean => PLAIN_TEXT.test(t) && !ITEM_MARKER.test(t) && !t.includes('<');
+const isPlain = (t: string): boolean => PLAIN_TEXT.test(t) && !ITEM_MARKER.test(expandTabs(t)) && !/<|^\[.*\]:/.test(t);
 const isOrdinalMarker = (t: string): boolean => EMPTY_ITEM.test(t) && !/^[-*+]/.test(t);
 const BARE_LABEL = new RegExp(String.raw`^${DEFINITION_LABEL_SRC}$`);
 const TAGGED_WORD = /^<(a|abbr|b|cite|code|del|em|i|ins|kbd|mark|q|s|small|span|strong|sub|sup|u)>[\p{L}\p{N}][^\s<]*(?:<\/\1>)?$/u;
@@ -2026,7 +2026,16 @@ const MAY_STAY_OPEN = /<|:::|```|~~~|\r|^[ \t]*-[ \t-]*$/;
  */
 function listedReadings(lines: readonly MdLine[]): Map<number, boolean> {
   const out = new Map<number, boolean>();
-  const definition = (l: string): boolean => NOTE_DEFINITION_LINE.exec(l)?.[1] === '' && !l.includes('<');
+  const definition = (l: string): boolean => {
+    const open = NOTE_DEFINITION_LINE.exec(l);
+    return open?.[1] === '' && !l.includes('<') && !BLANK_TEXT.test(l.slice(open[0].length));
+  };
+  // A label defined again, wherever Pandoc reads that, keeps its note whatever this line is.
+  const all = lines.map((l) => l.text).join('\n').toLowerCase();
+  const definedOnce = (l: string): boolean => {
+    const label = `[^${NOTE_DEFINITION_LINE.exec(l)![2]!}]:`.toLowerCase();
+    return all.indexOf(label) === all.lastIndexOf(label);
+  };
   let above: string[] = [];
   for (let i = 0; i < lines.length; i += 1) {
     if (BLANK_TEXT.test(lines[i]!.text)) continue;
@@ -2035,7 +2044,7 @@ function listedReadings(lines: readonly MdLine[]): Map<number, boolean> {
     const block = lines.slice(i, end).map((l) => l.text);
     const at = block.findIndex(definition);
     const listed = at > 0 && above.every((l) => ATX_LINE.test(l) || (/^\S/.test(l) && isPlain(l)))
-      && block.slice(at).every((l) => definition(l) || isPlain(l.trimStart()))
+      && block.slice(at).every((l) => (definition(l) ? definedOnce(l) : isPlain(l.trimStart())))
       ? LISTED_BLOCKS.find((b) => b.matches(block.slice(0, at)))
       : undefined;
     if (listed) {
