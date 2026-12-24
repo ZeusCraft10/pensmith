@@ -335,29 +335,30 @@ const SENTINEL_RE = /\uE000(\d+)\uE001|\uE002(\d+)\uE003|\uE004(\d+)\uE005/g;
 type Standing = 'body' | 'note' | 'alone';
 
 /**
- * `md` with each citation replaced by a marker. In a note style the marker
- * goes after the punctuation that follows the citation, as notes are placed,
- * unless the citation stands in a note the author wrote: it is then written
- * where it stands, as part of that note's text, and makes no note. One that
- * is the whole note takes the full stop after it, which its text ends with.
- * In the other styles a citation in a note is written where it stands, and
- * the author's stop stays.
+ * `md` with each citation replaced by a marker, which prints `printed[i]`. In
+ * a note style the marker goes after the punctuation that follows the
+ * citation, as notes are placed, unless the citation stands in a note the
+ * author wrote: it is then written where it stands, as part of that note's
+ * text, and makes no note. One that is the whole note takes the full stop
+ * after it, which its text ends with. In the other styles a citation in a
+ * note is written where it stands, and the author's stop stays.
  */
-function markCitations(md: string, cites: readonly Citation[], rendered: RenderedCitations, standing: readonly Standing[]): string {
+function markCitations(md: string, cites: readonly Citation[], printed: readonly string[], standing: readonly Standing[], noteStyle: boolean): string {
   let out = '';
   let pos = 0;
   cites.forEach((c, i) => {
     let before = md.slice(pos, c.start);
     pos = c.end;
-    if (!rendered.noteStyle || standing[i] !== 'body') {
+    if (!noteStyle || standing[i] !== 'body') {
       // A superscript citation (AMA) sits against the word it follows.
-      if (!rendered.noteStyle && (rendered.citations[i] ?? '').startsWith('<sup>')) before = before.replace(/[ \t]+$/, '');
+      if (!noteStyle && printed[i]!.startsWith('<sup>')) before = before.replace(/[ \t]+$/, '');
       out += before + CITE(i);
       // In a note style the citation's text ends with the stop that was typed after it; in the other styles it does not.
-      if (rendered.noteStyle && standing[i] === 'alone' && md[pos] === '.') pos += 1;
+      if (noteStyle && standing[i] === 'alone' && md[pos] === '.') pos += 1;
       return;
     }
-    const inline = rendered.inline[i] ?? '';
+    // What a citation of the body leaves in the prose is the author's name, or nothing.
+    const inline = printed[i]!;
     if (!inline) before = before.replace(/[ \t]+$/, '');
     out += before + (inline ? CITE(i) : '');
     const punct = /^[.,;:!?]/.exec(md.slice(pos));
@@ -373,6 +374,15 @@ function markCitations(md: string, cites: readonly Citation[], rendered: Rendere
 interface OfflineDoc {
   marked: string;
   rendered: RenderedCitations | null;
+  /**
+   * For each citation, the CSL HTML its marker prints in the text: the
+   * citation itself in a style with no notes of its own. In a note style, the
+   * author's name (or nothing) for a citation of the body, which makes a note;
+   * for one in a note the author wrote, the citation as that note holds it,
+   * in parentheses, or after the author's name for a narrative one, as Pandoc
+   * writes them, and as it is where it is the whole note.
+   */
+  printed: readonly string[];
   /** For each citation, where it stands. */
   standing: readonly Standing[];
 }
@@ -423,35 +433,23 @@ function readingOrder(md: string, cites: readonly Citation[]): { order: number[]
 const withoutFinalStop = (html: string): string => html.replace(/\.((?:<\/[a-z]+>|[”’])*)$/i, '$1');
 
 function prepareOffline(md: string, cites: readonly Citation[], entries: CslEntry[], style: string): OfflineDoc {
-  if (cites.length === 0) return { marked: md, rendered: null, standing: [] };
+  if (cites.length === 0) return { marked: md, rendered: null, printed: [], standing: [] };
   const { order, standing, noteOf } = readingOrder(md, cites);
-  const read = renderCitationsInDocument(entries, style, order.map((i) => cites[i]!), order.map((i) => noteOf[i]!));
-  // Back to the order the citations stand in the text, which the markers go by.
-  const backToText = (xs: readonly string[]): string[] => {
-    const out: string[] = [];
-    order.forEach((i, k) => { out[i] = xs[k] ?? ''; });
-    return out;
-  };
-  const citations = backToText(read.citations);
-  const authors = backToText(read.inline);
-  const rendered: RenderedCitations = {
-    ...read,
-    citations,
-    // A citation in a note is written in the note, where the citation stands:
-    // in parentheses, or, for a narrative one, after the author's name, as
-    // Pandoc writes them; a citation that is the whole note, as it is.
-    inline: authors.map((author, i) => {
-      if (!read.noteStyle || standing[i] === 'body') return author;
-      if (standing[i] === 'alone') return citations[i]!;
-      const text = withoutFinalStop(citations[i]!);
-      return cites[i]!.narrative ? [author, text].filter(Boolean).join(', ') : text && `(${text})`;
-    }),
-  };
-  let marked = markCitations(md, cites, rendered, standing).replace(/\s+$/, '');
+  const rendered = renderCitationsInDocument(entries, style, cites, { order, noteOf });
+  const printed = cites.map((c, i) => {
+    const html = rendered.citations[i]!;
+    if (!rendered.noteStyle) return html;
+    const author = rendered.inline[i]!;
+    if (standing[i] === 'body') return author;
+    if (standing[i] === 'alone') return html;
+    const text = withoutFinalStop(html);
+    return c.narrative ? [author, text].filter(Boolean).join(', ') : text && `(${text})`;
+  });
+  let marked = markCitations(md, cites, printed, standing, rendered.noteStyle).replace(/\s+$/, '');
   if (rendered.bibliography.length > 0) {
     marked += `\n\n## ${referencesHeading(style)}\n\n${rendered.bibliography.map((_, j) => REF(j)).join('\n\n')}`;
   }
-  return { marked: `${marked}\n`, rendered, standing };
+  return { marked: `${marked}\n`, rendered, printed, standing };
 }
 
 /**
@@ -460,17 +458,15 @@ function prepareOffline(md: string, cites: readonly Citation[], entries: CslEntr
  */
 function fillMarkers(
   text: string,
-  r: RenderedCitations,
+  printed: readonly string[],
+  bibliography: readonly string[],
   conv: (html: string) => string,
   note: (i: number) => string,
 ): string {
   return text.replace(SENTINEL_RE, (_m, c?: string, n?: string, ref?: string) => {
-    if (c !== undefined) {
-      const i = Number(c);
-      return conv(r.noteStyle ? (r.inline[i] ?? '') : (r.citations[i] ?? ''));
-    }
+    if (c !== undefined) return conv(printed[Number(c)] ?? '');
     if (n !== undefined) return note(Number(n));
-    return conv(r.bibliography[Number(ref)] ?? '');
+    return conv(bibliography[Number(ref)] ?? '');
   });
 }
 
@@ -497,7 +493,7 @@ function renderMarkdown(doc: OfflineDoc): string {
   const noted = r.noteStyle ? r.citations.flatMap((_, i) => (doc.standing[i] === 'body' ? [i] : [])) : [];
   const labels = freeNoteLabels(doc.marked, noted.length);
   const label = new Map(noted.map((cite, k) => [cite, labels[k]!]));
-  const body = fillMarkers(doc.marked, r, cslHtmlToMarkdown, (i) => `[^${label.get(i)}]`);
+  const body = fillMarkers(doc.marked, doc.printed, r.bibliography, cslHtmlToMarkdown, (i) => `[^${label.get(i)}]`);
   if (noted.length === 0) return body;
   const notes = noted.map((i) => `[^${label.get(i)}]: ${cslHtmlToMarkdown(capitalize(r.citations[i]!))}`);
   return `${body.replace(/\s+$/, '')}\n\n${notes.join('\n\n')}\n`;
@@ -541,7 +537,7 @@ function renderLatex(doc: OfflineDoc): string {
   const latex = (html: string): string => cslHtmlToLatex(html, escapeLatexText);
   const joined = body.join('\n\n');
   const text = r
-    ? fillMarkers(joined, r, latex, (i) => `\\footnote{${latex(capitalize(r.citations[i] ?? ''))}}`)
+    ? fillMarkers(joined, doc.printed, r.bibliography, latex, (i) => `\\footnote{${latex(capitalize(r.citations[i] ?? ''))}}`)
     : joined.replace(SENTINEL_RE, '');
 
   const preamble = ['\\documentclass{article}', '\\usepackage[utf8]{inputenc}', '\\usepackage[T1]{fontenc}'];
