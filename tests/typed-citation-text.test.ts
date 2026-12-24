@@ -218,6 +218,12 @@ const LONG_NOTES: ReadonlyArray<readonly [string, (n: number) => string]> = [
   ['names joined by and', (n) => `${'Smith and '.repeat(n / 10)}x`],
   ['sentences', (n) => 'See it. On Smith 2019 '.repeat(n / 22)],
   ['bracketed numbers in names', (n) => '[3,3]-shift '.repeat(n / 12)],
+  ['organisations, repeated', (n) => 'Bank of England 2019 '.repeat(n / 21)],
+  ['a work carried on by and of', (n) => `a critique of Doe 2019${' and of Doe 2019'.repeat(n / 16)}`],
+  ['character references', (n) => 'see&nbsp;on&nbsp;Smith&nbsp;2019&amp;'.repeat(n / 36)],
+  ['stops before numbers', (n) => `see ${'Thm. 2 on Smith 2019 '.repeat(n / 21)}`],
+  ['one part list', (n) => `Theorem ${'3.1(a), '.repeat(n / 8)}of Doe 2019`],
+  ['one run of closers', (n) => `see.${')'.repeat(n)} Smith 2019`],
 ];
 
 test('a long note is read in under a second', () => {
