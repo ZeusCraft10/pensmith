@@ -18,11 +18,11 @@
 //                                   length cap \p{Lu}[\p{Ll}\p{M}]{1,20}, every repetition
 //                                   of a group bounded, no unbounded nesting
 //
-// Pure module: NO I/O, NO fs, NO fetch, NO logging. The only import is a
+// Pure module: NO I/O, NO fs, NO fetch, NO logging. The imports are a
 // statically-bundled JSON data file (name-suppression.json) resolved at
 // module load — this is NOT runtime I/O (no fs.readFile / fetch / Date.now /
-// Math.random anywhere). diffPii is the new pure, deterministic export added
-// in Phase 9.
+// Math.random anywhere) — and andList, a pure sentence-list joiner. diffPii is
+// the new pure, deterministic export added in Phase 9.
 //
 // Phase 9 additions (09-01 / ERGO-07):
 //   - IP   (dotted-quad IPv4) and IBAN-like classes, added BEFORE NAME in the
@@ -45,6 +45,7 @@
 // sent as written.
 
 import nameSuppression from './name-suppression.json' with { type: 'json' };
+import { andList } from './verify/verdict-rows.js';
 
 export type PiiKind = 'EMAIL' | 'PHONE' | 'SSN' | 'ID' | 'NAME' | 'DATE' | 'IP' | 'IBAN';
 
@@ -65,8 +66,7 @@ export const PII_KIND_LABELS: Readonly<Record<PiiKind, string>> = {
 
 /** The kinds in words, as one list for a sentence: "email addresses, phone numbers and IBAN bank account numbers". */
 export function describeRecognisedPii(): string {
-  const labels = Object.values(PII_KIND_LABELS);
-  return `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}`;
+  return andList(Object.values(PII_KIND_LABELS));
 }
 
 export interface PiiMatch {
@@ -150,28 +150,29 @@ function numberDigits(part: string): number {
 }
 
 /**
- * Where a second number starts inside a match that holds two: the index of the
- * space or dash before the earliest group that begins a phone number of its own
- * (read from the text, so it counts whether or not the match reaches its end),
- * after a first part of 10 digits or more. -1 when there is none. Cutting there
- * loses nothing: the second number is read from the cut. After an exit prefix a
- * first part of 10 digits may be most of one number (0044 20 7946, and 0958 is
- * its last group), so it counts only with 10 digits after the prefix, or with 9
- * when the number after it has an exit prefix of its own. A number of 9 digits
- * after an exit prefix that a national number follows directly is not cut.
+ * Where a second number starts inside a match that holds two: the index `cut`
+ * of the space or dash before the earliest group that begins a phone number of
+ * its own, and that number's match `next` (read from the text, so it counts
+ * whether or not the match reaches its end), after a first part of 10 digits
+ * or more. null when there is none. Cutting there loses nothing: the second
+ * number is read from the cut. After an exit prefix a first part of 10 digits
+ * may be most of one number (0044 20 7946, and 0958 is its last group), so it
+ * counts only with 10 digits after the prefix, or with 9 when the number after
+ * it has an exit prefix of its own. A number of 9 digits after an exit prefix
+ * that a national number follows directly is not cut.
  */
-function secondNumberAt(text: string, start: number, raw: string, at: RegExp): number {
+function secondNumberAt(text: string, start: number, raw: string): { cut: number; next: RegExpExecArray } | null {
   for (let i = 0; i < raw.length; i++) {
     if (raw[i] !== ' ' && raw[i] !== '-') continue;
     const first = raw.slice(0, i);
     if (digitCount(first) < PHONE_INTL_DIGITS.min) continue;
-    at.lastIndex = start + i + 1;
-    const next = at.exec(text);
+    RE_PHONE_INTL_AT.lastIndex = start + i + 1;
+    const next = RE_PHONE_INTL_AT.exec(text);
     if (next === null || digitCount(next[0]) < PHONE_INTL_DIGITS.min) continue;
     const whole = numberDigits(first);
-    if (whole >= PHONE_INTL_DIGITS.min || (whole >= PHONE_INTL_DIGITS.shortAfterExit && PHONE_EXIT_PREFIX.test(next[0]))) return i;
+    if (whole >= PHONE_INTL_DIGITS.min || (whole >= PHONE_INTL_DIGITS.shortAfterExit && PHONE_EXIT_PREFIX.test(next[0]))) return { cut: i, next };
   }
-  return -1;
+  return null;
 }
 
 /** The part of a match before its last group, or null when that leaves fewer than ten digits. */
@@ -195,14 +196,14 @@ function endsWithWholeNumber(part: string): boolean {
 
 /**
  * The part of a RE_PHONE_INTL match that is a phone number: the match cut where
- * a second number starts (`seam` is where that number starts in the text, -1
- * when there is none), then with its last groups dropped (at a space or a dash)
- * while it is too long, or null when no prefix of 10 to 15 digits is left. A
- * cut-off part is read again by phoneIntlMatches.
+ * a second number starts (`next` is that number's match, null when there is
+ * none), then with its last groups dropped (at a space or a dash) while it is
+ * too long, or null when no prefix of 10 to 15 digits is left. A cut-off part
+ * is read again by phoneIntlMatches.
  */
-function fitPhoneIntl(text: string, start: number, raw: string, at: RegExp): { raw: string | null; seam: number } {
-  const separator = secondNumberAt(text, start, raw, at);
-  let out = separator >= 0 ? raw.slice(0, separator) : raw;
+function fitPhoneIntl(text: string, start: number, raw: string): { raw: string | null; next: RegExpExecArray | null } {
+  const second = secondNumberAt(text, start, raw);
+  let out = second === null ? raw : raw.slice(0, second.cut);
   const trim = (limit: number, stop: (part: string) => boolean): void => {
     while (numberDigits(out) > limit && !stop(out)) {
       const shorter = dropLastGroup(out);
@@ -213,7 +214,7 @@ function fitPhoneIntl(text: string, start: number, raw: string, at: RegExp): { r
   trim(PHONE_INTL_DIGITS.max, () => false);
   if (!out.startsWith('+') && PHONE_EXIT_PREFIX.exec(out) === null) trim(PHONE_INTL_DIGITS.nationalGrouped, endsWithWholeNumber);
   const fits = digitCount(out) >= PHONE_INTL_DIGITS.min && numberDigits(out) <= PHONE_INTL_DIGITS.max;
-  return { raw: fits ? out : null, seam: separator >= 0 ? start + separator + 1 : -1 };
+  return { raw: fits ? out : null, next: second === null ? null : second.next };
 }
 
 // SSN — word-boundary anchored canonical dashed form ONLY. Per D-49 the
@@ -253,19 +254,18 @@ const RE_IBAN_LIKE = /\b[A-Z]{2}\d{2}[A-Z0-9]{4,30}\b/g;
 // lookarounds on \p{L}, \p{M} and \p{N}. Every repetition is bounded and each
 // word is at most 21 letters, so the T-01-REDOS-01 guarantee holds.
 const NAME_LOWER = String.raw`[\p{Ll}\p{M}]`;
-const NAME_WORD = String.raw`(?:\p{Lu}['’]\p{Lu}${NAME_LOWER}{1,20}|(?:Mc|Mac|Fitz|De|Di|La|Le)\p{Lu}${NAME_LOWER}{1,20}|\p{Lu}${NAME_LOWER}{1,20})`;
+// An optional prefix, tried in this order before none; the letters after it have the one length bound.
+const NAME_WORD = String.raw`(?:\p{Lu}['’]|Mc|Mac|Fitz|De|Di|La|Le)?\p{Lu}${NAME_LOWER}{1,20}`;
 const NAME_INITIAL = String.raw`\p{Lu}\.[ ]`;
 const NAME_UNIT = String.raw`(?:${NAME_INITIAL}){0,2}${NAME_WORD}`;
 const NAME_CAPS = String.raw`\p{Lu}{2,20}(?:-\p{Lu}{2,20})?`;
 const NAME_TITLE = String.raw`(?:Prof|Dr|Mr|Mrs|Ms|Mx|Miss)\.?`;
-const RE_NAME = new RegExp(
+const NAME_PATTERN =
   String.raw`(?<![\p{L}\p{M}\p{N}_])(?:` +
-    String.raw`${NAME_TITLE}[ ]${NAME_UNIT}(?:[ -]${NAME_UNIT}){0,2}` +
-    String.raw`|${NAME_WORD}(?:[ -]${NAME_UNIT}){1,2}` +
-    String.raw`|${NAME_CAPS}(?:[ ]${NAME_CAPS}){1,2}` +
-    String.raw`)(?![\p{L}\p{M}\p{N}_])`,
-  'gu',
-);
+  String.raw`${NAME_TITLE}[ ]${NAME_UNIT}(?:[ -]${NAME_UNIT}){0,2}` +
+  String.raw`|${NAME_WORD}(?:[ -]${NAME_UNIT}){1,2}` +
+  String.raw`|${NAME_CAPS}(?:[ ]${NAME_CAPS}){1,2}` +
+  String.raw`)(?![\p{L}\p{M}\p{N}_])`;
 const NAME_TITLE_ONLY = new RegExp(String.raw`^${NAME_TITLE}$`, 'u');
 const NAME_INITIAL_ONLY = /^\p{Lu}\.$/u;
 
@@ -293,13 +293,12 @@ const ID_ENGINE_NOUN = String.raw`(?:${['run', 'section', 'action', 'session'].m
 const ID_LABEL =
   String.raw`(?:${anyCase('student')}(?:[ ][Ii][Dd])?|ID|(?<!(?<![\p{L}\p{N}_])${ID_ENGINE_NOUN}[ ])[Ii]d|${anyCase('passport')}|${anyCase('nhs')})`;
 const ID_WORD = String.raw`(?:[ ](?:${anyCase('number')}|${anyCase('no')}\.?|${anyCase('num')}\.?))?`;
-const ID_YEAR = String.raw`(?:19|20)\d{2}`;
-const RE_ID_LABELLED = new RegExp(
+// (Also the year of a written date, below.)
+const YEAR = String.raw`(?:19|20)\d{2}`;
+const ID_PATTERN =
   String.raw`(?<=(?<![\p{L}\p{N}_])${ID_LABEL}${ID_WORD}(?:[ ]?[:#][ ]?|[ ]))` +
-    String.raw`(?:(?=[A-Za-z\d]{0,11}\d)[A-Za-z\d]{6,12}(?![A-Za-z\d])` +
-    String.raw`|(?!${ID_YEAR}(?:[ -]${ID_YEAR}){1,3}(?![ -]?\d))\d{3,4}(?:[ -]\d{3,4}){1,3}(?!\d))`,
-  'gu',
-);
+  String.raw`(?:(?=[A-Za-z\d]{0,11}\d)[A-Za-z\d]{6,12}(?![A-Za-z\d])` +
+  String.raw`|(?!${YEAR}(?:[ -]${YEAR}){1,3}(?![ -]?\d))\d{3,4}(?:[ -]\d{3,4}){1,3}(?!\d))`;
 
 // NAME suppression dictionary (Phase 9 / ERGO-07). ~500 curated capitalized
 // tokens that the loose two-cap-token NAME regex over-matches (months,
@@ -321,32 +320,9 @@ const RE_DATE_EU = /\b(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])\.(?:19|20)\d{
 const DATE_MONTH = 'January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec';
 const DATE_DAY = String.raw`(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?`;
 // A gap is one to three spaces, so every repetition is bounded.
-const RE_DATE_DAY_FIRST = new RegExp(String.raw`(?<!\w)${DATE_DAY}[ ]{1,3}(?:of[ ]{1,3})?(?:${DATE_MONTH})\.?,?[ ]{1,3}(?:19|20)\d{2}(?!\d)`, 'gi');
-const RE_DATE_MONTH_FIRST = new RegExp(String.raw`(?<!\w)(?:${DATE_MONTH})\.?[ ]{1,3}${DATE_DAY},?[ ]{1,3}(?:19|20)\d{2}(?!\d)`, 'gi');
-
-// Patterns × kind, in the order classifyPii will scan them. Order matters
-// only for the rare exact-tie overlap case where we keep "earlier-starting";
-// after sort, ties are decided by insertion order.
-const PATTERNS: ReadonlyArray<{ kind: PiiKind; re: RegExp }> = [
-  { kind: 'EMAIL', re: RE_EMAIL },
-  // A labelled number is an ID even when its digits would also read as a phone
-  // number (an NHS number is written like one), so ID is scanned first.
-  { kind: 'ID', re: RE_ID_LABELLED },
-  { kind: 'PHONE', re: RE_PHONE },
-  { kind: 'PHONE', re: RE_PHONE_INTL },
-  { kind: 'SSN', re: RE_SSN },
-  // IP + IBAN + the written dates inserted BEFORE NAME so they win the
-  // exact-tie overlap pass against the looser NAME regex (earlier insertion =
-  // higher priority).
-  { kind: 'IP', re: RE_IP },
-  { kind: 'IBAN', re: RE_IBAN_LIKE },
-  { kind: 'DATE', re: RE_DATE_DAY_FIRST },
-  { kind: 'DATE', re: RE_DATE_MONTH_FIRST },
-  { kind: 'NAME', re: RE_NAME },
-  { kind: 'DATE', re: RE_DATE_ISO },
-  { kind: 'DATE', re: RE_DATE_US },
-  { kind: 'DATE', re: RE_DATE_EU },
-];
+const DATE_GAP = String.raw`[ ]{1,3}`;
+const DATE_DAY_FIRST_PATTERN = String.raw`(?<!\w)${DATE_DAY}${DATE_GAP}(?:of${DATE_GAP})?(?:${DATE_MONTH})\.?,?${DATE_GAP}${YEAR}(?!\d)`;
+const DATE_MONTH_FIRST_PATTERN = String.raw`(?<!\w)(?:${DATE_MONTH})\.?${DATE_GAP}${DATE_DAY},?${DATE_GAP}${YEAR}(?!\d)`;
 
 // ---------------------------------------------------------------------------
 // NAME suppression helper (Phase 9 / RESEARCH Pitfall 6). The loose NAME regex
@@ -378,37 +354,38 @@ function suppressionKey(token: string): string {
   return capitals ? (token[0] as string) + token.slice(1).toLowerCase() : token;
 }
 
+type NameToken = { text: string; at: number };
+
 function resolveSuppressedName(raw: string): { raw: string; startDelta: number } | null {
   // Tokens are split on a single space or hyphen; keep each one's offset so the
   // kept span is a slice of the original (the separators inside it stay exact).
-  const tokens = [...raw.matchAll(/[^ -]+/g)].map((m) => ({ text: m[0], at: m.index ?? 0 }));
-  if (tokens.length === 0) return { raw, startDelta: 0 };
+  const tokens: NameToken[] = [...raw.matchAll(/[^ -]+/g)].map((m) => ({ text: m[0], at: m.index ?? 0 }));
+  const first = tokens[0];
+  if (first === undefined) return { raw, startDelta: 0 };
 
-  const first = tokens[0] as { text: string; at: number };
-  const hasTitle = tokens.length > 1 && NAME_TITLE_ONLY.test(first.text);
-  const isWord = (t: { text: string }, i: number): boolean => !NAME_INITIAL_ONLY.test(t.text) && !(i === 0 && hasTitle);
-  const suppressed = (t: { text: string }): boolean => NAME_SUPPRESSION.has(suppressionKey(t.text));
+  // A title is the strongest sign of a name the pattern has, so after one the
+  // words are a name whatever they are (Mrs Field, Dr. West, Prof. Page): D-49
+  // reads "the title and its name" as one match and the dictionary does not
+  // apply to it.
+  if (tokens.length > 1 && NAME_TITLE_ONLY.test(first.text)) return { raw, startDelta: 0 };
 
-  // Stage 1: every word suppressed → drop. A title is the strongest sign of a
-  // name the pattern has, so after one the words are a name whatever they are
-  // (Mrs Field, Dr. West, Prof. Page): D-49 reads "the title and its name" as
-  // one match and the dictionary does not apply to it.
-  if (!hasTitle && tokens.every((t, i) => !isWord(t, i) || suppressed(t))) return null;
+  const isWord = (t: NameToken): boolean => !NAME_INITIAL_ONLY.test(t.text);
+  const suppressed = (t: NameToken): boolean => NAME_SUPPRESSION.has(suppressionKey(t.text));
 
-  // Stage 2: strip leading suppressed words while ≥2 tokens remain valid.
+  // Stage 1: every word suppressed → drop.
+  if (tokens.every((t) => !isWord(t) || suppressed(t))) return null;
+
+  // Stage 2: strip leading suppressed words while ≥2 tokens remain valid (the
+  // last two tokens are never stripped).
   let start = 0;
-  while (
-    start < tokens.length &&
-    isWord(tokens[start] as { text: string }, start) &&
-    suppressed(tokens[start] as { text: string }) &&
-    tokens.length - start - 1 >= 2
-  ) {
+  for (const t of tokens.slice(0, -2)) {
+    if (!isWord(t) || !suppressed(t)) break;
     start++;
   }
 
-  if (start === 0) return { raw, startDelta: 0 };
-  const offset = (tokens[start] as { at: number }).at;
-  return { raw: raw.slice(offset), startDelta: offset };
+  const kept = tokens[start];
+  if (start === 0 || kept === undefined) return { raw, startDelta: 0 };
+  return { raw: raw.slice(kept.at), startDelta: kept.at };
 }
 
 // The outside-US phone pattern takes any grouped run of digits with a leading 0
@@ -416,32 +393,93 @@ function resolveSuppressedName(raw: string): { raw: string; startDelta: number }
 // scan resumes where the cut part ends, so what was cut off is read again. A
 // second number that starts at a seam is read from the seam itself, where the
 // pattern's lookbehind would refuse it after a dash. Every step moves the scan
-// forward by at least the ten digits it kept.
+// forward by at least the ten digits it kept. The two patterns are shared, which
+// is safe because the scan is synchronous and sets each one's lastIndex before it
+// reads.
 function phoneIntlMatches(text: string): PiiMatch[] {
-  const re = new RegExp(RE_PHONE_INTL.source, RE_PHONE_INTL.flags);
-  const at = new RegExp(RE_PHONE_INTL_AT.source, RE_PHONE_INTL_AT.flags);
+  const re = RE_PHONE_INTL;
+  re.lastIndex = 0;
   const found: PiiMatch[] = [];
   for (let m = re.exec(text); m !== null; m = re.exec(text)) {
     let start = m.index;
     let part = m[0];
     for (;;) {
-      const read = fitPhoneIntl(text, start, part, at);
+      const read = fitPhoneIntl(text, start, part);
       if (read.raw !== null) found.push({ kind: 'PHONE', span: [start, start + read.raw.length], raw: read.raw });
-      if (read.seam < 0) {
+      if (read.next === null) {
         re.lastIndex = start + (read.raw ?? part).length;
         break;
       }
-      at.lastIndex = read.seam;
-      const next = at.exec(text);
-      if (next === null) {
-        re.lastIndex = read.seam;
-        break;
-      }
-      start = next.index;
-      part = next[0];
+      start = read.next.index;
+      part = read.next[0];
     }
   }
   return found;
+}
+
+// ---------------------------------------------------------------------------
+// The patterns, in the order classifyPii scans them. A scan reads the text and
+// returns the candidates of one kind. Order matters only for the rare
+// exact-tie overlap case where we keep "earlier-starting"; after sort, ties
+// are decided by insertion order.
+// ---------------------------------------------------------------------------
+
+type Scan = (text: string) => PiiMatch[];
+
+/**
+ * A scan that makes a candidate of `kind` of every match of `re`, as it is or,
+ * with `refine`, as that trims it (null drops it; `startDelta` moves the start).
+ * NAME suppression (Phase 9) is such a refinement: it drops or trims NAME
+ * candidates against the curated non-name dictionary, and only NAME is
+ * filtered — IP/IBAN/EMAIL/PHONE/SSN/DATE are never suppressed.
+ */
+function byPattern(kind: PiiKind, re: RegExp, refine?: (raw: string) => { raw: string; startDelta: number } | null): Scan {
+  return (text) => {
+    const found: PiiMatch[] = [];
+    // matchAll with /g returns iterator of RegExpMatchArray; m.index is set.
+    for (const m of text.matchAll(re)) {
+      let start = m.index ?? -1;
+      if (start < 0) continue;
+      let raw = m[0];
+      if (refine !== undefined) {
+        const resolved = refine(raw);
+        if (resolved === null) continue;
+        raw = resolved.raw;
+        start += resolved.startDelta;
+      }
+      found.push({ kind, span: [start, start + raw.length], raw });
+    }
+    return found;
+  };
+}
+
+// The table is built when the first text is scanned, not when the module loads:
+// the patterns with Unicode property classes cost milliseconds to build, and
+// every command that imports the module would pay for them, whether it
+// redacts anything or not.
+let scans: readonly Scan[] | undefined;
+
+function patterns(): readonly Scan[] {
+  return (scans ??= [
+    byPattern('EMAIL', RE_EMAIL),
+    // A labelled number is an ID even when its digits would also read as a phone
+    // number (an NHS number is written like one), so ID is scanned first.
+    byPattern('ID', new RegExp(ID_PATTERN, 'gu')),
+    byPattern('PHONE', RE_PHONE),
+    phoneIntlMatches,
+    byPattern('SSN', RE_SSN),
+    // IP + IBAN + the written dates inserted BEFORE NAME so they win the
+    // exact-tie overlap pass against the looser NAME regex (earlier insertion =
+    // higher priority).
+    byPattern('IP', RE_IP),
+    byPattern('IBAN', RE_IBAN_LIKE),
+    byPattern('DATE', new RegExp(DATE_DAY_FIRST_PATTERN, 'gi')),
+    byPattern('DATE', new RegExp(DATE_MONTH_FIRST_PATTERN, 'gi')),
+    byPattern('NAME', new RegExp(NAME_PATTERN, 'gu'), resolveSuppressedName),
+    byPattern('DATE', RE_DATE_ISO),
+    byPattern('DATE', RE_DATE_US),
+    byPattern('DATE', RE_DATE_EU),
+  ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -452,31 +490,7 @@ function phoneIntlMatches(text: string): PiiMatch[] {
 export function classifyPii(text: string): PiiMatch[] {
   if (typeof text !== 'string' || text.length === 0) return [];
 
-  const candidates: PiiMatch[] = [];
-  for (const { kind, re } of PATTERNS) {
-    if (re === RE_PHONE_INTL) {
-      candidates.push(...phoneIntlMatches(text));
-      continue;
-    }
-    // matchAll with /g returns iterator of RegExpMatchArray; m.index is set.
-    for (const m of text.matchAll(re)) {
-      const start = m.index ?? -1;
-      if (start < 0) continue;
-      let raw = m[0];
-      let matchStart = start;
-      // NAME suppression (Phase 9): drop / trim NAME candidates against the
-      // curated non-name dictionary. Only NAME is filtered — IP/IBAN/EMAIL/
-      // PHONE/SSN/DATE are never suppressed. resolveSuppressedName returns
-      // null (drop entirely) or a possibly-trimmed match with a span delta.
-      if (kind === 'NAME') {
-        const resolved = resolveSuppressedName(raw);
-        if (resolved === null) continue;
-        raw = resolved.raw;
-        matchStart += resolved.startDelta;
-      }
-      candidates.push({ kind, span: [matchStart, matchStart + raw.length], raw });
-    }
-  }
+  const candidates = patterns().flatMap((scan) => scan(text));
 
   // Sort by start ascending; on tie, longer first (so the longer wins the
   // overlap pass below).

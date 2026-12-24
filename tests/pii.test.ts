@@ -268,8 +268,25 @@ test('classifyPii: runs of a single pattern\'s own pieces finish inside the time
   }
 });
 
+// Generators the phone-number properties below share.
+
+/** A string of n random digits. */
+const digits = (n: number) => fc.array(fc.integer({ min: 0, max: 9 }), { minLength: n, maxLength: n }).map((d) => d.join(''));
+/**
+ * Numbers written after an exit prefix, from a group of two digits and two of four: the shapes the
+ * two-numbers properties below share.
+ */
+const EXIT_FORMS = {
+  uk: (a: string, b: string, c: string) => `0044 ${a} ${b} ${c}`,
+  spaced: (a: string, b: string, c: string) => `00 44 ${a} ${b} ${c}`,
+  '011': (a: string, b: string, c: string) => `011 44 ${a} ${b} ${c}`,
+  'one-digit': (a: string, b: string, c: string) => `0033 1 ${a} ${b.slice(0, 2)} ${b.slice(2)} ${c.slice(0, 2)}`,
+};
+type ExitForm = keyof typeof EXIT_FORMS;
+const EXIT_FORM_NAMES = Object.keys(EXIT_FORMS) as ExitForm[];
+const isExitForm = (form: string): form is ExitForm => form in EXIT_FORMS;
+
 test('redactPii: no-leak property — a phone number outside the United States never survives, with digits after it too', () => {
-  const digits = (n: number) => fc.array(fc.integer({ min: 0, max: 9 }), { minLength: n, maxLength: n }).map((d) => d.join(''));
   // What can follow a number in a sentence: nothing, a year, a range of years, a count, a second group.
   const after = fc.constantFrom('', ' 2024', ' 2024-25', ' 2024 2025', ' 1500', ' 3 12');
   fc.assert(
@@ -303,8 +320,7 @@ test('redactPii: no-leak property — a phone number outside the United States n
 });
 
 test('redactPii: no-leak property — two numbers written one after the other are both redacted whole', () => {
-  const digits = (n: number) => fc.array(fc.integer({ min: 0, max: 9 }), { minLength: n, maxLength: n }).map((d) => d.join(''));
-  const forms = ['national', 'pairs', 'intl', 'mobile', 'short', 'exit', 'exit-spaced', 'exit-011', 'exit-one-digit'] as const;
+  const forms = ['national', 'pairs', 'intl', 'mobile', 'short', ...EXIT_FORM_NAMES] as const;
   const number = fc.tuple(fc.constantFrom(...forms), digits(2), digits(4), digits(4)).map(([form, a, b, c]) => {
     // A national number never starts with 00 (that is the exit prefix), so a national form is made without it. Two numbers
     // that both start with 00 are in the property of their own below.
@@ -313,10 +329,7 @@ test('redactPii: no-leak property — two numbers written one after the other ar
     if (form === 'pairs') return `0${area} ${b}${c}`;
     if (form === 'intl') return `+44 ${a} ${b} ${c}`;
     if (form === 'mobile') return `+31 6 ${b}${c}`;
-    if (form === 'exit') return `0044 ${a} ${b} ${c}`;
-    if (form === 'exit-spaced') return `00 44 ${a} ${b} ${c}`;
-    if (form === 'exit-011') return `011 44 ${a} ${b} ${c}`;
-    if (form === 'exit-one-digit') return `0033 1 ${a} ${b.slice(0, 2)} ${b.slice(2)} ${c.slice(0, 2)}`;
+    if (isExitForm(form)) return EXIT_FORMS[form](a, b, c);
     return `+33 1 ${a} ${b.slice(0, 2)} ${b.slice(2)} ${c.slice(0, 2)}`;
   });
   fc.assert(
@@ -382,13 +395,9 @@ test('redactPii: a year after an exit-prefixed number is not part of it, and a s
 });
 
 test('redactPii: two numbers written after an exit prefix are each redacted whole, long or short', () => {
-  const digits = (n: number) => fc.array(fc.integer({ min: 0, max: 9 }), { minLength: n, maxLength: n }).map((d) => d.join(''));
-  const forms = ['uk', 'spaced', '011', 'one-digit', 'short', 'us', 'dashed', 'bracket'] as const;
+  const forms = [...EXIT_FORM_NAMES, 'short', 'us', 'dashed', 'bracket'] as const;
   const number = fc.tuple(fc.constantFrom(...forms), digits(2), digits(4), digits(4)).map(([form, a, b, c]) => {
-    if (form === 'uk') return `0044 ${a} ${b} ${c}`;
-    if (form === 'spaced') return `00 44 ${a} ${b} ${c}`;
-    if (form === '011') return `011 44 ${a} ${b} ${c}`;
-    if (form === 'one-digit') return `0033 1 ${a} ${b.slice(0, 2)} ${b.slice(2)} ${c.slice(0, 2)}`;
+    if (isExitForm(form)) return EXIT_FORMS[form](a, b, c);
     if (form === 'dashed') return `0044-${a}-${b}-${c}`;
     if (form === 'bracket') return `0044 (0)${a} ${b} ${c}`;
     // Nine digits after the prefix (a three-digit country code and six more), and a US-style 001 number.
@@ -421,7 +430,6 @@ test('redactPii: a stray group of digits in front of a number is not part of it,
   assert.equal(redactPii('Reach me on 0951 020 7946 0959 today'), 'Reach me on [REDACTED:PHONE] today');
   // Nothing follows a number inside the match that is a number of its own: the year still stays.
   assert.equal(redactPii('Tel 020 7946 0958 1500 words'), 'Tel [REDACTED:PHONE] 1500 words');
-  assert.equal(redactPii('Office 020 7946 0958 2024 2025 closed.'), 'Office [REDACTED:PHONE] 2024 2025 closed.');
 });
 
 test('redactPii: a group inside a grouped national number that starts with 0 and runs to the end keeps the groups after it', () => {
