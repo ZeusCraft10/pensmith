@@ -82,5 +82,13 @@
   "System", "Systems", "Process", "Processes", "Function", "Functions",
   "Variable", "Variables", "Parameter", "Parameters", "Value", "Values",
   "Input", "Inputs", "Output", "Outputs", "Type", "Types", "Class", "Classes",
-  "Object", "Objects", "Method", "Property", "Field", "Fields", "Key", "Keys"
+  "Object", "Objects", "Method", "Property", "Field", "Fields", "Key", "Keys",
+  "World", "War", "Testament", "Not", "Found",
+  "Due", "Date", "Dates", "Deadline", "Grading", "Grade", "Rubric", "Word",
+  "Words", "Count", "Instructions", "Requirements", "Submission", "Format",
+  "Length", "Topic", "Assignment", "Essay", "Paper",
+  "Ii", "Iii", "Iv", "Vii", "Viii", "Ix", "Xii",
+  "Fabricated", "Retracted", "Unresolved", "Quote", "Cited", "Mis",
+  "Learning", "Outcome", "Outcomes", "Assessment", "Criteria", "Academic",
+  "Integrity", "Prompt"
 ]

@@ -58,6 +58,27 @@
   {
     "scope": "https://api.openalex.org",
     "method": "GET",
+    "path": "/works/doi:10.1000/alpha?select=id,doi,best_oa_location,locations",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000004",
+      "doi": "https://doi.org/10.1000/alpha",
+      "best_oa_location": null,
+      "locations": [
+        {
+          "is_oa": false,
+          "landing_page_url": "https://publisher.example/alpha",
+          "pdf_url": null
+        }
+      ]
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
     "path": "/works/doi:10.0000/pensmith-oa-landing-page?select=id,doi,best_oa_location,locations",
     "status": 200,
     "response": {

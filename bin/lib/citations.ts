@@ -591,12 +591,22 @@ function toCiteprocItem(it: CiteItem, extra: Record<string, unknown> = {}): Reco
  * A narrative citation renders like Pandoc's: the author in the prose and the
  * year (or note) after it; in a numeric style it renders as the number alone.
  *
+ * The citations are read in the order they stand in, or in `reading.order`:
+ * their indexes in the order Pandoc reads them, which numbers the works of a
+ * numeric style and tells a first citation from a repeat. In a note style each
+ * citation is a note of its own, except those that `reading.noteOf` puts in
+ * one note: citations that follow one another in the reading order with the
+ * same number there (a note the author wrote, which holds more than one) share
+ * it, as Pandoc counts them; -1 is no note. What comes back is one string per
+ * citation, in the order of `citations`.
+ *
  * Throws when a cited key has no entry in `entries`.
  */
 export function renderCitationsInDocument(
   entries: Array<Record<string, unknown>>,
   style: string,
   citations: ReadonlyArray<Pick<Citation, 'narrative' | 'items'>>,
+  reading: { order?: readonly number[]; noteOf?: readonly number[] } = {},
 ): RenderedCitations {
   ensureStyleTemplate(style);
   const known = new Set(entries.map((e) => String(e['id'] ?? '')));
@@ -612,8 +622,12 @@ export function renderCitationsInDocument(
   // the rest with the author suppressed.
   const list: Array<{ citationID: string; citationItems: unknown[]; properties: { noteIndex: number } }> = [];
   let noteIndex = 0;
-  citations.forEach((c, i) => {
-    const n = noteStyle ? ++noteIndex : 0;
+  const order = reading.order ?? citations.map((_, i) => i);
+  const noteOf = order.map((at) => reading.noteOf?.[at] ?? -1);
+  order.forEach((at, i) => {
+    const c = citations[at]!;
+    const sharesNote = noteOf[i]! >= 0 && noteOf[i] === noteOf[i - 1];
+    if (noteStyle && !sharesNote) noteIndex += 1;
     if (c.narrative) {
       const it = c.items[0]!;
       // The author part stays in the prose, so it is never a note itself.
@@ -621,10 +635,10 @@ export function renderCitationsInDocument(
       list.push({
         citationID: `c${i}`,
         citationItems: [toCiteprocItem(it, { 'suppress-author': true })],
-        properties: { noteIndex: n },
+        properties: { noteIndex },
       });
     } else {
-      list.push({ citationID: `c${i}`, citationItems: c.items.map((it) => toCiteprocItem(it)), properties: { noteIndex: n } });
+      list.push({ citationID: `c${i}`, citationItems: c.items.map((it) => toCiteprocItem(it)), properties: { noteIndex } });
     }
   });
 
@@ -636,15 +650,15 @@ export function renderCitationsInDocument(
 
   const rendered: string[] = [];
   const inline: string[] = [];
-  citations.forEach((c, i) => {
+  order.forEach((at, i) => {
     const main = printed(byId.get(`c${i}`));
-    const author = c.narrative ? printed(byId.get(`a${i}`)) : '';
+    const author = citations[at]!.narrative ? printed(byId.get(`a${i}`)) : '';
     if (noteStyle) {
-      rendered.push(main);
-      inline.push(author);
+      rendered[at] = main;
+      inline[at] = author;
     } else {
-      rendered.push(author && main ? `${author} ${main}` : author || main);
-      inline.push('');
+      rendered[at] = author && main ? `${author} ${main}` : author || main;
+      inline[at] = '';
     }
   });
 

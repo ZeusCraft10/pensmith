@@ -96,15 +96,80 @@ config to see whether a Zotero MCP server is set up there.
 
 - Text you give pensmith (the assignment, your answers, your notes and drafts)
   is sent to the model provider as part of the prompts above.
-- Intake has an opt-in `--pii-redact` flag. With it, personal details pensmith
-  recognises (emails, phone numbers, ID numbers and similar) are redacted in
-  the saved intake answers, and the unredacted answers are kept in
-  `.paper/INTAKE.raw.local`, which the repository's `.gitignore` excludes.
-  Intake reports what it redacted by kind and count only, never the values,
-  since in Claude Code the command's output is read by the model.
-  It is not a filter on every later prompt.
-- The session log (`.paper/SESSION.log`) redacts API keys and the same
-  personal-detail patterns before anything is written.
+- Intake has an opt-in `--pii-redact` flag. With it, pensmith redacts these
+  kinds of personal detail in the assignment and in the saved intake answers:
+  email addresses, phone numbers, US social security numbers, labelled ID
+  numbers, personal names, full dates, IP addresses and IBAN bank account
+  numbers. Anything else is stored and sent as written. This is best effort:
+  it reads the shapes described below and no others, so a detail written in
+  another shape, or run together with other digits, can be sent as written,
+  and it is not a promise that no personal detail reaches the model. Check the
+  assignment yourself for anything that must stay out. The unredacted
+  assignment is kept in `.paper/INTAKE.raw.local`, which the repository's
+  `.gitignore` excludes. Intake reports what it redacted by kind and count
+  only, never the values, since in Claude Code the command's output is read by
+  the model; a tag stands for what pensmith read, which can include a digit or
+  two beside the detail (a year after a phone number), so the count is a count
+  of tags. It is not a filter on every later prompt.
+  What each kind covers, and what it does not:
+  - Phone numbers: North American numbers, and numbers written with a `+` and
+    a country code, with an exit prefix (`00`, or `011` when a country code
+    follows it) and a country code, or with a leading `0`, of 10 to 15 digits
+    (not counting an exit prefix; 13 at most for a number written in groups) in
+    groups split by one space or one dash (`020 7946 0958`, `+44 20 7946 0958`, `0044 20 7946 0958`,
+    `+33 1 23 45 67 89`, `0033 1 23 45 67 89`). Not read: a `+` or `0`
+    number with two spaces, a tab, a line break or a no-break space between its
+    groups (a North American number may have a tab, a line break or a no-break
+    space between its groups, but not two spaces), a number with dots in it
+    unless it is North American, a number with no leading `0` and
+    no `+`, a `+` or `0` number glued to the word before it with no space
+    (`tel.` and the number), a bracketed `(0)` glued to a country code written
+    with an exit prefix, and card numbers (a dotted
+    number of another country or a card number written without spaces can be
+    redacted in part as another kind). A second number written right
+    after the first is read as a number of its own, and digits that follow a
+    number are left out of it when they would make it longer than a phone
+    number can be, but the cut is made by the shape of the digits: where two
+    numbers run together, a part of one can stay in the text, and digits
+    written right after a number (a year, a count) can be redacted with it or
+    stay. Other digits that look like a phone number are redacted too (an ISBN
+    of ten digits written with no hyphens and starting with `0`; the digits
+    after a DOI's slash).
+  - Labelled ID numbers: a number of 6 to 12 letters and digits (with at least
+    one digit), or digits in groups such as `943 476 5919`, right after
+    `student` (or `student id`), `passport` or `NHS` in any case, or `ID`,
+    `Id` or `id`, with or without `number`, `no.` or `num.`, and with a space,
+    a colon or `#` before the number. The number is redacted and the label
+    stays. Two groups that are both years
+    (`student 2023 2024`) are not a number, and `id` after `run`, `section`,
+    `action` or `session` (`run id abc12345`) is pensmith's own identifier and
+    not a label. A student, passport or account number with no such label is
+    not recognised.
+  - Personal names: two or three capitalised words, in any script that has
+    capitals, with accents, an apostrophe (`O'Brien`), a prefixed capital
+    (`McDonald`) or a middle initial (`Jane Q. Smith`); two or three words in
+    capitals (`JANE SMITH`); or a title (`Prof.`, `Dr`, `Mr`, `Mrs`, `Ms`,
+    `Mx`, `Miss`, with or without the dot) and one to three names, where the
+    title is enough: `Mrs Field` and `Dr. West` are redacted though Field and
+    West are also ordinary words. A first name or a surname on its own, an
+    initial and a surname (`J. Smith`, unless a title comes first), a name
+    with a lowercase particle between its words (`van`, `de`), and a name in a
+    script without capitals are not recognised. Other capitalised words that
+    sit together can be redacted as a name, a street name or a heading in
+    capitals or an acronym pair (`UK GDP`, `HTTP GET`) for one, unless
+    pensmith knows each word is not a name (`Related Work`, `DUE DATE`,
+    `LEARNING OUTCOMES`).
+  - Full dates: `2024-03-15`, `03/15/2024` (month first), `15.03.2024`,
+    `12 March 2004` and `March 12, 2004`. A date with the day first and
+    slashes or dashes (`17/05/1990`), a date with a two-digit year, and a month
+    and a year with no day are not redacted.
+  - Social security numbers are the dashed form `123-45-6789`, and IP
+    addresses are IPv4 only. An IBAN is read when it is written with no
+    spaces; one written in groups of four is not read as an IBAN, and part of
+    it can be redacted as something else.
+- The session log (`.paper/SESSION.log`) redacts API keys and the same kinds
+  of personal detail, by the same rules and with the same limits, before
+  anything is written.
 - API keys are read from environment variables. Pensmith never writes their
   values to disk or to logs; config files store only the variable names.
 

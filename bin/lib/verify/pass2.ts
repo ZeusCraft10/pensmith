@@ -90,6 +90,14 @@ function collectClaimPairs(draftMd: string): ClaimPair[] {
   return [...pairs].map(([citekey, claimSentence]) => ({ citekey, claimSentence }));
 }
 
+/**
+ * Every claim of a draft as a claim nobody judged, each with `rationale`. For
+ * a caller that knows a draft's recorded verdicts no longer describe it.
+ */
+export function unjudgedClaimRows(draftMd: string, rationale: string): Pass2Result[] {
+  return collectClaimPairs(draftMd).map((pair) => unclear(pair, rationale));
+}
+
 /** Normalize a CSL-style title (string | string[]) to a single string. */
 function normalizeTitle(title: Pass2BibEntry['title']): string {
   if (Array.isArray(title)) return title.filter(Boolean).join(' ');

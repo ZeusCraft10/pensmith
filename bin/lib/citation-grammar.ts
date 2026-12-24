@@ -742,11 +742,13 @@ function definitionLine(text: string): boolean {
   return indent <= 2 && DEFINITION_MARKER.test(t);
 }
 
+// The block-level tags Pandoc reads as raw HTML blocks.
+const HTML_BLOCK_TAGS = String.raw`address|applet|area|article|aside|audio|blockquote|body|button|canvas|caption|center|col|colgroup|dd|del|details|dir|div|dl|dt|embed|fieldset|figcaption|figure|footer|form|frameset|h[1-6]|head|header|hgroup|hr|html|iframe|ins|isindex|li|main|map|menu|meta|nav|noframes|noscript|object|ol|output|p|pre|progress|script|section|source|style|summary|svg|table|tbody|td|textarea|tfoot|th|thead|tr|ul|video`;
 // A line Pandoc reads as a raw HTML block of its own: a block-level tag
 // (opening or closing) with nothing after it, a processing instruction, or
 // a whole comment. With text after the tag, the line may still be a term.
 const HTML_BLOCK_LINE = new RegExp(
-  String.raw`^(?:<\/?(?:address|applet|area|article|aside|audio|blockquote|body|button|canvas|caption|center|col|colgroup|dd|del|details|dir|div|dl|dt|embed|fieldset|figcaption|figure|footer|form|frameset|h[1-6]|head|header|hgroup|hr|html|iframe|ins|isindex|li|main|map|menu|meta|nav|noframes|noscript|object|ol|output|p|pre|progress|script|section|source|style|summary|svg|table|tbody|td|textarea|tfoot|th|thead|tr|ul|video)(?:[ \t][^>]*)?\/?>|<\?.*\?>|<!--.*-->)[ \t]*$`,
+  String.raw`^(?:<\/?(?:${HTML_BLOCK_TAGS})(?:[ \t][^>]*)?\/?>|<\?.*\?>|<!--.*-->)[ \t]*$`,
   'i',
 );
 
@@ -1811,6 +1813,277 @@ export function headingsOf(md: string): Heading[] {
 export function nonProseRanges(md: string): Array<[number, number]> {
   const s = structureOf(md);
   return mergeRanges([...s.notProse, ...s.pandocNotProse]).map(([a, b]): [number, number] => [a, b]);
+}
+
+/** A note the author wrote: where its text stands in a draft and where the draft refers to it. */
+export interface NoteBody {
+  /** A footnote's label (`a` for `[^a]:`); null for an inline note, which has none. */
+  label: string | null;
+  /** Where its text starts: after the `:` of a definition, after the `^[` of an inline note. */
+  start: number;
+  /** Where its text ends: with the last line of a definition, before the `]` that closes an inline note. */
+  end: number;
+  /**
+   * Where Pandoc reads it: at the first mark that refers to a footnote (-1
+   * where none does, and Pandoc leaves the note out), at the `^` of an
+   * inline note.
+   */
+  at: number;
+}
+
+// One mark of a block quote, and the space after it.
+const QUOTE_MARK_SRC = String.raw` {0,3}>[ ]?`;
+// A footnote's definition at the margin of the text or in block quotes (one
+// in a list item is not read): the quote marks, then up to three spaces and
+// `[^label]:`.
+const NOTE_DEFINITION_LINE = new RegExp(String.raw`^((?:${QUOTE_MARK_SRC})*) {0,3}\[\^([^\]\s]+)\]:`);
+// One mark of a block quote; and all the marks a line starts with.
+const QUOTE_MARK = new RegExp(`^${QUOTE_MARK_SRC}`);
+const BLOCK_QUOTE_MARKS = new RegExp(`^(?:${QUOTE_MARK_SRC})*`);
+// A link reference definition's opening (not a note's `[^label]:`), and a line of a pipe table or a line block, or a grid table's border
+// (a `+` that opens a list item is followed by a space).
+const REFERENCE_DEFINITION = new RegExp(`^${DEFINITION_LABEL_SRC}`);
+const TABLE_LINE = /^(?:\||\+[-=:])/;
+// A definition's address and title may stand on the lines under its label: the label with an address and a title
+// after it (both optional), the line that is only a title, and an address with a title after it.
+const REFERENCE_TITLE_LINE = new RegExp(String.raw`^${DEFINITION_TITLE_SRC}[ \t]*$`);
+const REFERENCE_LINE = new RegExp(String.raw`^${DEFINITION_LABEL_SRC}(?:(\S+)(?:[ \t]+(${DEFINITION_TITLE_SRC}))?)?[ \t]*$`);
+const REFERENCE_ADDRESS_LINE = new RegExp(String.raw`^\S+(?:[ \t]+(${DEFINITION_TITLE_SRC}))?[ \t]*$`);
+// One cell of a pipe table's rule row (`---`, `:-:`), as the readers of pipe tables share it.
+const PIPE_RULE_CELL = String.raw`[ \t]*:?-+:?[ \t]*`;
+// The delimiter row of a pipe table that has a bar in it (`--|--`, `:-|-:`, `|---|---|`, `--+--`).
+const PIPE_DELIMITER_LINE = new RegExp(String.raw`^[ \t]*\|?${PIPE_RULE_CELL}(?:[|+]${PIPE_RULE_CELL})+\|?[ \t]*$`);
+// A list marker with nothing after it: an empty item, which no paragraph runs on from. A roman numeral must be
+// one (`Mild.` is a word), in capitals or in small letters.
+const EMPTY_ORDINAL = String.raw`\d{1,9}|#|[A-Za-z]|${ROMAN}|${ROMAN.toUpperCase()}|@[\w-]*`;
+const EMPTY_ITEM = new RegExp(String.raw`^(?:[-*+]|\((?:${EMPTY_ORDINAL})\)|(?:${EMPTY_ORDINAL})[.)])[ \t]*$`);
+// A line that ends with a block-level closing tag ends the paragraph or the HTML block it is in, whatever stands before the
+// tag, except the tags that Pandoc reads as part of a paragraph unless they open a block (`x</svg>`). One that opens a
+// block, and is an element that closes on its line, ends it.
+const HTML_INLINE_TAGS = new Set(
+  ['applet', 'area', 'audio', 'button', 'del', 'embed', 'iframe', 'ins', 'map', 'noscript', 'object', 'progress', 'script', 'source', 'svg', 'video'],
+);
+const HTML_CLOSING_LINE = new RegExp(
+  String.raw`<\/(?:${HTML_BLOCK_TAGS.split('|').filter((tag) => !HTML_INLINE_TAGS.has(tag)).join('|')})[ \t]*>[ \t]*$`,
+  'i',
+);
+const HTML_ELEMENT_LINE = new RegExp(String.raw`^<(${HTML_BLOCK_TAGS})(?:[ \t][^>]*)?>.*<\/\1[ \t]*>[ \t]*$`, 'i');
+// The opening line of a fenced div (three colons or more, then a class or attributes) and its closing line.
+const DIV_OPEN = /^ {0,3}:{3,}[ \t]*(?:[^\s:{}]+|\{[^}]*\})[ \t]*:*[ \t]*$/;
+const DIV_CLOSE = /^ {0,3}:{3,}[ \t]*$/;
+/** Whether `t` has a bar that splits a pipe table's cells: one that is not escaped and not in a code span. */
+const hasCellBar = (t: string): boolean => t.replace(/\\./g, '').replace(/`[^`]*`/g, '').includes('|');
+
+/** What the lines above a line leave open, as paragraphAfter reads them. */
+interface Above {
+  /** How many lines the paragraph that the lines above leave open has: 0 where the last of them closed its block. */
+  lines: number;
+  /** The paragraph is one line with a `|` in it: a pipe table's header, if a delimiter row follows. */
+  header: boolean;
+  /** A pipe table's rows may follow: its header and delimiter row are read. */
+  rows: boolean;
+  /** A link reference definition was just read that the line under it may go on with: its address, or its title. */
+  definition: 'address' | 'title' | null;
+}
+
+const CLOSED: Above = { lines: 0, header: false, rows: false, definition: null };
+const paragraphOf = (lines: number, header = false): Above => ({ ...CLOSED, lines, header });
+
+/**
+ * Whether a `[^label]:` line, `text` after its block quote marks, can open a
+ * note after the lines `above` it: where a block can start, and no block
+ * above it takes the line as part of itself (a pipe table's row, a link
+ * reference definition's address).
+ */
+function startsNote(above: Above, text: string): boolean {
+  return above.lines === 0 && above.definition !== 'address' && !(above.rows && hasCellBar(text));
+}
+
+/**
+ * What line `text` leaves open after the lines `above` it, with its block
+ * quote marks taken off, and `closesDiv` where it closes a fenced div. A line
+ * that closes the block it is in (a blank line, a heading, a fence's line, a
+ * rule, a table, a reference definition, an empty list item, a div's closing
+ * fence, an HTML block's line) leaves nothing open;
+ * any other adds a line to the paragraph. A line that would open such a
+ * block runs on from the paragraph above it instead: a heading needs a blank
+ * line before it, and a table, a rule, a reference definition and a list
+ * item cannot interrupt a paragraph. A line of dashes or equal signs under
+ * one line of text heads it, and under one line with a bar in it, with bars
+ * in the dashes, is a pipe table's delimiter row: the table's rows are the
+ * lines under it that have a bar, and the first that has none ends it.
+ */
+function paragraphAfter(above: Above, text: string, closesDiv: boolean): Above {
+  const { indent, t } = indentAndText(text);
+  if (t === '') return CLOSED;
+  if (above.definition === 'address' && indent < 4) {
+    const address = REFERENCE_ADDRESS_LINE.exec(t);
+    if (address) return address[1] ? CLOSED : { ...CLOSED, definition: 'title' };
+  }
+  if (above.definition === 'title' && indent < 4 && REFERENCE_TITLE_LINE.test(t)) return CLOSED;
+  if (closesDiv) return CLOSED;
+  if (above.rows && hasCellBar(t)) return { ...CLOSED, rows: true };
+  // Four columns in, a line goes on with the paragraph above it, or is code.
+  if (indent >= 4) return above.lines > 0 ? paragraphOf(above.lines + 1) : CLOSED;
+  const fence = FENCE_OPEN.exec(t);
+  if (fence && FENCE_INFO.test(fence[2]!)) return CLOSED;
+  if (above.lines === 1 && SETEXT_UNDERLINE.test(t)) return CLOSED;
+  if (above.lines === 1 && above.header && PIPE_DELIMITER_LINE.test(t)) return { ...CLOSED, rows: true };
+  if (above.lines === 0) {
+    if (REFERENCE_DEFINITION.test(t)) {
+      const m = REFERENCE_LINE.exec(t);
+      return { ...CLOSED, definition: m === null || m[2] ? null : m[1] ? 'title' : 'address' };
+    }
+    if ((indent === 0 && ATX_LINE.test(t)) || BULLET_RULE.test(t) || TABLE_LINE.test(t) || EMPTY_ITEM.test(t)) return CLOSED;
+  }
+  if (HTML_BLOCK_LINE.test(t) || HTML_CLOSING_LINE.test(t) || (above.lines === 0 && HTML_ELEMENT_LINE.test(t))) return CLOSED;
+  return paragraphOf(above.lines + 1, above.lines === 0 && hasCellBar(t));
+}
+
+/**
+ * The fenced divs of `lines`: for each opening line (`::: name`,
+ * `::: {.class}`) that a closing line (three colons or more alone) closes,
+ * the closing line's index. Pandoc reads a div only where one closes: a line
+ * of colons is text otherwise, and so is an opening line that a note's
+ * definition follows right under it.
+ */
+function divFences(lines: readonly MdLine[], skip: readonly Range[]): Map<number, number> {
+  const closedBy = new Map<number, number>();
+  const open: number[] = [];
+  lines.forEach((line, i) => {
+    if (inSorted(skip, line.start)) return;
+    const text = line.text.replace(BLOCK_QUOTE_MARKS, '');
+    if (DIV_CLOSE.test(text)) {
+      const opener = open.pop();
+      if (opener !== undefined) closedBy.set(opener, i);
+    } else if (DIV_OPEN.test(text) && !NOTE_DEFINITION_LINE.test(lines[i + 1]?.text ?? '')) {
+      open.push(i);
+    }
+  });
+  return closedBy;
+}
+
+// The first line of an HTML comment that runs over lines: it opens one, and does not close it.
+const COMMENT_OPEN = /^ {0,3}<!--(?!.*-->)/;
+
+/** For each line of `lines`, the first line after it that holds the end of an HTML comment (`-->`), or -1. */
+function commentEnds(lines: readonly MdLine[]): number[] {
+  const out: number[] = [];
+  let next = -1;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    out[i] = next;
+    if (lines[i]!.text.includes('-->')) next = i;
+  }
+  return out;
+}
+
+/**
+ * The offset of the `]` that closes the bracket opened at `open`, or -1 where
+ * none does before the paragraph ends or within INLINE_NOTE_LIMIT characters.
+ */
+function closingBracket(md: string, open: number, skip: readonly Range[]): number {
+  let depth = 0;
+  for (let i = open; i < md.length && i < open + INLINE_NOTE_LIMIT; i += 1) {
+    const ch = md[i]!;
+    if (ch === '\n' && blankLineAt(md, i)) return -1;
+    if ((ch !== '\\' && ch !== '[' && ch !== ']') || inSorted(skip, i)) continue;
+    if (ch === '\\') i += 1;
+    else if (ch === '[') depth += 1;
+    else if (--depth === 0) return i;
+  }
+  return -1;
+}
+
+/**
+ * The notes of `md` in the order they stand: each footnote's definition, with
+ * the lines that continue it, and each inline note, with the offset where
+ * Pandoc reads it. A definition holds the lines after its label that are
+ * indented four columns or more, on after blank lines too, and the lines that
+ * run on from its paragraph with no blank line between; in a block quote the
+ * lines carry its marks. A `[^label]:` line opens one only where a block can
+ * start (startsNote): under a paragraph's text it is a line of that
+ * paragraph, as it is in Pandoc, and so it is under a pipe table's row. A
+ * note in code, math or markup is none, nor is a superscript around brackets
+ * (opensInlineNote). The text of a note is read as the rest of the draft is:
+ * a citation in it stands where `findCitations` finds it.
+ */
+export function noteBodies(md: string): NoteBody[] {
+  // A definition and a footnote mark hold `[^`, an inline note `^[`.
+  if (!md.includes('[^') && !md.includes('^[')) return [];
+  const skip = structureOf(md).notProse;
+  const lines = mdLines(md);
+  const out: NoteBody[] = [];
+  // The offsets of the labels that open a definition, which refer to nothing.
+  const defined = new Set<number>();
+  // A div needs its fence's colons and a comment that runs over lines its `<!--`.
+  const divs = md.includes(':::') ? divFences(lines, skip) : new Map<number, number>();
+  const closers = new Set(divs.values());
+  const commentEnd = md.includes('<!--') ? commentEnds(lines) : [];
+  // What the lines above the one read leave open.
+  let above = CLOSED;
+  for (let i = 0; i < lines.length; i += 1) {
+    const text = lines[i]!.text.replace(BLOCK_QUOTE_MARKS, '');
+    const open = NOTE_DEFINITION_LINE.exec(lines[i]!.text);
+    const label = open ? lines[i]!.start + open[0].indexOf('[') : -1;
+    // A div opens only where a block can start: under a paragraph's text its opening line is text and its closing line none.
+    if (above.lines > 0 && divs.has(i)) closers.delete(divs.get(i)!);
+    if (!open || !startsNote(above, text) || inSorted(skip, label)) {
+      // A comment that runs over lines is one block: what stands in it is no note.
+      const end = above.lines === 0 && COMMENT_OPEN.test(text) ? commentEnd[i]! : -1;
+      if (end > i) {
+        const last = lines[end]!.text;
+        above = BLANK_TEXT.test(last.slice(last.indexOf('-->') + 3)) ? CLOSED : paragraphOf(1);
+        i = end;
+      } else {
+        above = paragraphAfter(above, text, closers.has(i));
+      }
+      continue;
+    }
+    defined.add(label);
+    // The note stands as deep in block quotes as its line is marked.
+    const depth = open[1]!.split('>').length - 1;
+    let end = lines[i]!.end;
+    let last = i;
+    let blank = false;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      let text = lines[j]!.text;
+      let marks = 0;
+      for (let mark = QUOTE_MARK.exec(text); marks < depth && mark; mark = QUOTE_MARK.exec(text)) {
+        text = text.slice(mark[0].length);
+        marks += 1;
+      }
+      const { indent, t } = indentAndText(text);
+      // A line that has lost a quote mark goes on with the paragraph above it
+      // or ends the note; a blank one ends the quote.
+      if (marks < depth && (t === '' || blank || !paragraphLine(indent, t))) break;
+      if (t === '') {
+        blank = true;
+        continue;
+      }
+      // An indented line goes on with the note, after a blank line too; one
+      // that is not runs on only from the paragraph above it.
+      if (indent < 4 && (blank || !paragraphLine(indent, t))) break;
+      end = lines[j]!.end;
+      last = j;
+      blank = false;
+    }
+    out.push({ label: open[2]!, start: lines[i]!.start + open[0].length, end, at: -1 });
+    // The next line opens a block, whatever the note's last line was.
+    above = CLOSED;
+    i = last;
+  }
+  // A footnote is read at the first mark that refers to it.
+  const marks = new Map<string, number>();
+  for (const m of md.matchAll(/\[\^([^\]\s]+)\]/g)) {
+    if (!defined.has(m.index) && !inSorted(skip, m.index) && !escapedAt(md, m.index) && !marks.has(m[1]!)) marks.set(m[1]!, m.index);
+  }
+  for (const note of out) note.at = marks.get(note.label!) ?? -1;
+  for (let i = md.indexOf('^[', 0); i !== -1; i = md.indexOf('^[', i + 2)) {
+    if (inSorted(skip, i) || escapedAt(md, i)) continue;
+    const close = closingBracket(md, i + 1, skip);
+    if (close !== -1 && opensInlineNote(md, i + 1, close + 1, skip)) out.push({ label: null, start: i + 2, end: close, at: i });
+  }
+  return out.sort((a, b) => a.start - b.start);
 }
 
 /**
@@ -4611,7 +4884,7 @@ const CLEAN_BEFORE = /[\s([{«‹—–/'‘]/u;
 // multiline table of two or more columns (`---- ------`), which splits by
 // column, so that one space can end a cell.
 export const GRID_TABLE_RULE = /^[ \t]*\+(?:[-=:]+\+)+[ \t]*$/;
-const PIPE_TABLE_RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:[|+][ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const PIPE_TABLE_RULE = new RegExp(String.raw`^[ \t]*\|?${PIPE_RULE_CELL}(?:[|+]${PIPE_RULE_CELL})*\|?[ \t]*$`);
 export const COLUMNS_RULE = /^[ \t]*-+(?:[ \t]+-+)+[ \t]*$/;
 export const DASHED_LINE = /^[ \t]*-+(?:[ \t]+-+)*[ \t]*$/;
 

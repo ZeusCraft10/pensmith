@@ -53,7 +53,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { ask, canAskInTerminal, PromptAbortedError, PromptTimeoutError, type AskOptions } from '../lib/prompts.js';
 import { atomicWriteFile, PaperLinkError, readFileGuardedSync, removePath } from '../lib/atomic-write.js';
-import { redactPii } from '../lib/pii.js';
+import { describeRecognisedPii, redactPii } from '../lib/pii.js';
 import { modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { GenerationError } from '../lib/generator.js';
 import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
@@ -411,7 +411,7 @@ export const intakeCommand = defineCommand({
     },
     'pii-redact': {
       type: 'boolean',
-      description: 'Opt-in: redact PII from the assignment and your answers before they are stored or sent to a model.',
+      description: `Opt-in: redact ${describeRecognisedPii()} from the assignment and your answers before they are stored or sent to a model. It is best effort: a detail in another shape, or run together with other digits, can be missed. Anything else is stored and sent as written.`,
     },
     'citation-style': {
       type: 'string',

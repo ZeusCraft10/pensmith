@@ -19,6 +19,12 @@ a login page instead of a PDF, and a made-up work
 `../crossref/synthetic-pdf-other-work.json`) for which OpenAlex lists another
 paper's PDF, the arXiv PDF above, as registries do for real works.
 
+The one answer there that is not under that prefix is OpenAlex's for
+`10.1000/alpha`, the made-up work of the export tests (its Crossref record is in
+`../crossref/synthetic-export-fixtures.json`). It stands for a work with no
+open-access text, so that a quotation cited to it is `PDF_UNAVAILABLE` for that
+reason and not for want of a recording.
+
 `arxiv-2205.14719.pdf` is the arXiv PDF of M. Wrochna, "A note on hardness
 of promise hypergraph colouring", arXiv:2205.14719v1 (29 May 2022), which has
 no DOI. It is distributed under the Creative Commons Attribution 4.0 licence

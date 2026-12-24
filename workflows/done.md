@@ -42,8 +42,12 @@ support) and Pass 4 (orphan claims) are advisory and NEVER auto-block (VRFY-07);
 the Core Value ("every citation supports its claim") is honored by REQUIRING an
 explicit confirmation before export when any UNSUPPORTED claim, orphan claim, or
 plagiarism hit is present — only `--yolo` skips the gate. The Pass-2 UNSUPPORTED
-feed is read from each section `VERIFICATION.md` and FAILS SAFE: a present-but-
-unparseable `## Pass-2` table is treated as issues-present, never a silent clean.
+feed is read from each section's recorded verdicts (`VERIFICATION.json`;
+`VERIFICATION.md` is only their rendering) and FAILS SAFE: a record, or a
+`## Pass-2` table, that cannot be read is treated as issues-present, never a
+silent clean. What passed but was not fully checked (a quotation whose source
+has no readable text, the notice that Pandoc is missing) is not a block either:
+the question names it.
 
 ## Outputs
 
@@ -71,8 +75,11 @@ unparseable `## Pass-2` table is treated as issues-present, never a silent clean
    for docx and pdf), that includes Pandoc's own reading of the text: a
    quotation Pandoc prints that the verifier did not read blocks as
    `UNPARSEABLE`, and a key only Pandoc reads is checked. Without Pandoc, done
-   warns that the comparison did not run. The export is then made once and thrown
-   away, so a refusal that only the finished file shows (a character the PDF's TeX
+   warns that the comparison did not run. The citation style is then read from
+   `.paper/config.toml`; a file that does not parse (or that links out of the
+   paper) is refused with exit 2, `--raw` and `--yolo` included, and nothing is
+   exported; it is not read as "no style set". The export is then made once and
+   thrown away, so a refusal that only the finished file shows (a character the PDF's TeX
    cannot set, a path the file carries) comes before the audit and the question.
 
 1. **Whole-paper Pass 4** (DONE-01): run `runPass4` over `.paper/DRAFT.md`. The
@@ -100,32 +107,58 @@ unparseable `## Pass-2` table is treated as issues-present, never a silent clean
    (--raw, not run in this version, or not scored).
 
 6. **DONE-09 export-confirmation gate** (`runDoneGate`): collect the gate issue
-   set — UNSUPPORTED Pass-2 rows (read from each section `VERIFICATION.md`, FAIL
-   SAFE on an unparseable table), Pass-4 orphans, and plagiarism hits. When any
-   exist, print a PER-ISSUE summary FIRST; then ALWAYS require an explicit
-   confirm (generic confirm even when clean — PRD §7.9). `--yolo` skips the gate.
+   set — UNSUPPORTED Pass-2 rows (read from each section's recorded verdicts,
+   FAIL SAFE on an unreadable record), the claims Pass 2 did not judge (no model
+   answered, or compile re-checked the section because it, its sources, an
+   acknowledgement or pensmith changed after verify: compile re-checks citations and quotations,
+   not claims, so each claim of such a section counts as not judged and its
+   recorded rows are not read), Pass-4 orphans, plagiarism hits, and what passed
+   but must not look clean (the `warnings`: a quotation no source text could
+   check, an unattributed quotation, an acknowledged retraction, an expression of
+   concern, the notice that Pandoc is not installed). When any exist, print a
+   PER-ISSUE summary FIRST (the warnings under their own heading, before the
+   advisory list); then ALWAYS require an explicit confirm (generic confirm even
+   when clean — PRD §7.9). The summary never says "No advisory issues were found"
+   while a warning or an unchecked quotation stands. `--yolo` skips the gate.
    A declined gate cancels the export, writes no deliverable and exits 2.
 
    With no terminal (Claude Code's Bash tool, CI, a pipe) the CLI cannot ask.
    It keeps the audit (Pass 4, plagiarism, honesty, the staged humanized text)
    in `.paper/gates/export.json`, prints the pending decision as one JSON line
    (`{pending, gate: "export", ref, summary, options: ["export","cancel"],
-   default: "cancel", issues, how_to_answer}`), exports nothing and exits 3.
-   Running done again shows the same decision without auditing again. On exit
-   3, show the user the summary and issues and ask with AskUserQuestion; then
-   run `pensmith gate answer <ref> export` (or `cancel`, which exits 2). The
-   answering run checks the export again on the same bytes and exports them.
-   Never add `--yolo` yourself: only the user may type it.
+   default: "cancel", needs_confirmation, issues, warnings, how_to_answer}`;
+   `issues.quotations_not_checked` counts the quotations no source text could
+   check), exports nothing and exits 3. Running done again shows the same
+   decision without auditing again, unless what the question says has changed
+   since it was kept (a warning or a count more or fewer than this run finds): it is then asked
+   again with the kept audit and a new `ref`, and an `export` answered under
+   the old one is not taken.
+   On exit 3, show the user the summary, the issues and every item of
+   `warnings`, never call the paper clean while one stands, and ask with
+   AskUserQuestion; then run `pensmith gate answer <ref> export` (or `cancel`,
+   which exits 2). The answering run checks the export again on the same bytes
+   and exports them. Never add `--yolo` yourself: only the user may type it.
+
+   Inside Claude Code, while pensmith's hooks keep no record of the session
+   (no code writes one yet), `done` does not print that line: it makes its checks,
+   keeps the confirmation for a terminal, says to confirm the export there and
+   exits 2. The warnings are then on stderr, and in full at that terminal's
+   prompt.
 
 7. **Export + mandatory scrub + trace scan** (DONE-06/07/08): `exportDraft`
    builds the files in a staging folder inside `.paper/`, then moves them into
    the DISTINCT export dir. Citations render in the user's chosen style
    (config.toml `[project] citation_style`, else a "Citation style:" answer in
-   INTAKE.md, else the discipline preset in disciplines.json). docx/pdf/latex
-   run Pandoc with relative paths (latex with `--standalone`); docx →
+   INTAKE.md, else the discipline preset in disciplines.json; a config.toml that
+   cannot be read was refused at step 0, it does not fall through to the next).
+   docx/pdf/latex run Pandoc with relative paths (latex with `--standalone`); docx →
    `zeroTracePatch` (docProps rebuilt from an allowlist, custom.xml dropped);
    pdf → `zeroTracePdf` (info dictionary, XMP and TeX banners removed); md →
-   one document-level citeproc session. The trace scanner then reads every
+   one document-level citeproc session (in a note style, a citation that stands
+   in a footnote the author wrote is written into that note, in parentheses, or
+   bare when it is the whole note, with no note of its own; a citation of the
+   body gets a numbered note; works are numbered in the order Pandoc reads them,
+   a note's citations at its first mark). The trace scanner then reads every
    file that would ship; a finding refuses the export (exit 2) and nothing is
    written. A character pdflatex cannot set is refused with exit 2, naming it and where
    it stands; any other Pandoc failure prints Pandoc's own message and exits 1. Only

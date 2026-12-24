@@ -668,6 +668,26 @@ test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines int
       for (const line of copyrights) assert.ok(notices.includes(line.trim()), `THIRD-PARTY-NOTICES lacks ${dir}/${readme}'s "${line.trim()}"`);
     }
   }
+  // The copyright lines the bundled files print themselves, read here without
+  // the script's help: a file may keep its notice in a comment anywhere
+  // (undici's receiver.js under its requires, pdf-lib's svgPath.js under
+  // "use strict"), so a notice the script's reading of comments misses fails
+  // here whatever its comment looks like. Letters and digits only, as the
+  // script compares.
+  const bareText = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const noticesBare = bareText(notices);
+  const unnoticed = new Set<string>();
+  for (const { entry, out } of RELEASE_BUNDLES) {
+    for (const input of await inputsOf(entry, out)) {
+      if (!/node_modules\//.test(input)) continue;
+      for (const [n, line] of readFileSync(path.join(repoRoot, input), 'utf8').split(/\r?\n/).entries()) {
+        if (!/copyright\s*(\(c\)|©|\d{4})/i.test(line)) continue;
+        const bare = bareText(line.replace(/^\s*(\/\/+|\/\*+|\*+\/?)\s*/, '').replace(/\s*\*\/\s*$/, ''));
+        if (!noticesBare.includes(bare)) unnoticed.add(`${input.slice(input.lastIndexOf('node_modules/'))}:${n + 1}: ${line.trim()}`);
+      }
+    }
+  }
+  assert.deepEqual([...unnoticed], [], 'THIRD-PARTY-NOTICES lacks a copyright line that a bundled file prints');
   // The notices the old bundles lost: pdf.js's Mozilla header (Apache-2.0) and
   // the licence it points to, citeproc's, and zod's. Then undici's fetch code,
   // taken from another project, under that project's LICENSE in
@@ -682,6 +702,10 @@ test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines int
     'Copyright (c) 2020 Ethan Arrowood',
     'Copyright (c) 2013 Julian Gruber',
     '\ndist/THIRD-PARTY-LICENSES.md:\n',
+    // The ws code inside undici and the pdfkit code inside pdf-lib, whose
+    // notices sit in comments further down their files.
+    'Copyright (c) 2016 Luigi Pinca and contributors',
+    'Originated from pdfkit Copyright (c) 2014 Devon Govett',
   ]) {
     assert.ok(notices.includes(s), `THIRD-PARTY-NOTICES lacks "${s}"`);
   }
@@ -773,16 +797,21 @@ function spacedCopy(): string {
   return dest;
 }
 
+/** The environment of a user's shell: it does not carry the test runner's cassette switches. */
+function userEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env = { ...process.env, ...extra };
+  delete env['PENSMITH_TEST_CASSETTES'];
+  delete env['PENSMITH_NETWORK_TESTS'];
+  return env;
+}
+
 function runPensmith(
   copy: string,
   args: string[],
   cwd: string,
   extraEnv: Record<string, string> = {},
 ): { status: number | null; stdout: string; stderr: string } {
-  const env = { ...process.env, ...extraEnv };
-  // A user's shell does not carry the test runner's cassette switches.
-  delete env['PENSMITH_TEST_CASSETTES'];
-  delete env['PENSMITH_NETWORK_TESTS'];
+  const env = userEnv(extraEnv);
   if (process.platform === 'win32') {
     const res = spawnSync('cmd.exe', ['/d', '/c', path.join(copy, 'scripts', 'pensmith.cmd'), ...args], { cwd, encoding: 'utf8', env, timeout: 60_000 });
     return { status: res.status, stdout: res.stdout, stderr: res.stderr };
@@ -802,6 +831,29 @@ test('the installed CLI prints its version through a symlinked shim', () => {
   assert.equal(r.stdout.trim(), pkg.version);
 });
 
+test('the terminal shim runs its own tree when CDPATH is set and it is run by a relative path', { skip: process.platform === 'win32' && 'pensmith.cmd has no cd' }, () => {
+  // With CDPATH exported, `cd` looks a relative path up through it, and prints
+  // the folder it chose: the shim's root then held two lines, or was another
+  // tree's.
+  const copy = installedCopy();
+  const shim = (relative: string, cwd: string, cdpath: string) =>
+    spawnSync(relative, ['--version'], { cwd, encoding: 'utf8', env: userEnv({ CDPATH: cdpath }), timeout: 60_000 });
+
+  const byVersionFolder = shim(`${path.basename(copy)}/scripts/pensmith`, path.dirname(copy), `.:${tmpdir()}`);
+  assert.equal(byVersionFolder.status, 0, `stderr: ${byVersionFolder.stderr}`);
+  assert.equal(byVersionFolder.stdout.trim(), pkg.version);
+
+  // Another tree that has the same relative path, which CDPATH names first.
+  const decoy = path.join(installedRoot!, 'cdpath-decoy');
+  mkdirSync(path.join(decoy, 'scripts'), { recursive: true });
+  mkdirSync(path.join(decoy, 'dist'), { recursive: true });
+  writeFileSync(path.join(decoy, 'dist', 'pensmith.mjs'), "console.log('decoy');\n");
+  const fromInside = shim('scripts/pensmith', copy, decoy);
+  assert.equal(fromInside.status, 0, `stderr: ${fromInside.stderr}`);
+  assert.ok(!fromInside.stdout.includes('decoy'), "the shim ran another tree's CLI");
+  assert.equal(fromInside.stdout.trim(), pkg.version);
+});
+
 test('the skill\'s commands run the installed CLI once the install path is substituted, from a plugin directory with a space', async () => {
   // Claude Code replaces ${CLAUDE_PLUGIN_ROOT} in the skill's text with the
   // plugin's directory, and Claude runs that text with the Bash tool, whose
@@ -812,8 +864,8 @@ test('the skill\'s commands run the installed CLI once the install path is subst
   // version manager puts on PATH finds its install through it
   // (tests/skill-command-env.test.ts). A user's shell does not carry the
   // test runner's cassette switches either.
-  const env = { ...process.env };
-  for (const name of ['CLAUDE_PLUGIN_ROOT', 'PENSMITH_TEST_CASSETTES', 'PENSMITH_NETWORK_TESTS']) delete env[name];
+  const env = userEnv();
+  delete env['CLAUDE_PLUGIN_ROOT'];
   const cwd = mkdtempSync(path.join(tmpdir(), 'pensmith-skill-cwd-'));
   // Through a shell, as the Bash tool runs it.
   const run = (args: string): Promise<CliStreams> =>

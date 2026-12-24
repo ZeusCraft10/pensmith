@@ -31,7 +31,7 @@ import { runPass4, renderPass4Section, type Pass4Result } from '../lib/verify/pa
 import { runPass3 } from '../lib/verify/pass3.js';
 import { parseBibForPass1, readBibText, type Bib } from '../lib/verify/pass1.js';
 import { extractQuotes } from '../lib/quote-extractor.js';
-import { type Pass2Result, type Pass2Verdict } from '../lib/verify/pass2.js';
+import { unjudgedClaimRows, type Pass2Result, type Pass2Verdict } from '../lib/verify/pass2.js';
 import { PLAGIARISM_SKIPS, QUOTATIONS_ONLY_NOTE, runPlagiarism, renderPlagiarismSection, searchedNothingForQuotations, type PlagiarismResult } from '../lib/plagiarism.js';
 import { decideGptzeroConsent, HONESTY_SKIPS, scoreHonesty, renderHonestyReport, renderHonestySkipped, type HonestySkip } from '../lib/honesty.js';
 import {
@@ -50,7 +50,7 @@ import {
 import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, projectRoot } from '../lib/paths.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
 import { exportBinding } from '../lib/gate-binding.js';
-import { currentCompileSha256 } from '../lib/compile-manifest.js';
+import { currentCompileSha256, readCompileManifest } from '../lib/compile-manifest.js';
 import { capturedByOf, recordApproval } from '../lib/approvals.js';
 import { resolveCitationStyle } from '../lib/citation-style.js';
 import { isPandocPresent } from '../lib/ecosystem-presence.js';
@@ -69,8 +69,9 @@ import { readOutline } from '../lib/outline-read.js';
 import { isPlaceholderText } from '../lib/placeholder.js';
 import { recheckExportText, runExportBlockingGate } from '../lib/export-gate.js';
 import { NO_PANDOC_WARNING } from '../lib/verify/pandoc-reading.js';
-import { readVerificationRecord, sha256 } from '../lib/verify/verification-record.js';
+import { canonicalJson, readVerificationRecord, sha256 } from '../lib/verify/verification-record.js';
 import { readExportRecord, writeExportRecord } from '../lib/export-record.js';
+import { printableLine, quotations } from '../lib/verify/verdict-rows.js';
 
 // ---------------------------------------------------------------------------
 // DONE-09 gate-issue collection
@@ -79,7 +80,7 @@ import { readExportRecord, writeExportRecord } from '../lib/export-record.js';
 export interface GateIssues {
   /** Pass-2 rows whose verdict is UNSUPPORTED. */
   unsupported: Pass2Result[];
-  /** Pass-2 claims no model judged (UNCLEAR): claim support is not checked for them, which is not clean. */
+  /** Pass-2 claims nobody judged (UNCLEAR): no model answered, or the section, its sources or pensmith changed after verify. Claim support is not checked for them, which is not clean. */
   claimsUnjudged: number;
   /** Pass-4 paragraphs carrying at least one HIGH-confidence orphan claim. */
   orphanClaims: Pass4Result[];
@@ -91,27 +92,48 @@ export interface GateIssues {
   plagiarismUnchecked: number;
   /** The check searched nothing because the text is quotations, which it does not search: it did not run, which is not clean. */
   plagiarismQuotationsOnly: boolean;
-  /** True iff ANY of the buckets is non-empty, or the claim or plagiarism check is incomplete. */
+  /**
+   * What passed but must not look clean: a quotation no source text could
+   * check, an unattributed one, an acknowledged retraction, an expression of
+   * concern, the notice that Pandoc is missing. Worded as done prints them.
+   */
+  warnings: string[];
+  /** How many quotations could not be checked against their source text (each is also among the warnings). */
+  quotationsNotChecked: number;
+  /** True iff ANY of the buckets is non-empty, or the claim or plagiarism check is incomplete, or a warning stands. */
   hasIssues: boolean;
+}
+
+/** Whether `issues` holds any of the advisory checks' own findings, which the warnings are not. */
+function hasAdvisoryIssues(issues: Omit<GateIssues, 'hasIssues'>): boolean {
+  return issues.unsupported.length > 0 || issues.claimsUnjudged > 0 || issues.orphanClaims.length > 0 ||
+    issues.plagiarismHits.length > 0 || issues.plagiarismUnchecked > 0 || issues.plagiarismQuotationsOnly;
+}
+
+/** What the gate issues are collected from: the advisory checks' results and what passed with a warning. */
+export interface GateInputs {
+  pass2Results: Pass2Result[];
+  pass4Results: Pass4Result[];
+  plagiarismResults: PlagiarismResult[];
+  plagiarismQuotationsOnly?: boolean;
+  warnings?: readonly string[];
+  quotationsNotChecked?: number;
 }
 
 /**
  * Bucket the three advisory inputs into the DONE-09 gate issue set. Pure,
  * deterministic, never throws:
  *   - UNSUPPORTED  ← Pass2Result.verdict === 'UNSUPPORTED'
- *   - not judged   ← Pass2Result.verdict === 'UNCLEAR' (no model answered)
+ *   - not judged   ← Pass2Result.verdict === 'UNCLEAR' (no model answered, or
+ *                    the section, its sources or pensmith changed after verify)
  *   - orphan       ← Pass4Result.orphanCount > 0
  *   - plagiarism   ← PlagiarismResult.matches.length > 0, a phrase not searched,
  *                    or nothing searched because the text is quotations
+ *   - warnings     ← what passed but must not look clean (done's `warnings`)
  * hasIssues is true when any bucket is non-empty: a check that did not run
  * is reported, never read as clean.
  */
-export function collectGateIssues(input: {
-  pass2Results: Pass2Result[];
-  pass4Results: Pass4Result[];
-  plagiarismResults: PlagiarismResult[];
-  plagiarismQuotationsOnly?: boolean;
-}): GateIssues {
+export function collectGateIssues(input: GateInputs): GateIssues {
   const unsupported = (input.pass2Results ?? []).filter((r) => r.verdict === 'UNSUPPORTED');
   const claimsUnjudged = (input.pass2Results ?? []).filter((r) => r.verdict === 'UNCLEAR').length;
   const orphanClaims = (input.pass4Results ?? []).filter((r) => r.orphanCount > 0);
@@ -121,9 +143,13 @@ export function collectGateIssues(input: {
   const orphanClaimCount = orphanClaims.reduce((sum, r) => sum + r.orphanCount, 0);
   const plagiarismUnchecked = (input.plagiarismResults ?? []).filter((r) => r.skipped !== undefined).length;
   const plagiarismQuotationsOnly = input.plagiarismQuotationsOnly === true;
-  const hasIssues = unsupported.length > 0 || claimsUnjudged > 0 || orphanClaims.length > 0 ||
-    plagiarismHits.length > 0 || plagiarismUnchecked > 0 || plagiarismQuotationsOnly;
-  return { unsupported, claimsUnjudged, orphanClaims, orphanClaimCount, plagiarismHits, plagiarismUnchecked, plagiarismQuotationsOnly, hasIssues };
+  const warnings = [...(input.warnings ?? [])];
+  const quotationsNotChecked = input.quotationsNotChecked ?? 0;
+  const found = {
+    unsupported, claimsUnjudged, orphanClaims, orphanClaimCount, plagiarismHits, plagiarismUnchecked, plagiarismQuotationsOnly,
+    warnings, quotationsNotChecked,
+  };
+  return { ...found, hasIssues: hasAdvisoryIssues(found) || warnings.length > 0 || quotationsNotChecked > 0 };
 }
 
 // ---------------------------------------------------------------------------
@@ -138,8 +164,15 @@ export interface DoneGateResult {
 /**
  * Render the per-issue summary to stdout (table-cell-safe — counts plus a few
  * example citekeys / phrases). Called BEFORE approve() when hasIssues is true.
+ * What passed with a warning comes first, under a heading of its own: those
+ * are not advisory findings, and "advisory only" is said of the findings alone.
  */
 function writeGateSummary(issues: GateIssues): void {
+  if (issues.warnings.length > 0) {
+    process.stdout.write('pensmith done: passed, but not checked or with a warning:\n');
+    for (const w of issues.warnings) process.stdout.write(`  - ${printableLine(w)}\n`);
+  }
+  if (!hasAdvisoryIssues(issues)) return;
   process.stdout.write('pensmith done: advisory issues found before export:\n');
   if (issues.unsupported.length > 0) {
     const sample = issues.unsupported
@@ -152,7 +185,7 @@ function writeGateSummary(issues: GateIssues): void {
   }
   if (issues.claimsUnjudged > 0) {
     process.stdout.write(
-      `  - ${unjudgedClaims(issues.claimsUnjudged)}: no model answered, so they do not show the claims are supported\n`,
+      `  - ${unjudgedClaims(issues.claimsUnjudged)} (no model answered, or the section, its sources or pensmith changed after verify), so they do not show the claims are supported\n`,
     );
   }
   if (issues.orphanClaims.length > 0) {
@@ -195,11 +228,7 @@ function writeGateSummary(issues: GateIssues): void {
  * Never throws beyond the injected approver's own behavior (the --yolo path
  * never touches approve, so a throwing approver there is a test guard only).
  */
-export async function runDoneGate(input: {
-  pass2Results: Pass2Result[];
-  pass4Results: Pass4Result[];
-  plagiarismResults: PlagiarismResult[];
-  plagiarismQuotationsOnly?: boolean;
+export async function runDoneGate(input: GateInputs & {
   yolo: boolean;
   approve: () => Promise<boolean>;
 }): Promise<DoneGateResult> {
@@ -374,6 +403,28 @@ function parseSectionPass2(md: string, sectionName: string): Pass2Result[] {
   return out;
 }
 
+/** Why a claim of a section that changed after verify is not judged. */
+const CHANGED_AFTER_VERIFY = 'changed after verify; compile re-checked its citations and quotations, not its claims';
+
+/**
+ * The claims of a section's current DRAFT.md as claims nobody judged. Used for
+ * a section compile re-checked: it did so with Pass 1 and Pass 3 only, so the
+ * Pass-2 rows recorded by verify describe a text or a bibliography that has
+ * changed since, and what they say of support is not read. A draft that
+ * cannot be read counts as one claim (the export gate refuses it first).
+ */
+function changedSectionClaims(draftPath: string, entry: string): Pass2Result[] {
+  const draft = readFileOrNullSync(draftPath, 'utf8');
+  if (draft !== null) return unjudgedClaimRows(draft, CHANGED_AFTER_VERIFY);
+  return [{
+    citekey: '<unreadable>',
+    claimSentence: `${entry}/DRAFT.md could not be read`,
+    verdict: 'UNCLEAR',
+    rationale: CHANGED_AFTER_VERIFY,
+    evidence: '',
+  }];
+}
+
 /**
  * The ## Pass-2 UNSUPPORTED and UNCLEAR rows of each section, as
  * Pass2Result[], for the export confirmation's UNSUPPORTED and not-judged
@@ -381,7 +432,9 @@ function parseSectionPass2(md: string, sectionName: string): Pass2Result[] {
  * part of the section's recorded verdicts (VERIFICATION.json), so deleting
  * rows from the rendered VERIFICATION.md hides nothing; a section with no
  * record is read from its VERIFICATION.md. A record that cannot be read gives
- * the fail-safe sentinel.
+ * the fail-safe sentinel. A section the compile manifest marks as re-checked
+ * (changed after verify) is not read from its record: each claim of its
+ * current draft is one that nobody judged.
  *
  * Defensive on I/O ONLY: a missing sections dir or an unreadable report is
  * SKIPPED (contributes nothing for that section) and never throws (a link out
@@ -397,8 +450,16 @@ export function readSectionPass2Issues(paperRoot: string): Pass2Result[] {
   const entries = outline.ok
     ? outline.outline.sections.map((s) => sectionFolderName(s.n, s.slug, paperRoot))
     : (readdirOrNullSync(sectionsDir) ?? []); // no sections dir → nothing to report
+  const manifest = readCompileManifest(paperRoot);
+  const reChecked = new Set(
+    manifest.ok ? manifest.manifest.sections.filter((s) => s.re_verified).map((s) => sectionFolderName(s.n, s.slug, paperRoot)) : [],
+  );
   const out: Pass2Result[] = [];
   for (const entry of entries) {
+    if (reChecked.has(entry)) {
+      out.push(...changedSectionClaims(join(sectionsDir, entry, 'DRAFT.md'), entry));
+      continue;
+    }
     const record = readVerificationRecord(join(sectionsDir, entry, 'VERIFICATION.json'));
     if (record.ok) {
       out.push(...parseSectionPass2(record.record.advisory_markdown, entry));
@@ -595,39 +656,59 @@ export const EXPORT_CONFIRM_QUESTION = {
   default: false,
 } as const satisfies PromptQuestion;
 
-/** How many claims Pass 2 could not judge, as the confirmation says it. */
+/** How many claims Pass 2 could not judge, as both of the confirmation's lines about them begin. */
 function unjudgedClaims(n: number): string {
-  return `${n} claim(s) Pass 2 could not judge, so their support is not checked`;
+  return `${n} claim(s) Pass 2 could not judge`;
 }
 
 /**
  * The one-line question the export confirmation asks. A check that did not
  * run (claims no model judged, phrases not searched, a text that is only
- * quotations) is named, and the line then never says that no issues were found.
+ * quotations) is named, and so is what passed with a warning (a quotation no
+ * source text could check, the notice that Pandoc is missing): the line then
+ * never says that no issues were found.
  */
 function pendingExportSummary(issues: GateIssues, format: string, source: string): string {
   const count = issues.unsupported.length + issues.orphanClaimCount + issues.plagiarismHits.length;
   const unchecked: string[] = [];
-  if (issues.claimsUnjudged > 0) unchecked.push(` The claim check is incomplete: ${unjudgedClaims(issues.claimsUnjudged)}.`);
+  if (issues.claimsUnjudged > 0) unchecked.push(` The claim check is incomplete: ${unjudgedClaims(issues.claimsUnjudged)}, so their support is not checked.`);
   if (issues.plagiarismUnchecked > 0) {
     unchecked.push(` The plagiarism check is incomplete (${issues.plagiarismUnchecked} phrase(s) not searched).`);
   }
   if (issues.plagiarismQuotationsOnly) {
     unchecked.push(` The ${QUOTATIONS_ONLY_NOTE}.`);
   }
+  const warned = issues.warnings.length > 0 || issues.quotationsNotChecked > 0;
   const head = count > 0
     ? `${count} advisory issue(s) to review first.`
-    : unchecked.length > 0 ? 'The advisory checks did not all run.' : 'No advisory issues were found.';
-  return `Export ${source} as ${format}? ${head}${unchecked.join('')}`;
+    : unchecked.length > 0 ? 'The advisory checks did not all run.' : warned ? 'The advisory checks raised no issues.' : 'No advisory issues were found.';
+  // Said first among the rest, so that no cut of a long line takes it.
+  const n = issues.quotationsNotChecked;
+  const read = n > 0 ? `${quotations(n)} could not be checked against ${n === 1 ? 'its' : 'their'} source text; read` : 'Read';
+  return `Export ${source} as ${format}? ${head}${warned ? ` ${read} the warnings before you answer.` : ''}${unchecked.join('')}`;
 }
 
 const EXPORT_PENDING = 'export-confirmation';
 
 /**
- * What the export decision shows: the advisory issues to review. Printed as
- * part of one JSON line when there is no terminal to ask in; nothing is
- * exported, and the user's answer comes back through
- * `pensmith gate answer <ref> export|cancel`.
+ * What a question shows, to compare with another: a fact an earlier build did
+ * not keep stands as what that build knew (no warning, no quotation counted),
+ * so a question that only lacks a field is the same question.
+ */
+function shownFacts(extra: Record<string, unknown> | undefined): string {
+  const issues = (extra?.['issues'] ?? {}) as Record<string, unknown>;
+  return canonicalJson({
+    ...extra,
+    issues: { plagiarism_quotations_only: false, quotations_not_checked: 0, ...issues },
+    warnings: extra?.['warnings'] ?? [],
+  });
+}
+
+/**
+ * What the export decision shows: the advisory issues to review, and the
+ * warnings of what passed but must not look clean. Printed as part of one JSON
+ * line when there is no terminal to ask in; nothing is exported, and the
+ * user's answer comes back through `pensmith gate answer <ref> export|cancel`.
  */
 function exportShown(issues: GateIssues): Record<string, unknown> {
   return {
@@ -639,7 +720,10 @@ function exportShown(issues: GateIssues): Record<string, unknown> {
       plagiarism_hits: issues.plagiarismHits.map((r) => r.phrase.replace(/\s+/g, ' ').slice(0, 80)),
       plagiarism_not_checked: issues.plagiarismUnchecked,
       plagiarism_quotations_only: issues.plagiarismQuotationsOnly,
+      quotations_not_checked: issues.quotationsNotChecked,
     },
+    // What passed but must not look clean, in the words done prints it in.
+    warnings: issues.warnings,
   };
 }
 
@@ -792,10 +876,14 @@ export const doneCommand = defineCommand({
     if (recheck.blocked) {
       return refuseExport('export refused (a citation or quotation in the text being exported does not pass when checked again)', recheck.reasons);
     }
-    for (const w of recheck.warnings) process.stderr.write(`pensmith done: WARN — ${w}.\n`);
     // Without Pandoc, what the export prints was not compared with what the
     // verifier read; that must not look like the full check.
-    if (recheck.pandoc === 'missing') process.stderr.write(`pensmith done: WARN — ${NO_PANDOC_WARNING}.\n`);
+    const recheckWarnings = recheck.pandoc === 'missing' ? [...recheck.warnings, NO_PANDOC_WARNING] : recheck.warnings;
+    for (const w of recheckWarnings) process.stderr.write(`pensmith done: WARN — ${w}.\n`);
+    // The same warnings are part of the export question: stderr alone is not
+    // what the user reads before they answer it.
+    const exportWarnings = [...blocking.warnings, ...recheckWarnings];
+    const quotationsNotChecked = blocking.uncheckedQuotes + recheck.uncheckedQuotes;
 
     // The format, settled before any audit work: a format that cannot be made
     // here is refused now, not after the user has confirmed the export.
@@ -1027,41 +1115,60 @@ export const doneCommand = defineCommand({
     // what feeds the confirmation.
     const pass2Results = readSectionPass2Issues(paperRoot);
 
+    // What the question says, from what this run found: the advisory issues
+    // as they are now (a section's VERIFICATION.md can change while an audit
+    // is kept) and the warnings of the checks that passed.
+    const gateInputs: GateInputs = {
+      pass2Results, pass4Results, plagiarismResults, plagiarismQuotationsOnly,
+      warnings: exportWarnings, quotationsNotChecked,
+    };
+    const issues = collectGateIssues(gateInputs);
+    const summary = pendingExportSummary(issues, format, finalPath !== null ? '.paper/FINAL.md' : '.paper/DRAFT.md');
+    const shownExtra = exportShown(issues);
+    // A kept question is put again as it was kept only while it says what this
+    // run found. One an older build kept, or kept before a warning appeared,
+    // is not: the user would answer a question that leaves the warning out, so
+    // it is put again, with the audit it kept (nothing is searched or scored
+    // again), and an export answered under it is not taken.
+    const stale = reused && keptGate !== null &&
+      (keptGate.summary !== summary || shownFacts(keptGate.shown?.extra) !== shownFacts(shownExtra));
+    // The question kept earlier, when it is the one asked now: whoever answers it answers this one.
+    const asked = reused && !stale ? keptGate : null;
+    if (stale && answer === true) {
+      answer = null;
+      // Fixed words only: nothing from the draft or a registry. Without it the
+      // user sees their answer taken and the same question again.
+      process.stderr.write('pensmith done: the export question changed since it was answered, so that answer was not taken and the question is asked again.\n');
+    }
+
     if (answer === false) return cancel(finalPath);
     if (answer === null && !yolo) {
       // With no terminal there is nobody to ask. Keep the audit for the
       // user's answer, report the pending decision and stop; never read stdin
       // for it and never treat silence as a yes.
       if (!canAskInTerminal(process.stderr)) {
-        const issues = collectGateIssues({ pass2Results, pass4Results, plagiarismResults, plagiarismQuotationsOnly });
-        const record = keptGate && reused
-          ? keptGate
-          : await openGate(paperRoot, {
-            gate: 'export',
-            args: { format, raw: args.raw === true },
-            summary: pendingExportSummary(issues, format, finalPath !== null ? '.paper/FINAL.md' : '.paper/DRAFT.md'),
-            options: ['export', 'cancel'],
-            default: ['cancel'],
-            // Bound to the staged bytes checked above, not to the file as it is
-            // now: a text changed during the checks is audited again.
-            binding: bindingTo(finalBytes === null ? null : sha256(finalBytes), compile),
-            payload: audit,
-            shown: { pending: EXPORT_PENDING, extra: exportShown(issues) },
-          });
-        // The issues as they are now: a section's VERIFICATION.md can change while the audit is kept.
+        const record = asked ?? await openGate(paperRoot, {
+          gate: 'export',
+          args: { format, raw: args.raw === true },
+          summary,
+          options: ['export', 'cancel'],
+          default: ['cancel'],
+          // Bound to the staged bytes checked above, not to the file as it is
+          // now: a text changed during the checks is audited again.
+          binding: bindingTo(finalBytes === null ? null : sha256(finalBytes), compile),
+          payload: audit,
+          shown: { pending: EXPORT_PENDING, extra: shownExtra },
+        });
         stopForAnswer(
           'pensmith done: exporting needs your confirmation and there is no terminal to ask in. Nothing was exported; the audit is kept until you answer.',
           record,
           EXPORT_PENDING,
-          exportShown(issues),
+          shownExtra,
         );
         return { ok: false, pending: true, ref: record.ref };
       }
       const gateResult = await runDoneGate({
-        pass2Results,
-        pass4Results,
-        plagiarismResults,
-        plagiarismQuotationsOnly,
+        ...gateInputs,
         yolo: false,
         approve: () => confirmOrNo(EXPORT_CONFIRM_QUESTION),
       });
@@ -1070,7 +1177,6 @@ export const doneCommand = defineCommand({
 
     // The approval goes on record, with how it was given, before anything leaves the paper.
     // A confirmation kept earlier was the decision asked, whether `gate answer` or the prompt here answered it.
-    const asked = reused ? keptGate : null;
     await recordApproval(paperRoot, {
       gate: 'export',
       ref: asked?.ref ?? null,

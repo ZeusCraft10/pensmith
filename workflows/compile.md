@@ -66,7 +66,10 @@ smoothing operates only on placeholder-masked text — the model never sees raw
    mismatch, emit `WARN: section <N> stale — re-verifying` and run the
    deterministic Pass 1 + Pass 3 for that section ONLY (NEVER Pass 2/4). A
    re-verify failure adds a refuse reason; an all-pass records a
-   Compile-Staleness-Resolved event.
+   Compile-Staleness-Resolved event and marks the section `re_verified` in
+   `.paper/COMPILE-MANIFEST.json`. Its claims were not judged again, so `done`
+   counts each of them as not judged in the export confirmation, and does not
+   read the Pass-2 rows verify recorded earlier.
 
 5. **Refuse if any reason was collected**: do NOT write `.paper/DRAFT.md`. Return
    the refusal naming every offending section + citekey (the verifier-blocks-
