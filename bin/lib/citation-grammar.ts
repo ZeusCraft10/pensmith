@@ -309,14 +309,15 @@ function indentWidth(text: string): number {
 
 // A fenced code block opens with three or more backticks or tildes, indented
 // at most three spaces, and an info string Pandoc accepts: a language with no
-// backtick or brace, then attributes in braces, or a raw format `{=latex}`.
-// A language with a backtick in it (```` ```R``` ````), `{r, echo=FALSE}` and
-// `python extra words` are not info strings, so such a line opens no block
-// (it may hold inline code), and a fence that never closes is text.
+// backtick or brace, then attributes in braces. A language with a backtick in
+// it (```` ```R``` ````), `{r, echo=FALSE}`, `python extra words` and a raw
+// format (`{=latex}`, which the export's reader has switched off) are not info
+// strings, so such a line opens no block (it may hold inline code:
+// failedFenceEnd), and a fence that never closes is text.
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const ATTR_ID = String.raw`\p{L}[\p{L}\p{N}_:.\-]*`;
 const FENCE_ATTRS = String.raw`\{[ \t]*(?:(?:[#.]${ATTR_ID}|${ATTR_ID}=(?:"[^"\n]*"|'[^'\n]*'|[^\s"'{}]*)|-)[ \t]*)*\}`;
-const FENCE_INFO = new RegExp(String.raw`^[ \t]*(?:\{=[\w+-]+\}|[^\s\x60{}]*[ \t]*(?:${FENCE_ATTRS})?)[ \t]*$`, 'u');
+const FENCE_INFO = new RegExp(String.raw`^[ \t]*[^\s\x60{}]*[ \t]*(?:${FENCE_ATTRS})?[ \t]*$`, 'u');
 
 /** Whether `text` closes a fence of `size` `ch`s: as many or more, at most three spaces in, nothing after. */
 function closesFence(text: string, ch: string, size: number): boolean {
@@ -1378,6 +1379,182 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// Where a block surely opens
+// ---------------------------------------------------------------------------
+//
+// Three readings take text out of what is checked: an example list's label
+// (`(@good) ...`, then `@good`) is no citation, a footnote's mark is no word
+// of a quotation, and the body of a fence Pandoc does not read (```` ```{r}
+// ````) is code. Each is right only where Pandoc reads the list, the note or
+// the code span, and what it reads on a line depends on everything above it
+// that may still be open. So each counts only on a line where a block surely
+// opens, and from the first line that may open something Pandoc reads across
+// blank lines nothing counts: whether it has closed is never worked out. In
+// every other place the text is read as it stands, which blocks more.
+
+/** What surely opens in a draft, by one walk down its lines (sureBlocks). */
+interface SureBlocks {
+  /** Nothing at this offset or after it is sure: the start of the first line that may open something Pandoc reads on past a blank line. */
+  limit: number;
+  /** The labels example lists define, and where the `@` of each marker that defines one stands. */
+  examples: ReadonlySet<string>;
+  markers: ReadonlySet<number>;
+  /** The labels footnote definitions define. */
+  notes: ReadonlySet<string>;
+  /** The code spans of the fences Pandoc does not read, from the opening run to the end of the closing one. */
+  failedFences: readonly Range[];
+  /** Those and the fenced code blocks: where a key is surely code's. */
+  code: readonly Range[];
+}
+
+// An example list's marker with text after it on its line. The label is
+// Pandoc's in plain characters: letters and digits, with a `_` or a `-` only
+// before one of them.
+const EXAMPLE_LABEL = '[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*';
+const EXAMPLE_MARKER = new RegExp(String.raw`^(?:\(@(${EXAMPLE_LABEL})\)|@(${EXAMPLE_LABEL})([.)]))[ \t]+\S`);
+// A footnote's definition with text on its line, and a label that holds
+// nothing Pandoc could read as something else.
+const PLAIN_NOTE_LABEL = String.raw`[^\s\[\]^\\\x60$<>@{}|"']+`;
+const SURE_NOTE = new RegExp(String.raw`^\[\^(${PLAIN_NOTE_LABEL})\]:[ \t]*\S`);
+// An ATX heading of plain words, in which nothing runs on into the next line.
+const PLAIN_HEADING = /^#{1,6}[ \t]+[\p{L}\p{N} \t,.:;?!()-]+$/u;
+// A line of a fence, whatever stands above it or after its run.
+const FENCE_RUN_LINE = /^[ \t]*(?:`{3}|~{3})/;
+// A line right under another that makes that one a heading, a table's header
+// or a term, and one that makes it a term over a blank line.
+const TAKES_LINE_ABOVE = /^(?:[-=|:+ \t]+$|[ \t]*[:~])/;
+const DEFINES_LINE_ABOVE = /^[ \t]*[:~](?:[ \t]|$)/;
+// A line that ends in a run of dashes, as a table's rule and the opening of a
+// metadata block do, inside a list item or a quote too: where text follows
+// right under it, the rows may run on over blank lines. A line that starts
+// with a word is text (`the first --`), and one with a bar is a pipe table's.
+const DASHES_END = /(?:^|[^\p{L}\p{N}])-+[ \t]*$/u;
+const STARTS_WITH_WORD = /^[ \t]*\p{L}{2,}[ ,;]/u;
+// What surely ends on the line it stands on: a comment, a tag, and an address
+// in angle brackets. None may hold a `<`, so each is whole however the line
+// around it is read, and the elements whose text Pandoc reads raw are none.
+const WHOLE_MARKUP = new RegExp(
+  [
+    String.raw`<!--(?!-?>)(?:(?!--)[^<])*-->`,
+    String.raw`<\/?(?!(?:pre|script|style|textarea)\b)[a-z][a-z0-9-]*(?:\s+[a-z_:][\w.:-]*(?:\s*=\s*(?:"[^"<]*"|'[^'<]*'|[^\s"'=<>\x60]+))?)*\s*\/?>`,
+    String.raw`<(?:https?|ftps?|mailto):[^\s<>"'\x60\\]*>`,
+  ].join('|'),
+  'gi',
+);
+const MAY_OPEN_MARKUP = /<[\p{L}/!?]/u;
+// What may open a block after a tag on its line (`<div>` and a fence, a rule
+// or a table's row): a fence's run, a bar, a backslash, and a sign that no
+// letter or digit stands on both sides of (`well-known`).
+const MAY_OPEN_AFTER_MARKUP = /`{3}|~{3}|[|\\]|(?<![\p{L}\p{N}])[-=+]|[-=+](?![\p{L}\p{N}])/u;
+// A formula in dollar signs on one line, and a TeX command. Out of a formula
+// a command may take arguments, or be an environment, past a blank line. (The
+// export's reader reads none; plain Pandoc does.)
+const LINE_FORMULA = /(?<![^\s(])\$\$?(?![\s$])((?:[^$\\`]|\\.)*?)(?<!\s)\$\$?(?![\d$])/gu;
+const TEX_COMMAND = /\\\p{L}/u;
+
+/** Whether the brackets and braces of `text` pair off. */
+function bracketsPair(text: string): boolean {
+  const open: string[] = [];
+  for (const ch of text) {
+    if (ch === '{' || ch === '[') open.push(ch);
+    else if ((ch === '}' || ch === ']') && open.pop() !== (ch === '}' ? '{' : '[')) return false;
+  }
+  return open.length === 0;
+}
+
+/**
+ * Whether line `i` may open something Pandoc reads on past a blank line: raw
+ * HTML or a comment, a TeX command, a table or a metadata block, or a line
+ * break escaped before a blank line. A carriage return inside a line may too:
+ * Pandoc drops it, so the line it reads is another.
+ */
+function mayRunOn(ls: readonly MdLine[], i: number): boolean {
+  const { text } = ls[i]!;
+  const next = ls[i + 1]?.text;
+  if (text.includes('\r')) return true;
+  if (next !== undefined && (BLANK_TEXT.test(next) ? /\\[ \t]*$/.test(text) : DASHES_END.test(text) && !text.includes('|') && !STARTS_WITH_WORD.test(text))) return true;
+  if (text.includes('<')) {
+    const rest = text.replace(WHOLE_MARKUP, '\uFFFF');
+    if (MAY_OPEN_MARKUP.test(rest) || (rest !== text && MAY_OPEN_AFTER_MARKUP.test(rest))) return true;
+  }
+  return TEX_COMMAND.test(text) && TEX_COMMAND.test(text.replace(LINE_FORMULA, (m, tex: string) => (bracketsPair(tex) ? '' : m)));
+}
+
+/**
+ * The line and the offset past which the code span of the fence line `i`
+ * ends, where Pandoc surely reads one: the line opens a paragraph, its info
+ * string is none Pandoc reads (FENCE_INFO), and the next run of exactly as
+ * many backticks in the paragraph ends its line. Null where that is not so.
+ */
+function failedFenceEnd(ls: readonly MdLine[], i: number): { line: number; end: number } | null {
+  const fence = /^(`{3,})(.*)$/.exec(ls[i]!.text);
+  if (!fence || FENCE_INFO.test(fence[2]!)) return null;
+  const run = new RegExp(String.raw`(?<!\x60)\x60{${fence[1]!.length}}(?!\x60)`);
+  for (let j = i, from = fence[1]!.length; j < ls.length && !BLANK_TEXT.test(ls[j]!.text) && !ls[j]!.text.includes('\r'); j += 1, from = 0) {
+    const rest = ls[j]!.text.slice(from);
+    const close = run.exec(rest);
+    if (!close) continue;
+    const end = close.index + close[0].length;
+    return BLANK_TEXT.test(rest.slice(end)) ? { line: j, end: ls[j]!.start + from + end } : null;
+  }
+  return null;
+}
+
+/**
+ * What surely opens in the lines `ls`. A block surely opens on a line at the
+ * margin that is the first of the text, or follows a blank line (spaces and
+ * tabs only), an ATX heading of plain words that is itself sure, or, for an
+ * example's marker or a note's definition, a sure line of the same kind (a
+ * tight list, whose items' lines surely end). The line holds no `|`, and what
+ * is under it does not make it a heading, a table's header or a term.
+ */
+function sureBlocks(ls: readonly MdLine[]): SureBlocks {
+  const examples = new Set<string>();
+  const markers = new Set<number>();
+  const notes = new Set<string>();
+  const failedFences: Range[] = [];
+  const code: Range[] = [];
+  let limit = Infinity;
+  let opens = true; // a block opens on the line, whatever it is
+  let above = ''; // the kind of the sure marker or definition right above the line
+  for (let i = 0; i < ls.length; i += 1) {
+    const { start, text } = ls[i]!;
+    if (BLANK_TEXT.test(text)) { opens = true; above = ''; continue; }
+    let below = i + 1;
+    while (below < ls.length && BLANK_TEXT.test(ls[below]!.text)) below += 1;
+    const alone = !text.includes('|') && !(i + 1 < ls.length && TAKES_LINE_ABOVE.test(ls[i + 1]!.text) && below === i + 1) &&
+      !(below < ls.length && DEFINES_LINE_ABOVE.test(ls[below]!.text));
+    if (FENCE_RUN_LINE.test(text)) {
+      const failed = opens && alone ? failedFenceEnd(ls, i) : null;
+      const closer = failed || !opens || indentWidth(text) > 0 ? -1 : fenceCloser(ls, i, ls.length - 1);
+      const last = failed?.line ?? closer;
+      if (last < 0 || (!failed && indentWidth(ls[last]!.text) > 0) || ls.slice(i, last + 1).some((l) => l.text.includes('\r'))) { limit = start; break; }
+      code.push([start, failed?.end ?? ls[last]!.end]);
+      if (failed) failedFences.push([start, failed.end]);
+      i = last;
+      opens = false;
+      above = '';
+      continue;
+    }
+    if (mayRunOn(ls, i)) { limit = start; break; }
+    const heading: boolean = opens && alone && PLAIN_HEADING.test(text);
+    const note = SURE_NOTE.exec(text);
+    const marker = EXAMPLE_MARKER.exec(text);
+    const kind = note ? 'note' : marker ? marker[3] ?? '(' : '';
+    const sure = kind !== '' && alone && (opens || above === kind);
+    if (sure && note) notes.add(note[1]!);
+    if (sure && marker) {
+      examples.add(marker[1] ?? marker[2]!);
+      markers.add(start + text.indexOf('@'));
+    }
+    // An item runs on past its line in a comment, a tag or a code span.
+    above = sure && (note !== null || !/[<`]/.test(text.replace(/`[^`]+`/g, ''))) ? kind : '';
+    opens = heading;
+  }
+  return { limit, examples, markers, notes, failedFences, code };
+}
+
 /** What Pandoc does not read as prose in a draft. */
 interface Structure {
   /** Code blocks and the inline code spans every reading agrees on. */
@@ -1412,6 +1589,8 @@ interface Structure {
   blockCode: Range[];
   /** The setext headings in the reading that follows Pandoc's rules: before the code and table filters of headingsOf. */
   headings: Heading[];
+  /** Where a block surely opens (sureBlocks). */
+  sure: SureBlocks;
 }
 
 /**
@@ -1759,11 +1938,13 @@ function structureOf(md: string): Structure {
     markup = intersectRanges(markup, r.markup);
     math = intersectRanges(math, r.math);
   }
-  const pandocNotProse = mergeRanges([...first!.pandocCode, ...first!.markup, ...firstMath]);
+  const sure = sureBlocks(ls);
+  code = mergeRanges([...code, ...sure.failedFences]);
+  const pandocNotProse = mergeRanges([...first!.pandocCode, ...first!.markup, ...firstMath, ...sure.failedFences]);
   // Unlike the rest, an address is kept when any reading finds it.
   const links = [first!, ...rest].flatMap((r) => r.links).filter(([a]) => !inSorted(code, a));
   const blockCode = mergeRanges([first!, ...rest].flatMap((r) => r.blockCode));
-  const s: Structure = { code, math, tables, notProse: mergeRanges([...code, ...markup, ...math]), links, pandocNotProse, blockCode, headings: first!.headings };
+  const s: Structure = { code, math, tables, notProse: mergeRanges([...code, ...markup, ...math]), links, pandocNotProse, blockCode, headings: first!.headings, sure };
   lastStructure = { md, s };
   return s;
 }
@@ -2205,12 +2386,75 @@ function keysAt(md: string, skip: readonly Range[]): Array<{ start: number; end:
   return out;
 }
 
+// A bracket that surely closes where its `]` stands: a footnote's mark, or
+// plain words, a citation's among them, that hold nothing a `]` could be part
+// of (code, math, a tag, quotation marks, emphasis, other brackets).
+const PLAIN_IN_BRACKETS = String.raw`(?:[^\[\]\\\x60$<>"'“”‘’*_^~{}|]|(?<=[\p{L}\p{N}])['’_](?=[\p{L}\p{N}]))*`;
+const CLOSED_BRACKETS = new RegExp(String.raw`(?<!\\)\[(?:\^${PLAIN_NOTE_LABEL}|${PLAIN_IN_BRACKETS})\]`, 'gu');
+
+/** Whether a bracket of `text`, a paragraph up to some point in it, may still be open at its end: a citation's, a link's or a note's. */
+function mayBeInBrackets(text: string): boolean {
+  const rest = text.replace(CLOSED_BRACKETS, '\uFFFF');
+  for (let i = rest.indexOf('['); i !== -1; i = rest.indexOf('[', i + 1)) if (!escapedAt(rest, i)) return true;
+  return false;
+}
+
+/** Whether `text`, a paragraph, may be part of a table, which cuts its lines into cells before it reads them: it has a bar, or a line that may be a table's rule. */
+function mayBeInTable(text: string): boolean {
+  return text.includes('|') || text.split('\n').some((line) => DASHES_END.test(line) && !STARTS_WITH_WORD.test(line));
+}
+
+// What surely ends a key right after it: nothing, or a character that neither
+// JavaScript's Unicode tables nor Pandoc's take for a letter or a digit, with
+// one of a key's own signs before it or not.
+const KEY_ENDS = new RegExp(String.raw`^${KEY_PUNCT}?(?:$|[\x00-\x7F\p{P}\p{S}\s])`, 'u');
+
+/**
+ * Where the keys of `keys` stand (keysAt of `md`) that are an example list's
+ * label and no citation: the marker that defines it (`(@good) ...`), and each
+ * reference to it in running text (`as (@good) shows`), before the marker or
+ * after it. Pandoc prints the example's number at both. Only a marker on a
+ * line where a block surely opens defines a label (sureBlocks), and a
+ * reference counts only where Pandoc surely reads the whole key, outside any
+ * bracket (`[@good]` is always a citation) and with none after it: `@good
+ * [p. 4]` before the marker is one. A draft in which the grammar passes over
+ * a key as code or markup where that is not sure (indented code, and anything
+ * from `limit` on) defines none: the key it passed over may be a citation of
+ * the label.
+ */
+function exampleLabelsAt(md: string, keys: ReturnType<typeof keysAt>): ReadonlySet<number> {
+  const { sure, notProse } = structureOf(md);
+  if (sure.examples.size === 0) return new Set();
+  for (const [a, b] of notProse) {
+    for (const m of md.slice(a, b).matchAll(KEY_AFTER_AT)) {
+      const at = a + m.index;
+      if (inSorted(sure.code, at) || escapedAt(md, at) || WORD_BEFORE_AT.test(md[at - 1] ?? '')) continue;
+      if (at >= sure.limit || indentWidth(md.slice(md.lastIndexOf('\n', at - 1) + 1, at)) >= 4) return new Set();
+    }
+  }
+  const breaks = paragraphBreaks(md);
+  return new Set(keys.filter(({ start, end, key }) => {
+    if (sure.markers.has(start)) return true;
+    if (start >= sure.limit || !sure.examples.has(key) || md[start + 1] === '{') return false;
+    const from = paragraphStart(breaks, start);
+    const to = breaks[upperBound(breaks, start)] ?? md.length;
+    return KEY_ENDS.test(md.slice(end, end + 3)) && !/^\s*\[/.test(md.slice(end, to)) &&
+      !mayBeInTable(md.slice(from, to)) && !mayBeInBrackets(md.slice(from, start));
+  }).map(({ start }) => start));
+}
+
 /**
  * Every citation in `md`, in document order. A bracketed group is a cluster
  * only when each `;`-separated part cites a key, as in Pandoc; otherwise it is
- * ordinary text. A bracket followed by `(` is a link, not a citation.
+ * ordinary text. A bracket followed by `(` is a link, not a citation, and an
+ * example list's label is none (exampleLabelsAt).
  */
 export function findCitations(md: string): Citation[] {
+  return citationsIn(md, exampleLabelsAt);
+}
+
+/** findCitations, but for the narrative keys whose `@` stands where `except` says. */
+function citationsIn(md: string, except: (md: string, keys: ReturnType<typeof keysAt>) => ReadonlySet<number>): Citation[] {
   const skip = structureOf(md).notProse;
   const out: Citation[] = [];
   const claimed: Array<[number, number]> = [];
@@ -2233,8 +2477,10 @@ export function findCitations(md: string): Citation[] {
   }
 
   // Narrative citations: `@key`, optionally followed by ` [locator]`.
-  for (const { start, end: keyEnd, key } of keysAt(md, skip)) {
-    if (inRanges(claimed, start)) continue;
+  const keys = keysAt(md, skip);
+  const labels = except(md, keys);
+  for (const { start, end: keyEnd, key } of keys) {
+    if (labels.has(start) || inRanges(claimed, start)) continue;
     let end = keyEnd;
     const item: CiteItem = { key };
     const loc = /^ ?\[([^[\]@]*)\]/.exec(md.slice(end));
@@ -4093,6 +4339,24 @@ export function identifiersInAddress(url: string): Array<[RawCitationKind, strin
   return found.sort((a, b) => a.at - b.at).map((f): [RawCitationKind, string] => [f.kind, f.raw]);
 }
 
+// A line of a fenced div.
+const DIV_LINE = /^ {0,3}:{3}/;
+
+/**
+ * Whether the block quote read from the line at `start` in `md` may be one:
+ * its `>` opens a block, or a list item's text. Pandoc takes a `>` line right
+ * under a paragraph's line for text of that paragraph, so what follows it is
+ * the writer's. A line of backticks or tildes above it closes a block only
+ * where it is code's (`code`).
+ */
+function mayOpenBlockQuote(md: string, start: number, code: readonly Range[]): boolean {
+  if (start === 0 || LEADS_WITH_ITEM_MARKER.test(md.slice(start, start + 40))) return true;
+  const from = md.lastIndexOf('\n', start - 2) + 1;
+  const above = md.slice(from, start - 1).replace(/\r$/, '');
+  return BLANK_TEXT.test(above) || HTML_BLOCK_LINE.test(above) || DIV_LINE.test(above) ||
+    (FENCE_LINE.test(above.trimStart()) ? inSorted(code, from) : startsBlockAfter(above));
+}
+
 /**
  * Every DOI, arXiv ID, PMID, author-year citation, numeric marker and
  * reference list typed as text in `md`, in document order. The text of a
@@ -4151,7 +4415,8 @@ export function findRawCitations(
     numericInMath: (i) => inSorted(math, i),
     volumeInMath: (start) => inSorted(math, start),
     inTable: (i) => inRanges(tables, i),
-    inQuotation: (i) => inRanges(quoted ??= findQuotes(md, cites).map((q): Range => [q.start, q.end]), i),
+    inQuotation: (i) => inRanges(quoted ??= findQuotes(md, cites)
+      .filter((q) => q.kind === 'inline' || mayOpenBlockQuote(md, q.start, code)).map((q): Range => [q.start, q.end]), i),
     inCitation: (i) => cites.some((c) => i >= c.start && i < c.end),
     // A citation's own text, and a bracket that is no cluster around a
     // narrative citation, read between their keys.
@@ -4290,6 +4555,11 @@ export interface Quote {
   text: string;
   /** The citation the quotation is attributed to, or null when there is none. */
   citation: Citation | null;
+  /**
+   * The labels of the footnote marks in it that its text leaves out, since
+   * Pandoc prints a note's number there (noteMarksOf), when there are any.
+   */
+  notes?: readonly string[];
   /**
    * Set when the sentence credits `citation` before the quotation, cites
    * another work after it, and a sign between the credit and the quotation may
@@ -4607,32 +4877,125 @@ export const ESCAPED_PUNCT = new RegExp(String.raw`\\([${ASCII_PUNCT}])`, 'g');
 // An address reads a backslash escape or a character reference as the
 // character it names.
 const ADDRESS_ESCAPES = new RegExp(`${ESCAPED_PUNCT.source}|${CHARACTER_REFERENCE.source}`, 'g');
-// What Pandoc prints otherwise than typed in a quotation's text: a backslash
-// escape, and a character reference (`&rsquo;`, `&#8209;`) as decodeEntities
-// reads one, outside a code span. A code span, an escaped `\&` and a name
-// HTML does not define are printed as typed. A run of backticks that no run
-// as long closes is not code, though its last backtick may open a shorter
-// span, as in Pandoc.
-const PRINTED_OTHERWISE = new RegExp(
-  `${String.raw`(\`+)(?!\`)[\s\S]*?(?<!\`)\1(?!\`)`}|${ESCAPED_PUNCT.source}|${CHARACTER_REFERENCE.source}`,
-  'g',
+// What Pandoc prints otherwise than typed in a quotation's text, code and
+// math included: a backslash escape, and a character reference (`&rsquo;`,
+// `&#8209;`) as decodeEntities reads one, outside a code span. A code span, an
+// escaped `\&` and a name HTML does not define are printed as typed. A run of
+// backticks that no run as long closes is not code, though its last backtick
+// may open a shorter span, as in Pandoc.
+const CODE_SPAN_SRC = String.raw`(\x60+)(?!\x60)[\s\S]*?(?<!\x60)\1(?!\x60)`;
+const TYPED_CHARACTER = new RegExp(`${CODE_SPAN_SRC}|${ESCAPED_PUNCT.source}|${CHARACTER_REFERENCE.source}`, 'g');
+const printedCharacters = (text: string): string => text.replace(TYPED_CHARACTER, (m, code: string | undefined, escaped: string | undefined) =>
+  code !== undefined ? m : escaped ?? decodeEntities(m));
+// And in prose alone: Pandoc's smart punctuation prints `--` as an en dash and
+// `---` as an em dash, and a `<br>` with a space or a line break on a side as
+// that space (LINE_BREAK). In a formula a `-` is a minus sign.
+const TYPED_IN_PROSE = new RegExp(
+  `${CODE_SPAN_SRC}|${String.raw`\$\$?(?![\s$])(?:[^$\\]|\\[\s\S])*?(?<!\s)\$\$?(?!\d)`}|${ESCAPED_PUNCT.source}|${CHARACTER_REFERENCE.source}|-{2,3}|<br[ \\t]*\\/?>`,
+  'gi',
 );
 
+/** `text`, words of a quotation, as Pandoc prints it. */
+function printedWords(text: string): string {
+  return text.replace(TYPED_IN_PROSE, (m, ...rest: unknown[]) => {
+    if (m === '---') return '—';
+    if (m === '--') return '–';
+    if (m[0] !== '<') return printedCharacters(m);
+    const at = rest.find((x): x is number => typeof x === 'number')!;
+    return /\s/.test(text[at - 1] ?? '') || /\s/.test(text[at + m.length] ?? '') ? ' ' : m;
+  });
+}
+
+// What stands for a footnote's mark that a quotation leaves out, one for each
+// of its characters, until its dashes are read: a character no text holds.
+const MARK_LEFT_OUT = '\uFFFE';
+// A footnote's definition, or a line that may be one, wherever it stands; and
+// one with no text on its line, which takes the block under it.
+const NOTE_DEFINED = /\[\^[^\]\n]*\]:/;
+const NOTE_DEFINED_BELOW = /\[\^[^\]\n]*\]:\s*$/;
+// Footnote marks side by side.
+const NOTE_MARKS = new RegExp(String.raw`(?:\[\^${PLAIN_NOTE_LABEL}\])+`, 'gu');
+
+/**
+ * The spans of the lines `ls` that may be a footnote's text, read widely:
+ * from any line that holds what looks like a definition to the end of its
+ * block, the block under it where it has no text of its own, and every later
+ * block that is indented. Pandoc prints a mark there as typed.
+ */
+function mayBeNoteText(ls: readonly MdLine[]): Range[] {
+  const out: Range[] = [];
+  const blockEnd = (i: number): number => {
+    let j = i;
+    while (j + 1 < ls.length && !BLANK_TEXT.test(ls[j + 1]!.text)) j += 1;
+    return j;
+  };
+  for (let i = 0; i < ls.length; i += 1) {
+    const { start, text } = ls[i]!;
+    if (!NOTE_DEFINED.test(text)) continue;
+    let last = blockEnd(i);
+    let takes = NOTE_DEFINED_BELOW.test(text);
+    for (;;) {
+      let j = last + 1;
+      while (j < ls.length && BLANK_TEXT.test(ls[j]!.text)) j += 1;
+      if (j >= ls.length || !(takes || indentWidth(ls[j]!.text) > 0)) break;
+      takes = false;
+      last = blockEnd(j);
+    }
+    out.push([start, ls[last]!.end]);
+  }
+  return mergeRanges(out);
+}
+
+/**
+ * The footnote marks of `md` (`[^1]`) that surely print as a note's number
+ * and nothing else: the label is one a definition surely defines
+ * (sureBlocks), the mark stands above anything that may run on, outside code,
+ * markup, a table, any bracket and any text that may itself be a note's, and
+ * leaving it out joins no two words, digits or a sign and its number. Pandoc
+ * prints every other mark as typed, or may, and there it is part of the words.
+ */
+function noteMarksOf(md: string): Array<{ start: number; end: number; labels: string[] }> {
+  const { sure, notProse, pandocNotProse } = structureOf(md);
+  if (sure.notes.size === 0 || md.includes(MARK_LEFT_OUT)) return [];
+  const noteText = mayBeNoteText(mdLines(md));
+  const breaks = paragraphBreaks(md);
+  const out: Array<{ start: number; end: number; labels: string[] }> = [];
+  for (const m of md.matchAll(NOTE_MARKS)) {
+    const start = m.index;
+    const end = start + m[0].length;
+    const labels = [...m[0].matchAll(/\[\^([^\]]+)\]/g)].map((l) => l[1]!);
+    const before = md[start - 1] ?? ' ';
+    const after = md.slice(end, end + 8);
+    if (end > sure.limit || !labels.every((l) => sure.notes.has(l)) || escapedAt(md, start) || '^!]['.includes(before) || /^[([{]/.test(after)) continue;
+    if (!/[\s"“‘«„‚»‹›>]/u.test(before) && /^(?:[\p{L}\p{N}]|[^\s\p{L}\p{N}]+\p{N})/u.test(after)) continue;
+    if ([notProse, pandocNotProse, noteText].some((ranges) => inSorted(ranges, start))) continue;
+    const from = paragraphStart(breaks, start);
+    const leading = md.slice(from, start);
+    if (/[\x60$<{\t]| {4}/.test(leading) || mayBeInBrackets(leading) || mayBeInTable(md.slice(from, breaks[upperBound(breaks, start)] ?? md.length))) continue;
+    out.push({ start, end, labels });
+  }
+  return out;
+}
+
+/**
+ * The words of a quotation, typed as `inner`, as Pandoc prints them, so that
+ * Pass 3 compares what the reader sees ("Horton&rsquo;s" is "Horton’s", and
+ * `1479--1495` has an en dash): the citations in it and the footnote marks
+ * left out (MARK_LEFT_OUT) removed.
+ */
 function quoteText(inner: string): string {
   // Last first, on the text already edited, and not through replaceCitations:
   // a braced narrative key can wrap a cluster (`@{foo [@bar] baz}`), and
   // walking overlapping citations forward puts part of one back. A text with
-  // no `@` cites nothing, and the structure memo keeps the draft's.
+  // no `@` cites nothing, and the structure memo keeps the draft's. The words
+  // are no draft of their own, so no example list opens in them.
   let text = inner;
   const saved = lastStructure;
-  const cites = inner.includes('@') ? findCitations(inner) : [];
+  const cites = inner.includes('@') ? citationsIn(inner, () => new Set()) : [];
   lastStructure = saved;
   for (const c of cites.reverse()) text = text.slice(0, c.start) + text.slice(c.end);
-  // The words as Pandoc prints them, so that Pass 3 compares what the reader
-  // sees: "Horton&rsquo;s" is "Horton’s".
-  text = text.replace(PRINTED_OTHERWISE, (m, code: string | undefined, escaped: string | undefined) =>
-    code !== undefined ? m : escaped ?? decodeEntities(m));
-  return text.replace(/\s+/g, ' ').trim().replace(/[\s.,;:]+$/u, '');
+  // The marks are removed once the dashes are read, so that one joins no two hyphens beside it.
+  return printedWords(text).replaceAll(MARK_LEFT_OUT, '').replace(/\s+/g, ' ').trim().replace(/[\s.,;:]+$/u, '');
 }
 
 // A block quote's `>`: after at most three spaces, or in a list item, after
@@ -5033,10 +5396,22 @@ function quotesIn(
   // The quotations outside any citation, whose sentence tells their work.
   const unattributed: Quote[] = [];
 
-  const blocks = blockQuoteSpans(md, notProse);
+  // The draft with each footnote mark a quotation leaves out as MARK_LEFT_OUT,
+  // as long as it was, and the labels of those from `a` to `b`.
+  const marks = noteMarksOf(md);
+  let worded = md;
+  for (const m of marks) worded = worded.slice(0, m.start) + MARK_LEFT_OUT.repeat(m.end - m.start) + worded.slice(m.end);
+  const notesIn = (a: number, b: number): Pick<Quote, 'notes'> => {
+    const notes = marks.filter((m) => m.start >= a && m.end <= b).flatMap((m) => m.labels);
+    return notes.length > 0 ? { notes } : {};
+  };
+  const blocks = blockQuoteSpans(worded, notProse);
   for (const b of blocks) {
     if (found.has(`block:${b.start}:${b.end}`)) continue;
-    out.push({ kind: 'block', start: b.start, end: b.end, text: quoteText(b.inner), citation: blockAttribution(md, b.start, b.end, cites, breaks) });
+    out.push({
+      kind: 'block', start: b.start, end: b.end, text: quoteText(b.inner), ...notesIn(b.start, b.end),
+      citation: blockAttribution(md, b.start, b.end, cites, breaks),
+    });
   }
   const inBlock = (i: number): boolean => blocks.some((b) => i >= b.start && i < b.end);
   const citeAt = (i: number): Citation | undefined => cites.find((c) => i >= c.start && i < c.end);
@@ -5147,9 +5522,9 @@ function quotesIn(
     if (single && pandocMayOpen && !surelyCloses(i, close)) holdOpen(paragraphEnd(i));
     const end = close + closeWidth;
     if (!found.has(`inline:${i}:${end}`)) {
-      const text = quoteText(md.slice(i + width, close));
+      const text = quoteText(worded.slice(i + width, close));
       if (text.length > 0) {
-        const quote: Quote = { kind: 'inline', start: i, end, text, citation: within ?? null };
+        const quote: Quote = { kind: 'inline', start: i, end, text, ...notesIn(i, end), citation: within ?? null };
         out.push(quote);
         if (!within) unattributed.push(quote);
       }
