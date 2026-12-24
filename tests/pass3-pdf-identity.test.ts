@@ -610,19 +610,42 @@ test('pass 3: a run-together word that merely starts like a heading is no headin
   }
 });
 
-// What a title's own line goes on with: "Supporting data" is no label under a
-// title ("Appendix", "Supplement" and "Supporting data" alone head a section as
-// often as a supplement), so under a title it is read as the title's own words
-// only when the line is spaced or run together alike. The two read alike.
-test('pass 3: a run-together word that starts like a heading is a title\'s own text between the title and the byline, as it is spaced', () => {
-  for (const word of ['Supplements', 'Supplementa', 'Appendixa']) {
-    expectKind(islands(ISLANDS_TITLE, word, ISLANDS_BYLINE, 'Abstract', 'Text follows.'), 'uncertain', word);
+// What stands between the title and the byline. "Appendix", "Supplement" and
+// "Supporting data" alone head a section as often as a supplement, so a heading
+// that is no qualified label ("Supplement 2", "Appendix 2", "Supporting Data")
+// is no title text: spaced, the title does not go on in it and is confirmed.
+// The same words run together are not read so: "Supplement2", "SupplementS1",
+// "Appendix2", "SupportingData", "SupportingText" and "Supplementto" can be a
+// title's own words, so the title is not confirmed (uncertain), and a quotation
+// found in the PDF is only unverifiable. Only a qualified label run together
+// ("SupplementaryMaterial") is read, and it shows the PDF is no article.
+test('pass 3: a spaced heading that is no qualified label, between the title and the byline, leaves the title confirmed', () => {
+  for (const word of ['Supplement 2', 'Appendix 2', 'Supporting Data', 'Supporting Text']) {
+    expectKind(islands(ISLANDS_TITLE, word, ISLANDS_BYLINE, 'Abstract', 'Text follows.'), 'confirmed', word);
   }
 });
 
-test('pass 3: "Supporting Data" or "SupportingData" between the title and the byline reads the same, as it is spaced or run together', () => {
-  const verdicts = ['Supporting Data', 'SupportingData', 'Supporting Text', 'SupportingText'].map((line) => islands(ISLANDS_TITLE, line, ISLANDS_BYLINE, 'Abstract', 'Text follows.').kind);
-  assert.deepEqual(verdicts, ['confirmed', 'confirmed', 'confirmed', 'confirmed']);
+const RUN_HEADINGS = ['Supplement2', 'SupplementS1', 'Appendix2', 'SupportingData', 'SupportingText', 'Supplementto', 'Appendixto'];
+test('pass 3: a run-together heading that is no qualified label, between the title and the byline, leaves the title unconfirmed, as before', () => {
+  // The last five only start like a heading ("Supplements", "AppendixA") or mark a part ("Part2"), and were read so before.
+  for (const word of [...RUN_HEADINGS, 'Supplements', 'Supplementa', 'Appendixa', 'AppendixA', 'Part2']) {
+    for (const [what, page] of [
+      ['a spaced title', [ISLANDS_TITLE, word, ISLANDS_BYLINE]],
+      ['a run-together title', [RUN_TITLE, word, RUN_BYLINE]],
+    ] as const) {
+      const identity = islands(...page, 'Abstract', 'Text follows.');
+      expectKind(identity, 'uncertain', `${word}, ${what}`);
+      assert.match((identity as { why: string }).why, /its title goes on in the next line/, `${word}, ${what}`);
+    }
+  }
+});
+
+// Under the byline only a qualified label is read, so these headings leave the
+// article an article.
+test('pass 3: the same run-together headings under the byline leave the article an article', () => {
+  for (const word of RUN_HEADINGS) {
+    expectKind(underIslands(word, 'Abstract', 'Text follows.'), 'confirmed', word);
+  }
 });
 
 // A footnote that breaks after its label is the page's own, as it is spaced.
@@ -697,6 +720,16 @@ test('pass 3: a supplement with its label under its title, and no article to rea
   assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
   assert.match(results[0]!.reason, /supp\.pdf: not the cited work: "Supplementary Material" under its title is a supplement's or an appendix's heading/);
 });
+
+// Through Pass 3: a PDF whose only copy of a quotation is a page that prints
+// such a heading between its title and its byline is not read as the article.
+for (const word of ['Supplement2', 'SupplementS1', 'Appendix2', 'SupportingData']) {
+  test(`pass 3: a quotation held only by a PDF with "${word}" between its title and byline is unverifiable, not OK`, async () => {
+    const pdf = textPdf([ARAGON_TITLE, word, ARAGON_BYLINE, 'Abstract', `We find that ${ARAGON_QUOTE}.`]);
+    const results = await pass3(ARAGON_DRAFT, ARAGON_BIB, { '/supp.pdf': pdf });
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+  });
+}
 
 // Each case is a test of its own: the mock registries answer a path with its
 // first reply for the whole of a test.

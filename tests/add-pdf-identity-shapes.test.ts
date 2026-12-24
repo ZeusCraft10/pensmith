@@ -8,7 +8,8 @@
 // ("names another work"), or search for a footer in place of the title. The
 // openings are the synthetic first pages in tests/fixtures/pdf-openings (the
 // real shapes, in words written for the tests), set as the text of a real PDF
-// and added with the real CLI on the recorded registry answers.
+// and added with the real CLI on registry answers written by hand (arXiv's
+// answer for 1412.6980 is a recording).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -65,7 +66,7 @@ for (const { name, title, id } of shapes) {
     const [entry] = r.entries;
     assert.match(entry!.title, title);
     assert.match(`${entry!.DOI ?? ''} ${entry!.custom.arxiv ?? ''}`, id, r.out);
-    // The PDF's own text is what a quotation is checked against.
+    // The PDF's own text is kept beside the work, and no step reads it yet.
     assert.match(entry!.custom.local_text ?? '', /^sources\/.+\.txt$/, 'the PDF is recorded as the work\'s local text');
     assert.doesNotMatch(r.out, /names another work|whose title the PDF prints but not as its own/);
   });
@@ -300,15 +301,27 @@ const lineStarting = (lines: readonly string[], start: string): number => {
 
 const underItsTitle = (label: string): RegExp => new RegExp(`"${escapeRe(label)}" under its title is a ${LABEL_HEADING}`);
 
-/** The command refused the PDF for the label, and kept nothing. */
-function assertRefusedFor(r: ReturnType<typeof addPdf>, label: string, what: string): void {
+/** The command refused the PDF (exit 2) and kept nothing: no entry, and no text under .paper/sources. */
+function assertRefusedKeepingNothing(r: ReturnType<typeof addPdf>, what: string): void {
   assert.equal(r.status, 2, `${what}: ${r.out}`);
   assert.equal(r.entries.length, 0, `${what}: ${r.out}`);
   assert.doesNotMatch(r.out, /\badded /, `${what}: ${r.out}`);
   // The harm is the supplement's text kept as the work's own: nothing is kept.
   const sources = join(r.root, '.paper', 'sources');
   assert.deepEqual(existsSync(sources) ? readdirSync(sources) : [], [], `${what}: kept under .paper/sources`);
+}
+
+/** The command refused the PDF for the label, and kept nothing. */
+function assertRefusedFor(r: ReturnType<typeof addPdf>, label: string, what: string): void {
+  assertRefusedKeepingNothing(r, what);
   assert.match(r.out, underItsTitle(label), `${what}: ${r.out}`);
+}
+
+/** The line of the command's output that says why it refused (`could not hydrate ...`). */
+function refusalLine(r: ReturnType<typeof addPdf>): string {
+  const lines = r.out.split('\n').filter((l) => l.includes('could not hydrate'));
+  assert.equal(lines.length, 1, r.out);
+  return lines[0]!;
 }
 
 test('add refuses an arXiv paper\'s PDF that prints a supplement\'s or a peer review file\'s label under its byline, or between its title and byline', () => {
@@ -367,6 +380,48 @@ test('add refuses a supplement whether a printed DOI or a title search finds the
   const control = addPdf([...head, ...rest]);
   assert.equal(control.status, 0, control.out);
   assert.equal(control.entries[0]!.DOI, '10.0000/pensmith-two-line-short');
+});
+
+// Whether the work is found by Crossref's title search or by the DOI the PDF
+// prints, the refusal says what rules the PDF out, and only that: Crossref has
+// the work, so it does not also say that it has no work of that title.
+test('the refusal for a label under the byline says what the label rules out, not that Crossref has no such work', () => {
+  const head = ['Graph signals on sensor networks', 'Jane Roe, John Doe'];
+  const rest = ['Abstract', 'We study graph signals on sensor networks.'];
+  const title = 'Graph signals on sensor networks';
+  const heading = '"SupplementaryMaterial" under its title is a supplement\'s or an appendix\'s heading';
+  const bySearch = addPdf([...head, 'SupplementaryMaterial', ...rest]);
+  assertRefusedKeepingNothing(bySearch, 'a title search');
+  assert.equal(
+    refusalLine(bySearch),
+    `pensmith add: could not hydrate "paper.pdf": a Crossref title search found "${title}", but the PDF is not that work: ${heading}` +
+      ' — add the work from a `.bib` entry instead: `pensmith add refs.bib`. Source NOT added.',
+  );
+  const byDoi = addPdf([...head, 'SupplementaryMaterial', ...rest, 'See also https://doi.org/10.0000/pensmith-two-line-short']);
+  assertRefusedKeepingNothing(byDoi, 'a printed DOI');
+  assert.equal(
+    refusalLine(byDoi),
+    `pensmith add: could not hydrate "paper.pdf": DOI 10.0000/pensmith-two-line-short names "${title}", but the PDF is not that work: ${heading}` +
+      ' — add it by its DOI instead: `pensmith add <doi>` (or `pensmith add <arXiv ID>`). Source NOT added.',
+  );
+});
+
+// A heading between the title and the byline that is no qualified label is no
+// label whatever its words, and run together it may be the title's own words:
+// the title goes on in it, so the work titled by the first line alone is not
+// the PDF's, by a title search and by a printed DOI alike. The page the same
+// words spaced is read as it was.
+test('add refuses a PDF with a run-together heading that is no label between its title and its byline', () => {
+  const head = ['Graph signals on sensor networks', 'Jane Roe, John Doe'];
+  const rest = ['Abstract', 'We study graph signals on sensor networks.'];
+  for (const word of ['Supplement2', 'SupplementS1', 'Appendix2', 'SupportingData']) {
+    for (const [route, extra] of [['a title search', []], ['a printed DOI', ['See also https://doi.org/10.0000/pensmith-two-line-short']]] as const) {
+      const r = addPdf([head[0]!, word, head[1]!, ...rest, ...extra]);
+      assertRefusedKeepingNothing(r, `${word}, ${route}`);
+      assert.doesNotMatch(r.out, /under its title is a/, `${word}, ${route}: ${r.out}`);
+      assert.doesNotMatch(r.out, /found Graph signals on sensor networks/, `${word}, ${route}: ${r.out}`);
+    }
+  }
 });
 
 // What a first page prints under its title that is no label of a supplement:

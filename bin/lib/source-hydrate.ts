@@ -451,10 +451,13 @@ function titleGoesOn(c: NamedWork, block: readonly string[], last: number): bool
  * title after it ("Erratum", "Supplementary Material", "Online Appendix to"):
  * a label. A heading that goes on ("A reply to Roe", "Comment on Roe et al.",
  * "Correction to: <title>") has words of its own, which are title text under a
- * title as a subtitle is.
+ * title as a subtitle is. A line whose words the text extraction ran together
+ * ("Supplement2", "Appendixto", "SupportingData") is not read as a heading
+ * here: where it is a qualified label it is read as one (labelOnLinesUnder), and
+ * any other may be the title's own words, so the title goes on in it.
  */
 function headingAlone(line: string): boolean {
-  if (supplementLine(line, labelLetters(line))) return true;
+  if (SUPPLEMENT_HEADING.test(line) || SUPPLEMENT_TO.test(line)) return true;
   const notice = NOTICE.exec(line);
   return notice !== null && !/\p{L}/u.test(line.slice(notice[0].length));
 }
@@ -2286,9 +2289,10 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
   }
   // A PDF that prints no identifier has none to add the work by. A search that finds no work, or could not be made, is no reason to think the work
   // does not exist: its .bib entry carries an identifier of its own. Works that were found alike are named by their DOIs, and are added by one.
+  // Where `why` is empty the notes are the whole reason.
   const refused = (why: string, tail: string): Hydration => ({
     kind: 'none',
-    reason: `${why}${notes.length ? `, and ${notes.join('; ')}` : ''}${printed.length > 0 ? ADD_BY_ID : tail}`,
+    reason: `${why === '' ? notes.join('; ') : `${why}${notes.length ? `, and ${notes.join('; ')}` : ''}`}${printed.length > 0 ? ADD_BY_ID : tail}`,
   });
   const titles = searchTitles(block);
   if (titles.length === 0) return refused('no title line could be read from the PDF', ADD_BY_BIB);
@@ -2321,7 +2325,8 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
     if (best) return { kind: 'found', candidate: best.hit, via: `a Crossref title search for "${shownTitle}"` };
   }
   const [first, ...rest] = titles.map((t) => `"${printableLine(t.title)}"`);
-  return refused(`Crossref has no work titled ${first} by an author the PDF names${rest.map((t) => `, nor ${t}`).join('')}`, ADD_BY_BIB);
+  // A work found and set aside for a supplement's or a peer review file's label (`said`) is a work Crossref has, so the refusal says only what rules it out.
+  return refused(said.size > 0 ? '' : `Crossref has no work titled ${first} by an author the PDF names${rest.map((t) => `, nor ${t}`).join('')}`, ADD_BY_BIB);
 }
 
 /**
