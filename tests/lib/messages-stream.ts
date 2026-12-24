@@ -56,3 +56,16 @@ export function messageStream(s: StreamSpec): string {
   events.push({ type: 'message_stop' });
   return sse(events);
 }
+
+/**
+ * `messageStream(s)` cut off where the `event` event starts, as a body that
+ * ends or stalls there: everything before it, none of it. It throws for an
+ * event the stream does not hold, so a mistyped name cannot give back the
+ * whole answer and make a test of a failed stream pass on a complete one.
+ */
+export function messageStreamBefore(s: StreamSpec, event: string): string {
+  const stream = messageStream(s);
+  const at = stream.indexOf(`event: ${event}\n`);
+  if (at < 0) throw new Error(`the stream holds no ${event} event`);
+  return stream.slice(0, at);
+}

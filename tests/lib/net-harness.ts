@@ -38,6 +38,29 @@ export async function withNetworkEnv<T>(
   }
 }
 
+/**
+ * Answer `req` with the head of a 200 event stream on the wire first, then
+ * `events` (none, where it is empty), and then say nothing more ('quiet') or,
+ * after a pause that lets all of that reach the client, hang up ('reset').
+ * MockAgent can do neither, so tests of a stream that stalls or is cut off
+ * partway use a local server that calls this for each request.
+ */
+export function answerHeadThen(
+  // What a node:http server's request and response hand over; typed by shape because node:http is imported only by the tests that run a server.
+  req: { socket: { destroy(): unknown } },
+  res: { writeHead(status: number, headers: Record<string, string>): unknown; flushHeaders(): void; write(chunk: string, callback: () => void): unknown },
+  events: string,
+  ending: 'quiet' | 'reset',
+): void {
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  res.flushHeaders();
+  const hangUp = (): void => {
+    if (ending === 'reset') setTimeout(() => req.socket.destroy(), 100);
+  };
+  if (events) res.write(events, hangUp);
+  else hangUp();
+}
+
 export interface Settled<T> {
   outcome: 'ok' | 'error' | 'hung';
   value?: T;

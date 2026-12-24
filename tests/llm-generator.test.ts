@@ -32,8 +32,8 @@ import { pensmithDataDir } from '../bin/lib/paths.js';
 import { estimateCost } from '../bin/lib/pricing.js';
 import { CHARS_PER_TOKEN } from '../bin/lib/generator.js';
 import { costRows } from './lib/cost-ledger.js';
-import { messageStream, sse } from './lib/messages-stream.js';
-import { withNetworkEnv } from './lib/net-harness.js';
+import { messageStream, messageStreamBefore, sse } from './lib/messages-stream.js';
+import { answerHeadThen, withNetworkEnv } from './lib/net-harness.js';
 
 const ENV_KEYS = [
   'PENSMITH_TEST_CASSETTES', 'PENSMITH_OFFLINE', 'PENSMITH_NO_LLM', 'PENSMITH_COST_CAP_USD',
@@ -210,9 +210,8 @@ async function quietServer<T>(events: string, fn: (base: string) => Promise<T>, 
   const server = createServer((req, res) => {
     req.resume();
     req.on('end', () => {
-      res.writeHead(200, { 'content-type': 'text/event-stream' });
       // The hang-up comes after the head and the events are on the wire.
-      res.write(events, () => { if (ending === 'reset') setTimeout(() => req.socket.destroy(), 50); });
+      answerHeadThen(req, res, events, ending);
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -227,9 +226,12 @@ async function quietServer<T>(events: string, fn: (base: string) => Promise<T>, 
   }
 }
 
+// The start of an answer (message_start, which reports the input), and one that is cut off while the model is thinking.
+const STARTED = messageStreamBefore({ blocks: [], stopReason: 'end_turn', inputTokens: 1200 }, 'message_delta');
+const THINKING = messageStreamBefore({ blocks: [{ type: 'thinking', thinking: '' }], stopReason: 'end_turn', inputTokens: 20_000 }, 'content_block_stop');
+
 test('a stream that goes quiet partway is a timeout, and the tokens it reported are charged', async () => {
-  // The start of an answer, and then nothing.
-  await quietServer(messageStream({ blocks: [], stopReason: 'end_turn', inputTokens: 1200 }).split('event: message_delta')[0]!, async (base) => {
+  await quietServer(STARTED, async (base) => {
     _setGeneratorForTest(anthropicGenerator({ apiKey: KEY, baseUrl: base, timeoutMs: 200 }));
     await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
       assert.ok(e instanceof ProviderError, `got ${String(e)}`);
@@ -362,8 +364,8 @@ test('an error event mid-stream is a ProviderError, and the tokens used so far a
 test('a stream that fails partway is charged the output it streamed, and its error says it stopped partway', async () => {
   const text = 'word '.repeat(1400); // 7,000 characters
   const thinking = 'step '.repeat(700); // 3,500 characters
-  const partial = messageStream({ blocks: [{ type: 'thinking', thinking }, { type: 'text', text }], stopReason: 'end_turn', inputTokens: 2000 })
-    .split('event: message_delta')[0]! + sse([{ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }]);
+  const partial = messageStreamBefore({ blocks: [{ type: 'thinking', thinking }, { type: 'text', text }], stopReason: 'end_turn', inputTokens: 2000 }, 'message_delta')
+    + sse([{ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }]);
   const seen = answerMessages({ body: partial });
   await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
     assert.ok(e instanceof ProviderError, `got ${String(e)}`);
@@ -381,7 +383,7 @@ test('a stream that fails partway is charged the output it streamed, and its err
 
 test('a stream that goes quiet after part of its answer is charged the output it streamed', async () => {
   const text = 'word '.repeat(700); // 3,500 characters
-  await quietServer(messageStream({ blocks: [{ type: 'text', text }], stopReason: 'end_turn', inputTokens: 1200 }).split('event: message_delta')[0]!, async (base) => {
+  await quietServer(messageStreamBefore({ blocks: [{ type: 'text', text }], stopReason: 'end_turn', inputTokens: 1200 }, 'message_delta'), async (base) => {
     // One deadline covers the connection and the response head as well as the
     // quiet gap, so it is long enough for a slow runner to get the head in
     // time; the server then stays silent for good.
@@ -404,7 +406,7 @@ test('a stream that goes quiet after part of its answer is charged the output it
 // be charged nothing.
 test('a stream whose body ends partway, with no message_stop, is charged the output it streamed', async () => {
   const text = 'word '.repeat(700); // 3,500 characters
-  answerMessages({ body: messageStream({ blocks: [{ type: 'text', text }], stopReason: 'end_turn', inputTokens: 1200 }).split('event: content_block_stop')[0]! });
+  answerMessages({ body: messageStreamBefore({ blocks: [{ type: 'text', text }], stopReason: 'end_turn', inputTokens: 1200 }, 'content_block_stop') });
   await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
     assert.ok(e instanceof GenerationError, `got ${String(e)}`);
     assert.match(e.message, /stream ended without producing a Message/, e.message);
@@ -421,8 +423,6 @@ test('a stream whose body ends partway, with no message_stop, is charged the out
 // stream that never got as far as a message_start is charged its estimate, and
 // one that fails while the model is thinking is charged at least what the step
 // is expected to output, because thinking is billed and is not streamed.
-const STARTED = messageStream({ blocks: [], stopReason: 'end_turn', inputTokens: 1200 }).split('event: message_delta')[0]!;
-const THINKING = messageStream({ blocks: [{ type: 'thinking', thinking: '' }], stopReason: 'end_turn', inputTokens: 20_000 }).split('event: content_block_stop')[0]!;
 
 test('a stream whose body ends right after message_start is charged its input, and says it stopped partway', async () => {
   answerMessages({ body: STARTED });
@@ -439,10 +439,10 @@ test('a stream whose body ends right after message_start is charged its input, a
 });
 
 test('a stream that reported its output and lost only message_stop is charged what it reported, thinking or not', async () => {
-  const body = messageStream({
+  const body = messageStreamBefore({
     blocks: [{ type: 'thinking', thinking: '' }, { type: 'text', text: 'Coherence persists.' }],
     stopReason: 'end_turn', inputTokens: 20_000, outputTokens: 500,
-  }).split('event: message_stop')[0]!;
+  }, 'message_stop');
   answerMessages({ body });
   await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => e instanceof ProviderError && /partway/.test(e.message));
   const rows = costRows(root);
@@ -486,7 +486,7 @@ for (const ending of ['quiet', 'reset'] as const) {
 
 test('a stream with no thinking that goes quiet is charged what it streamed, not the step\'s expected output', async () => {
   const text = 'word '.repeat(700); // 3,500 characters
-  await quietServer(messageStream({ blocks: [{ type: 'text', text }], stopReason: 'end_turn', inputTokens: 1200 }).split('event: content_block_stop')[0]!, async (base) => {
+  await quietServer(messageStreamBefore({ blocks: [{ type: 'text', text }], stopReason: 'end_turn', inputTokens: 1200 }, 'content_block_stop'), async (base) => {
     _setGeneratorForTest(anthropicGenerator({ apiKey: KEY, baseUrl: base, timeoutMs: 2000 }));
     await assert.rejects(complete({ ...ASK, role: 'write' }), ProviderError);
     const rows = costRows(root);

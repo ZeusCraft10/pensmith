@@ -33,6 +33,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { causeChain, chokepointFetch, mayFollowWork, mayHaveReachedServer, missedDeadline } from '../http.js';
 import {
   EFFORTS,
+  NOT_SENT_AGAIN_CHARGED,
   GenerationError,
   ProviderError,
   brokenConnectionError,
@@ -221,8 +222,7 @@ function firstFailure(err: unknown): string {
 function stoppedPartwayError(model: string, detail: string, cause: unknown): ProviderError {
   return unansweredError(
     mayHaveReachedServer(cause) ? 'connection' : 'server',
-    `the Anthropic API's answer from ${model} stopped partway (${detail}); nothing was saved. The request was not sent again, ` +
-    'because it may still be billed; what it used so far, or failing that its estimated cost, is counted in .paper/COSTS.jsonl. Run the step again.',
+    `the Anthropic API's answer from ${model} stopped partway (${detail}); ${NOT_SENT_AGAIN_CHARGED}`,
     cause,
   );
 }
@@ -299,17 +299,13 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
         stopDetails: StopDetails | null;
         streamedChars: number;
         /** The SDK's running snapshot of the message, as the last event left it. */
-        snapshot: { model?: string; usage?: RawUsage | null; content?: ReadonlyArray<{ type: string }> } | undefined;
-        headArrived: boolean;
-        thinking: boolean;
+        snapshot: Anthropic.Beta.Messages.BetaMessage | undefined;
         outputReported: boolean;
-      } = { stopDetails: null, streamedChars: 0, snapshot: undefined, headArrived: false, thinking: false, outputReported: false };
-      stream.on('connect', () => { seen.headArrived = true; });
+      } = { stopDetails: null, streamedChars: 0, snapshot: undefined, outputReported: false };
       stream.on('streamEvent', (event, snapshot) => {
-        const { delta, usage, content_block: block } = event as {
+        const { delta, usage } = event as {
           delta?: { stop_details?: StopDetails | null; text?: unknown; thinking?: unknown };
           usage?: unknown;
-          content_block?: { type?: string };
         };
         // The SDK drops its snapshot when a body ends without a message_stop, and this keeps the last one.
         seen.snapshot = snapshot;
@@ -317,10 +313,10 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
           if (delta?.stop_details) seen.stopDetails = delta.stop_details;
           if (usage) seen.outputReported = true;
         }
-        if (event.type === 'content_block_start' && (block?.type === 'thinking' || block?.type === 'redacted_thinking')) seen.thinking = true;
         if (event.type === 'content_block_delta') {
           // A stream reports its output total only at the end; a failed one is charged what it sent.
-          // Counted as it arrives: the snapshot is the SDK's, and a server may leave its fields out.
+          // Counted as it arrives too: a delta the SDK does not fold into its snapshot (one for a block of
+          // another kind, or for none that started) was streamed all the same.
           for (const part of [delta?.text, delta?.thinking]) if (typeof part === 'string') seen.streamedChars += part.length;
         }
       });
@@ -329,13 +325,14 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
       try {
         message = await stream.finalMessage();
       } catch (err) {
-        const partial = stream.currentMessage ?? seen.snapshot;
-        const failure = providerError(err, req.model, timeoutMs, { head: seen.headArrived, started: Boolean(partial?.usage) });
+        const partial = seen.snapshot;
+        // The SDK sets `response` once the response head has arrived.
+        const failure = providerError(err, req.model, timeoutMs, { head: Boolean(stream.response), started: Boolean(partial?.usage) });
         const chars = Math.max(seen.streamedChars, snapshotChars(partial));
         failure.usage = withStreamedOutput(usageRows(partial, req.model), chars, partial?.model || req.model);
         // Thinking is billed, and a stream sends none of it by default, so until a message_delta reports
         // the output total the output charged is short of what was used.
-        failure.outputUncounted = seen.thinking && !seen.outputReported;
+        failure.outputUncounted = !seen.outputReported && (partial?.content ?? []).some((b) => b.type === 'thinking' || b.type === 'redacted_thinking');
         throw failure;
       }
 

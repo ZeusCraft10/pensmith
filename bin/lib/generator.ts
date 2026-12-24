@@ -180,6 +180,15 @@ export class ProviderError extends GenerationError {
 }
 
 /**
+ * What an error says of an answer that began and stopped partway: nothing was
+ * saved, the request is not sent again, and complete() charges what the stream
+ * reported or, failing that, its estimate.
+ */
+export const NOT_SENT_AGAIN_CHARGED =
+  'nothing was saved. The request was not sent again, because it may still be billed; ' +
+  'what it used so far, or failing that its estimated cost, is counted in .paper/COSTS.jsonl. Run the step again.';
+
+/**
  * The error for a model that missed its deadline: the answer did not start
  * ('head'), or it stopped arriving partway ('idle'). Either way the request
  * may have reached the provider, so it is not sent again and complete() charges
@@ -188,12 +197,7 @@ export class ProviderError extends GenerationError {
 export function timeoutError(missed: 'head' | 'idle', model: string, timeoutMs: number, cause: unknown): ProviderError {
   const seconds = timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} s` : `${timeoutMs} ms`;
   if (missed === 'idle') {
-    return unansweredError(
-      'timeout',
-      `${model} stopped sending for ${seconds} partway through its answer; nothing was saved. The request was not sent again, ` +
-      'because it may still be billed; what it used so far, or failing that its estimated cost, is counted in .paper/COSTS.jsonl. Run the step again.',
-      cause,
-    );
+    return unansweredError('timeout', `${model} stopped sending for ${seconds} partway through its answer; ${NOT_SENT_AGAIN_CHARGED}`, cause);
   }
   return unansweredError(
     'timeout',
@@ -205,8 +209,9 @@ export function timeoutError(missed: 'head' | 'idle', model: string, timeoutMs: 
 
 /**
  * The error for a request that may have reached the provider and got no
- * answer it could use: it is not sent again, and complete() charges its
- * estimate. `status` is the HTTP status a gateway answered with, if any.
+ * answer it could use: it is not sent again, and complete() charges what the
+ * call reported using or, where it reported nothing, its estimate. `status` is
+ * the HTTP status a gateway answered with, if any.
  */
 export function unansweredError(kind: ProviderErrorKind, message: string, cause?: unknown, status: number | null = null): ProviderError {
   return new ProviderError(kind, status, message, { ...(cause === undefined ? {} : { cause }), mayHaveBilled: true });
