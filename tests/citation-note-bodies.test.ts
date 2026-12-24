@@ -8,10 +8,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { findCitations, noteBodies } from '../bin/lib/citation-grammar.js';
-import { PANDOC_READER } from '../bin/lib/pandoc.js';
 import { needsTool } from './lib/export-fixture.js';
+import { pandocAst } from './lib/pandoc-ast.js';
 
 /** The notes of `md` as [label, text, where it is read], the text as it stands between its marks. */
 function read(md: string): Array<[string | null, string, number]> {
@@ -190,8 +189,7 @@ test('noteBodies: a definition line that is text puts nothing in the notes and l
 // definition, so the notes noteBodies reads and refers to must be as many.
 for (const [where, md] of DEFINITION_LINES) {
   test(`noteBodies reads a definition ${where} as Pandoc does`, needsTool('pandoc'), () => {
-    const r = spawnSync('pandoc', [...PANDOC_READER, '-t', 'json'], { input: md.replace('[@k]', 'k').replace('[@j]', 'j'), encoding: 'utf8' });
-    assert.equal(r.status, 0, r.stderr);
-    assert.equal((r.stdout.match(/"t":"Note"/g) ?? []).length, noteBodies(md).filter((n) => n.at >= 0).length, md);
+    const notes = (JSON.stringify(pandocAst(md.replace('[@k]', 'k').replace('[@j]', 'j'))).match(/"t":"Note"/g) ?? []).length;
+    assert.equal(notes, noteBodies(md).filter((n) => n.at >= 0).length, md);
   });
 }

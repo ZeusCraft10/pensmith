@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { escapeRe } from '../bin/lib/citation-grammar.js';
 import { exportDraft, ExportError } from '../bin/lib/exporter.js';
 import { compiledPaper, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
 import { verifyWritten, writtenSection, type VerifiedSection } from './lib/verify-cli.js';
@@ -116,6 +117,7 @@ test('Chicago notes: citation notes never take a label the author\'s own footnot
 // note, in parentheses, and numbers it where the note is referred to.
 const NOTE_BIB = '@article{alpha2019, author = {Alpha, Al}, title = {Barrage Effects}, journal = {K}, year = {2019}, doi = {10.1000/alpha}}\n';
 const ALPHA_NOTE = '“Barrage Effects,” *K*, 2019, https://doi.org/10.1000/alpha';
+const ALPHA_NOTE_RE = escapeRe(ALPHA_NOTE);
 const NOTE_DRAFTS = {
   footnote: 'Barrages change estuaries in measurable ways.[^a]\n\n[^a]: The standard review is by Alpha [@alpha2019].\n',
   inline: 'Barrages change estuaries in measurable ways.^[The standard review is by Alpha [@alpha2019].]\n',
@@ -152,7 +154,7 @@ function assertNotesPair(md: string): void {
 
 test('Chicago notes: a citation in a footnote the author wrote is written into that note, in parentheses, with no note of its own', async () => {
   const md = readFileSync(await exportNoteDraft(NOTE_DRAFTS.footnote, 'md'), 'utf8');
-  assert.match(md, new RegExp(`^\\[\\^a\\]: The standard review is by Alpha \\(Al Alpha, ${ALPHA_NOTE.replace(/[*?+.()[\]\\]/g, '\\$&')}\\)\\.$`, 'm'), md);
+  assert.match(md, new RegExp(`^\\[\\^a\\]: The standard review is by Alpha \\(Al Alpha, ${ALPHA_NOTE_RE}\\)\\.$`, 'm'), md);
   const notes = definedNotes(md);
   assert.deepEqual(notes.map(([label]) => label), ['a'], `the citation made a note of its own:\n${md}`);
   for (const [label, text] of notes) {
@@ -202,21 +204,26 @@ test('offline LaTeX, Chicago notes: a citation in a note the author wrote is wri
   assert.match(tex, /See also Al Alpha, “Barrage Effects,” \\emph\{K\}, 2019, https:\/\/doi\.org\/10\.1000\/alpha for the review/, tex);
 });
 
-/** The notes Pandoc prints for the file `path` (read as `from`) in plain text, whitespace collapsed. */
-function printedNotes(path: string, from: 'markdown' | 'docx'): string[] {
-  const r = spawnSync('pandoc', ['-f', from, '-t', 'plain', '--columns=100000', path], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  const at = r.stdout.search(/^\[1\] /m);
-  assert.ok(at >= 0, `no note in:\n${r.stdout}`);
-  return r.stdout.slice(at).split(/^\[\d+\] /m).slice(1).map((n) => n.replace(/\s+/g, ' ').trim());
+/** The notes Pandoc prints for the exported file `path` in plain text, whitespace collapsed. */
+function printedNotes(path: string): string[] {
+  const out = readBack(path, 'plain');
+  const at = out.search(/^\[1\] /m);
+  assert.ok(at >= 0, `no note in:\n${out}`);
+  return out.slice(at).split(/^\[\d+\] /m).slice(1).map((n) => n.replace(/\s+/g, ' ').trim());
+}
+
+/** The notes Pandoc prints for the Markdown export of `draft`, which must be those it prints for the docx export; the docx's. */
+async function notesAsDocx(draft: string, bib?: string): Promise<string[]> {
+  const fromMd = printedNotes(await exportNoteDraft(draft, 'md', bib));
+  const fromDocx = printedNotes(await exportNoteDraft(draft, 'docx', bib));
+  assert.deepEqual(fromMd, fromDocx);
+  return fromDocx;
 }
 
 for (const [name, draft] of Object.entries(NOTE_DRAFTS)) {
   test(`Chicago notes (${name}): the Markdown export's notes read the way the docx's notes of the same paper read`, needsTool('pandoc'), async () => {
-    const fromMd = printedNotes(await exportNoteDraft(draft, 'md'), 'markdown');
-    const fromDocx = printedNotes(await exportNoteDraft(draft, 'docx'), 'docx');
-    assert.deepEqual(fromMd, fromDocx);
-    assert.ok(fromDocx.every((n) => n !== '' && !n.includes('[^')), fromDocx.join('\n'));
+    const notes = await notesAsDocx(draft);
+    assert.ok(notes.every((n) => n !== '' && !n.includes('[^')), notes.join('\n'));
   });
 }
 
@@ -261,10 +268,7 @@ test('Chicago notes: every citation of a note the author wrote is in that note, 
 });
 
 test('Chicago notes (every form of a note): the Markdown export\'s notes read the way the docx\'s notes of the same paper read', needsTool('pandoc'), async () => {
-  const fromMd = printedNotes(await exportNoteDraft(MULTI_DRAFT, 'md', MULTI_BIB), 'markdown');
-  const fromDocx = printedNotes(await exportNoteDraft(MULTI_DRAFT, 'docx', MULTI_BIB), 'docx');
-  assert.equal(fromDocx.length, 6);
-  assert.deepEqual(fromMd, fromDocx);
+  assert.equal((await notesAsDocx(MULTI_DRAFT, MULTI_BIB)).length, 6);
 });
 
 // Two works: a `[^a]:` line under a paragraph's text is text, so the citation in it is the body's, and numbered after
@@ -288,9 +292,7 @@ const DEFINITION_AFTER_BLOCK = {
 
 for (const [name, draft] of Object.entries({ ...TWO_WORK_DRAFTS, ...DEFINITION_AFTER_BLOCK })) {
   test(`Chicago notes (${name}): the Markdown export's notes read the way the docx's notes of the same paper read`, needsTool('pandoc'), async () => {
-    const fromMd = printedNotes(await exportNoteDraft(draft, 'md', MULTI_BIB), 'markdown');
-    const fromDocx = printedNotes(await exportNoteDraft(draft, 'docx', MULTI_BIB), 'docx');
-    assert.deepEqual(fromMd, fromDocx);
+    await notesAsDocx(draft, MULTI_BIB);
   });
 }
 
@@ -317,7 +319,7 @@ test('Chicago notes: the body citation after a note that holds two citations is 
 // In a style that makes no notes of its own, a note the author wrote that is only a citation keeps the full
 // stop the author put after it: the citation is not the note's text, as a Chicago note's is.
 const STOPPED_NOTES = {
-  footnote: 'Barrages change estuaries.[^a]\n\n[^a]: [@alpha2019, p. 3].\n',
+  footnote: NOTE_DRAFTS.alone,
   inline: 'Barrages change estuaries.^[[@alpha2019].] Tides rise.\n',
 };
 
@@ -338,14 +340,13 @@ test('offline LaTeX, IEEE and APA: a note that is only a citation keeps the auth
 });
 
 /**
- * What Pandoc prints for the file `path` (read as `from`) in plain text, from the first section on, whitespace
+ * What Pandoc prints for the exported file `path` in plain text, from the first section on, whitespace
  * collapsed and a table's rules, which Pandoc draws on more lines for a table read from the docx than for one read
  * from Markdown, left out.
  */
-function printedBody(path: string, from: 'markdown' | 'docx'): string {
-  const r = spawnSync('pandoc', ['-f', from, '-t', 'plain', '--columns=100000', path], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  return r.stdout.slice(r.stdout.search(/^Intro$/m)).replace(/-{3,}/g, '').replace(/\s+/g, ' ').trim();
+function printedBody(path: string): string {
+  const out = readBack(path, 'plain');
+  return out.slice(out.search(/^Intro$/m)).replace(/-{3,}/g, '').replace(/\s+/g, ' ').trim();
 }
 
 // The notes the author wrote that are only a citation, a `[^a]:` line that is text, and one under a block that
@@ -356,8 +357,8 @@ const NUMBERED_DRAFTS = { ...STOPPED_NOTES, runsOn: TWO_WORK_DRAFTS.runsOn, pipe
 for (const style of ['ieee', 'apa']) {
   for (const [name, draft] of Object.entries(NUMBERED_DRAFTS)) {
     test(`${style} (${name}): the Markdown export reads the way the docx of the same paper reads`, needsTool('pandoc'), async () => {
-      const fromMd = printedBody(await exportNoteDraft(draft, 'md', MULTI_BIB, style), 'markdown');
-      const fromDocx = printedBody(await exportNoteDraft(draft, 'docx', MULTI_BIB, style), 'docx');
+      const fromMd = printedBody(await exportNoteDraft(draft, 'md', MULTI_BIB, style));
+      const fromDocx = printedBody(await exportNoteDraft(draft, 'docx', MULTI_BIB, style));
       assert.equal(fromMd, fromDocx);
     });
   }
@@ -369,13 +370,12 @@ test('done --format md, Chicago notes: a footnote the author wrote holds its cit
     sections: [{ slug: 'intro', title: 'Intro', draft: NOTE_DRAFTS.footnote, sources: ['alpha2019'] }],
   });
   const md = readFileSync(exported(root, 'md'), 'utf8');
-  assert.match(md, new RegExp(`^\\[\\^a\\]: The standard review is by Alpha \\(Al Alpha, ${ALPHA_NOTE.replace(/[*?+.()[\]\\]/g, '\\$&')}\\)\\.$`, 'm'), md);
+  assert.match(md, new RegExp(`^\\[\\^a\\]: The standard review is by Alpha \\(Al Alpha, ${ALPHA_NOTE_RE}\\)\\.$`, 'm'), md);
   assert.deepEqual(definedNotes(md).map(([label]) => label), ['a'], md);
 });
 
 test('IEEE: a work cited in a note the author wrote is numbered where the note is referred to', async () => {
-  const bib = `${NOTE_BIB}@article{zeta2020, author = {Zeta, Zed}, title = {Tidal Sediment Transport}, journal = {Estuarine Science}, year = {2020}, doi = {10.1000/zeta}}\n`;
-  const md = readFileSync(await exportNoteDraft('A.[^a] B [@zeta2020]. C [@alpha2019].\n\n[^a]: See [@alpha2019].\n', 'md', bib, 'ieee'), 'utf8');
+  const md = readFileSync(await exportNoteDraft('A.[^a] B [@zeta2020]. C [@alpha2019].\n\n[^a]: See [@alpha2019].\n', 'md', MULTI_BIB, 'ieee'), 'utf8');
   assert.match(md, /A\.\[\^a\] B \[2\]\. C \[1\]\./, md);
   assert.match(md, /^\[\^a\]: See \[1\]\.$/m, md);
   assert.match(referencesOf(md), /\[1\] A\. Alpha[\s\S]*\[2\] Z\. Zeta/, md);
