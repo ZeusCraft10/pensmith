@@ -8,7 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { findRawCitations } from '../bin/lib/citation-grammar.js';
 import { citationIn } from '../bin/lib/outline-read.js';
@@ -16,7 +16,7 @@ import { resolveSectionSlug, sectionSlugOrWhy } from '../bin/lib/section-slug.js
 import {
   CHEMISTRY_NAMES, CITING_TITLES, ENDED_LEADS, ESCAPED_TOPICS, ESCAPED_WORKS, MARKERS, TOPIC_NOTES, WORK_NOTES,
 } from './lib/typed-citation-forms.js';
-import { needsTool, pathWithoutPandoc, projectWith, runCli } from './lib/export-fixture.js';
+import { compiledPaper, needsTool, pathWithoutPandoc, projectWith, runCli } from './lib/export-fixture.js';
 import { outlineTable } from './lib/outline-fixture.js';
 import { rawKeys, verifySection, VISIBLE_ISLANDS_BIB, type VerifiedSection } from './lib/verify-cli.js';
 
@@ -24,7 +24,7 @@ const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
 const raws = (md: string): string[] => findRawCitations(md).map((r) => r.raw);
 
-function inBothReadings(name: string, body: (env: Record<string, string>) => void): void {
+function inBothReadings(name: string, body: (env: Record<string, string>) => void | Promise<void>): void {
   test(`${name}, without Pandoc`, () => body({ PATH: pathWithoutPandoc() }));
   test(`${name}, with Pandoc`, needsTool('pandoc'), () => body({}));
 }
@@ -163,6 +163,25 @@ test('outline, verify, write and plan on an unusable outline name the title, and
   const v = runCli(['verify', '1'], ok);
   assert.doesNotMatch(v.stdout + v.stderr, /outline cannot be used|not in the outline/);
 });
+
+inBothReadings('a title written with an escaped bracket exports as the bracket', (env) => {
+  return exportedTitle(env);
+});
+
+async function exportedTitle(env: Record<string, string>): Promise<void> {
+  const root = await compiledPaper({
+    title: 'Cities after \\(1871)',
+    bib: '',
+    sections: [{ slug: 'intro', title: 'The Paris Commune \\(1871)', draft: 'The commune held the city for two months.' }],
+  });
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'latex'], root, env);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const dir = join(root, '.paper', 'export');
+  const tex = readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith('.tex'))!), 'utf8');
+  assert.match(tex, /The Paris Commune \(1871\)/);
+  assert.match(tex, /Cities after \(1871\)/);
+  assert.doesNotMatch(tex, /textbackslash/);
+}
 
 /** The 200 KB notes that grew fastest: each is read in under a second. */
 const LONG_NOTES: ReadonlyArray<readonly [string, (n: number) => string]> = [
