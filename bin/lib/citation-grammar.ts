@@ -2031,11 +2031,11 @@ function listedReadings(lines: readonly MdLine[]): Map<number, boolean> {
     return open?.[1] === '' && !l.includes('<') && !BLANK_TEXT.test(l.slice(open[0].length));
   };
   // A label defined again, wherever Pandoc reads that, keeps its note whatever this line is.
-  const all = lines.map((l) => l.text).join('\n').toLowerCase();
-  const definedOnce = (l: string): boolean => {
-    const label = `[^${NOTE_DEFINITION_LINE.exec(l)![2]!}]:`.toLowerCase();
-    return all.indexOf(label) === all.lastIndexOf(label);
-  };
+  const counts = new Map<string, number>();
+  for (const line of lines) {
+    for (const [mark] of line.text.toLowerCase().matchAll(/\[\^[^\]\s]+\]:/g)) counts.set(mark, (counts.get(mark) ?? 0) + 1);
+  }
+  const definedOnce = (l: string): boolean => counts.get(`[^${NOTE_DEFINITION_LINE.exec(l)![2]!}]:`.toLowerCase()) === 1;
   let above: string[] = [];
   for (let i = 0; i < lines.length; i += 1) {
     if (BLANK_TEXT.test(lines[i]!.text)) continue;
