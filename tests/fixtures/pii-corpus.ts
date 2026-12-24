@@ -91,6 +91,8 @@ const _POSITIVES_RAW = [
   { input: 'Call 011 44 20 7946 0958 for the office.', kind: 'PHONE', raw: '011 44 20 7946 0958' },
   { input: 'Call 0044 20 7946 0958 2024 for the office.', kind: 'PHONE', raw: '0044 20 7946 0958' },
   { input: 'Call 0044-20-7946-0958 for the office.', kind: 'PHONE', raw: '0044-20-7946-0958' },
+  { input: 'Call 0044 (0)20 7946 0958 for the office.', kind: 'PHONE', raw: '0044 (0)20 7946 0958' },
+  { input: 'Call 00298 123456 for the Faroe office.', kind: 'PHONE', raw: '00298 123456' },
   // A group of one digit after the exit prefix, as after a +.
   { input: 'Paris office 0033 1 23 45 67 89 until six.', kind: 'PHONE', raw: '0033 1 23 45 67 89' },
   { input: 'Paris office 011 33 1 23 45 67 89 until six.', kind: 'PHONE', raw: '011 33 1 23 45 67 89' },

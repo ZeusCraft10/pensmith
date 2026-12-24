@@ -117,7 +117,9 @@ config to see whether a Zotero MCP server is set up there.
     (a year after `020 7946 0958` or `0044 20 7946 0958` stays in the text); a
     short group that still fits is redacted with it. A second number written
     right after the first, with a space or a dash between them, is redacted as
-    a number of its own.
+    a number of its own; the one exception is a number with fewer than 10
+    digits after its exit prefix (`00298 123456`) that a national number
+    follows directly, which are not told apart.
   - Labelled ID numbers: a number of 6 to 12 letters and digits (with at least
     one digit), or digits in groups such as `943 476 5919`, right after
     `student` (or `student id`), `passport` or `NHS` in any case, or `ID`,

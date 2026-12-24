@@ -99,7 +99,8 @@ const RE_PHONE = /(?:(?<!\d)\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g;
 // separator, so a DOI or a decimal is not read as a number, and the start may
 // not follow a word character, a `.`, a `+` or a `-`, so the tail of an ISBN or
 // a hash is not read as one either. After a `+` or an exit prefix a group may be
-// one digit (+33 1 23 45 67 89, 0033 1 23 45 67 89, +31 6 12345678); a national
+// one digit (+33 1 23 45 67 89, 0033 1 23 45 67 89, +31 6 12345678), and a
+// bracketed 0 may follow the country code (+44 (0)20 7946 0958, 0044 (0)20 ...); a national
 // number has at least two digits in a group, so an ISBN-10 such as
 // 0-306-40615-2 is not one. Every group has a fixed upper length and a fixed
 // count, and a separator is required before each group after the first, so
@@ -113,7 +114,7 @@ const PHONE_INTL_BODY =
   String.raw`(?:` +
   String.raw`\+\d{9,15}` +
   String.raw`|\+\d{1,3}[ -]?(?:\(0\)[ -]?)?\d{1,9}(?:[ -]\d{1,9}){1,5}` +
-  String.raw`|(?:00\d{0,3}|011)(?:[ -]\d{1,9}){2,6}` +
+  String.raw`|(?:00(?:[1-9]\d{0,2})?|011)(?:[ -](?:\(0\))?\d{1,9}){2,6}` +
   String.raw`|\(?0\d{1,4}\)?(?:[ -]\d{2,9}){1,4}` +
   String.raw`|0\d{9,14}` +
   String.raw`)(?!\d)`;
@@ -126,18 +127,26 @@ const RE_PHONE_INTL_AT = new RegExp(PHONE_INTL_BODY, 'y');
 // groups is cut at 13: the longest are Austrian, so a number is not cut short,
 // while a year after an 11-digit number is not swallowed. A run of digits with no
 // groups is not cut at all.
-const PHONE_INTL_DIGITS = { min: 10, max: 15, nationalGrouped: 13 } as const;
+// A number written after an exit prefix may be as short as nine digits after it
+// (a three-digit country code and six more); one with eight or fewer is the start
+// of a longer number (0044 20 7946, then its last group), not a number.
+const PHONE_INTL_DIGITS = { min: 10, max: 15, nationalGrouped: 13, shortAfterExit: 9 } as const;
 // The exit prefix of a number written after it: 00, or 011 when it is a group of
 // its own with a country code after it (011 44 20 7946 0958; 0113 496 0000 is a
-// national number of Leeds).
-const PHONE_EXIT_PREFIX = /^\(?(?:00|011(?=[ -]\d{1,3}[ -]))/;
+// national number of Leeds). A country code does not start with 0, so 000 or 0000
+// is not one: a group of zeros inside a number is not the start of another.
+const PHONE_EXIT_PREFIX = /^\(?(?:00(?=[1-9]|[ -][1-9])|011(?=[ -][1-9]\d{0,2}[ -]))/;
 
 const digitCount = (text: string): number => text.replace(/\D/g, '').length;
 
-/** The digits of a number that count toward its length: all of them, less those of an exit prefix. */
+/**
+ * The digits of a number that count toward its length: all of them, less those
+ * of an exit prefix and the bracketed 0 that is dropped when the number is
+ * dialled from abroad (+44 (0)20 7946 0958).
+ */
 function numberDigits(part: string): number {
   const exit = PHONE_EXIT_PREFIX.exec(part);
-  return digitCount(part) - (exit === null ? 0 : digitCount(exit[0]));
+  return digitCount(part.replace(/\(0\)/g, '')) - (exit === null ? 0 : digitCount(exit[0]));
 }
 
 /**
@@ -145,14 +154,22 @@ function numberDigits(part: string): number {
  * space or dash before the earliest group that begins a phone number of its own
  * (read from the text, so it counts whether or not the match reaches its end),
  * after a first part of 10 digits or more. -1 when there is none. Cutting there
- * loses nothing: the second number is read from the cut.
+ * loses nothing: the second number is read from the cut. After an exit prefix a
+ * first part of 10 digits may be most of one number (0044 20 7946, and 0958 is
+ * its last group), so it counts only with 10 digits after the prefix, or with 9
+ * when the number after it has an exit prefix of its own. A number of 9 digits
+ * after an exit prefix that a national number follows directly is not cut.
  */
 function secondNumberAt(text: string, start: number, raw: string, at: RegExp): number {
   for (let i = 0; i < raw.length; i++) {
-    if ((raw[i] !== ' ' && raw[i] !== '-') || numberDigits(raw.slice(0, i)) < PHONE_INTL_DIGITS.min) continue;
+    if (raw[i] !== ' ' && raw[i] !== '-') continue;
+    const first = raw.slice(0, i);
+    if (digitCount(first) < PHONE_INTL_DIGITS.min) continue;
     at.lastIndex = start + i + 1;
     const next = at.exec(text);
-    if (next !== null && numberDigits(next[0]) >= PHONE_INTL_DIGITS.min) return i;
+    if (next === null || digitCount(next[0]) < PHONE_INTL_DIGITS.min) continue;
+    const whole = numberDigits(first);
+    if (whole >= PHONE_INTL_DIGITS.min || (whole >= PHONE_INTL_DIGITS.shortAfterExit && PHONE_EXIT_PREFIX.test(next[0]))) return i;
   }
   return -1;
 }
