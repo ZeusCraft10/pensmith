@@ -224,6 +224,32 @@ const DEFINITION_LINES: ReadonlyArray<readonly [string, string, boolean]> = [
 // Drafts noteBodies is known to read otherwise than Pandoc: each states Pandoc's reading. A form the reader
 // learns moves to the table above.
 const READ_OTHERWISE: ReadonlyArray<readonly [string, string, boolean]> = [
+  // Outside the listed layouts' exact shapes.
+  ['under an indented bullet and its indented text', 'A.[^a]\n\n -\n    text\n[^a]: x [@k].\n', false],
+  ['under a marker\'s text that holds an angle bracket', 'A.[^a]\n\n1.\n    x < y\n[^a]: x [@k].\n', false],
+  ['under an indented number over equals signs', 'A.[^a]\n\n 1.\n===\n[^a]: x [@k].\n', true],
+  ['under a marker whose first text line is a quote', 'A.[^a]\n\n-\n    > q\n[^a]: x [@k].\n', false],
+  ['under a marker whose first text line is a list item', 'A.[^a]\n\n-\n    - x\n[^a]: x [@k].\n', false],
+  ['under a marker whose first text line is a heading', 'A.[^a]\n\n1.\n    # h\n[^a]: x [@k].\n', false],
+  ['under a quoted div with an indented closing fence', 'A.[^a]\n\n> ::: note\n> x\n>   :::\n[^a]: x [@k].\n', false],
+  ['under a div that holds a blank line, with an indented closing fence', 'A.[^a]\n\n::: {.note}\nx\n\ny\n  :::\n[^a]: x [@k].\n', false],
+  ['under a tag and a title under a bare label', 'A.[^a]\n\n[j]:\n<b>x</b> "t"\n[^a]: x [@k].\n', false],
+  // Under something that may stay open, or a block that is not plain text.
+  ['under a marker\'s text, after a comment', 'A.[^a]\n\n<!-- c -->\n\n-\n    text\n[^a]: x [@k].\n', false],
+  ['under a marker\'s text, after a rule', 'A.[^a]\n\n---\n\n-\n    text\n[^a]: x [@k].\n', false],
+  ['under a marker\'s text, after an HTML block', 'A.[^a]\n\n<p>x</p>\n\n-\n    text\n[^a]: x [@k].\n', false],
+  ['under a marker\'s text, after a list item', 'A.[^a]\n\n- item\n\n-\n    text\n[^a]: x [@k].\n', false],
+  ['under a number over equals signs, after a list item', 'A.[^a]\n\n- a\n\n1.\n===\n[^a]: x [@k].\n', true],
+  ['under a number over equals signs, after a fence', 'A.[^a]\n\n```\nc\n```\n\n1.\n===\n[^a]: x [@k].\n', true],
+  // Forms with no layout of their own.
+  ['under a lone greater-than sign after text', 'A.[^a]\n\ntext\n>\n[^a]: x [@k].\n', false],
+  ['under a comment on the line after text', 'A.[^a]\n\ntext\n<!-- c -->\n[^a]: x [@k].\n', false],
+  ['under a tilde fence on the line after text', 'A.[^a]\n\ntext\n~~~\n~~~\n[^a]: x [@k].\n', false],
+  ['under a raw attribute block after text', 'A.[^a]\n\ntext\n```{=html}\n<b>\n```\n[^a]: x [@k].\n', false],
+  ['under a simple table\'s end rule', 'A.[^a]\n\n  a    b\n----- -----\n1     2\n----- -----\n[^a]: x [@k].\n', true],
+  ['under an HTML open tag at the end of a line of text', 'A.[^a]\n\ntext <div>\n[^a]: x [@k].\n', true],
+  ['under four capital ones and a full stop', 'A.[^a]\n\nIIII.\n[^a]: x [@k].\n', true],
+  ['under a label and a line of words', 'A.[^a]\n\n[k]:\nsome words\n[^a]: x [@k].\n', true],
 ];
 
 for (const [where, md, isNote] of DEFINITION_LINES) {
