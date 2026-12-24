@@ -203,6 +203,94 @@ for (const [what, toml, key, shown] of [
   });
 }
 
+// A cap written where pensmith does not read it used to be ignored without a
+// word, and the paper ran under the $5 default (50 times a $0.10 cap). The
+// cap is read from `cost_cap_usd` under [budget] and nowhere else, so every
+// other place it could have been meant for is a refusal that names it.
+const MISPLACED_CAPS = [
+  ['a cost_cap_usd at the top level', 'cost_cap_usd = 0.10\n', /cost_cap_usd is set outside \[budget\] in \.paper\/config\.toml/],
+  ['a budget that is a number', 'budget = 0.10\n', /budget in \.paper\/config\.toml is 0\.1, not a \[budget\] table/],
+  ['a budget that is text', 'budget = "0.10"\n', /budget in \.paper\/config\.toml is "0\.10", not a \[budget\] table/],
+  ['a list of budget tables', '[[budget]]\ncost_cap_usd = 0.10\n', /budget in \.paper\/config\.toml is a list of tables \(\[\[budget\]\]\), not one \[budget\] table/],
+  ['a table written [Budget]', '[Budget]\ncost_cap_usd = 0.10\n', /\[Budget\] in \.paper\/config\.toml is not \[budget\]/],
+  ['a table written [BUDGET]', '[BUDGET]\ncost_cap_usd = 0.10\n', /\[BUDGET\] in \.paper\/config\.toml is not \[budget\]/],
+  ['a cost-cap-usd under [budget]', '[budget]\ncost-cap-usd = 0.10\n', /\[budget\] in \.paper\/config\.toml holds cost-cap-usd, which pensmith does not read/],
+  ['a cost_cap under [budget]', '[budget]\ncost_cap = 0.10\n', /\[budget\] in \.paper\/config\.toml holds cost_cap, which pensmith does not read/],
+  ['a cost_cap_usd_ under [budget]', '[budget]\ncost_cap_usd_ = 0.10\n', /\[budget\] in \.paper\/config\.toml holds cost_cap_usd_, which pensmith does not read/],
+  ['a Cost_Cap_USD under [budget]', '[budget]\nCost_Cap_USD = 0.10\n', /\[budget\] in \.paper\/config\.toml holds Cost_Cap_USD, which pensmith does not read/],
+  ['a sub-table of [budget]', '[budget]\ncost_cap_usd = 0.10\n[budget.extra]\nx = 1\n', /\[budget\] in \.paper\/config\.toml holds extra, which pensmith does not read/],
+  ['a cost_cap_usd under [project]', '[project]\ncost_cap_usd = 0.10\n', /cost_cap_usd is set outside \[budget\] in \.paper\/config\.toml \(under \[project\]\)/],
+  ['a cost-cap-usd at the top level', 'cost-cap-usd = 0.10\n', /cost-cap-usd is set outside \[budget\] in \.paper\/config\.toml \(at the top level\)/],
+  ['a warn_at_usd at the top level', 'warn_at_usd = 2\n', /warn_at_usd is set outside \[budget\] in \.paper\/config\.toml \(at the top level\)/],
+  ['a warn_at under [runtime]', '[budget]\ncost_cap_usd = 0.10\n[runtime]\nwarn_at = 2\n', /warn_at is set outside \[budget\] in \.paper\/config\.toml \(under \[runtime\]\)/],
+  ['a cost_cap_usd in a nested table', '[project.limits]\ncost_cap_usd = 0.10\n', /cost_cap_usd is set outside \[budget\] in \.paper\/config\.toml \(under \[project\.limits\]\)/],
+  ['a cost_cap_usd in a list of tables', '[[sources]]\ncost_cap_usd = 0.10\n', /cost_cap_usd is set outside \[budget\] in \.paper\/config\.toml \(under \[\[sources\]\]\)/],
+] as const;
+
+for (const [what, toml, names] of MISPLACED_CAPS) {
+  test(`a config.toml with ${what} refuses every paid call naming it, never the $5 default`, async () => {
+    writeFileSync(path.join(root, '.paper', 'config.toml'), toml);
+    const refusal = (e: unknown): boolean => {
+      assert.ok(e instanceof CostCapConfigError, `got ${String(e)}`);
+      assert.equal(e.exitCode, 2);
+      assert.match(e.message, names);
+      assert.match(e.message, /cost cap is unknown and nothing was sent/);
+      assert.doesNotMatch(e.message, /\$5\.00|the default/);
+      return true;
+    };
+    assert.throws(() => resolveCostCap(root), refusal);
+    await assert.rejects(complete(ASK), refusal);
+    // The variable does not paper over it: the file is checked whatever the variable says.
+    process.env['PENSMITH_COST_CAP_USD'] = '20';
+    assert.throws(() => resolveCostCap(root), refusal);
+    await assert.rejects(complete(ASK), refusal);
+    assert.equal(calls, 0, 'the provider was not called');
+  });
+}
+
+test('a cap written in a form TOML reads as the [budget] table is read, and a file with other tables is no mistake', () => {
+  const caps = (toml: string): unknown => {
+    writeFileSync(path.join(root, '.paper', 'config.toml'), toml);
+    return resolveCostCap(root);
+  };
+  const tenCents = { capUsd: 0.1, warnAtUsd: null, source: 'config.toml' };
+  assert.deepEqual(caps('[budget]\ncost_cap_usd = 0.10\n'), tenCents);
+  assert.deepEqual(caps('budget.cost_cap_usd = 0.10\n'), tenCents, 'a dotted key is the same table');
+  assert.deepEqual(caps('budget = { cost_cap_usd = 0.10 }\n'), tenCents, 'so is an inline table');
+  assert.deepEqual(caps('[ budget ]\ncost_cap_usd = 0.10\n'), tenCents);
+  assert.deepEqual(caps('[budget]\n'), { capUsd: 5, warnAtUsd: null, source: 'default' }, 'an empty [budget] sets nothing');
+  assert.deepEqual(caps('[project]\ntitle = "x"\n'), { capUsd: 5, warnAtUsd: null, source: 'default' });
+  // PRD §10's whole file: the tables other than [budget] hold keys that are none of the cap's.
+  assert.deepEqual(caps([
+    'schema_version = 1', '[project]', 'title = "..."', 'citation_style = "APA"', 'pii_redaction = false',
+    '[sources]', 'require_doi = true', 'allowed_databases = ["openalex", "crossref"]',
+    '[verification]', 'recheck_after_days = 30', '[humanizer]', 'enabled = true', '[style]', 'samples_dir = ""',
+    '[runtime]', 'provider = "anthropic"', 'api_key_env = "ANTHROPIC_API_KEY"',
+    '[budget]', 'cost_cap_usd = 0.10', 'warn_at_usd = 0.05',
+    '[network]', 'http_max_retries = 5', '[honesty]', 'gptzero_consent = true', '',
+  ].join('\n')), { capUsd: 0.1, warnAtUsd: 0.05, source: 'config.toml' });
+});
+
+test('the CLI refuses a write over a cap written outside [budget] with exit 2 and the line, and drafts nothing', () => {
+  const dir = wavePaper('pensmith-cost-cap-misplaced-', ['intro']);
+  writeFileSync(path.join(dir, '.paper', 'config.toml'), 'cost_cap_usd = 0.10\n');
+  try {
+    const r = cli(dir, ['write'], { PENSMITH_TEST_CASSETTES: '1' });
+    assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
+    assert.match(r.stderr, /REFUSED — cost_cap_usd is set outside \[budget\] in \.paper\/config\.toml \(at the top level\)/);
+    assert.doesNotMatch(r.stderr, /\$5\.00|the default|\n\s+at /);
+    assert.ok(!existsSync(path.join(dir, '.paper', 'sections', '01-intro', 'DRAFT.md')), 'nothing was drafted');
+    assert.ok(!existsSync(path.join(dir, '.paper', 'COSTS.jsonl')), 'nothing was charged');
+    // Under [budget] it is a cap: the same call is then refused over the cap, not over the file.
+    writeFileSync(path.join(dir, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 0\n');
+    const capped = cli(dir, ['write'], { PENSMITH_TEST_CASSETTES: '1' });
+    assert.equal(capped.status, 2, `stdout=${capped.stdout} stderr=${capped.stderr}`);
+    assert.match(capped.stderr, /cost cap is \$0\.00 .*which allows no paid calls/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 for (const value of ['$0.10', '1,50', '-1', 'abc', '', ' ', '0x10', '1e3', 'Infinity', 'NaN']) {
   test(`PENSMITH_COST_CAP_USD=${JSON.stringify(value)} refuses every paid call quoting the value, never the $5 default`, async () => {
     process.env['PENSMITH_COST_CAP_USD'] = value;
