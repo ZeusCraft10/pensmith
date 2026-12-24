@@ -1859,10 +1859,10 @@ function closingBracket(md: string, open: number, skip: readonly Range[]): numbe
  * Pandoc reads it. A definition holds the lines after its label that are
  * indented four columns or more, on after blank lines too, and the lines that
  * run on from its paragraph with no blank line between; in a block quote the
- * lines carry its marks. A note in code, math
- * or markup is none, nor is a superscript around brackets (opensInlineNote).
- * The text of a note is read as the rest of the draft is: a citation in it
- * stands where `findCitations` finds it.
+ * lines carry its marks. A note in code, math or markup is none, nor is a
+ * superscript around brackets (opensInlineNote). The text of a note is read as
+ * the rest of the draft is: a citation in it stands where `findCitations`
+ * finds it.
  */
 export function noteBodies(md: string): NoteBody[] {
   const skip = structureOf(md).notProse;
