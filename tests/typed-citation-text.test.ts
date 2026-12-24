@@ -85,6 +85,26 @@ inBothReadings('a work of each rule blocks, and the advice it prints clears it',
   assert.equal(fixed.status, 0, fixed.out);
 });
 
+inBothReadings('an abbreviation, an entity, an organisation, a named part or a lead outside the bracket hides no work', (env) => {
+  const notes = [
+    '[@k, see Thm. 2 of Smith 2019]', '[@k, see pp. 3&ndash;5 for Doe 2019]', '[@k, see p.&nbsp;4 for the Roe 2019]',
+    '[@k; Bank of England, 2019]', '[@k; The Guardian, 2019]', '[@k, Theorem 2 of Moe 2019]', 'See [@k, on Poe 2019]',
+  ];
+  const v = run(notes, env);
+  assert.equal(v.status, 2, v.out);
+  assert.deepEqual(rawKeys(v).length, notes.length, v.out);
+  // The advice printed: a word between the name and the year.
+  const fixed = run(notes.map((n) => n.replace(/(Smith|Doe|Roe|Moe|Poe|England|Guardian)(,?) (?=\d)/, '$1 in ')), env);
+  assert.deepEqual(rawKeys(fixed), [], fixed.out);
+  assert.equal(fixed.status, 0, fixed.out);
+});
+
+inBothReadings('a lead before a citation in a footnote leads the names inside it', (env) => {
+  const v = verifySection(`# Introduction\n\nA claim.[^n]\n\n[^n]: See [@${KEY}, on Smith 2019].\n`, BIB, env);
+  assert.equal(v.status, 2, v.out);
+  assert.deepEqual(rawKeys(v), ['Smith 2019'], v.out);
+});
+
 inBothReadings('an escaped comma clears no work', (env) => {
   const v = run(['[@k, as cited in Smith et al.\\, 2019, p. 4]', '[see on Doe\\, 2019; @k]', '[@k, Tversky & Kahneman\\, 1974]'], env);
   assert.equal(v.status, 2, v.out);
@@ -152,12 +172,12 @@ test('outline, verify, write and plan on an unusable outline name the title, and
   const root = titledPaper('The Paris Commune (1871)');
   const outline = runCli(['outline'], root);
   assert.match(outline.stdout + outline.stderr, /write its bracket as `\\\(`/);
-  for (const args of [['verify', '1'], ['write', '1'], ['plan', '1'], ['plan', '1', '--revise'], ['verify', '1', '--dry-run'], ['write', '1', '--dry-run'], ['plan', '1', '--dry-run']]) {
+  for (const args of [['verify', '1'], ['write', '1'], ['plan', '1'], ['plan', '1', '--revise'], ['verify', '1', '--dry-run'], ['write', '1', '--dry-run'], ['plan', '1', '--dry-run'], ['plan', '1', '--revise', '--dry-run']]) {
     const r = runCli(args, root);
     const out = r.stdout + r.stderr;
     assert.match(out, /the outline cannot be used: .*The Paris Commune \(1871\)/, `${args.join(' ')}: ${out}`);
     assert.doesNotMatch(out, /is not in the outline/, args.join(' '));
-    if (!args.includes('--dry-run')) assert.equal(r.status, 2, `${args.join(' ')}: ${out}`);
+    assert.equal(r.status, args.includes('--dry-run') ? 0 : 2, `${args.join(' ')}: ${out}`);
   }
   const ok = titledPaper('The Paris Commune \\(1871)');
   const v = runCli(['verify', '1'], ok);

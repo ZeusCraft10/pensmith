@@ -2864,8 +2864,12 @@ const BARE_WORK = String.raw`(?<![\p{L}\p{N}])${authors(SURNAME_ANY, SOME_MORE_N
 // Inside a citation's own text a name and a year after a topic or place word
 // (`figures for Japan, 2018`, `on ImageNet 2012`) names no work. The word is
 // the one right before the name. A second name and year joined to such a one
-// by `and` is a topic too.
-const TOPIC_WORD = /(?:^|[\s(\["'“‘—])(?:for|on|of|about|comparing|during|across|within|esp\.|the|a|an) $/iu;
+// by `and` is a topic too. An article in capitals opens a name (`The Guardian`,
+// `A Smith`).
+const TOPIC_WORD = /(?:^|[\s(\["'“‘—])(?:[Ff]or|[Oo]n|[Oo]f|[Aa]bout|[Cc]omparing|[Dd]uring|[Aa]cross|[Ww]ithin|[Ee]sp\.|the|a|an) $/u;
+// `of`, `for` and `on` are part of a name after a capitalised word (`Bank of
+// England`, `Friends of the Earth`), unless that word opens a sentence.
+const NAMED_WITH = /(?<![\p{L}\p{N}'’-])(?<![.!?]["”’)\]]* )\p{Lu}[\p{L}'’-]*\p{Ll}[\p{L}'’-]* (?:of|for|on)(?: the)? $/u;
 const JOINED_BY_AND = /^\s*(?:,\s*)?and\s+$/u;
 // The name is a work all the same where its own words say so: `et al.`, `&` or
 // `and` between names, a list of names, a page or another locator, a year with
@@ -2893,20 +2897,35 @@ const PAGE_OR_YEAR_AFTER = new RegExp([
   String.raw`\s*:\s*\d`,
   String.raw`\s*,\s*(?:\d|(?:[ivxl]+|[IVXL]{2,})(?![\p{L}\p{N}]))`,
   String.raw`\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*|\/\s*)(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`,
+  // A short abbreviation and its number (`pg. 4`).
+  String.raw`\s*,?\s*\p{Ll}{1,5}\.\s*\d`,
 ].join('|'), 'uy');
 // `of` and `on`, with an article or without, are no topic words after a noun or
-// participle that takes a work as its object, or after a locator: `a critique
-// of Doe 2019`, `p. 3 of Doe 2019`. This list is closed and short.
+// participle that takes a work as its object (`a critique of Doe 2019`; this
+// list is closed and short), or after a part of a work with its value: a
+// locator, a capitalised word or an abbreviation, then a number or a letter
+// (`p. 3 of`, `Theorem 2 of`, `Appendix A of`, `chs. 2-3 of`).
 const OF_OR_ON = /(?<=^|[\s(\["'“‘—])(?:of|on)(?: (?:the|a|an))? $/iu;
-const TAKES_A_WORK = /(?<![\p{L}\p{N}])(?:critiques?|reviews?|readings?|accounts?|discussions?|analys[ei]s|summar(?:y|ies)|criticisms?|reanalys[ei]s|replications?|extensions?|building|drawing|based|relying|following) (?:\()?$/iu;
-const LOCATOR_VALUE_BEFORE = String.raw`(?:\d+(?:ff|[a-z])?|[ivxlcdm]+(?![\p{L}]))\.?`;
-const LOCATOR_BEFORE_OF = new RegExp(
-  String.raw`${LOCATOR_WORD}\s*${LOCATOR_VALUE_BEFORE}(?:\s*(?:[-–—,&]|and)\s*${LOCATOR_VALUE_BEFORE})*(?:\s*ff?\.)?,? $`,
-  'iu',
-);
+const TAKES_A_WORK = /(?<![\p{L}\p{N}])(?:critiques?|reviews?|readings?|accounts?|discussions?|analys[ei]s|summar(?:y|ies)|criticisms?|reanalys[ei]s|replications?|extensions?|building|drawing|based|relying|following) (?:\p{Ll}+ly )?(?:\()?$/iu;
+const PART_VALUE = String.raw`(?:[A-Z]?\d+(?:\.\d+)*(?:ff|[a-z])?|[ivxlcdm]+(?![\p{L}])|[A-Z](?![\p{L}]))\.?`;
+const PART_VALUES = String.raw`\s*${PART_VALUE}(?:\s*(?:[-–—,&]|and)\s*${PART_VALUE})*(?:\s*ff?\.)?,? $`;
+const PARTS_BEFORE_OF: readonly RegExp[] = [
+  new RegExp(`${LOCATOR_WORD}${PART_VALUES}`, 'iu'),
+  new RegExp(String.raw`(?<![\p{L}\p{N}])(?:\p{Lu}\p{Ll}+\.?|\p{Ll}+\.)${PART_VALUES}`, 'u'),
+];
+// `and of` or `and on` after a work carries on to the next name.
+const AND_OF = /^\s*(?:,\s*)?and\s+(?:of|on)(?:\s+(?:the|a|an))?\s+$/iu;
 // The leads that introduce a work. One in the same clause before a name keeps
 // it a citation, whatever stands between them (`see on Smith, 2019`).
 const CITING_LEAD = /(?<![\p{L}\p{N}])(?:see|cf\.?|also|e\.g\.|i\.e\.|compare|contra|cited\s+in|quoted\s+in)(?![\p{L}\p{N}])/giu;
+// A lead just before a citation, which leads the names inside it (`see [@k, on
+// Smith 2019]`).
+const LEAD_BEFORE = new RegExp(String.raw`(?:${CITING_LEAD.source})[,:*_]*\s*(?:\(\s*)?$`, 'iu');
+// How far back from a citation it is looked for.
+const LEAD_REACH = 40;
+// A full stop ends a clause only before a capitalised word: before a number or
+// a letter on its own it abbreviates (`Thm. 2`, `App. A`, `Sect. III`).
+const ENDS_CLAUSE = /[.!?]["”’')\]]*\s+["“‘'(]?\p{Lu}\p{Ll}/uy;
 // How much of the text before a name is read for the words above.
 const WORDS_BEFORE = 200;
 
@@ -2924,7 +2943,7 @@ function takesAWork(before: string): boolean {
   const of = OF_OR_ON.exec(before);
   if (of === null) return false;
   const head = before.slice(0, of.index);
-  return TAKES_A_WORK.test(head) || LOCATOR_BEFORE_OF.test(head);
+  return TAKES_A_WORK.test(head) || PARTS_BEFORE_OF.some((re) => re.test(head));
 }
 
 /** Whether what follows a name and year from `at` makes it a work. */
@@ -2937,7 +2956,8 @@ function locatorFollows(text: string, at: number): boolean {
 
 /**
  * Which places of `text` stand behind a lead: after one, and before the end of
- * its clause, which is a `;` or the end of a sentence (sentenceEnds). With
+ * its clause, which is a `;` or the end of a sentence (sentenceEnds) before a
+ * capitalised word. With
  * `carried`, a lead before `text` is still open where it starts. The text is
  * read once, when the first place is asked about.
  */
@@ -2948,7 +2968,10 @@ function ledPlaces(text: string, carried: boolean): (at: number) => boolean {
       const leads = [...(carried ? [0] : []), ...[...text.matchAll(CITING_LEAD)].map((m) => m.index + m[0].length)];
       // `esp.` abbreviates a word inside its sentence.
       const ends = leads.length === 0 ? [] : [
-        ...sentenceEnds(text).filter((i) => !/(?<![\p{L}])esp$/iu.test(text.slice(Math.max(0, i - 4), i))),
+        ...sentenceEnds(text).filter((i) => {
+          ENDS_CLAUSE.lastIndex = i;
+          return ENDS_CLAUSE.test(text) && !/(?<![\p{L}])esp$/iu.test(text.slice(Math.max(0, i - 4), i));
+        }),
         ...[...text.matchAll(/;/g)].map((m) => m.index),
       ].sort((a, b) => a - b);
       read = { leads, ends };
@@ -2963,23 +2986,32 @@ function ledPlaces(text: string, carried: boolean): (at: number) => boolean {
 }
 
 /**
- * `text` with each backslash escape of punctuation read as the character it
- * prints, the offset in `text` of each character of the result, and where in
- * the result the escaped commas stand, ascending.
+ * `text`, a stretch of a draft, as Pandoc prints its characters: each backslash
+ * escape of punctuation and each character reference read as the character it
+ * prints (`&nbsp;` a space, and the `;` of `&ndash;` no end of a clause). With
+ * it, where in `text` each character of the result starts and ends, and where
+ * in the result the escaped commas stand, ascending.
  */
-function withoutEscapes(text: string): { read: string; at: number[]; commas: number[] } {
+function printedGap(text: string): { read: string; from: number[]; to: number[]; commas: number[] } {
   let read = '';
-  const at: number[] = [];
+  const from: number[] = [];
+  const to: number[] = [];
   const commas: number[] = [];
-  for (let i = 0; i < text.length; i += 1) {
-    if (text[i] === '\\' && ASCII_PUNCTUATION.test(text[i + 1] ?? '')) {
-      i += 1;
-      if (text[i] === ',') commas.push(read.length);
+  for (let i = 0; i < text.length;) {
+    const start = i;
+    let { char, width, reference } = printedAt(text, i);
+    if (!reference && char === '\\' && ASCII_PUNCTUATION.test(text[i + 1] ?? '')) {
+      [char, width] = [text[i + 1]!, 2];
+      if (char === ',') commas.push(read.length);
     }
-    at.push(i);
-    read += text[i];
+    i += width;
+    for (let unit = 0; unit < char.length; unit += 1) {
+      from.push(start);
+      to.push(i);
+    }
+    read += char;
   }
-  return { read, at, commas };
+  return { read, from, to, commas };
 }
 
 /** An author and year with no bracket in a stretch of a citation's own text. */
@@ -2995,33 +3027,37 @@ interface BareWork {
  * between its keys, by their offsets in it, and whether a lead is still open
  * where it ends (`carried`: one is where it starts). A topic is none, and neither is a
  * single name and year whose comma the draft escapes (`WHO\, 2021`) where
- * nothing marks it as a work. `escapes` says whether the text holds backslash
- * escapes: Pandoc's printed text holds none.
+ * nothing marks it as a work. `typed` says whether the text is a draft's own,
+ * with escapes and character references: Pandoc's printed text holds none.
  */
-function bareWorks(gap: string, bare: RegExp, escapes: boolean, carried: boolean): { works: BareWork[]; open: boolean } {
-  const { read, at, commas } = escapes ? withoutEscapes(gap) : { read: gap, at: null, commas: [] };
+function bareWorks(gap: string, bare: RegExp, typed: boolean, carried: boolean): { works: BareWork[]; open: boolean } {
+  const printed = typed ? printedGap(gap) : null;
+  const read = printed?.read ?? gap;
   const led = ledPlaces(read, carried);
-  const typed = (i: number): number => (at === null ? i : at[i]!);
   const out: BareWork[] = [];
-  // Where the last topic ended, while nothing but topics has followed it.
+  // Where the last topic ended, while nothing but topics has followed it, and
+  // where the last work ended, while nothing but works has.
   let topicEnd = -1;
+  let workEnd = -1;
+  const joins = (last: number, start: number, by: RegExp): boolean =>
+    last >= 0 && start - last < WORDS_BEFORE && by.test(read.slice(last, start));
   // exec on the one regex: matchAll would copy its long pattern for each gap.
   bare.lastIndex = 0;
   for (let m = bare.exec(read); m; m = bare.exec(read)) {
     const start = m.index;
     const end = start + m[0].length;
     const before = wordsBefore(read, start);
-    const namesWork = WORK_SHAPED.test(m[0]) || locatorFollows(read, end) || takesAWork(before) || led(start);
-    if (!namesWork) {
-      const joined = topicEnd >= 0 && start - topicEnd < WORDS_BEFORE && JOINED_BY_AND.test(read.slice(topicEnd, start));
-      if (joined || TOPIC_WORD.test(before)) {
-        topicEnd = end;
-        continue;
-      }
+    const namesWork = WORK_SHAPED.test(m[0]) || locatorFollows(read, end) || takesAWork(before)
+      || joins(workEnd, start, AND_OF) || led(start);
+    if (!namesWork && (joins(topicEnd, start, JOINED_BY_AND) || (TOPIC_WORD.test(before) && !NAMED_WITH.test(before)))) {
+      topicEnd = end;
+      workEnd = -1;
+      continue;
     }
     topicEnd = -1;
-    if (!namesWork && inRange(commas, start, end)) continue;
-    out.push({ start: typed(start), end: typed(end - 1) + 1, namesWork });
+    workEnd = namesWork ? end : -1;
+    if (!namesWork && printed !== null && inRange(printed.commas, start, end)) continue;
+    out.push({ start: printed?.from[start] ?? start, end: printed?.to[end - 1] ?? end, namesWork });
   }
   return { works: out, open: led(read.length) };
 }
@@ -3114,11 +3150,13 @@ const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}
 // Nor is a bracketed number that runs on into a chemistry name (`[2]rotaxane`,
 // `[3,3]-sigmatropic`): a letter or a digit follows it, at once or after a
 // hyphen or an en dash. A marker is still one there before a script that
-// writes no spaces between words, and before an English function word
-// (`[1]and`), which starts no name.
+// writes no spaces between words, before an English function word (`[1]and`,
+// `[1]The`), which starts no name, and before an initial (`[1]J. Smith`), as a
+// pasted reference entry opens.
 const UNSPACED_SCRIPT = String.raw`[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]`;
 const NAME_CHARACTER = String.raw`(?!${UNSPACED_SCRIPT})[\p{L}\p{Nd}]`;
-const WORD_AFTER_MARKER = String.raw`(?:and|or|as|in|to|the|of|for|on|is|are|was|were|be|that|this|these|which|who|by|with|from|at|but|also|has|have|had|it|not|than|can|may)(?![\p{L}\p{N}]|[-‐‑–]\p{L})`;
+const FUNCTION_WORDS = 'and or as in to the of for on is are was were be that this these which who by with from at but also has have had it not than can may';
+const WORD_AFTER_MARKER = String.raw`(?:(?:${FUNCTION_WORDS.split(' ').map((w) => `[${w[0]!.toUpperCase()}${w[0]}]${w.slice(1)}`).join('|')})(?![\p{L}\p{N}]|[-‐‑–]\p{L})|\p{Lu}\.(?=\s|\p{Lu}\.))`;
 const NUMERIC_MARKER = new RegExp(
   String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])(?!(?!${WORD_AFTER_MARKER})${NAME_CHARACTER})(?![-‐‑–]${NAME_CHARACTER})`,
   'gu',
@@ -3870,8 +3908,8 @@ interface TypedReading {
   inQuotation(i: number): boolean;
   /** Whether `i` stands in a citation's own text. */
   inCitation(i: number): boolean;
-  /** The citation texts in which an author and year with no bracket count, each with the keys it holds. */
-  texts(): Array<{ start: number; end: number; keys: Range[] }>;
+  /** The citation texts in which an author and year with no bracket count, each with the keys it holds; `led` where a lead stands just before it. */
+  texts(): Array<{ start: number; end: number; keys: Range[]; led?: boolean }>;
   /** Whether a bracket escaped as `\(` or `\[` says the text is no citation: Pandoc's printed text holds no escape. */
   escapes: boolean;
   /** Whether a line at `i` may be a reference list's heading: not one of a table's cell or caption (PrintedProse's `tables`). */
@@ -4021,7 +4059,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   const bare = patterns.bareWork;
   for (const t of r.texts()) {
     let from = t.start;
-    let led = false;
+    let led = t.led === true;
     for (const [a, b] of [...t.keys, [t.end, t.end] as Range]) {
       const gap = text.slice(from, a);
       const { works, open } = bareWorks(gap, bare, r.escapes, led);
@@ -4386,11 +4424,12 @@ export function findRawCitations(
     // A citation's own text, and a bracket that is no cluster around a
     // narrative citation, read between their keys.
     texts: () => {
-      const texts = cites.map((c, ci) => ({ start: c.start, end: c.end, keys: spans[ci]! }));
+      const led = (start: number): boolean => LEAD_BEFORE.test(md.slice(Math.max(0, start - LEAD_REACH), start));
+      const texts = cites.map((c, ci) => ({ start: c.start, end: c.end, keys: spans[ci]!, led: led(c.start) }));
       for (const g of bracketGroups(md, notProse)) {
         if (cites.some((c) => !c.narrative && c.start === g.start)) continue;
         const inside = cites.flatMap((c, ci) => (c.narrative && c.start > g.start && c.start < g.end ? spans[ci]! : []));
-        if (inside.length > 0) texts.push({ start: g.start + 1, end: g.end - 1, keys: inside });
+        if (inside.length > 0) texts.push({ start: g.start + 1, end: g.end - 1, keys: inside, led: led(g.start) });
       }
       return texts;
     },

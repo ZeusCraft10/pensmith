@@ -94,6 +94,47 @@ export const WORK_NOTES: ReadonlyArray<readonly [string, string]> = [
   ['[@k, see e.g. the figures for Japan, 2018]', 'Japan, 2018'],
   ['[see on Doe, 2019; @k]', 'Doe, 2019'],
   ['[@a; see for Japan, 2018; @k]', 'Japan, 2018'],
+  // An abbreviation before a number or a capital ends no clause, and neither
+  // does the semicolon of a character reference.
+  ['[@k, see Thm. 2 of Smith 2019]', 'Smith 2019'],
+  ['[@k, see Sect. 3 of Smith 2019]', 'Smith 2019'],
+  ['[@k, see App. A of Smith, 2019]', 'Smith, 2019'],
+  ['[@k, cf. Prop. 3.1 of Doe 2020]', 'Doe 2020'],
+  ['[@k, see n.d. 4 for Smith 2019]', 'Smith 2019'],
+  ['[@k, see Tab. 2 on Smith 2019]', 'Smith 2019'],
+  ['[@k, see pp. 3&ndash;5 for Smith 2019]', 'Smith 2019'],
+  ['[@k, see p.&nbsp;4 for the Smith 2019]', 'Smith 2019'],
+  ['[@k, see Roe &amp; Co. on Smith 2019]', 'Smith 2019'],
+  ['[@k, a critique of&nbsp;Doe 2019]', 'Doe 2019'],
+  // An organisation named with `of`, `for` or `on`, or with `The`, is a name.
+  ['[@k; Bank of England, 2019]', 'England, 2019'],
+  ['[@k, Bank of England, 2019]', 'England, 2019'],
+  ['[@k; Department of Health, 2012]', 'Health, 2012'],
+  ['[@k; University of Oxford, 2020]', 'Oxford, 2020'],
+  ['[@k; The Guardian, 2019]', 'Guardian, 2019'],
+  ['[@k; A Smith 2019]', 'Smith 2019'],
+  ['[@k; Government of Canada 2020]', 'Canada 2020'],
+  ['[@k; House of Commons, 2018]', 'Commons, 2018'],
+  ['[@k; Department for Education, 2019]', 'Education, 2019'],
+  ['[@k; National Academy of Sciences, 2019]', 'Sciences, 2019'],
+  ['[@k; Friends of the Earth, 2017]', 'Earth, 2017'],
+  ['[@k; The Lancet 2020]', 'Lancet 2020'],
+  // A part of a work, named with a number or a letter, before `of` or `on`.
+  ['[@k, Theorem 2 of Smith 2019]', 'Smith 2019'],
+  ['[@k, Appendix A of Smith 2019]', 'Smith 2019'],
+  ['[@k, Eq. 4 of Smith 2019]', 'Smith 2019'],
+  ['[@k, Algorithm 1 on Smith 2019]', 'Smith 2019'],
+  ['[@k, chs. 2-3 of Doe 2019]', 'Doe 2019'],
+  ['[@k, on Smith 2019, pg. 4]', 'Smith 2019'],
+  ['[@k, based largely on Doe 2019]', 'Doe 2019'],
+  ['[@k, a critique of Doe 2019 and of Roe 2020]', 'Roe 2020'],
+  // A lead just before the citation leads the names inside it.
+  ['see [@k, on Smith 2019]', 'Smith 2019'],
+  ['(See [@k, on Smith 2019])', 'Smith 2019'],
+  ['cf. [@k, the Smith 2019 study]', 'Smith 2019'],
+  ['see, e.g., [@k, on Smith 2019]', 'Smith 2019'],
+  ['*cf.* [@k, on Smith 2019]', 'Smith 2019'],
+  ['see @k [on Smith 2019]', 'Smith 2019'],
   // No topic word at all.
   ['[@k, see Smith, 2019]', 'Smith, 2019'],
   ['[@k, Doe, 2019]', 'Doe, 2019'],
@@ -110,6 +151,7 @@ export const ENDED_LEADS: readonly string[] = [
   '[@k, see above; figures for Japan, 2018]',
   '[see the web; @k, for Japan, 2018]',
   '[see @k. Figures for Japan, 2018]',
+  '[@k, see pp. 3-4. For Japan, 2018]',
 ];
 
 /** An escaped comma clears a single name and year that nothing marks as a work. */
@@ -173,6 +215,10 @@ export const MARKERS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Shown [3]the first time.', ['[3]']],
   ['Shown [1]and[13] so.', ['[1]', '[13]']],
   ['Shown [1]’s way.', ['[1]']],
+  ['Shown earlier[1]The second claim follows.', ['[1]']],
+  ['Shown here[2]In a trial.', ['[2]']],
+  ['[3]J. Smith and A. Lee wrote a book.', ['[3]']],
+  ['[4]J.A. Smith wrote a book.', ['[4]']],
 ];
 
 /** Each a section title that reads as a citation, with the escaped title that is accepted. */
