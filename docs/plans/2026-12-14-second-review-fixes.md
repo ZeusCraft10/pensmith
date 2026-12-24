@@ -4282,6 +4282,41 @@ Nothing waits: this task can land at any time.
 
 ---
 
+## Follow-ups from the joins
+
+Two tasks added after the plan was written, by the join reviews of lanes N and K. They are not among the 46 and wait for no owner question. They have no row in "Order and lanes".
+
+### R-verifier-7b — `add <pdf>` and run-together labels read a supplement's label (S) — wave 18
+
+**Wave 18.** Waits for: R-verifier-7 and R-sources-7 (both on dev). Shares with Phase 2: `README.md` (the Pass 3 sentences P2-T23 carries forward).
+
+**Findings:**
+- **Join review of lane N, 2026-12-24 (important).** `pensmith add <pdf>` takes a PDF that prints a supplement's or a peer review file's label under its title as the work and keeps its text under `.paper/sources/`, where Pass 3's `pdfIdentity` passes the same opening over. On recorded registry answers, in cassette mode: Adam's opening with `Supplementary Material` or `Peer Review File` under the byline gives `added kingma2014` (`local_text=sources/kingma2014.txt`); the same label between the title and the byline; `Peer Review File` before the abstract of an ACP article; a run-together PLOS opening with `Supplementary Material` under the byline. The label above the title and after a colon on the title's line are refused, with the reason "whose title the PDF prints but not as its own".
+- **Join review of lane N, 2026-12-24 (important).** A supplement or peer review file whose label is run together (`SupplementaryInformation`, `PeerReviewFile`, `SupplementaryMaterial`, `OnlineAppendix`, `ResponsetoReviewers`; under the title or above it) is confirmed as the article by Pass 3, because `PEER_REVIEW`, `UNDER_QUALIFIED`, `SUPPLEMENT_HEADING` and the same-line rule need white space between the words and the title match, which folds letters, does not. A spaced label under a run-together title is refused. A real quotation from the article then reads NOT_FOUND, and a sentence from a peer review file verifies as the cited work's.
+
+**Steps:**
+1. Tests first. In `tests/pass3-pdf-identity.test.ts`, run-together labels (all ten above, and `SUPPLEMENTARYINFORMATION`) under and above a spaced title and under and above a run-together one: each is `refuted` or `uncertain`, never `confirmed`. In `tests/add-pdf-identity-shapes.test.ts`, a CLI case per shape of the first finding (the label under the byline, between the title and the byline, before the abstract, run together): exit 2, nothing added, the reason names the label. Controls that must still be confirmed and added: the 13 openings in `tests/fixtures/pdf-openings` as they are, and an article whose abstract starts under the title block.
+2. In `bin/lib/source-hydrate.ts`: `underLabel`, `headingKind` and the same-line rule test their patterns against the line as written and against the line's letters (`letters(line)` compared with the folded forms of the known labels). A line of running text that merely contains the letters of a label is no label: the whole line must be the label, as now.
+3. `hydrateFromText` / `titleHeadsPdf` ask `pdfIdentity` (or `labelUnderTitle`) before `add` accepts the work an identifier names, and refuse with the reason Pass 3 gives, exit 2.
+4. Edit the plan's R-verifier-7 Carried entry that says `add` does not read a label under the title, and the README Pass 1 and `add` sentences if they say it; `workflows/add.md` if it does.
+
+**Exit:** the tests pass; no opening of `tests/fixtures/pdf-openings` changes its verdict; the dry run of `add` is unchanged.
+
+### E2E-checker — the nested real-session checker counts every issued agent task (S) — wave 18
+
+**Wave 18.** Waits for: none. Shares with Phase 2: `scripts/tier1-e2e.mjs`, `tests/tier1-e2e-script.test.ts` (P2-T10).
+
+**Findings:**
+- **Controller run on 2026-12-23 (a checker defect).** `node scripts/tier1-e2e.mjs --case loop` reported FAIL (1) on a run where the engine and the plugin were right: the small model's first drafter answer was refused (one problem), the engine issued a repair action with the same id and a new task (`OUTPUT-2.json`), the model started the worker with exactly each task, the second submit was accepted, then `verify`, `compile` and `done` ran to the export confirmation. `scripts/tier1-e2e.mjs` (about line 407) builds `issuedAll = new Map(printed.map(a => [a.id, a]))`, so the repair's task overwrites the first and the first call's prompt is flagged.
+- The three minors the review of P2-T10 carried about the checker: read P2-T10's Built and Carried blocks in `docs/plans/2026-12-10-phase-2-no-key-tier-1.md` and the review notes it cites; fix each that is still true on dev and list the ones that are not.
+
+**Steps:**
+1. Test first, in `tests/tier1-e2e-script.test.ts`: a recording in which a refused answer is followed by a repair action with the same id and a new task, where each started Agent call matches one of the issued tasks: the checker passes; a started call that matches none of the tasks issued for its id still fails.
+2. Collect every issued agent task (a set over all printed agent actions, keyed by the task text) and check each started call against the set. Change nothing in the recording of a real run except the new fixture for the test.
+3. Do not run the script itself: it starts a nested `claude -p` and spends money; the controller does that.
+
+**Exit:** the checker's tests pass; the real-session checker's recorded run in `tests/fixtures/loop-run/` still passes.
+
 ## Not planned
 
 Joined from the eight areas. Each item is left out on purpose, with the reason.
