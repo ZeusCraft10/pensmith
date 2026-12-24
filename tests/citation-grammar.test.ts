@@ -26,6 +26,16 @@ test('grammar: clusters with prefix, locator, label, suffix and suppress-author'
   assert.ok(c.every((x) => !x.narrative));
 });
 
+test('grammar: a bracket left open at a blank line is text, and each key after it a citation of its own', () => {
+  for (const md of ['[@a and @b\n\ntext ] c\n', '[see @a; @b\n \t\ntext ] c\n', '[@a and @b\r\n\r\ntext ] c\r\n']) {
+    const cites = findCitations(md);
+    assert.deepEqual(citedKeys(cites), ['a', 'b'], JSON.stringify(md));
+    assert.ok(cites.every((c) => c.narrative), JSON.stringify(md));
+  }
+  // A line break leaves it open.
+  assert.deepEqual(findCitations('[@a; see\n@b, p. 3]\n').map((c) => c.items.map((i) => i.key)), [['a', 'b']]);
+});
+
 test('grammar: narrative citations, with and without a locator', () => {
   const c = findCitations('As @smith04 [p. 33] says, and @doe99 agrees.');
   assert.deepEqual(c.map((x) => [x.raw, x.narrative]), [['@smith04 [p. 33]', true], ['@doe99', true]]);

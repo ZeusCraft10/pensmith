@@ -2547,8 +2547,9 @@ function citationsIn(md: string, except: (md: string, keys: ReturnType<typeof ke
   const claimed: Array<[number, number]> = [];
 
   for (const { start, end, inner } of bracketGroups(md, skip)) {
-    // The keys of a note's or a span's text are narrative citations, read below.
-    if (holdsRunningText(md, start, end, skip)) continue;
+    // The keys of a note's or a span's text are narrative citations, read
+    // below, and so are those after a bracket left open at a blank line, which is text.
+    if (inner.search(BLANK_LINE) !== -1 || holdsRunningText(md, start, end, skip)) continue;
     // `@key [p. 4]` is a narrative citation's locator, handled below.
     const parts = inner.split(';');
     const items: CiteItem[] = [];

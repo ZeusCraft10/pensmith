@@ -111,6 +111,8 @@ function isSubsequence(sub: readonly string[], all: readonly string[]): boolean 
 const grammarKeys = (md: string): string[] => findCitations(md).flatMap((c) => c.items.map((i) => i.key));
 
 const CORPUS = [
+  // A bracket left open at a blank line is text.
+  '[@a and @b\n\ntext ] c, [see @d; @e\n\n@f ].',
   'A [@zeta2020, p. 5] B [see @alpha2019; -@zeta2020, chap. 3] C [@doe99, pp. 33-35, 38-39 and *passim*].',
   'As @smith04 [p. 33] says, and @doe99 agrees. [-@solo] and [@a;@b] and [@a ;@b] and [ @a].',
   'Mail me@example.com. \\@escaped [@link](http://x) [text; @b] [@Vaswani2017:attn.v2] and @doe99.',

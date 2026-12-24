@@ -160,6 +160,7 @@ export const FAILED_FENCES_OF_TEXT: readonly Form[] = [
   ['a raw HTML format with a blank line in the body', `${FENCE}{=html}\nx\n\ny [@ghost]\n${FENCE}\n`],
   // As text, its closer stands in the note and opens nothing.
   ['a raw format with a note in the body', `${FENCE}{=latex}\nx\n\n[^a]: A note.\n${FENCE}\n\ny [@ghost]\n\n${FENCE}\n`],
+  ['a raw format under a bracket left open', `[@islands and @ghost\n\n${FENCE}{=latex}\nx\n\ny ] z\n${FENCE}\n`],
 ];
 
 /** Drafts with a chunk that Pandoc reads as code and the grammar as text, since something above may take its line. */
