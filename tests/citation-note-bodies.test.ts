@@ -8,7 +8,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { findCitations, noteBodies } from '../bin/lib/citation-grammar.js';
+import { needsTool } from './lib/export-fixture.js';
 
 /** The notes of `md` as [label, text, where it is read], the text as it stands between its marks. */
 function read(md: string): Array<[string | null, string, number]> {
@@ -112,3 +114,46 @@ test('noteBodies: the notes of a draft come in the order they stand, inline note
     [null, 'Later inline.'],
   ]);
 });
+
+// Where a line that looks like a definition is one, and where it is a line of the paragraph above it.
+// Each draft refers to `[^a]` (the mark stands before the text that is read) and says whether Pandoc reads
+// the `[^a]:` line as that note's text.
+const DEFINITION_LINES: ReadonlyArray<readonly [string, string, boolean]> = [
+  ['on the first line', '[^a]: x [@k].\n\nA.[^a]\n', true],
+  ['under a blank line', 'A.[^a] B.\n\n[^a]: x [@k].\n', true],
+  ['under a paragraph\'s text', 'A.[^a] B [@j].\n[^a]: x [@k].\n', false],
+  ['under the second line of a paragraph', 'A.[^a] B.\nMore text.\n[^a]: x [@k].\n', false],
+  ['under a heading', 'A.[^a]\n\n## Notes\n[^a]: x [@k].\n', true],
+  ['under a line that is text where no blank line stands before it', 'A.[^a]\n## Not a heading\n[^a]: x [@k].\n', false],
+  ['under a setext heading', 'A.[^a]\n\nNotes\n-----\n[^a]: x [@k].\n', true],
+  ['under a fence', 'A.[^a]\n\n```\ncode\n```\n[^a]: x [@k].\n', true],
+  ['under a rule', 'A.[^a]\n\n---\n[^a]: x [@k].\n', true],
+  ['under a table', 'A.[^a]\n\n| a | b |\n|---|---|\n| 1 | 2 |\n[^a]: x [@k].\n', true],
+  ['under a link reference definition', 'A.[^a]\n\n[k]: http://example.org\n[^a]: x [@k].\n', true],
+  ['under a bracketed line that runs on from a paragraph', 'A.[^a]\n[j]: http://example.org\n[^a]: x [@k].\n', false],
+  ['under another definition\'s last line', 'A.[^a][^b]\n\n[^b]: y\nruns on\n[^a]: x [@k].\n', true],
+  ['under a list item', 'A.[^a]\n\n- item\n[^a]: x [@k].\n', false],
+  ['under the text of a block quote', 'A.[^a]\n\n> Quoted words.\n[^a]: x [@k].\n', false],
+  ['in a block quote under its text', 'A.[^a]\n\n> Quoted words.\n> [^a]: x [@k].\n', false],
+  ['in a block quote under a blank line of it', 'A.[^a]\n\n> Quoted words.\n>\n> [^a]: x [@k].\n', true],
+  ['in a block quote under a heading of it', 'A.[^a]\n\n> # Heading\n> [^a]: x [@k].\n', true],
+];
+
+for (const [where, md, isNote] of DEFINITION_LINES) {
+  test(`noteBodies: a definition ${where} is ${isNote ? 'a note' : 'a line of the paragraph above it'}`, () => {
+    assert.equal(noteBodies(md).some((n) => n.label === 'a'), isNote, md);
+  });
+}
+
+test('noteBodies: a definition line that is text puts nothing in the notes and leaves the definitions around it alone', () => {
+  const md = 'A.[^a] B.[^b]\n\nText.\n[^a]: runs on [@k].\n\n[^b]: a note [@j].\n';
+  assert.deepEqual(read(md), [['b', ' a note [@j].', md.indexOf('[^b]')]]);
+});
+
+for (const [where, md, isNote] of DEFINITION_LINES) {
+  test(`noteBodies reads a definition ${where} as Pandoc does`, needsTool('pandoc'), () => {
+    const r = spawnSync('pandoc', ['-f', 'markdown', '-t', 'json'], { input: md.replace('[@k]', 'k').replace('[@j]', 'j'), encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.includes('"t":"Note"'), isNote, md);
+  });
+}

@@ -1833,8 +1833,36 @@ export interface NoteBody {
 // in a list item is not read): the quote marks, then up to three spaces and
 // `[^label]:`.
 const NOTE_DEFINITION_LINE = /^((?: {0,3}>[ ]?)*) {0,3}\[\^([^\]\s]+)\]:/;
-// One mark of a block quote, and the space after it.
+// One mark of a block quote, and the space after it; and all the marks a line starts with.
 const QUOTE_MARK = /^ {0,3}>[ ]?/;
+const BLOCK_QUOTE_MARKS = /^(?: {0,3}>[ ]?)*/;
+// A link reference definition's opening (not a note's `[^label]:`), and a line of a pipe table, a grid table or a line block.
+const REFERENCE_DEFINITION = /^\[(?!\^)[^\]]+\]:/;
+const TABLE_LINE = /^[|+]/;
+
+/**
+ * How many lines the paragraph that line `text` leaves open has, where the
+ * line above it left `above` open (0 where it left none) and `text` has its
+ * block quote marks taken off: 0 where the line closes the block it is in (a
+ * blank line, a heading, a fence's line, a rule, a table, a reference
+ * definition or an HTML block's line), else one more than `above`. A line
+ * that would open such a block runs on from the paragraph above it instead:
+ * a heading needs a blank line before it, and a table, a rule and a
+ * reference definition cannot interrupt a paragraph. A line of dashes or
+ * equal signs under one line of text heads it.
+ */
+function paragraphAfter(above: number, text: string): number {
+  const { indent, t } = indentAndText(text);
+  if (t === '') return 0;
+  // Four columns in, a line goes on with the paragraph above it, or is code.
+  if (indent >= 4) return above > 0 ? above + 1 : 0;
+  const fence = FENCE_OPEN.exec(t);
+  if (fence && FENCE_INFO.test(fence[2]!)) return 0;
+  if (above === 1 && SETEXT_UNDERLINE.test(t)) return 0;
+  const opensBlock = (indent === 0 && ATX_LINE.test(t)) || BULLET_RULE.test(t) || TABLE_LINE.test(t) || REFERENCE_DEFINITION.test(t);
+  if (opensBlock && above === 0) return 0;
+  return HTML_BLOCK_LINE.test(t) ? 0 : above + 1;
+}
 
 /**
  * The offset of the `]` that closes the bracket opened at `open`, or -1 where
@@ -1859,10 +1887,11 @@ function closingBracket(md: string, open: number, skip: readonly Range[]): numbe
  * Pandoc reads it. A definition holds the lines after its label that are
  * indented four columns or more, on after blank lines too, and the lines that
  * run on from its paragraph with no blank line between; in a block quote the
- * lines carry its marks. A note in code, math or markup is none, nor is a
- * superscript around brackets (opensInlineNote). The text of a note is read as
- * the rest of the draft is: a citation in it stands where `findCitations`
- * finds it.
+ * lines carry its marks. A `[^label]:` line opens one only where a block can
+ * start: under a paragraph's text it is a line of that paragraph, as it is in
+ * Pandoc. A note in code, math or markup is none, nor is a superscript around
+ * brackets (opensInlineNote). The text of a note is read as the rest of the
+ * draft is: a citation in it stands where `findCitations` finds it.
  */
 export function noteBodies(md: string): NoteBody[] {
   const skip = structureOf(md).notProse;
@@ -1870,15 +1899,20 @@ export function noteBodies(md: string): NoteBody[] {
   const out: NoteBody[] = [];
   // The offsets of the labels that open a definition, which refer to nothing.
   const defined = new Set<number>();
+  // How many lines the paragraph that the line above leaves open has.
+  let above = 0;
   for (let i = 0; i < lines.length; i += 1) {
     const open = NOTE_DEFINITION_LINE.exec(lines[i]!.text);
-    if (!open) continue;
-    const label = lines[i]!.start + open[0].indexOf('[');
-    if (inSorted(skip, label)) continue;
+    const label = open ? lines[i]!.start + open[0].indexOf('[') : -1;
+    if (!open || above > 0 || inSorted(skip, label)) {
+      above = paragraphAfter(above, lines[i]!.text.replace(BLOCK_QUOTE_MARKS, ''));
+      continue;
+    }
     defined.add(label);
     // The note stands as deep in block quotes as its line is marked.
     const depth = open[1]!.split('>').length - 1;
     let end = lines[i]!.end;
+    let last = i;
     let blank = false;
     for (let j = i + 1; j < lines.length; j += 1) {
       let text = lines[j]!.text;
@@ -1899,9 +1933,13 @@ export function noteBodies(md: string): NoteBody[] {
       // that is not runs on only from the paragraph above it.
       if (indent < 4 && (blank || !paragraphLine(indent, t))) break;
       end = lines[j]!.end;
+      last = j;
       blank = false;
     }
     out.push({ label: open[2]!, start: lines[i]!.start + open[0].length, end, at: -1 });
+    // The next line opens a block, whatever the note's last line was.
+    above = 0;
+    i = last;
   }
   // A footnote is read at the first mark that refers to it.
   const marks = new Map<string, number>();
