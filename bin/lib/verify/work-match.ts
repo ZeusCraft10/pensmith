@@ -826,7 +826,8 @@ export function matchTitle(claimed: string | readonly string[], record: Pick<Wor
   // The record's whole titles. A subtitle kept in a field of its own
   // (Crossref, DataCite, Open Library) belongs to the whole title, so the
   // bare `title` is only the record's main title.
-  const recordTitles = [wholeTitle(record), ...(record.altTitles ?? [])].flatMap(readings);
+  const wholeTitles = readings(wholeTitle(record));
+  const recordTitles = [...wholeTitles, ...(record.altTitles ?? []).flatMap(readings)];
   // A one-word main title ("BERT") is too little to stand for a whole title
   // the entry cut short; the entry's own main title may be one word.
   const keptApart = record.subtitle && tokens(record.title).length >= 2 ? readings(record.title) : [];
@@ -843,17 +844,24 @@ export function matchTitle(claimed: string | readonly string[], record: Pick<Wor
   // against a whole record title). Two different subtitles pair neither way.
   const pairs: Array<[string, string]> = [claimed].flat().flatMap(readings).flatMap((c): Array<[string, string]> => {
     const split = splitTitle(c, 1);
+    // An entry whose own subtitle may name a volume or an edition is a claim
+    // about that book, which the title a catalogue's record has once its series
+    // is cut (an alternative reading of it, no title the cataloguer printed)
+    // does not hold: the entry's main title is compared with the record's
+    // whole title only.
+    const volumed = record.catalogue === true && split !== null && namesVolumeOrEdition(split.rest);
     const claimedMain = split?.main;
+    const mainAgainst = volumed ? wholeTitles : recordTitles;
     // A library catalogue words a book's subtitle as its cataloguer did, so
     // two subtitles do not tell two books apart there: the main titles, of
     // two words or more on both sides, are what is compared. Not when either
     // subtitle may name a volume or an edition, which is what does tell two
     // books with one main title apart.
-    const catalogued = record.catalogue && split && tokens(split.main).length >= 2 && !namesVolumeOrEdition(split.rest) ? split.main : null;
+    const catalogued = record.catalogue && split && tokens(split.main).length >= 2 && !volumed ? split.main : null;
     return [
       ...recordTitles.map((r): [string, string] => [c, r]),
       ...recordMains.map((r): [string, string] => [c, r]),
-      ...(claimedMain ? recordTitles.map((r): [string, string] => [claimedMain, r]) : []),
+      ...(claimedMain ? mainAgainst.map((r): [string, string] => [claimedMain, r]) : []),
       ...(catalogued ? catalogueMains.map((r): [string, string] => [catalogued, r]) : []),
     ];
   });

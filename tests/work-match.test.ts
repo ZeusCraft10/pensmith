@@ -1163,6 +1163,39 @@ test('catalogue: a title with a series after it is the title without it', () => 
   assert.deepEqual(whole.notes, []);
 });
 
+test('catalogue: another volume or edition of a title is not the title with its series cut from it', () => {
+  const people = names({ family: 'Bishop', given: 'Christopher M.' });
+  const bare = 'Pattern Recognition and Machine Learning';
+  const series = `${bare} (Information Science and Statistics)`;
+  const cut = { title: series, altTitles: [bare], catalogue: true };
+  const another = [
+    `${bare}: Volume 2`, `${bare}: Second Edition`, `${bare}: 2nd ed.`, `${bare}: Part II`, `${bare}: Book Two`,
+    `${bare} - Vol. III`, `${bare} \u2014 Volume 2`, `${bare}: Student Edition`, `${bare}: Solutions Manual, Volume 2`,
+  ];
+  for (const cited of another) {
+    assert.ok(!matchTitle(cited, cut).ok, cited);
+    const m = matchWork({ title: cited, authors: people, year: 2008 }, record({ registry: 'Open Library', authors: people, years: [2008], ...cut }));
+    assert.ok(!m.ok, cited);
+    assert.match(m.problems.join(' '), /the title is not the one Open Library gives/, cited);
+  }
+  // What the series and a subtitle in the cataloguer's words still allow.
+  for (const cited of [bare, series, `${bare}: An Introduction`, `${bare}: A Course in Statistical Learning`]) {
+    assert.ok(matchTitle(cited, cut).ok, cited);
+  }
+  // A subtitle with a year, a number word or a capital letter in it, against a record that prints the main title alone, is no reading the catalogue cut.
+  assert.ok(matchTitle('Postwar: A History of Europe since 1945', { title: 'Postwar', catalogue: true }).ok);
+  assert.ok(matchTitle(`${bare}: A First Course`, { title: bare, catalogue: true }).ok);
+  // The catalogue's own subtitle: the entry's volume is still not the record's wording.
+  const rethinking = { title: 'Statistical Rethinking', subtitle: 'A Bayesian Course with R Examples', catalogue: true };
+  assert.ok(!matchTitle('Statistical Rethinking: Volume 2', rethinking).ok);
+  assert.ok(matchTitle('Statistical Rethinking: A Bayesian Course with Examples in R and Stan', rethinking).ok);
+  const seriesAndSubtitle = { title: 'Statistical Rethinking (Texts in Statistical Science)', subtitle: 'A Bayesian Course with R Examples', altTitles: ['Statistical Rethinking: A Bayesian Course with R Examples'], catalogue: true };
+  assert.ok(!matchTitle('Statistical Rethinking: Second Edition', seriesAndSubtitle).ok);
+  assert.ok(matchTitle('Statistical Rethinking: A Bayesian Course with Examples in R and Stan', seriesAndSubtitle).ok);
+  // A record that is not a catalogue is read as it was.
+  assert.ok(matchTitle(`${bare}: Volume 2`, { title: series, altTitles: [bare] }).ok);
+});
+
 test('catalogue: any year up to the date it gives, and a year after it, are told apart; a record that is not a catalogue keeps the year within one', () => {
   const people = names({ family: 'Bishop', given: 'Christopher M.' });
   const book = record({ registry: 'Open Library', title: 'Pattern Recognition', authors: people, years: [2008] });

@@ -9,7 +9,9 @@
 //     and a version suffix;
 //   - an arxiv.org link that ends in a slash names its ID;
 //   - Google Scholar's arXiv entry, which keeps the ID only in `journal`, is
-//     looked up by it (and `note` and `howpublished` are read the same way).
+//     looked up by it (and `note` and `howpublished` are read the same way);
+//   - a book Open Library lists under its series is OK cited without it, and
+//     cited as another volume or edition of the title it is MIS-CITED.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -131,6 +133,30 @@ test('an entry whose arXiv ID sits in its journal field is still compared: a wro
   const wrongYear = verifySection(citingDraft(['kingma2014adam']), scholar({ year: '2019' }));
   assert.deepEqual(citationVerdicts(wrongYear.record), { kingma2014adam: 'MIS-CITED' }, JSON.stringify(wrongYear.record.citations, null, 1));
   assert.notEqual(wrongTitle.status, 0);
+});
+
+/** Bishop's book by ISBN, which Open Library lists as "Pattern Recognition and Machine Learning (Information Science and Statistics)", dated 2008. */
+const bishop = (key: string, title: string): string =>
+  `@book{${key},\n  title = {${title}},\n  author = {Bishop, Christopher M.},\n  year = {2006},\n  publisher = {Springer},\n  isbn = {9780387310732}\n}\n`;
+
+test('a book cited as another volume or edition of the title Open Library prints is MIS-CITED, through the real verify; the title alone and with its series are OK', () => {
+  const title = 'Pattern Recognition and Machine Learning';
+  const bib = [
+    bishop('plain', title),
+    bishop('withseries', `${title} (Information Science and Statistics)`),
+    bishop('reworded', `${title}: A Course in Statistical Learning`),
+    bishop('volume', `${title}: Volume 2`),
+    bishop('edition', `${title}: Second Edition`),
+  ].join('\n');
+  const v = verifySection(citingDraft(['plain', 'withseries', 'reworded', 'volume', 'edition']), bib);
+  assert.deepEqual(
+    citationVerdicts(v.record),
+    { plain: 'OK', withseries: 'OK', reworded: 'OK', volume: 'MIS-CITED', edition: 'MIS-CITED' },
+    JSON.stringify(v.record.citations, null, 1),
+  );
+  for (const key of ['volume', 'edition']) {
+    assert.match(v.record.citations.find((c) => c.citekey === key)!.reason, /the title is not the one Open Library gives/, key);
+  }
 });
 
 /** What workIdentifiers finds in an entry whose raw BibTeX fields are `fields`, as `kind:value`. */
