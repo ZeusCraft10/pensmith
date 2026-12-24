@@ -23,10 +23,13 @@ const flat = (text: string): string => text.replace(/\s+/g, ' ');
 const KINDS = Object.keys(PII_KIND_LABELS) as PiiKind[];
 const NOT_RECOGNISED = /anything else[^.]*(stored|kept)[^.]*sent[^.]*as written/i;
 
-/** `text` names every kind by its label and says that anything else is stored and sent as written. */
-function assertNamesEveryKind(where: string, text: string): void {
-  for (const kind of KINDS) assert.ok(text.includes(PII_KIND_LABELS[kind]), `${where} names ${PII_KIND_LABELS[kind]}: ${text.slice(0, 400)}`);
-  assert.match(text, NOT_RECOGNISED);
+/**
+ * `text` names every kind by its label, and `sentence` (all of `text`, unless a shorter part of it is given) says
+ * that anything else is stored and sent as written. A failure shows the first `shown` characters of `text`.
+ */
+function assertNamesEveryKind(where: string, text: string, sentence: string = text, shown: number = text.length): void {
+  for (const kind of KINDS) assert.ok(text.includes(PII_KIND_LABELS[kind]), `${where} names ${PII_KIND_LABELS[kind]}: ${text.slice(0, shown)}`);
+  assert.match(sentence, NOT_RECOGNISED);
 }
 
 test('every kind the patterns can find has a label, and every label is a kind a pattern finds', () => {
@@ -43,7 +46,21 @@ test('`new --help` lists each kind by name and says anything else is stored and 
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const help = flat((r.stdout + r.stderr).replace(/\u001b\[[0-9;]*m/g, ''));
   const line = help.slice(help.indexOf('--pii-redact'));
-  assertNamesEveryKind('the help', line.slice(0, 700));
+  // Every label anywhere after the option; the sentence about everything else close to it.
+  assertNamesEveryKind('the help', line, line.slice(0, 700), 400);
+});
+
+test('the check on the help finds a label anywhere after the option and the sentence about everything else only near it', () => {
+  const labels = KINDS.map((kind) => PII_KIND_LABELS[kind]).join(', ');
+  const sentence = 'Anything else is stored and sent as written.';
+  const filler = 'filler '.repeat(150);
+  const near = `${sentence} ${filler}${labels}`;
+  assert.ok(near.indexOf(labels) > 700, 'the labels are past the window');
+  assert.doesNotThrow(() => assertNamesEveryKind('near', near, near.slice(0, 700), 400));
+  const far = `${filler}${labels} ${sentence}`;
+  assert.throws(() => assertNamesEveryKind('far', far, far.slice(0, 700), 400), assert.AssertionError);
+  const missing = near.replace(PII_KIND_LABELS.IBAN, 'bank numbers');
+  assert.throws(() => assertNamesEveryKind('missing', missing, missing.slice(0, 700), 400), /missing names IBAN bank account numbers/);
 });
 
 test('PRIVACY.md lists each kind by name and says anything else is stored and sent as written', () => {

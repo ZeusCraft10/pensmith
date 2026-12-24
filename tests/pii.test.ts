@@ -268,6 +268,21 @@ test('classifyPii: runs of a single pattern\'s own pieces finish inside the time
   }
 });
 
+test('classifyPii: a text with hundreds of thousands of numbers is read whole instead of overflowing the call stack', () => {
+  // The candidates of every pattern are gathered without spreading one match per argument into a call, which has a
+  // limit: about 120 000 international-format numbers (1.7 MB) used to end classifyPii, redactPii and diffPii in a
+  // RangeError. Only classifyPii is run here: redactPii cuts each span out of the string in turn and is slow at this size.
+  const count = 300_000;
+  const text = '020 7946 0958 '.repeat(count);
+  const spans = classifyPii(text);
+  assert.equal(spans.length, count);
+  const last = (count - 1) * 14;
+  assert.deepEqual(spans[0], { kind: 'PHONE', span: [0, 13], raw: '020 7946 0958' });
+  assert.deepEqual(spans[count - 1], { kind: 'PHONE', span: [last, last + 13], raw: '020 7946 0958' });
+  // The same text in a size the old code could read gives the same answer.
+  assert.deepEqual(classifyPii('020 7946 0958 '.repeat(1_000)).map((m) => [m.kind, m.raw]), Array(1_000).fill(['PHONE', '020 7946 0958']));
+});
+
 // Generators the phone-number properties below share.
 
 /** A string of n random digits. */
