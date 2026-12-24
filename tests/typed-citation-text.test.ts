@@ -1,0 +1,191 @@
+// tests/typed-citation-text.test.ts — which names and years in a citation's
+// own text are typed citations, which bracketed numbers are citation markers,
+// and how a section title that only looks like a citation is written.
+//
+// Each rule is read by the grammar alone and by the real `pensmith` CLI, with
+// Pandoc off PATH and, where it is installed, on it: the two readings agree.
+// Every escape a reason advises is followed and clears the row.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { findRawCitations } from '../bin/lib/citation-grammar.js';
+import { citationIn } from '../bin/lib/outline-read.js';
+import { resolveSectionSlug, sectionSlugOrWhy } from '../bin/lib/section-slug.js';
+import {
+  CHEMISTRY_NAMES, CITING_TITLES, ENDED_LEADS, ESCAPED_TOPICS, ESCAPED_WORKS, MARKERS, TOPIC_NOTES, WORK_NOTES,
+} from './lib/typed-citation-forms.js';
+import { needsTool, pathWithoutPandoc, projectWith, runCli } from './lib/export-fixture.js';
+import { outlineTable } from './lib/outline-fixture.js';
+import { rawKeys, verifySection, VISIBLE_ISLANDS_BIB, type VerifiedSection } from './lib/verify-cli.js';
+
+const KEY = 'islands';
+const BIB = VISIBLE_ISLANDS_BIB(KEY);
+const raws = (md: string): string[] => findRawCitations(md).map((r) => r.raw);
+
+function inBothReadings(name: string, body: (env: Record<string, string>) => void): void {
+  test(`${name}, without Pandoc`, () => body({ PATH: pathWithoutPandoc() }));
+  test(`${name}, with Pandoc`, needsTool('pandoc'), () => body({}));
+}
+
+/** Each note cites the fixture's work, in a claim of its own paragraph. */
+const draftOf = (notes: readonly string[]): string =>
+  `# Introduction\n\n${notes.map((n) => `A claim ${n.replaceAll('@k', `@${KEY}`)}.`).join('\n\n')}\n`;
+
+const run = (notes: readonly string[], env: Record<string, string>): VerifiedSection => verifySection(draftOf(notes), BIB, env);
+
+const reasons = (v: VerifiedSection): Array<[string, string]> =>
+  v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => [c.citekey, c.reason ?? '']);
+
+test('a name and year after a topic or place word in a citation’s own text is no typed citation', () => {
+  for (const note of TOPIC_NOTES) assert.deepEqual(raws(`A claim ${note}.`), [], note);
+});
+
+test('a name and year that is plainly a work, or behind a lead, is a typed citation after any word', () => {
+  for (const [note, raw] of WORK_NOTES) assert.ok(raws(`A claim ${note}.`).includes(raw), `${note}: ${JSON.stringify(raws(`A claim ${note}.`))}`);
+});
+
+test('a lead in an earlier clause opens nothing', () => {
+  for (const note of ENDED_LEADS) assert.deepEqual(raws(`A claim ${note}.`), [], note);
+});
+
+test('an escaped comma clears a name and year that nothing marks as a work, and no other', () => {
+  for (const note of ESCAPED_TOPICS) assert.deepEqual(raws(`A claim ${note}.`), [], note);
+  for (const note of ESCAPED_WORKS) assert.ok(raws(`A claim ${note}.`).length > 0, note);
+  // Two backslashes are a backslash and a plain comma: the grammar reads them as that.
+  assert.deepEqual(raws('A claim [@k, see Smith\\\\, 2019].'), []);
+});
+
+inBothReadings('topics pass verify', (env) => {
+  const v = run([...TOPIC_NOTES, ...ENDED_LEADS, ...ESCAPED_TOPICS], env);
+  assert.deepEqual(rawKeys(v), [], v.out);
+  assert.equal(v.status, 0, v.out);
+});
+
+inBothReadings('a work of each rule blocks, and the advice it prints clears it', (env) => {
+  const notes = [
+    '[@k, on Smith, 2019, ch. 2]', '[@k, on Smith 2019, Table 1]', '[@k, on Smith 2019, 2020]', '[@k, a critique of Doe 2019]',
+    '[@k, fig. 2 of Roe 2019]', '[@k, see on Moe, 2019]', '[@k, see Poe\\, 2019]', '[@k, CPI 2022]', '[@k, Zed, 2001]',
+  ];
+  const v = run(notes, env);
+  assert.equal(v.status, 2, v.out);
+  const rows = reasons(v);
+  assert.equal(rows.length, notes.length, JSON.stringify(rows));
+  for (const [key, reason] of rows) {
+    assert.match(reason, /cite the work as \[@key\]/, key);
+    assert.match(reason, /a word between the name and the year/, key);
+    assert.doesNotMatch(reason, /bracket/, key);
+    // Only a name nothing marks as a work is told of the escape.
+    assert.equal(/\\,/.test(reason), key === 'CPI 2022' || key === 'Zed, 2001', `${key}: ${reason}`);
+  }
+  // A word between the name and the year, in each; the escape where it is advised.
+  const fixed = run(notes.map((n) => n.replace(/(Smith|Doe|Roe|Moe|Poe\\?)(,?) (?=\d)/, '$1 in ').replace('CPI ', 'CPI\\, ').replace('Zed, ', 'Zed\\, ')), env);
+  assert.deepEqual(rawKeys(fixed), [], fixed.out);
+  assert.equal(fixed.status, 0, fixed.out);
+});
+
+inBothReadings('an escaped comma clears no work', (env) => {
+  const v = run(['[@k, as cited in Smith et al.\\, 2019, p. 4]', '[see on Doe\\, 2019; @k]', '[@k, Tversky & Kahneman\\, 1974]'], env);
+  assert.equal(v.status, 2, v.out);
+  assert.equal(rawKeys(v).length, 3, v.out);
+});
+
+inBothReadings('a bracketed name and year is told the bracket it has', (env) => {
+  const v = run(['[Smith, 2019] [@k]', '(Jones, 2019) [@k]'], env);
+  assert.equal(v.status, 2, v.out);
+  const rows = new Map(reasons(v));
+  assert.match(rows.get('[Smith, 2019]') ?? '', /write its bracket as \\\[/, JSON.stringify([...rows]));
+  assert.match(rows.get('(Jones, 2019)') ?? '', /write its bracket as \\\(/, JSON.stringify([...rows]));
+  const fixed = run(['\\[Smith, 2019] [@k]', '\\(Jones, 2019) [@k]'], env);
+  assert.deepEqual(rawKeys(fixed), [], fixed.out);
+});
+
+test('a bracketed number that is part of a chemistry name is no citation marker', () => {
+  for (const s of CHEMISTRY_NAMES) assert.deepEqual(raws(s), [], s);
+  assert.equal(citationIn('The [3,3]-Sigmatropic Rearrangement'), null);
+});
+
+test('a citation marker counts before a space, punctuation, a lone dash, an unspaced script and a function word', () => {
+  for (const [s, markers] of MARKERS) assert.deepEqual(raws(s), [...markers], s);
+});
+
+inBothReadings('chemistry names pass verify and a marker glued to a word blocks', (env) => {
+  const ok = verifySection(`# Introduction\n\n${CHEMISTRY_NAMES.join(' ')} A claim [@${KEY}].\n`, BIB, env);
+  assert.deepEqual(rawKeys(ok), [], ok.out);
+  assert.equal(ok.status, 0, ok.out);
+  const bad = verifySection(`# Introduction\n\nShown before[1]and after [@${KEY}].\n`, BIB, env);
+  assert.deepEqual(rawKeys(bad), ['[1]'], bad.out);
+});
+
+test('a section title that reads as a citation is told how to write it, and the advice clears it', () => {
+  for (const [title, escaped, escape] of CITING_TITLES) {
+    const why = citationIn(title);
+    assert.ok(why?.includes(`write its bracket as \`${escape}\``), `${title}: ${why}`);
+    assert.equal(citationIn(escaped), null, escaped);
+  }
+  // No escape is advised where one would not clear the title.
+  assert.doesNotMatch(citationIn('The work of [@smith]') ?? '', /bracket as/);
+  assert.doesNotMatch(citationIn('See doi:10.1234/abc here') ?? '', /bracket as/);
+});
+
+function titledPaper(title: string): string {
+  const root = projectWith('pensmith-typed-title-');
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), outlineTable([{ n: 1, slug: 'intro', title }]));
+  return root;
+}
+
+test('an outline that cannot be used says so for a section, naming the title and its problem', () => {
+  const root = titledPaper('The Paris Commune (1871)');
+  const r = sectionSlugOrWhy(root, 1);
+  assert.equal(r.slug, null);
+  assert.ok(r.slug === null && /the outline cannot be used: .*"The Paris Commune \(1871\)".*write its bracket as `\\\(`/.test(r.why), JSON.stringify(r));
+  assert.doesNotMatch((r as { why: string }).why, /is not in the outline/);
+  assert.equal(resolveSectionSlug(root, 1), null);
+  // --slug still names the folder where the outline cannot be used.
+  assert.equal(resolveSectionSlug(root, 1, 'mine'), 'mine');
+  const ok = titledPaper('The Paris Commune \\(1871)');
+  assert.equal(resolveSectionSlug(ok, 1), 'intro');
+});
+
+test('outline, verify, write and plan on an unusable outline name the title, and the escaped title is accepted', () => {
+  const root = titledPaper('The Paris Commune (1871)');
+  const outline = runCli(['outline'], root);
+  assert.match(outline.stdout + outline.stderr, /write its bracket as `\\\(`/);
+  for (const args of [['verify', '1'], ['write', '1'], ['plan', '1'], ['plan', '1', '--revise'], ['verify', '1', '--dry-run'], ['write', '1', '--dry-run'], ['plan', '1', '--dry-run']]) {
+    const r = runCli(args, root);
+    const out = r.stdout + r.stderr;
+    assert.match(out, /the outline cannot be used: .*The Paris Commune \(1871\)/, `${args.join(' ')}: ${out}`);
+    assert.doesNotMatch(out, /is not in the outline/, args.join(' '));
+    if (!args.includes('--dry-run')) assert.equal(r.status, 2, `${args.join(' ')}: ${out}`);
+  }
+  const ok = titledPaper('The Paris Commune \\(1871)');
+  const v = runCli(['verify', '1'], ok);
+  assert.doesNotMatch(v.stdout + v.stderr, /outline cannot be used|not in the outline/);
+});
+
+/** The 200 KB notes that grew fastest: each is read in under a second. */
+const LONG_NOTES: ReadonlyArray<readonly [string, (n: number) => string]> = [
+  ['leads, a stop, then works', (n) => `${'see '.repeat(n / 8)}; ${'on Smith 2019 '.repeat(n / 28)}`],
+  ['leads, then clause after clause', (n) => `${'see '.repeat(n / 8)}${'; on Smith 2019 '.repeat(n / 32)}`],
+  ['lead and topic, repeated', (n) => 'see on Smith 2019 '.repeat(n / 18)],
+  ['work noun, repeated', (n) => 'a critique of Doe 2019 '.repeat(n / 23)],
+  ['topics, repeated', (n) => 'on Smith 2019 '.repeat(n / 14)],
+  ['topics joined by and', (n) => 'on Smith 2019 and Jones 2020 and '.repeat(n / 33)],
+  ['escaped works', (n) => 'WHO\\, 2021 and '.repeat(n / 15)],
+  ['one page list', (n) => `p. ${'3, '.repeat(n / 3)}of Doe 2019`],
+  ['one run of spaces', (n) => `on${' '.repeat(n)}Smith 2019`],
+  ['sentences', (n) => 'See it. On Smith 2019 '.repeat(n / 22)],
+  ['bracketed numbers in names', (n) => '[3,3]-shift '.repeat(n / 12)],
+];
+
+test('a long note is read in under a second', () => {
+  findRawCitations('warm [@k, on Smith 2019].');
+  for (const [name, note] of LONG_NOTES) {
+    const md = `A claim [@k, ${note(200_000)}].`;
+    const start = performance.now();
+    findRawCitations(md);
+    const ms = performance.now() - start;
+    assert.ok(ms < (process.env['NODE_V8_COVERAGE'] ? 5000 : 1000), `${name}: ${Math.round(ms)} ms`);
+  }
+});
