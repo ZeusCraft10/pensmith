@@ -34,6 +34,10 @@
 //   doisIn(text) / arxivIdsIn(text)  ──→  string[]
 //     - the DOIs / bare arXiv IDs printed in free text, in order, each once
 //
+//   gluedDoiCuts(doi)  ──→  string[]
+//     - the shorter DOIs a printed one may be, when a text extraction ran a
+//       link, a date or a word into it; at most two, leftmost first
+//
 //   normalizeArxiv(input)  ──→  string | null
 //     - strip 'arxiv:' prefix (case-insensitive)
 //     - new format: YYMM.NNNNN[vV]    → canonical 'arxiv:NNNN.NNNNN[vN]'
@@ -216,6 +220,40 @@ export function doisIn(text: string): string[] {
     if (d && !out.includes(d)) out.push(d);
   }
   return out;
+}
+
+// The most readings of a glued DOI that are asked for after it.
+const MAX_GLUED_CUTS = 2;
+// A date's month as a page prints it after a DOI ("...0262768 January 21, 2022").
+const MONTH_THEN_DIGIT = /(?:january|february|march|april|may|june|july|august|september|october|november|december)(?=\d)/g;
+
+/**
+ * The shorter DOIs that `doi`, as printed, may be a longer reading of: a text
+ * extraction runs the words that follow a DOI on its line into it
+ * ("10.1371/journal.pone.0262768January21,20221", "10.3390/su12010001www.mdpi.
+ * com/journal/sustainability"). Cut where a link ("www.", "http") begins, where
+ * a month's name and digits do, and where a word follows a run of four digits
+ * or more, leftmost first, at most MAX_GLUED_CUTS of them, each one a DOI.
+ *
+ * A DOI that is whole is cut as well when it has such a place in it, so a
+ * caller asks for these only once no registry holds `doi` itself, never
+ * instead of it.
+ */
+export function gluedDoiCuts(doi: string): string[] {
+  const norm = normalizeDoi(doi);
+  if (!norm) return [];
+  const slash = norm.indexOf('/') + 1;
+  const prefix = norm.slice(0, slash);
+  const suffix = norm.slice(slash);
+  // Each cut is made where a pattern matches: at a link (a "www." right after the slashes of a scheme is part of that link, which began before it),
+  // at a month's name and digits, and between four digits or more and three letters.
+  const at = [/(?<!\/\/)www\.|https?:/g, MONTH_THEN_DIGIT, /(?<=\d{4})(?=[a-z]{3})/g].flatMap((re) => [...suffix.matchAll(re)].map((m) => m.index ?? 0));
+  const cuts: string[] = [];
+  for (const end of [...new Set(at)].sort((a, b) => a - b)) {
+    const cut = normalizeDoi(prefix + suffix.slice(0, end));
+    if (cut && !cuts.includes(cut)) cuts.push(cut);
+  }
+  return cuts.slice(0, MAX_GLUED_CUTS);
 }
 
 /**

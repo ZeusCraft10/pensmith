@@ -37,14 +37,15 @@ import JSZip from 'jszip';
 import { PDFDict, PDFDocument, PDFName, PDFRef, PDFStream } from 'pdf-lib';
 import { cslFilePath, renderCitationsInDocument, SUPPORTED_STYLES, type RenderedCitations } from './citations.js';
 import { atomicRename, atomicWriteFile, ensureDir, makeTempDir, readdirGuarded, readFileGuarded, removePath, type AtomicWriteOptions } from './atomic-write.js';
-import { citedKeys, codeRanges, exportCitations, findCitations, inSorted, type Citation } from './citation-grammar.js';
+import { citedKeys, codeRanges, exportCitations, findCitations, headingsOf, inSorted, mdLines, type Citation } from './citation-grammar.js';
 import { cslHtmlToLatex, cslHtmlToMarkdown, escapeLatexText } from './csl-html.js';
 import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, type CslEntry } from './export-bib.js';
 import { isPandocPresent, isPdfEnginePresent, programToRun, relativeEntryReason, relativeEntryRemedy, relativePathProgram } from './ecosystem-presence.js';
 import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
-import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV, type PandocRunOptions } from './pandoc.js';
+import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV, TEX_UNSET_CHARACTER, texTempRoot, type PandocRunOptions } from './pandoc.js';
 import { pensmithMarks } from './pensmith-marks.js';
+import { holdsNonText } from './printable.js';
 import { commandPattern, unlistedMathCommands } from './tex-math.js';
 import { mathPandocCannotRead, readWithPandoc, type PandocReading } from './verify/pandoc-reading.js';
 import { citedWithinUnreported, refsContainerProblem } from './verify/check-text.js';
@@ -473,17 +474,58 @@ function renderLatex(doc: OfflineDoc): string {
 const STAGED: AtomicWriteOptions = { fsync: false };
 
 /**
+ * The sentence pdflatex's refusal opens with, as pdflatex spells the code
+ * point: `pdflatex cannot set the character ≤ (U+2264)`. A character that
+ * would act on what is printed around it, or show as nothing (a character that
+ * is not text, a combining mark, a space), is named by its code point alone.
+ */
+const unsetCharacterLead = (char: string): string => {
+  const point = `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`;
+  const visible = !holdsNonText(char) && !/[\p{M}\p{Zs}]/u.test(char);
+  return `pdflatex cannot set the character ${visible ? `${char} (${point})` : point}`;
+};
+
+/**
+ * pdflatex stopped at a character it has no definition for, typed in the text
+ * or inside a formula: not a fault of pensmith's, and one only the paper or
+ * the format can mend. Its message names the character as pdflatex does
+ * (`U+2264`); buildExport adds where the character stands (unsetCharacterRefusal).
+ */
+export class TexUnsetCharacterError extends ExportError {
+  /** Its code point. */
+  readonly codePoint: number;
+
+  constructor(
+    /** The character itself. */
+    readonly char: string,
+  ) {
+    super('invalid-input', `${unsetCharacterLead(char)}.`);
+    this.name = 'TexUnsetCharacterError';
+    this.codePoint = char.codePointAt(0)!;
+  }
+}
+
+/**
  * Run Pandoc for an export in `cwd`; its warnings (stderr), or an ExportError
  * that names the failure. A pdf runs TeX in its sandbox (TEX_SANDBOX_ENV),
- * and names the pdflatex to run by its absolute path, so Pandoc never looks
- * the engine up by name from the export's folder. Exported for its test.
+ * in a temporary folder the sandbox may open files in (texTempRoot), and
+ * names the pdflatex to run by its absolute path, so Pandoc never looks the
+ * engine up by name from the export's folder. A pdf that fails on a character
+ * pdflatex cannot set is a TexUnsetCharacterError. Exported for its test.
  */
-export async function runExportPandoc(args: string[], cwd: string, format: ExportFormat): Promise<string> {
+export async function runExportPandoc(
+  args: string[],
+  cwd: string,
+  format: ExportFormat,
+  /** The folder TeX is given for its temporary files, as the export found it once; looked for here when not given. */
+  texRoot: string | null = format === 'pdf' ? texTempRoot() : null,
+): Promise<string> {
   let run: { args: string[]; opts: PandocRunOptions } = { args, opts: { cwd } };
   if (format === 'pdf') {
     const pdflatex = programToRun('pdflatex', cwd);
     if (pdflatex === null) throw new ExportError('missing-tool', 'No PDF engine is installed (Pandoc needs pdflatex).');
-    run = { args: [...args, `--pdf-engine=${pdflatex}`], opts: { cwd, env: TEX_SANDBOX_ENV } };
+    const temp = texRoot === null ? {} : { TMPDIR: texRoot, TMP: texRoot, TEMP: texRoot };
+    run = { args: [...args, `--pdf-engine=${pdflatex}`], opts: { cwd, env: { ...TEX_SANDBOX_ENV, ...temp } } };
   }
   try {
     return (await runPandoc(run.args, run.opts)).stderr;
@@ -493,11 +535,25 @@ export async function runExportPandoc(args: string[], cwd: string, format: Expor
     if (format === 'pdf' && (err.code === 47 || /not found\. Please select a different --pdf-engine/i.test(err.stderr))) {
       throw new ExportError('missing-tool', 'No PDF engine is installed (Pandoc needs pdflatex or another TeX engine).', [lastLines(err.stderr)]);
     }
+    const unset = format === 'pdf' ? TEX_UNSET_CHARACTER.exec(err.stderr) : null;
+    const code = unset ? Number.parseInt(unset[1]!, 16) : 0;
+    if (code > 0 && code <= 0x10ffff) throw new TexUnsetCharacterError(String.fromCodePoint(code));
     const refused = TEX_REFUSED_READ.exec(err.stderr);
     if (format === 'pdf' && refused) {
+      const file = refused[1]!;
+      // Pandoc's own input file in its temporary folder is not the paper's fault: the sandbox refuses a dot in the path.
+      if (basename(dirname(file)).startsWith('tex2pdf.') && (texRoot === null || path.resolve(dirname(dirname(file))) === path.resolve(texRoot))) {
+        throw new ExportError(
+          'tool-failed',
+          `TeX's sandbox refused to read its own input file, ${file}: it refuses a path with a part that starts with a dot, and TeX's ` +
+            'temporary folder has one. This is not a fault of the paper. Set TMPDIR to a writable folder whose path has no part ' +
+            'starting with a dot (for example /tmp), or export with --format docx.',
+          [lastLines(err.stderr)],
+        );
+      }
       throw new ExportError(
         'invalid-input',
-        `The paper asks TeX to read or write a file outside the export (${refused[1]}), most likely a command in TeX math; ` +
+        `The paper asks TeX to read or write a file outside the export (${file}), most likely a command in TeX math; ` +
           'pensmith never lets TeX open a local file. Remove the command from the text.',
         [lastLines(err.stderr)],
       );
@@ -507,9 +563,16 @@ export async function runExportPandoc(args: string[], cwd: string, format: Expor
   }
 }
 
-/** `s` on one line, cut to 80 characters, for a refusal's details. */
+/**
+ * `s` with control and format characters (an escape, a bidirectional override)
+ * as spaces, so what a paper holds cannot move a terminal's cursor or colour
+ * or reorder its text.
+ */
+const plain = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ');
+
+/** `s` on one line, cut to 80 characters, for a refusal's details; control and format characters are spaces (plain). */
 const shown = (s: string): string => {
-  const line = s.replace(/\s+/g, ' ').trim();
+  const line = plain(s).replace(/\s+/g, ' ').trim();
   return line.length > 80 ? `${line.slice(0, 80)}…` : line;
 };
 
@@ -710,6 +773,55 @@ function escapeUncited(md: string, ignored: readonly Citation[]): string {
   return out;
 }
 
+/**
+ * TeX commands for a few symbols a paper types as the character itself, which a
+ * refusal offers as the way to keep them in a PDF. Only symbols whose math
+ * form is certain are listed: a letter such as Cyrillic has none.
+ */
+const TEX_MATH_FORMS: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    '≤': '\\le', '≥': '\\ge', '≠': '\\ne', '≈': '\\approx', '±': '\\pm', '×': '\\times', '−': '-', '→': '\\to', '∞': '\\infty',
+    'α': '\\alpha', 'β': '\\beta', 'γ': '\\gamma', 'δ': '\\delta', 'ε': '\\epsilon', 'ζ': '\\zeta', 'η': '\\eta', 'θ': '\\theta',
+    'ι': '\\iota', 'κ': '\\kappa', 'λ': '\\lambda', 'μ': '\\mu', 'ν': '\\nu', 'ξ': '\\xi', 'π': '\\pi', 'ρ': '\\rho', 'σ': '\\sigma',
+    'τ': '\\tau', 'υ': '\\upsilon', 'φ': '\\phi', 'χ': '\\chi', 'ψ': '\\psi', 'ω': '\\omega',
+    'Γ': '\\Gamma', 'Δ': '\\Delta', 'Θ': '\\Theta', 'Λ': '\\Lambda', 'Ξ': '\\Xi', 'Π': '\\Pi', 'Σ': '\\Sigma', 'Φ': '\\Phi', 'Ψ': '\\Psi', 'Ω': '\\Omega',
+  }),
+);
+
+/**
+ * Why a PDF cannot be made of a paper that holds a character pdflatex cannot
+ * set: the character, where it stands (the first line of the manuscript that
+ * holds it, with its section, else the first cited entry that holds it, else
+ * text the export adds) and what the user can do. pdflatex stops at the
+ * first such character, so others may follow.
+ */
+function unsetCharacterRefusal(err: TexUnsetCharacterError, md: string, name: string, entries: readonly CslEntry[]): ExportError {
+  const more = 'pdflatex stops at the first such character, so other characters may follow it.';
+  const other = 'export with --format docx, or with --format latex and typeset the .tex with xelatex or lualatex yourself';
+  const lines = mdLines(md);
+  const at = lines.findIndex((l) => l.text.includes(err.char));
+  if (at >= 0) {
+    const line = lines[at]!;
+    // The section the line stands in, as compile reads the paper's headings; one with no title names nothing.
+    const heading = headingsOf(md).filter((h) => h.level === 2 && h.text !== '' && h.start <= line.end).at(-1)?.text;
+    const tex = TEX_MATH_FORMS.get(err.char);
+    const advice = tex === undefined ? '' : `, or write the symbol as its TeX command ($${tex}$ in the text, ${tex} inside a formula)`;
+    return new ExportError(
+      'invalid-input',
+      `${unsetCharacterLead(err.char)}, so this paper cannot be made as a PDF. It stands in ` +
+        `${heading === undefined ? '' : `section "${plain(heading)}" of `}.paper/${name}, line ${at + 1}. ${more} Instead ${other}${advice}.`,
+      [`line ${at + 1}: ${shown(line.text)}`],
+    );
+  }
+  const holds = (v: unknown): boolean => JSON.stringify(v ?? null).includes(err.char);
+  const fieldsOf = (e: CslEntry): string[] => Object.keys(e).filter((k) => holds(e[k]));
+  const entry = entries.find((e) => fieldsOf(e).length > 0);
+  const where = entry
+    ? `in the entry [@${entry.id}] (its ${new Intl.ListFormat('en').format(fieldsOf(entry))}), which the paper cannot change`
+    : 'in text the export adds (a reference list heading, or a phrase of the citation style), or the manuscript spells it so that it is not seen as typed (a character reference such as &le;)';
+  return new ExportError('invalid-input', `${unsetCharacterLead(err.char)}, so this paper cannot be made as a PDF. It is ${where}. ${more} Instead ${other}.`);
+}
+
 async function pandocExport(
   stage: string,
   stem: string,
@@ -720,6 +832,8 @@ async function pandocExport(
   ignored: readonly Citation[],
   style: string,
   format: 'docx' | 'pdf' | 'latex',
+  /** The folder TeX is given for its temporary files (texTempRoot, found once by the export); null for any other format. */
+  texRoot: string | null,
 ): Promise<string> {
   let manuscript = escapeUncited(md, ignored).replace(/\s+$/, '');
   // The one div citeproc is to fill with the reference list.
@@ -754,7 +868,7 @@ async function pandocExport(
     args.push('--citeproc', '--csl', 'style.csl', '--bibliography', 'CITATIONS.bib');
   }
 
-  const warnings = await runExportPandoc(args, stage, format);
+  const warnings = await runExportPandoc(args, stage, format, texRoot);
   const missing = [...warnings.matchAll(/Citeproc: citation (\S+) not found/g)].map((m) => m[1]!);
   if (missing.length > 0) {
     throw new ExportError('unresolved-citation', 'Pandoc found citations with no bibliography entry.', missing);
@@ -804,7 +918,8 @@ const STAGE_PREFIX = '.export-';
 /**
  * Why `format` cannot be made on this machine, and what to install, or null
  * when it can: a docx or pdf needs Pandoc, and a pdf pdflatex too (the TeX
- * engine Pandoc uses). `pdfEnginePresent` is asked only for a pdf. A program
+ * engine Pandoc uses) and a temporary folder its sandbox may open files in
+ * (`tempRoot`, which is asked only for a pdf, as `pdfEnginePresent` is). A program
  * PATH offers only through a relative entry is named (the export would
  * refuse to run it), looked for from where the export runs it: its staging
  * folder in `paper` (the paper's .paper/ folder), and the current folder.
@@ -814,6 +929,7 @@ export function formatUnavailable(
   pandocPresent: boolean,
   paper: string,
   pdfEnginePresent: () => boolean = isPdfEnginePresent,
+  tempRoot: () => string | null = texTempRoot,
 ): { reason: string; remedy: string } | null {
   if (format !== 'docx' && format !== 'pdf') return null;
   // The staging folder is made only once the export starts; a name in the
@@ -833,6 +949,14 @@ export function formatUnavailable(
     return {
       reason: 'No PDF engine is installed (Pandoc needs pdflatex), so a .pdf cannot be made.',
       remedy: 'Install a TeX distribution with pdflatex (TeX Live, MiKTeX or MacTeX), or export with --format docx or md.',
+    };
+  }
+  if (format === 'pdf' && tempRoot() === null) {
+    return {
+      reason:
+        `TeX has no temporary folder it may use, so a .pdf cannot be made: its sandbox refuses a path with a part that starts with a dot, ` +
+        `and no writable folder without one was found (the system's temporary folder is ${tmpdir()}).`,
+      remedy: 'Set TMPDIR to a writable folder whose path has no part starting with a dot (for example /tmp), or export with --format docx or md.',
     };
   }
   return null;
@@ -1068,13 +1192,28 @@ async function replaceExport(
   return { kept: keptIn, recovered: await recoverStoppedHolds(dirname(exportDir), keepDir) };
 }
 
+/** An export made and checked, in memory: nothing is in the export folder yet. */
+interface BuiltExport {
+  exportDir: string;
+  stem: string;
+  /** The files that would ship, with the bytes that were scanned. */
+  files: ReadonlyArray<{ name: string; bytes: Buffer }>;
+  /** The name of the file made from the manuscript. */
+  outputName: string;
+  /** The keys the exported paper cites, in first-appearance order. */
+  citedKeys: string[];
+  /** Whether Pandoc made it. */
+  pandocUsed: boolean;
+  /** Whether a bibliography was exported. */
+  hasBibliography: boolean;
+}
+
 /**
- * Export one manuscript in one format. Builds every file in a staging folder,
- * scans each for traces, then replaces the previous export with them
- * (replaceExport). On any failure it throws an ExportError and leaves the
- * export folder as it was.
+ * Make every file of an export in a staging folder, and scan each for
+ * traces. All of an export's refusals are made here: the export folder is
+ * not touched, and the staging folder is gone when this returns or throws.
  */
-export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
+async function buildExport(opts: ExportOptions): Promise<BuiltExport> {
   const { inputPath, format } = opts;
   const paper = paperDir(opts.paperRoot);
   const exportDir = opts.outputDir ?? join(paper, 'export');
@@ -1124,7 +1263,10 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
 
   // A Markdown export never needs Pandoc, so it is not probed for.
   const pandoc = format === 'md' ? false : (opts.pandocPresent ?? isPandocPresent());
-  const unavailable = formatUnavailable(format, pandoc, paper);
+  // The folder TeX is given for its temporary files, found once: the check
+  // below, TeX's run and the trace scan all go by this one answer.
+  const texRoot = format === 'pdf' ? texTempRoot() : null;
+  const unavailable = formatUnavailable(format, pandoc, paper, undefined, () => texRoot);
   if (unavailable) throw new ExportError('missing-tool', `${unavailable.reason} ${unavailable.remedy}`);
 
   // pensmith's own marks refuse the text itself, whatever format is asked
@@ -1157,7 +1299,11 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
       outputFile = join(stage, `${stem}.tex`);
       await atomicWriteFile(outputFile, renderLatex(prepareOffline(md, cites, exported, style)), STAGED);
     } else {
-      outputFile = await pandocExport(stage, stem, basename(inputPath), md, cites, ignored, style, format);
+      try {
+        outputFile = await pandocExport(stage, stem, basename(inputPath), md, cites, ignored, style, format, texRoot);
+      } catch (err) {
+        throw err instanceof TexUnsetCharacterError ? unsetCharacterRefusal(err, md, basename(inputPath), exported) : err;
+      }
     }
     files.push(outputFile);
 
@@ -1166,7 +1312,10 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
     const ctx = {
       authorText: md,
       bibliographicText: JSON.stringify(exported),
-      sensitivePaths: [...homeDirs(), paper, path.resolve(opts.paperRoot ?? process.cwd()), PKG_ROOT, tmpdir(), stage],
+      sensitivePaths: [
+        ...homeDirs(), paper, path.resolve(opts.paperRoot ?? process.cwd()), PKG_ROOT, tmpdir(), stage,
+        ...(texRoot === null ? [] : [texRoot]),
+      ],
     };
     const bytes = await Promise.all(files.map((f) => readFileGuarded(f)));
     const findings = (
@@ -1175,33 +1324,66 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
     if (findings.length > 0) {
       throw new ExportError('trace-found', TRACE_REFUSAL, findings.map(describeFinding));
     }
-
-    // Replace the previous export, whole or not at all: no stale file from
-    // an earlier run stays, and none the user changed is lost.
-    const stale = [...new Set(['DRAFT', 'FINAL', stem])].flatMap((s) => DELIVERABLE_EXTS.map((ext) => `${s}.${ext}`));
-    const out = files.map((f, i) => ({ name: basename(f), bytes: bytes[i]! }));
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const { kept, recovered } = await replaceExport(
-      exportDir,
-      ['CITATIONS.bib', 'CITATIONS.ris', ...stale],
-      out,
-      opts.previousFiles ?? {},
-      join(exportReplacedDir(opts.paperRoot), stamp),
-    );
-
     return {
-      outputPath: join(exportDir, basename(outputFile)),
-      format,
-      pandocUsed: pandoc,
-      ...(exported.length > 0
-        ? { bibPath: join(exportDir, 'CITATIONS.bib'), risPath: join(exportDir, 'CITATIONS.ris') }
-        : {}),
+      exportDir,
+      stem,
+      files: files.map((f, i) => ({ name: basename(f), bytes: bytes[i]! })),
+      outputName: basename(outputFile),
       citedKeys: keys,
-      files: Object.fromEntries(out.map((f) => [f.name, sha256(f.bytes)])),
-      kept,
-      recovered,
+      pandocUsed: pandoc,
+      hasBibliography: exported.length > 0,
     };
   } finally {
     await removePath(stage);
+  }
+}
+
+/**
+ * Export one manuscript in one format: build it (buildExport), then replace
+ * the previous export with it (replaceExport). On any failure it throws an
+ * ExportError and leaves the export folder as it was.
+ */
+export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
+  const built = await buildExport(opts);
+  const { exportDir, stem, files: out } = built;
+  // Replace the previous export, whole or not at all: no stale file from
+  // an earlier run stays, and none the user changed is lost.
+  const stale = [...new Set(['DRAFT', 'FINAL', stem])].flatMap((s) => DELIVERABLE_EXTS.map((ext) => `${s}.${ext}`));
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const { kept, recovered } = await replaceExport(
+    exportDir,
+    ['CITATIONS.bib', 'CITATIONS.ris', ...stale],
+    out,
+    opts.previousFiles ?? {},
+    join(exportReplacedDir(opts.paperRoot), stamp),
+  );
+  return {
+    outputPath: join(exportDir, built.outputName),
+    format: opts.format,
+    pandocUsed: built.pandocUsed,
+    ...(built.hasBibliography
+      ? { bibPath: join(exportDir, 'CITATIONS.bib'), risPath: join(exportDir, 'CITATIONS.ris') }
+      : {}),
+    citedKeys: built.citedKeys,
+    files: Object.fromEntries(out.map((f) => [f.name, sha256(f.bytes)])),
+    kept,
+    recovered,
+  };
+}
+
+/**
+ * The refusal exportDraft would give for `opts`, or null when it would
+ * export: the export is made and scanned as a real one is, then thrown
+ * away. The export folder and the holding folders are never touched, so it
+ * is run before an audit costs anything or an answer is asked for; what
+ * needs the export folder (a file that cannot be replaced) is not found here.
+ */
+export async function exportProblem(opts: ExportOptions): Promise<ExportError | null> {
+  try {
+    await buildExport(opts);
+    return null;
+  } catch (err) {
+    if (err instanceof ExportError) return err;
+    throw err;
   }
 }

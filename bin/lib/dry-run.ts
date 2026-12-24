@@ -42,7 +42,9 @@ import { isEngineSlug, workWhere } from './actions/attention.js';
 import { actionStep, modelWork, stepOf, stepOfResolved, type EngineStep, type Resolved } from './actions/resolve.js';
 import type { Envelope } from './actions/types.js';
 import { styleProfileFile } from './drafter-request.js';
+import { gptzeroConsentStage } from './honesty.js';
 import { intakeFile } from './intake-record.js';
+import { realRunNetworkMode } from './network-mode.js';
 import { tableKind } from './outline-gate.js';
 import { lastCheckedOutline, outlineListFile, readOutline } from './outline-read.js';
 import { outlineInputs } from './outline-request.js';
@@ -50,10 +52,14 @@ import { paperInputs } from './paper-inputs.js';
 import { paperDir, paperOutlineFile, researchCandidatesFile, researchEvaluationFile, researchScopesFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { researchStage } from './research-gate.js';
 import { disambiguatorInputs } from './research-request.js';
-import { printableLine } from './printable.js';
+import { printableLine, shellQuote } from './printable.js';
 import { RESEARCH_STAGES, type ResearchStep } from './research-store.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
+import { sessionLogTarget } from './session-log.js';
 import { classifySource } from './source-kind.js';
+import { AGENCY_METADATA_HOSTS } from './sources/doi-content.js';
+import { contactEmail } from './sources/work-record.js';
+import { andList } from './verify/verdict-rows.js';
 import type { Ux02Verb } from './verbs.js';
 
 /** 1 inside Claude Code, where pensmith calls no model; 2 in a terminal. The action stream's own numbering. */
@@ -171,6 +177,49 @@ const SECTION_FILES = {
 const NO_MODEL = 'none';
 const MODEL_PROVIDER = 'the model provider';
 
+/**
+ * The name an account prints for each host a registry request goes to. PRIVACY.md
+ * is the document of these hosts, and a test holds each name here to a host it
+ * lists and to the hosts a real run asks (the EGRESS.log of `verify`), so an
+ * account cannot name fewer than the step asks.
+ */
+export const REGISTRY_NAMES: Readonly<Record<string, string>> = {
+  'api.crossref.org': 'Crossref',
+  'api.datacite.org': 'DataCite',
+  'data.crosscite.org': 'DataCite',
+  'doi.org': 'doi.org',
+  'japanlinkcenter.org': 'JaLC',
+  'data.medra.org': 'mEDRA',
+  'ra.publications.europa.eu': 'the EU Publications Office',
+  'export.arxiv.org': 'arXiv',
+  'eutils.ncbi.nlm.nih.gov': 'PubMed',
+  'openlibrary.org': 'Open Library',
+  'api.openalex.org': 'OpenAlex',
+  'api.unpaywall.org': 'Unpaywall',
+};
+
+/** The hosts Pass 1 asks for a cited work, whichever way the entry names it: a DOI, an arXiv ID, a PubMed ID or an ISBN. */
+const PASS1_HOSTS = ['api.crossref.org', 'api.datacite.org', 'doi.org', 'export.arxiv.org', 'eutils.ncbi.nlm.nih.gov', 'openlibrary.org', 'api.openalex.org'] as const;
+
+/**
+ * The agencies doi.org sends a DOI's request on to, besides Crossref and DataCite, which Pass 1 asks itself: those
+ * the lookup may follow a redirect to (AGENCY_METADATA_HOSTS), by name, so an agency added there is named here.
+ */
+const PASS1_NAMES = PASS1_HOSTS.map((host) => REGISTRY_NAMES[host]!);
+const AGENCY_NAMES = [...new Set([...AGENCY_METADATA_HOSTS].map((host) => REGISTRY_NAMES[host] ?? host))].filter((name) => !PASS1_NAMES.includes(name));
+
+/**
+ * Who `verify` contacts: Pass 1's registries, the agency a DOI is registered
+ * with (doi.org sends the request on to it), and the open-access PDFs of the
+ * works it quotes, which OpenAlex points to, and Unpaywall too when a contact
+ * address is set (Unpaywall needs one).
+ */
+const verifyNetwork = (): string[] => [
+  andList(PASS1_NAMES),
+  `the agency a DOI is registered with, where doi.org sends it on (${andList(AGENCY_NAMES, 'or')})`,
+  `open-access PDFs for quotes, found through OpenAlex${contactEmail() === '' ? '' : ` and ${REGISTRY_NAMES['api.unpaywall.org']}`}`,
+];
+
 // What `add` asks for a DOI: the registries Pass 1 asks, in turn, until one holds it.
 const DOI_REGISTRIES = 'Crossref, then DataCite and doi.org if Crossref does not return the work';
 
@@ -179,9 +228,10 @@ const DOI_REGISTRIES = 'Crossref, then DataCite and doi.org if Crossref does not
  * add does). A page is fetched from its own host and wherever it redirects to,
  * and the DOI its metadata names is then looked up; a PDF it serves is read
  * as a local PDF is: the registries of the identifier it prints, and a
- * Crossref search for its title line (the only text that leaves the machine)
- * when it prints none or the identifier it prints does not lead to the work
- * the PDF is.
+ * Crossref search for its title line (the only text that leaves the machine; a
+ * title that wraps is one line, and when no work answers to it the next line
+ * that can be a title, three searches at most) when it prints none or the
+ * identifier it prints does not lead to the work the PDF is.
  */
 function addNetwork(source: string | undefined): string[] {
   if (source === undefined) return ['by what the source is: Crossref, DataCite and doi.org for a DOI, arXiv for an arXiv ID, the page\'s host for a link, no one for a .bib or CSL-JSON file'];
@@ -195,13 +245,13 @@ function addNetwork(source: string | undefined): string[] {
       return [
         `${what.host === null ? 'the page\'s host' : printableLine(what.host)}, and any host it redirects to`,
         `for the DOI the page names: ${DOI_REGISTRIES}, or arXiv for a DOI arXiv registers`,
-        'for a PDF it serves: the registries of a DOI it prints, arXiv for an arXiv ID it prints, and a Crossref search for its title line when it prints none, or the identifier it prints does not lead to the PDF\'s own work',
+        'for a PDF it serves: the registries of a DOI it prints, arXiv for an arXiv ID it prints, and a Crossref search for its title line when it prints none, or the identifier it prints does not lead to the PDF\'s own work (and, when that finds no work, for the next line that can be its title, three searches at most)',
       ];
     case 'pdf':
       return [
         `for a DOI it prints: ${DOI_REGISTRIES}`,
         'for an arXiv ID it prints: arXiv',
-        'when it prints neither, or the identifier it prints does not lead to the PDF\'s own work: a Crossref search for its title line',
+        'when it prints neither, or the identifier it prints does not lead to the PDF\'s own work: a Crossref search for its title line, and when that finds no work, for the next line that can be its title (three searches at most)',
       ];
     case 'bib':
     case 'csl':
@@ -231,6 +281,25 @@ export function describeStep(target: DryRunTarget, paperRoot: string, tier: Tier
     model: tier === 1 && step.model !== NO_MODEL ? `none inside Claude Code, where pensmith calls no model (in a terminal: ${step.model})` : step.model,
     network: reached.length > 0 ? reached.join('; ') : 'none',
   };
+}
+
+/**
+ * What `done` asks of the person: whether to send the paper text to GPTZero,
+ * when a key is set and no answer is kept (a terminal asks, once per paper;
+ * `--score` is the answer and `--no-score` skips the score; nothing is asked
+ * offline), and then to confirm the export. A `--yolo` the user typed skips the
+ * confirmation and never answers the consent question. Inside Claude Code a
+ * `--yolo` is not the user's and no terminal asks anything, so the
+ * confirmation is kept for a terminal.
+ */
+function doneAsks(args: Record<string, unknown>, paperRoot: string, tier: Tier): { asks: string } | Record<string, never> {
+  const asksConsent = tier === 2 &&
+    gptzeroConsentStage(paperRoot, { score: typeof args['score'] === 'boolean' ? args['score'] : undefined, offline: realRunNetworkMode() === 'offline' }) === 'ask';
+  const asks = [
+    ...(asksConsent ? ['whether to send the paper text to GPTZero (asked once per paper; --score gives it and --no-score skips the score)'] : []),
+    ...(tier === 2 && args['yolo'] === true ? [] : ['confirm the export']),
+  ];
+  return asks.length === 0 ? {} : { asks: asks.join('; then ') };
 }
 
 function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAccount {
@@ -416,7 +485,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         reads: [sec('DRAFT.md'), paper('CITATIONS.bib'), sec('PLAN.md'), sec('ACKNOWLEDGEMENTS.json')],
         writes: [sec('VERIFICATION.json'), sec('VERIFICATION.md'), `${sec('PLAN.md')} (status)`],
         model: 'claim-support and orphan-claim checks (advisory)',
-        network: [MODEL_PROVIDER, 'Crossref and doi.org', 'open-access PDFs for quotes'],
+        network: [MODEL_PROVIDER, ...verifyNetwork()],
       };
     case 'compile':
       return {
@@ -438,7 +507,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
           'Crossref and the other registries (every citation is checked again)', 'open-access PDFs for quotes', MODEL_PROVIDER,
           'DuckDuckGo phrase search', 'GPTZero only with a key and your consent',
         ],
-        asks: 'confirm the export',
+        ...doneAsks(args, paperRoot, tier),
       };
     case 'add': {
       const source = typeof args['source'] === 'string' ? args['source'] : undefined;
@@ -493,16 +562,40 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
       };
     case 'status':
     case 'list':
-    case 'doctor':
+    case 'doctor': {
+      // The three look and change no file of the paper, but each adds a line to the session log: the paper's own
+      // when the project root has a `.paper/` folder, else the global one. `status` logs only the paper it reads, so
+      // with no `.paper/` folder it writes nothing. `list` also makes the global list of papers when there is none.
+      // A doctor with a probe that fails exits before it logs, which a dry run cannot know the result of.
+      const log = sessionLogTarget(paperRoot);
+      const writes: string[] = [];
+      if (!log.global) writes.push(rel(log.file));
+      else if (verb !== 'status') writes.push('the global session log');
+      if (verb === 'list') writes.push('the global list of papers (made when there is none)');
       return {
         command,
-        summary: 'Report state only.',
+        summary: writes.length === 0
+          ? 'Report state only.'
+          : `Report state only: the paper itself is not changed, and a line is added to the session log${verb === 'doctor' ? ' unless a probe fails' : ''}.`,
         reads: [paper('STATE.json'), '.paper/'],
-        writes: [],
+        writes,
         model: NO_MODEL,
         network: verb === 'doctor' ? ['health probes'] : [],
       };
+    }
   }
+}
+
+/**
+ * What a dry run says of a command whose words the real command refuses (exit
+ * 2, with `line`, the one line it prints): `verb` and `words` as typed, without
+ * the `--dry-run`. The verb never runs, so it reads and writes nothing and
+ * asks no model, no registry and no one.
+ */
+export function refusedAtArguments(verb: string, words: readonly string[], line: string): string {
+  const command = ['pensmith', verb, ...words].map(shellQuote).join(' ');
+  const refused: DryRunStep = { command, summary: `Refused: ${line}`, reads: [], writes: [], model: NO_MODEL, network: 'none' };
+  return renderDryRun(`${LEAD} \`${command}\` would be refused with exit 2 as typed, so it reads, writes and asks nothing.`, refused);
 }
 
 /** What a dry run says of a named step that would ask a model, inside Claude Code: it is refused there, and reads and writes nothing. */

@@ -349,6 +349,18 @@ test('export: a docx or pdf of a text with an image is refused, and nothing is r
   }
 });
 
+test('export: the details of a refused image or formula show no control or format character of the paper', needsTool('pandoc'), async () => {
+  // An escape, a bidirectional override and a joiner in an image's address or a formula would reach the terminal as typed.
+  const odd = (s: string): boolean => /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(s);
+  const image = await pandocRefusal('# Paper\n\n![x](a\u001b[31mb\u202ec\u200dd.png)\n', 'docx');
+  assert.ok(image instanceof ExportError && image.kind === 'invalid-input', String(image));
+  assert.deepEqual(image.details, ['image: a %5B31mb c d.png']);
+  const math = await pandocRefusal('# Paper\n\n$\\input{a\u001b[31mb\u202ec\u200dd}$\n', 'pdf');
+  assert.ok(math instanceof ExportError && math.kind === 'invalid-input', String(math));
+  assert.deepEqual(math.details, ['math: \\input{a [31mb c d} (not math: \\input)']);
+  assert.ok(![...image.details, ...math.details].some(odd), 'no detail holds one');
+});
+
 test('export: a docx still embeds no file for an image written as raw HTML, and fetches nothing', needsTool('pandoc'), async () => {
   const srv = await listen();
   try {
@@ -396,4 +408,23 @@ test('done --format latex: TeX in math that reads a file is refused before the a
   assert.match(r.stdout + r.stderr, /math/i);
   assert.ok(!existsSync(join(root, '.paper', 'gates', 'export.json')), 'no audit was kept: it was refused before');
   assert.ok(!existsSync(join(root, '.paper', 'export')) || readdirSync(join(root, '.paper', 'export')).length === 0);
+});
+
+// TeX's sandbox refuses a path with a part that starts with a dot, and
+// Pandoc writes its input.tex in a folder of the system temporary folder, so
+// a TMPDIR under a dot folder (~/.cache/tmp) made every PDF fail, and fail
+// with the accusation that the paper's math asks TeX to read a file.
+test('done --format pdf: a TMPDIR under a dot folder still makes the PDF, and the PDF names no part of the temporary path', tools(), async () => {
+  const dotted = join(mkdtempSync(join(tmpdir(), 'pensmith-dot-tmp-')), 'home', '.cache', 'tmp');
+  mkdirSync(dotted, { recursive: true });
+  const root = await compiledPaper({
+    title: 'Tidal Barrages',
+    bib: '@article{alpha2019, author = {Alpha, Al}, title = {Barrage Effects}, journal = {K}, year = {2019}, doi = {10.1000/alpha}}\n',
+    sections: [{ slug: 'intro', title: 'Introduction', draft: 'Barrages change estuaries in measurable ways [@alpha2019].\n', sources: ['alpha2019'] }],
+  });
+  const r = runCli(['done', '--yolo', '--raw', '--no-score', '--format', 'pdf'], root, { TMPDIR: dotted });
+  assert.equal(r.status, 0, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  const pdf = join(root, '.paper', 'export', 'DRAFT.pdf');
+  assert.ok(existsSync(pdf), 'the PDF is made');
+  assert.ok(!readFileSync(pdf).toString('latin1').includes('.cache'), 'the PDF names no part of the temporary path');
 });

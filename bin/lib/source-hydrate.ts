@@ -18,23 +18,49 @@
 //     prints those of the work it is about. Only what is recognisably page
 //     furniture, a label or prose may sit above the title, since many real
 //     bylines read as no names at all, and an unread byline is no evidence
-//     that no other work is there;
+//     that no other work is there. A title the text runs together ("ADAM: A
+//     METHOD FORSTOCHASTICOPTIMIZATION") is read by its letters and digits
+//     over whole lines, only when it cannot be read as words;
+//     a DOI that no registry holds is asked again without the link or date
+//     the text ran into it (gluedDoiCuts);
 //   - failing that, by a Crossref title search, whose hit is accepted only
 //     when its whole title heads the PDF in the same way, word for word, and
 //     one of its authors is named in the opening; of several such hits, the
 //     one with most of its authors named, and none when two tie.
 // Whenever the identity is in doubt the PDF is refused, and the user adds the
-// work by its DOI.
+// work by its DOI, or from a .bib entry when the PDF prints no identifier.
 // Jaro-Winkler on titles is not used: it scores "Climate change and mental
 // health" 0.93 against "Climate change and human health".
-// Only the title line leaves the machine for that search; the PDF's text stays
-// local.
+// Only a line that can be the title leaves the machine for that search (a
+// title that wraps is one line, and only a line that could itself be a title's
+// rest is joined to it). The first such line is asked about whatever it reads
+// like, so the authors' line printed above a title can be it, but an
+// institution's name alone ("Department of Physics, University of Somewhere")
+// is not; an address with words of its own can be sent. When no work answers
+// to it, a later line that can be a title and is no byline or affiliation is,
+// three searches at most, and nothing after the title's byline is. An e-mail
+// address, or a sidebar's field ("Keywords: ...") is never sent, alone or
+// joined to a title. Once a title has been taken, a telephone number, an ORCID
+// iD, an address or a funding line in the form of a field, and a masked e-mail
+// address ("jane.roe at example.org") end the list as an e-mail address does,
+// and none of them, a name after an honorific ("Dr. Jane Roe") or a name with
+// an affiliation's number after it ("Jane Roe 1") is joined to a title. A
+// title's own last line that holds the same words is ("Funding: A Review",
+// "Type 2 Diabetes", "Dr. Strangelove Revisited"). A field is joined only when
+// it holds a short question or a subtitle's phrase that names no one, so a
+// sentence in it is not ("Funding: The sponsors had no role in the design of
+// the study"), but one name set as a subject is ("Funding: A Study of Roe", as
+// "A History of Streets"). A name can be joined as well, where a title has its
+// shape: "Jane Roe 2" reads as "World War 2" does, "Mr. Roe" as "Mr. Robot",
+// and "Jane Roe" as "Deep Learning". As the first line, any of them is asked
+// about, as any first line is.
+// The PDF's text stays local.
 
 import { search as crossrefSearch } from './sources/crossref.js';
 import { candidateFromRecord } from './sources/record-candidate.js';
 import { failureList, LISTED_EDITION_ADVICE, registryList, resolveId } from './verify/resolve.js';
 import { escapeRe, upperBound } from './citation-grammar.js';
-import { arxivFromDoi, arxivIdsIn, bareArxivId, doisIn, normalizeDoi, sameDoi } from './doi.js';
+import { arxivFromDoi, arxivIdsIn, bareArxivId, doisIn, gluedDoiCuts, normalizeDoi, sameDoi } from './doi.js';
 import { normalizeForFuzzy } from './fuzzy.js';
 import { nfkcNormalize } from './normalize.js';
 import { firstString, SearchUnavailableError } from './sources/work-record.js';
@@ -59,7 +85,8 @@ export type Hydration =
   | { kind: 'found'; candidate: SourceCandidate; via: string }
   /** The registry answered the DOI with a different work's record. */
   | { kind: 'mismatch'; requested: string; returned: string }
-  | { kind: 'none'; reason: string };
+  /** `unregistered`: every registry asked says it holds no such DOI (not that it could not say, or has nothing to read). */
+  | { kind: 'none'; reason: string; unregistered?: true };
 
 /**
  * The record for `doi` from the registries Pass 1 asks, accepted only when it
@@ -77,7 +104,7 @@ export async function hydrateDoi(doi: string): Promise<Hydration> {
   }
   const r = await resolveId({ kind: 'doi', raw: norm, value: norm, shown: `DOI ${norm}` });
   if (r.kind === 'not_found') {
-    return { kind: 'none', reason: `no registry holds DOI ${norm} (${registryList(r.registries)} have no record of it)` };
+    return { kind: 'none', reason: `no registry holds DOI ${norm} (${registryList(r.registries)} have no record of it)`, unregistered: true };
   }
   if (r.kind === 'no_metadata') {
     return {
@@ -241,38 +268,302 @@ function titleSpans(title: string, block: readonly string[]): Array<[number, num
 }
 
 /**
- * Whether `c` is the work whose title and byline head the PDF: its whole
- * title is printed as whole lines of the title block (`spans`, titleSpans of
- * its title), and either one of its authors is named in the BYLINE_LINES
- * opening lines after it, with nothing above it showing that another work
- * heads the PDF, or its byline is printed right above it. A work with no
- * personal author has no byline, so its title must be the block's first
- * title line, with only page furniture above it.
+ * Where `title` is printed as whole lines of the title block, read by its
+ * letters and digits alone: titleSpans, for a PDF whose text runs the title's
+ * words together ("ADAM: A METHOD FORSTOCHASTICOPTIMIZATION", "Multiplescl
+ * erosispatients...") or sets a formula's numbers on lines of their own. The
+ * lines are whole and in order and every character of the title is printed, so
+ * a title that prints another number is another title, and one quoted inside
+ * another is not this paper's. A title that wraps over any number of lines
+ * counts: the block is TITLE_BLOCK_LINES long.
  */
-function titleHeadsPdf(
-  c: NamedWork,
-  spans: ReadonlyArray<readonly [number, number]>,
-  block: readonly string[],
-  opening: readonly string[],
-): boolean {
+function titleRunSpans(title: string, block: readonly string[]): Array<[number, number]> {
+  const want = runKey(title);
+  const spans: Array<[number, number]> = [];
+  if (!want) return spans;
+  for (let i = 0; i < block.length; i++) {
+    if (!runKey(block[i]!)) continue;
+    let got = '';
+    for (let k = i; k < block.length; k++) {
+      got += runKey(block[k]!);
+      if (got === want) {
+        spans.push([i, k]);
+        break;
+      }
+      if (!want.startsWith(got)) break;
+    }
+  }
+  return spans;
+}
+
+/**
+ * Where `title` is printed in the title block, and whether it is read by its
+ * letters and digits (titleRunSpans) rather than as words on lines
+ * (titleSpans): only a title that is not printed as lines is read the second
+ * way, so a PDF whose words can be read is judged as it always was.
+ */
+function printedTitle(title: string, block: readonly string[]): PrintedTitle {
+  let byTitle = printedTitlesOf.get(block);
+  if (byTitle === undefined) {
+    byTitle = new Map();
+    printedTitlesOf.set(block, byTitle);
+  }
+  let read = byTitle.get(title);
+  if (read === undefined) {
+    const spans = titleSpans(title, block);
+    read = spans.length > 0 ? { spans, glued: false } : { spans: titleRunSpans(title, block), glued: true };
+    byTitle.set(title, read);
+  }
+  return read;
+}
+
+/** Where a title is printed in the title block (`spans`), and whether it is read by its letters (`glued`): printedTitle. */
+interface PrintedTitle {
+  spans: ReadonlyArray<readonly [number, number]>;
+  glued: boolean;
+}
+
+// What printedTitle read of each title, for each title block, as familyKeysOf is
+// kept: a title found by more than one search is asked about again, and the
+// reading depends only on the title and the block.
+const printedTitlesOf = new WeakMap<readonly string[], Map<string, PrintedTitle>>();
+
+/**
+ * Whether `c` is the work whose title and byline head the PDF: its whole
+ * title is printed as whole lines of the title block (printedTitle), and
+ * either one of its authors is named in the BYLINE_LINES opening lines after
+ * it (wordsAfter), with nothing above it showing that another work heads the
+ * PDF, or its byline is printed right above it. A work with no personal
+ * author has no byline, so its title must be the block's first title line,
+ * with only page furniture above it.
+ */
+function titleHeadsPdf(c: NamedWork & { title: string }, block: readonly string[], opening: readonly string[]): boolean {
+  const { spans, glued } = printedTitle(c.title, block);
   const hasAuthors = (c.names ?? []).some((n) => n.family);
   return spans.some(([first, last]) => {
     if (!hasAuthors) return titleLike(block[first]!) && block.slice(0, first).every(furniture);
-    if (shareNamed(c, wordsAfter(block, opening, last)) > 0) return !anotherWorkAbove(c, block, first);
+    if (shareNamed(c, wordsAfter(c, block, opening, last, glued)) > 0) return headsAlone(c, block, first, last);
     return bylineAbove(c, block, first, opening[last + 1]);
   });
 }
 
 /**
+ * Whether `c`'s title, printed on lines `first` to `last` of `block`, heads the
+ * PDF alone: no other work's above it (anotherWorkAbove), and no longer title
+ * that it is the start of (titleGoesOn).
+ */
+function headsAlone(c: NamedWork, block: readonly string[], first: number, last: number): boolean {
+  return !anotherWorkAbove(c, block, first) && !titleGoesOn(c, block, last);
+}
+
+/**
+ * Whether the title printed up to line `last` of `block` goes on in the line
+ * under it, so that what is printed is a longer title and not the whole of
+ * `c`'s: the next line that is no mark (markLine: an affiliation number or
+ * letter set on a line of its own) or word that joins a byline ("by") could
+ * itself be title text. A part's, a volume's or an edition's marker ("Part
+ * II", "Volume 2", a year) goes on whatever else it reads like. Any other line
+ * of any length (a word as short as "Redux" too) is title text unless it is a
+ * notice's heading, a sidebar's field, a label (labelAlone, a series' or a
+ * report's among them), an affiliation (an institution's name),
+ * a contact address, a date, a citation line or an abstract heading, or a
+ * byline: names that are surely names (certainNamesNoTitle) or that give one of
+ * `c`'s authors without any word of a title (namesItsAuthors). A title that is
+ * whole is followed by its byline, a label, a date, an affiliation or the
+ * abstract; an extended version, a part or an annual edition prints an earlier
+ * work's whole title as its first line ("Graph signals on sensor networks" /
+ * "A survey for 2020"). A label that is only article-type words ("Case Study",
+ * "Systematic Review") cannot be told from "Original Article", which is not a
+ * title's continuation, and is passed over as one is.
+ */
+function titleGoesOn(c: NamedWork, block: readonly string[], last: number): boolean {
+  let at = last + 1;
+  while (at < block.length && (markLine(block[at]!) || BYLINE_JOINER.test(block[at]!))) at++;
+  const next = block[at];
+  if (next === undefined) return false;
+  if (PART_MARKER.test(next) || YEAR_LINE.test(next)) return true;
+  return (
+    titleLike(next, 1) &&
+    !headingAlone(next) &&
+    !sidebarField(next) &&
+    !next.includes('@') &&
+    !labelAlone(next) &&
+    !affiliationLine(next) &&
+    !DATE_LINE.test(next) &&
+    !CITE_LABEL.test(next) &&
+    !ABSTRACT_START.test(next) &&
+    !namesItsAuthors(c, next) &&
+    // A subject's or a venue's name set as "Current Trends and Directions" reads as two names: it is a label, not a byline.
+    !(certainNamesNoTitle(next) && !label(next))
+  );
+}
+
+/**
+ * Whether `line` is a notice's or a supplement's heading with no text of a
+ * title after it ("Erratum", "Supplementary Material", "Online Appendix to"):
+ * a label. A heading that goes on ("A reply to Roe", "Comment on Roe et al.",
+ * "Correction to: <title>") has words of its own, which are title text under a
+ * title as a subtitle is.
+ */
+function headingAlone(line: string): boolean {
+  if (SUPPLEMENT_HEADING.test(line) || SUPPLEMENT_TO.test(line)) return true;
+  const notice = NOTICE.exec(line);
+  return notice !== null && !/\p{L}/u.test(line.slice(notice[0].length));
+}
+
+// A year: 1500 to 2099.
+const YEAR = String.raw`(?:1[5-9]|20)\d\d`;
+// A part's, a volume's, a chapter's or an edition's marker alone on its line
+// ("Part II", "Part 2", "Volume 2", "Vol. 2", "Book 3"): what sets the work
+// under it apart from the one titled by the line above. So does a year alone
+// on its line (YEAR_LINE, "2020").
+const PART_MARKER = /^\W*(?:part|volume|vol|book|chapter|section|edition)\.?\s*(?:\d{1,3}|[ivxlc]{1,6})\W*$/i;
+const YEAR_LINE = new RegExp(String.raw`^\W*${YEAR}\W*$`);
+// The words that join a byline's lines ("by", "and", "et al"), set alone on a line.
+const BYLINE_JOINER = /^\W*(?:by|and|et al)\W*$/i;
+
+/** Whether `line` holds no word, only marks ("1,2*", "a,b", "†", "3"): the affiliation marks of a byline, set on a line of their own. A year is not one. */
+function markLine(line: string): boolean {
+  return !YEAR_LINE.test(line) && !/\p{L}{2}/u.test(line);
+}
+
+// The words a line of names holds that are no name: "and", "by", "et al".
+const NAME_JOINERS = new Set(['and', 'by', 'et', 'al']);
+
+/**
+ * Whether `line` is a byline that names one of `c`'s authors: names that are
+ * surely names (surelyNamesOf), one of them an author's; or, where no rule
+ * reads the line as names (pdf.js ran them together, "IlsaVelmora"; they are
+ * set with no comma between, with "et al." and a collaboration after them), a
+ * line that names one of `c`'s authors by a change of case or as a word
+ * (namedIn) and holds nothing a title does: no word of a title (TITLE_WORDS),
+ * no lower case word but a particle or a joiner of names, and, past four
+ * words, the names of two of `c`'s authors; or names followed by what a byline
+ * prints after them, or joined by another language's "and" (bylineWithMore). A
+ * line that only names an author ("A reply to Roe", "Comment on Roe et al.") is
+ * a title's own.
+ */
+function namesItsAuthors(c: NamedWork, line: string): boolean {
+  const byline = bylineOf(line);
+  if (byline !== undefined && surelyNamesOf(byline.names) && byline.names.some((n) => shareNamed(c, bylineWords(n)) > 0)) return true;
+  const words = (line.match(/\p{L}[\p{L}'’.-]*/gu) ?? []).map((w) => w.replace(/[.'’-]+$/u, ''));
+  const isName = (w: string): boolean => {
+    const lower = w.toLowerCase();
+    return NAME_JOINERS.has(lower) || (/^\p{Ll}/u.test(w) ? PARTICLE.test(w) : !TITLE_WORDS.has(lower));
+  };
+  if (words.every(isName) && (words.length <= 4 ? namedIn(c, [line]) : namedKeys(c, [line]).length >= 2)) return true;
+  return bylineWithMore(c, line);
+}
+
+// What a byline sets before its names, besides "by".
+const BYLINE_LEAD = /^\W*(?:[Ww]ritten\s+by|[Bb]y|[Pp]ar|[Pp]or)\s+/u;
+// The words that join two names as "and" does, in the languages bylines are set in.
+const AND_WORDS = 'und|en|och|og|ve|et';
+// The words that stand for the names a byline leaves out, after "and".
+const OTHERS_WORDS = 'others|colleagues';
+// Those words and "with", which joins two names as well.
+const JOINED_BY = new RegExp(String.raw`\s(?:${AND_WORDS}|with)(?=\s)`, 'gu');
+// The kinds of group that authors write for, or that a paper is signed by.
+const GROUP = '(?:[Cc]ollaborations?|[Cc]onsortium|[Tt]eam)';
+const WRITTEN_FOR = `(?:${GROUP}|(?:[Ww]orking|[Ss]tudy)\\s+[Gg]roup|[Ii]nvestigators)`;
+// The same set in capitals, as a byline in capitals sets it after "on behalf of".
+const WRITTEN_FOR_CAPITALS = '(?:COLLABORATIONS?|CONSORTIUM|TEAM|(?:WORKING|STUDY)\\s+GROUP|INVESTIGATORS)';
+// "the" and a group's name, which starts with a capital: "the ATLAS", "the Global Burden of Disease".
+const THE_NAMED = String.raw`the\s+[^\s\p{Ll}]\S*\s+(?:(?:[^\s\p{Ll}]\S*|of|for|and)\s+){0,7}`;
+// What a byline prints after its names, to the line's end: "on behalf of the
+// ATLAS Collaboration", "for the XYZ Collaboration", "and the XYZ team",
+// "on behalf of all the authors", "(eds.)", "corresponding author", "supervised
+// by John Doe", whose supervisor is the one group captured. A group has a name
+// in capitals, so "and the history of the XYZ team" and "and the Committee" are
+// none of them.
+const BYLINE_TAIL = new RegExp(
+  String.raw`[\s,;(]+(?:` +
+    [
+      String.raw`on\s+behalf\s+of\s+(?:${THE_NAMED}(?:${WRITTEN_FOR}|${WRITTEN_FOR_CAPITALS})|all\s+(?:the\s+)?authors)`,
+      String.raw`(?:(?:for|and|with)\s+)?${THE_NAMED}${WRITTEN_FOR}`,
+      String.raw`(?:[Ee]ds?|[Ee]ditors?)`,
+      String.raw`(?:the\s+)?corresponding\s+authors?`,
+      String.raw`supervised\s+by\s+(\p{Lu}.*)`,
+    ].join('|') +
+    String.raw`)\W*$`,
+  'u',
+);
+// The tail that stands for names the byline leaves out: "and others", "and colleagues".
+const OTHERS_TAIL = new RegExp(String.raw`[\s,;]+(?:and|&)\s+(?:${OTHERS_WORDS})\W*$`, 'u');
+// The lower-case words of those patterns, for a byline set in capitals. The joiners and the words for names left out are the ones JOINED_BY and
+// OTHERS_TAIL read; a word that BYLINE_LEAD or BYLINE_TAIL reads is listed here by hand.
+const CAPITAL_BYLINE_WORDS = new RegExp(
+  String.raw`\b(?:written by|by|par|por|${AND_WORDS}|and|with|on behalf of(?: all(?: the)? authors)?|for|of|the|${OTHERS_WORDS}|corresponding authors?|supervised by)\b`,
+  'giu',
+);
+// A paper signed by a group called after one person: "The Roe Collaboration".
+const GROUP_BYLINE = new RegExp(String.raw`^\W*[Tt]he\s+([^\s\p{Ll}]\S*)\s+${GROUP}\W*$`, 'u');
+
+/** The names `line`, read as `byline` (bylineOf), prints as a byline, or the one it is as a signature ("J. Roe"), else undefined. */
+function namesOrSignature(line: string, byline: Byline | undefined): string[] | undefined {
+  return byline?.names ?? (signature(line) ? [line] : undefined);
+}
+
+/** The names `text` prints as a byline or a signature (namesOrSignature) when they are surely names (surelyNamesOf), else undefined. */
+function sureNames(text: string): string[] | undefined {
+  const names = namesOrSignature(text, bylineOf(text));
+  return names !== undefined && surelyNamesOf(names) ? names : undefined;
+}
+
+/**
+ * Whether `line` starts with names, one of them an author of `c`, and prints
+ * nothing else but what a byline does: a lead before them (BYLINE_LEAD),
+ * another language's "and" between them (JOINED_BY), and a tail after them
+ * (BYLINE_TAIL, whose supervisor must read as a name, and OTHERS_TAIL); or is
+ * the name of a group called after an author (GROUP_BYLINE). A title can start
+ * with an author's name too ("Roe and Doe revisited", "Roe with Applications",
+ * "Roe Theorem for the Plane"), so any other words after the names make the line a title's, each name must be set
+ * with a given name or initials, and the author's is a name's last word.
+ * "Jane Roe with Deep Graphs" and "Jane Roe en Nueva York" read as two names
+ * do, so names joined by such a word must hold two of `c`'s authors, and
+ * "Revisiting Roe and others" reads as "Jane Roe and others" does, so before
+ * "and others" one name counts only with initials.
+ */
+function bylineWithMore(c: NamedWork, line: string): boolean {
+  const cased = /\p{Ll}/u.test(line) ? line : line.replace(CAPITAL_BYLINE_WORDS, (w) => w.toLowerCase());
+  const group = GROUP_BYLINE.exec(cased)?.[1];
+  if (group !== undefined) return shareNamed(c, bylineWords(group)) > 0;
+  const supervisor = BYLINE_TAIL.exec(cased)?.[1];
+  if (supervisor !== undefined && sureNames(supervisor) === undefined) return false;
+  const more = cased.replace(BYLINE_LEAD, '').replace(BYLINE_TAIL, '');
+  const run = more.replace(OTHERS_TAIL, '');
+  const listed = run.replace(/\s+et al\b\.?/iu, '');
+  const text = listed.replace(JOINED_BY, ' and');
+  const othersTail = run !== more;
+  const joinedByWord = text !== listed;
+  const names = sureNames(text);
+  if (names === undefined) return false;
+  const parts = names.map((n) => n.split(/\s+/).filter((t) => !/^\p{Ll}$/u.test(t)));
+  if (othersTail && names.length < 2 && !parts[0]!.some((t) => INITIALS.test(t))) return false;
+  const family = (tokens: readonly string[]): string => tokens.filter((t) => !INITIALS.test(t)).at(-1) ?? '';
+  const authors = parts.filter((tokens) => shareNamed(c, bylineWords(family(tokens))) > 0).length;
+  return parts.every((tokens) => tokens.length >= 2) && authors >= (joinedByWord ? 2 : 1);
+}
+
+/** The BYLINE_LINES opening lines after line `last`, where the byline of a title printed on lines up to `last` is. */
+function bylineLinesAfter(opening: readonly string[], last: number): string[] {
+  return opening.slice(last + 1, last + 1 + BYLINE_LINES);
+}
+
+/**
  * The words of the BYLINE_LINES opening lines after line `last`, where a
  * title's byline is printed. Those before the abstract are read as a byline
- * (bylineWords); an abstract's words are read as printed.
+ * (bylineWords); an abstract's words are read as printed. Where the title was
+ * read by its letters (`glued`, printedTitle), the PDF may have run the byline
+ * together too ("AnnaLindqvist"), so each of `c`'s family names that the lines
+ * set off by a change of case (namedKeys) is a word as well.
  */
-function wordsAfter(block: readonly string[], opening: readonly string[], last: number): Set<string> {
-  const lines = opening.slice(last + 1, last + 1 + BYLINE_LINES);
+function wordsAfter(c: NamedWork, block: readonly string[], opening: readonly string[], last: number, glued: boolean): Set<string> {
+  const lines = bylineLinesAfter(opening, last);
   const inBlock = Math.max(0, Math.min(lines.length, block.length - last - 1));
   const out = bylineWords(lines.slice(0, inBlock).join('\n'));
   for (const w of nameWords(lines.slice(inBlock).join('\n'))) out.add(w);
+  if (glued) for (const k of namedKeys(c, lines)) out.add(k);
   return out;
 }
 
@@ -361,7 +652,7 @@ function bylineAbove(c: NamedWork, block: readonly string[], first: number, afte
 // The start of a numbered reference: "[1] ", "1. ", "12) ".
 const REFERENCE_START = /^\s*(?:\[\d+\]|\d+[.)]\s)/;
 // The year a reference prints: "1921", "2014b".
-const REF_YEAR = String.raw`(?:1[5-9]|20)\d\d[a-z]?`;
+const REF_YEAR = `${YEAR}[a-z]?`;
 // A reference's year as a word of its own.
 const YEAR_TOKEN = new RegExp(`^${REF_YEAR}$`);
 // A reference's venue, volume or year: "13(2)", "pp. 22", "vol. 13", ", 2011."
@@ -501,6 +792,27 @@ function label(line: string): boolean {
   return labelled;
 }
 
+// A series' or a report's label, with its number, or an article type that no label list holds, set alone on a line: "Working Paper", "Working Paper No. 12",
+// "Technical Report No. 12", "Extended Abstract", "Letter to the Editor".
+const SERIES_LABEL = new RegExp(
+  String.raw`^\W*(?:working paper|discussion paper|research report|technical report|extended abstract|letters? to the editors?)(?:\s*(?:no\.?|number|#)?\s*\d+(?:[/-]\d+)?)?\W*$`,
+  'i',
+);
+
+/**
+ * Whether `line` is a label that nothing under a title reads as the rest of
+ * it: its words are all ones that labels print (label), none of them a joining
+ * word, or it is a badge ("Check for updates"), or a series' or a report's
+ * label (SERIES_LABEL). "Original Article" is one. "A survey for 2020" is made
+ * of the same kind of words and the joining "a" and "for": a subtitle, and not
+ * a label.
+ */
+function labelAlone(line: string): boolean {
+  if (/^\W*check for updates\W*$/i.test(line) || SERIES_LABEL.test(line)) return true;
+  // The line as extracted, with no NFC and no 's strip: a joining word that a combining mark splits does not count here, as before.
+  return label(line) && !(line.match(/[\p{L}\p{N}]+/gu) ?? []).some((t) => JOINING.has(normalizeForFuzzy(t)));
+}
+
 // Affiliation marks set against a name: digits, superscripts, symbols.
 const AFFILIATION_MARKS = /[\p{N}*∗†‡§¶✉#]/gu;
 // Initials ("S.", "J.-P.", "C").
@@ -566,6 +878,20 @@ function bylineNames(line: string): string[] | undefined {
   return named >= 2 ? names : undefined;
 }
 
+// A month's name or abbreviation, and the space after it ("June ", "Jun. ").
+const MONTH = String.raw`(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+`;
+// A journal's citation line, as a whole line: "Atmos. Chem. Phys., 20, 1–13, 2020".
+const JOURNAL_CITATION_LINE = String.raw`^[^\s,\d][^,\d]{1,60},\s*\d{1,4}(?:\s*\(\d+\))?,\s*[a-z]?\d+(?:\s*[-–—]\s*[a-z]?\d+)?,\s*${YEAR}\W*$`;
+// The place and dates of a conference, as a whole line: "Minneapolis, Minnesota, June 2 - June 7, 2019."
+const CONFERENCE_PLACE_DATES_LINE = String.raw`^[^\s,\d][^,\d]{1,40},\s*[^\s,\d][^,\d]{1,40},\s*${MONTH}\d{1,2}(?:\s*[-–—]\s*(?:${MONTH})?\d{1,2})?,\s*${YEAR}\W*$`;
+// The banners "RESEARCH ARTICLE" and "Open access, freely available online", as whole lines.
+const BANNER_LINES = String.raw`^\W*research\s*article\W*$|^\W*open access\b[^.]*\bfreely available online\W*$`;
+// A date on a line of its own, as a whole line: "January 21, 2022", "21 January 2022", "2022-01-21", "21.01.2022", "(Dated: January 21, 2022)".
+const DATE_LINE = new RegExp(
+  String.raw`^\W*(?:dated?\s*:\s*)?(?:(?:\d{1,2}\s+)?${MONTH}(?:\d{1,2},?\s*)?${YEAR}|${YEAR}[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-]${YEAR})\W*$`,
+  'i',
+);
+
 // Lines on a first page that are not the title: links, licences, journal
 // furniture ("Neural Networks 61 (2015) 85–117", "Contents lists available
 // at ScienceDirect", "Published as a conference paper at ICLR 2019",
@@ -573,9 +899,21 @@ function bylineNames(line: string): string[] | undefined {
 // 36(1), 2020", "Advance Access Publication Date"), templates' headers
 // ("Noname manuscript No.", "Typeset using LATEX"), a permission notice, the
 // editor who handled the paper (EDITED_BY, "... handled this article"),
-// identifiers, a manuscript's running head ("Running head: DEEP LEARNING").
-const NOT_A_TITLE =
-  /^\W*(?:running (?:head|title)|short title)\s*:|https?:\/\/|www\.|©|\bcopyright\b|\blicen[cs]e|\bdoi\b|\barxiv\b|\bissn\b|\bpreprint\b|\bjournal of\b|\bproceedings\b|\bvol(?:ume)?\.?\s*\d|\bpp\.\s*\d|\d\s*\((?:1[89]|20)\d\d\)|\((?:1[89]|20)\d\d\)[\s,.:;]*\d|\breceived\b|\baccepted\b|\bsciencedirect\b|\bcontents lists available\b|\bpublished (?:as|in|online|by)\b|\bunder review\b|\bto appear in\b|\bpage \d+ of \d+\b|\bnoname manuscript\b|\bwill be inserted by the editor\b|\btypeset using\b|^\W*draft version\b|\bauthor manuscript\b|\bhereby grants?\b|\bgrants? permission\b|\bproper attribution\b|^\W*special (?:issue|section)\b|\bthis (?:article|paper) is part of\b|^\W*retracted article\W*$|^\W*\d+\W*$|\bhandled (?:this|the) (?:article|paper|manuscript)\b|\b\d+\s*\(\s*\d+(?:\s*[-–]\s*\d+)?\s*\)\s*[,:]|\bpublication date\b|\badvance access\b|\b[a-z0-9-]+\.(?:com|org|net|edu|gov)\//i;
+// identifiers, a manuscript's running head ("Running head: DEEP LEARNING"), and,
+// each as a whole line, a journal's citation line ("Atmos. Chem. Phys., 20,
+// 1–13, 2020"), the place and dates of a conference ("Minneapolis, Minnesota,
+// June 2 - June 7, 2019."), and the banners "RESEARCH ARTICLE" and "Open
+// access, freely available online". A title that holds such words is not one:
+// each pattern runs from the start of its line to the end.
+const NOT_A_TITLE = new RegExp(
+  [
+    String.raw`^\W*(?:running (?:head|title)|short title)\s*:|https?:\/\/|www\.|©|\bcopyright\b|\blicen[cs]e|\bdoi\b|\barxiv\b|\bissn\b|\bpreprint\b|\bjournal of\b|\bproceedings\b|\bvol(?:ume)?\.?\s*\d|\bpp\.\s*\d|\d\s*\((?:1[89]|20)\d\d\)|\((?:1[89]|20)\d\d\)[\s,.:;]*\d|\breceived\b|\baccepted\b|\bsciencedirect\b|\bcontents lists available\b|\bpublished (?:as|in|online|by)\b|\bunder review\b|\bto appear in\b|\bpage \d+ of \d+\b|\bnoname manuscript\b|\bwill be inserted by the editor\b|\btypeset using\b|^\W*draft version\b|\bauthor manuscript\b|\bhereby grants?\b|\bgrants? permission\b|\bproper attribution\b|^\W*special (?:issue|section)\b|\bthis (?:article|paper) is part of\b|^\W*retracted article\W*$|^\W*\d+\W*$|\bhandled (?:this|the) (?:article|paper|manuscript)\b|\b\d+\s*\(\s*\d+(?:\s*[-–]\s*\d+)?\s*\)\s*[,:]|\bpublication date\b|\badvance access\b|\b[a-z0-9-]+\.(?:com|org|net|edu|gov)\/`,
+    JOURNAL_CITATION_LINE,
+    CONFERENCE_PLACE_DATES_LINE,
+    BANNER_LINES,
+  ].join('|'),
+  'i',
+);
 
 // The verbs of the editor who handled a paper ("Communicated by ...", "Edited
 // by ..."), and the labels of a journal's editors and reviewers ("Editor",
@@ -585,14 +923,246 @@ const EDITOR_WORDS = 'editors?(?:-in-chief)?|reviewers?';
 // The editor who handled a paper ("Communicated by ...", "Edited by ...").
 const EDITED_BY = new RegExp(String.raw`^\W*(?:${HANDLED_BY}) by\b`, 'i');
 
-/** Whether `line` can be a title: 8 to 300 characters, and not page furniture. */
-function titleLike(line: string): boolean {
-  return line.length >= 8 && line.length <= 300 && !NOT_A_TITLE.test(line) && !EDITED_BY.test(line);
+/** Whether `line` can be a title: `min` (8) to 300 characters, and not page furniture. */
+function titleLike(line: string, min = 8): boolean {
+  return line.length >= min && line.length <= 300 && !NOT_A_TITLE.test(line) && !EDITED_BY.test(line);
 }
 
-/** The PDF's likely title line, if any: the first line in `lines` that can be a title. */
-function titleLine(lines: readonly string[]): string | undefined {
-  return lines.find(titleLike);
+// A line of one short word is a journal's name ("sustainability") or a label, not a title.
+const ONE_SHORT_WORD = /^\S{1,20}$/;
+// A word of lower case letters of its own: the "of", "for" or "and" that a title's words are set with and a line of names has none of.
+const LOWER_CASE_WORD = /(?:^|[\s(])\p{Ll}{2,}(?=[\s,.:;)]|$)/u;
+/** How many lines of a PDF are asked about as its title. */
+const TITLE_SEARCHES = 3;
+
+/** A line of the title block that is asked about as the PDF's title, with the lines it wraps over (`first` to `last`). */
+interface SearchedTitle {
+  title: string;
+  first: number;
+  last: number;
+}
+
+// The words of a field that a title can start with as well ("Funding: A Review"): CONTACT_FIELD reads them as a field, WORDED_FIELD reads what they hold.
+const FIELD_WORDS = 'address|funding|affiliations?|acknowledg(?:e)?ments?';
+// A telephone number, an ORCID iD, an address or a funding line in the form of
+// a field ("Tel: +1 555 0100", "Phone +1 555 0100", "ORCID: 0000-0002-1825-0097",
+// "Address: 12 Main street", "Funding: none"). A bare "Address" or "Mobile" can
+// start a title's last line ("Address Terms in Spanish", "Mobile 5G Networks"),
+// so a field has its colon, or a telephone number its plus sign or its area code
+// in brackets.
+const CONTACT_FIELD = new RegExp(
+  String.raw`^\W*(?:(?:tel(?:ephone)?|phone|fax|mobile)\b(?:\s*[:.]\s*\+?\(?\d|\s*\+\d|\s*\(\d{3}\))|(?:orcid(?:\s*id)?|${FIELD_WORDS})\s*:|orcid\b.*\d{4}-\d{4}-\d{4}-\d{3}[\dX])`,
+  'iu',
+);
+// An e-mail address written so that a crawler does not read it, in lower case as addresses are, ending in a word of
+// letters: "jane.roe at example.org", "jane.roe [at] example.org", "roe (at) example (dot) org". A number is none
+// ("collisions at 5.02 TeV"), nor is a capitalised word ("A Look at Node.js").
+const MASKED_EMAIL = /(?<![\p{L}\p{N}._-])[\p{Ll}\p{N}._-]+\s*(?:[(\[{]at[)\]}]|\s+at\s+)\s*(?:[\p{Ll}\p{N}-]+\s*(?:[(\[{]dot[)\]}]|\s+dot\s+|\.)\s*)+\p{Ll}{2,24}(?![\p{L}\p{N}])/u;
+// "look at" before a site that a lower-case word follows ("users look at example.org pages"): a sentence's, where MASKED_EMAIL reads an address.
+const LOOK_AT = /(?<![\p{L}\p{N}._-])look(?:s|ed|ing)?\s+at\s+(?=[\p{Ll}\p{N}-]+(?:\.[\p{Ll}\p{N}-]+)+\s+\p{Ll})/gu;
+// A field whose word also starts a title with a subtitle ("Funding: A Review"), with what it holds.
+const WORDED_FIELD = new RegExp(String.raw`^\W*(?:${FIELD_WORDS})\s*:\s*(.*)$`, 'iu');
+// What such a field holds that subtitleValue would take for a title's words: a funder or another body, thanks. A number, a comma, a semicolon or an address is no word, and subtitleValue refuses it already.
+const FIELD_VALUE =
+  /\b(?:grants?|gifts?|awards?|fund(?:s|ed|ing)?|fellowships?|scholarships?|support(?:s|ed)?|foundations?|council|ministry|agency|trust|company|group|office|society|association|network|program(?:me)?|project|commission|board|bank|union|organi[sz]ation|national|inc|ltd|gmbh|none|thanks?|grateful|we|authors?)\b/iu;
+// The words titles end a phrase with ("A Review", "Forms and Functions"). "Practice" is one only after another ("Theory and Practice"): alone, it is a doctor's address.
+const SUBTITLE_NOUN =
+  '(?:reviews?|surveys?|theor(?:y|ies)|stud(?:y|ies)|histor(?:y|ies)|overview|analysis|introduction|perspectives?|framework|models?|guide|primer|approach|comparison|critique|synthesis|taxonomy|typology|forms?|functions?|causes|consequences|patterns|trends)';
+// A phrase of such a word and nothing before it but an article and a word like "systematic", with what it is of: "A Review", "A History of Streets".
+const SUBTITLE = new RegExp(
+  String.raw`^(?:(?:an?|the)\s+)?(?:(?:systematic|critical|comparative|literature|case|brief|short|general|historical|empirical|theoretical)\s+)*${SUBTITLE_NOUN}(?:\s+(?:and|&)\s+(?:${SUBTITLE_NOUN}|practices?))?(?:\s+(?:of|in|for|on)\s+(\S.*))?$`,
+  'iu',
+);
+// A question a title asks: "Does It Matter?", "How Science Pays".
+const QUESTION = /^(?:how|why|what)\s|\?\W*$/iu;
+// The words a subtitle has at most.
+const SUBTITLE_MAX_WORDS = 8;
+// An honorific before a name ("Dr. Jane Roe"), one that a byline sets ("Dr.", "Prof.") or another.
+const HONORIFIC = /^\W*(?:(Dr|Prof)|Mr|Mrs|Ms|Mx)\.\s+(?=\p{Lu})/u;
+// The words of a title after a name in it ("Dr. Strangelove Revisited").
+const NAMED_TITLE_END = /\s(?:Revisited|Reconsidered|Reloaded|Redux|Returns|Explained)\b/u;
+// The affiliation marks that end a name: a number set against it ("Jane Roe1", "Roe²"), a list of them ("Jane Roe 1,2"), one with a mark or a
+// comma after it, or a lone one that a list of affiliations starts with ("Jane Roe 1"). Any other lone number is a title's ("World War 2").
+const NAME_MARKS = /\p{L}(?:\p{No}|\s*\d{1,2}(?!\d)(?=\s*[,;*∗†‡§¶&\d]|\s+and\b)|\d{1,2}(?!\d)|\s+1\d?(?!\d))[\s,;*∗†‡§¶&\p{No}\d]*(?:\band\s*)?$/u;
+
+/** Whether `line` is a contact address (an e-mail address, masked or not) or a contact field (CONTACT_FIELD): none of it is part of a title. */
+function contactLine(line: string): boolean {
+  return line.includes('@') || MASKED_EMAIL.test(line) || CONTACT_FIELD.test(line);
+}
+
+/**
+ * Whether `text`, what a subtitle asks or is about ("Streets", "How Science
+ * Pays"), is set as a title's words are and names no one: words alone, with no
+ * mark between them, no lower case word but a title's own (a sentence has
+ * others: "How Roe helped"), no "by" or "with", and no two words, side by side
+ * or joined by "and", that read as a name ("the Work of Jane Roe", "Roe and
+ * Doe"). "Deep Learning" reads as a name does, and is taken for one.
+ */
+function titleWordsOnly(text: string): boolean {
+  const words = text.split(/\s+/);
+  const small = (w: string): boolean => TITLE_WORDS.has(w.toLowerCase()) || /^(?:an?|it)$/i.test(w);
+  if (words.some((w) => !/^\p{L}[\p{L}'’-]*$/u.test(w) || /^(?:by|with)$/i.test(w) || (/^\p{Ll}/u.test(w) && !small(w)))) return false;
+  const run = words.filter((w) => !/^and$/i.test(w));
+  return !run.some((w, i) => i > 0 && !small(run[i - 1]!) && !small(w) && surelyNames(`${run[i - 1]!} ${w}`));
+}
+
+/**
+ * Whether `value`, what a field holds after its colon, is a title's subtitle:
+ * a short question (QUESTION) or a phrase that one of a subtitle's words
+ * carries (SUBTITLE), and no one's name in either (titleWordsOnly). A sentence
+ * that holds such a word is the field's ("The sponsors had no role in the
+ * design of the study"), and so is a name before one ("Jane Roe Review"). One
+ * name alone reads as a subject does, so "A Study of Roe" is taken for a
+ * subtitle, as "A History of Streets" is.
+ */
+function subtitleValue(value: string): boolean {
+  const text = value.replace(/[\s.!?*]+$/u, '');
+  if (text.split(/\s+/).length > SUBTITLE_MAX_WORDS) return false;
+  if (QUESTION.test(value)) return titleWordsOnly(text);
+  const phrase = SUBTITLE.exec(text);
+  return phrase !== null && (phrase[1] === undefined || titleWordsOnly(phrase[1]));
+}
+
+/**
+ * Whether `line` holds no contact address or field (contactLine), or what it
+ * holds of one is a title's words: "users look at example.org pages", or a
+ * field's word before a subtitle ("Funding: A Review", "Address: Forms and
+ * Functions"). A value that cannot be told from a subtitle ("Funding: Science
+ * Europe", "Address: The Old Rectory") is read as the field's: the title is
+ * then searched for without its last line, which can still find the work, and
+ * a field's value that was sent cannot be taken back.
+ */
+function titleOverContact(line: string): boolean {
+  if (!contactLine(line)) return true;
+  const rest = line.replace(LOOK_AT, '');
+  if (!contactLine(rest)) return true;
+  const value = WORDED_FIELD.exec(rest)?.[1];
+  return value !== undefined && !FIELD_VALUE.test(value) && !AFFILIATION.test(value) && subtitleValue(value);
+}
+
+/**
+ * Whether `line` is a person's name after an honorific ("Dr. Jane Roe", "Dr.
+ * Roe", "Prof. Jane Roe, head of the group"), not a title that starts with one
+ * ("Dr. Strangelove Revisited", "Mr. Robot"). The capitalised words after it
+ * are a name unless a title's word is among them. One alone is a name after
+ * "Dr." or "Prof.", as a byline sets its authors, and after "Mr." and the like
+ * only where a comma, a bracket or a number follows it. "Dr. Strangelove" and
+ * "Dr. Strangelove in the Age of Networks" are thus read as names and are not
+ * sent, while "Mr. Roe" is read as "Mr. Robot" is, and is.
+ */
+function honouredName(line: string): boolean {
+  const honorific = HONORIFIC.exec(line);
+  if (!honorific) return false;
+  const tokens = line.slice(honorific[0].length).split(/\s+/);
+  const stop = tokens.findIndex((t) => !/^\p{Lu}/u.test(t) && !PARTICLE.test(t));
+  const run = tokens.slice(0, stop < 0 ? tokens.length : stop);
+  const comma = run.findIndex((t) => /[,;:]$/.test(t));
+  const name = comma < 0 ? run : run.slice(0, comma + 1);
+  if (NAMED_TITLE_END.test(name.join(' ')) || hasTitleWord(name.filter((t) => !/^and$/i.test(t)))) return false;
+  const set = /[,;]$/.test(name.at(-1) ?? '') || (comma < 0 && stop >= 0 && /^[^\p{L}]/u.test(tokens[stop]!));
+  return honorific[1] !== undefined || set || name.filter((t) => /^\p{Lu}/u.test(t)).length >= 2;
+}
+
+/**
+ * Whether `line` is a name with an affiliation's number after it (NAME_MARKS),
+ * or names set so with no comma between ("Jane Roe 1 John Doe 2"), or has the
+ * affiliation itself after them. "World War 1" reads as "Jane Roe 1" does, and
+ * is taken for one, so it is not sent. Any other lone number is a title's
+ * ("World War 2"), so a byline that starts at another number ("Jane Roe 2") is
+ * joined to the title and sent with it.
+ */
+function numberedName(line: string): boolean {
+  // Every number against a name that is read here is a number in the line.
+  if (!/\p{N}/u.test(line)) return false;
+  const byline = bylineOf(line);
+  if (byline === undefined || !surelyNamesOf(byline.names)) return false;
+  if (NAME_MARKS.test(line) || (byline.placed && /\p{L}[\s,]*\p{N}/u.test(byline.text))) return true;
+  const parts = line.split(/[\s,]*\p{N}+[\s,]*/u);
+  return parts.length > 2 && parts.at(-1) === '' && parts.slice(0, -1).every((p) => surelyNames(p));
+}
+
+/**
+ * Whether `line`, under a line that runs on, can be the rest of that title: no
+ * contact address or field (contactLine, but for a title's own words:
+ * titleOverContact), and none of what a title candidate is
+ * not (a notice's heading, a sidebar's field, page furniture: titleCandidate,
+ * but for its length, since a title's last line can be one short word, and for
+ * labels, which are no secret and are the words a title wraps onto: "Neural
+ * Networks"), no affiliation (an affiliation word with no lower case word but
+ * the ones an institution's name is set with) and no byline that is surely one
+ * (certainNamesNoTitle: two names, or a name with initials; or a name set after
+ * an honorific, honouredName, or with an affiliation's number after it,
+ * numberedName, but for the few set as a title's words are). A lone name of two
+ * words is not one, since a last line in title case reads the same ("Deep
+ * Learning"), nor is a name with a star or a dagger ("Jane Roe*"), which reads
+ * as a title's last line with a footnote mark. What follows a title is not
+ * joined to it, so it is not sent in its words.
+ */
+function wrapsOnto(line: string): boolean {
+  return (
+    titleOverContact(line) &&
+    titleLike(line, 0) &&
+    !notTheWorkHeading(line) &&
+    !sidebarField(line) &&
+    !affiliationLine(line) &&
+    !honouredName(line) &&
+    !numberedName(line) &&
+    !certainNamesNoTitle(line)
+  );
+}
+
+/**
+ * The lines of `block` that are asked about as the PDF's title, the first
+ * TITLE_SEARCHES in all, each one with the lines it wraps onto: a line that
+ * ends in a comma or a function word ("... Neural Networks from") goes on to
+ * the next, when that line could be the rest of a title (wrapsOnto: no contact
+ * address or field, no name that is surely one). What leaves the machine is
+ * a would-be title: never a contact address, a line that
+ * is only a label, a notice's heading, a sidebar's field ("Keywords: ...",
+ * "Corresponding author: ..."), a link, a line of one short word or, as the
+ * first line, an institution's name (institutionLine: "Department of Physics,
+ * University of Somewhere"); an address with words of its own can be sent. The first other
+ * line is asked about whatever it reads like, since a short title in title
+ * case reads as a name, and a title may hold the words an affiliation does
+ * ("Why University Rankings Fail to Measure Teaching"); one after it must have
+ * a lower case word of its own and be no byline, and no affiliation (an
+ * affiliation word, with no lower case word but the ones an institution's name
+ * is set with). Once a line that is no byline has been taken, the byline, the
+ * affiliations, the contact addresses and fields (contactLine) and the sidebar's
+ * fields that follow a title end the list, so what is sent is the title and not
+ * the lines under it. Where the
+ * only line before them is one short word, which may be the title, or an
+ * institution's name, a byline or a contact address ends the list as well, and
+ * is not asked about in the title's place.
+ */
+function searchTitles(block: readonly string[]): SearchedTitle[] {
+  const out: SearchedTitle[] = [];
+  let titled = false;
+  let skipped = false;
+  for (let i = 0; i < block.length && out.length < TITLE_SEARCHES; i++) {
+    const line = block[i]!;
+    const byline = bylineOf(line) !== undefined;
+    const contact = line.includes('@');
+    const field = sidebarField(line);
+    const affiliation = AFFILIATION.test(line);
+    if (titled && (byline || field || affiliation || contactLine(line))) break;
+    if (skipped && out.length === 0 && (byline || contact)) break;
+    if (contact || !titleCandidate(line)) continue;
+    if (ONE_SHORT_WORD.test(line) || (out.length === 0 && institutionLine(line))) {
+      skipped = true;
+      continue;
+    }
+    if (out.length > 0 && (byline || !LOWER_CASE_WORD.test(line) || affiliationLine(line))) continue;
+    let title = line;
+    let last = i;
+    while (RUNS_ON.test(block[last]!) && last + 1 < block.length && last - i + 1 < TITLE_MAX_LINES && title.length + block[last + 1]!.length < 300 && wrapsOnto(block[last + 1]!)) {
+      title = `${title} ${block[++last]!}`;
+    }
+    out.push({ title, first: i, last });
+    titled ||= !byline;
+    i = last;
+  }
+  return out;
 }
 
 /**
@@ -657,8 +1227,9 @@ function shareNamed(c: NamedWork, inText: ReadonlySet<string>): number {
 
 /**
  * Why the work an identifier printed in the PDF names is not taken for it.
- * `titlePrinted`: the found work's title is printed as whole lines of the
- * title block.
+ * `titlePrinted`: the found work's title is printed in the opening (its
+ * letters run together occur there), though not as the PDF's own; when its
+ * letters occur nowhere in the opening, the identifier names another work.
  */
 function whyNot(shown: string, r: Hydration, titlePrinted: boolean): string {
   if (r.kind === 'none') return r.reason;
@@ -702,7 +1273,16 @@ export type PdfIdentity =
  * number, so a title is found in a PDF by its letters alone.
  */
 function letters(s: string): string {
-  return normalizeForFuzzy(s.replace(/<[^>]+>/g, ' ').replace(/&/g, ' and ')).replace(/[^\p{L}]+/gu, '');
+  return runKey(s).replace(/\p{N}+/gu, '');
+}
+
+/**
+ * `s` as its letters and digits run together, as letters() reads it but with
+ * its numbers: two titles that differ in a number ("Part 1" and "Part 2", a
+ * survey for 2019 and one for 2020) are two works.
+ */
+function runKey(s: string): string {
+  return normalizeForFuzzy(s.replace(/<[^>]+>/g, ' ').replace(/&/g, ' and ')).replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
 // A signature that bylineNames does not read, as letters to a journal end:
@@ -723,7 +1303,7 @@ function signature(s: string): boolean {
  * capitals ("Rhythmic Attention Revisited") reads as one name.
  */
 function certainNames(line: string, byline: Byline | undefined): string[] | undefined {
-  const names = byline?.names ?? (signature(line) ? [line] : undefined);
+  const names = namesOrSignature(line, byline);
   if (!names) return undefined;
   // The full stop is the names' own, not the end of an affiliation after them.
   const surely = names.length >= 2 || /\.\s*$/.test(byline?.text ?? line) || names.some((n) => n.split(/\s+/).some((t) => INITIALS.test(t)));
@@ -825,6 +1405,49 @@ function listEntry(lines: readonly string[], k: number, names: readonly string[]
 // Words an affiliation prints.
 const AFFILIATION = /\b(?:universit(?:y|ies|é|ät|à|ad)|department|institute|college|school|laborator(?:y|ies)|centre|center|hospital|faculty|academy)\b/i;
 
+// The lower-case words that follow an institution's head word ("University of ...", "Institut für ...", "Université de ...").
+const INSTITUTION_OF = new Set(['of', 'for', 'de', 'del', 'della', 'di', 'da', 'du', 'des', 'der', 'für', 'zu', 'zur']);
+// The lower-case words an institution's name is set with ("Department of Physics at the University of Somewhere").
+const INSTITUTION_JOINERS = new Set([...INSTITUTION_OF, 'and', 'the', 'in', 'at', 'la', 'le', 'el', 'und', 'et']);
+
+/** Whether every word of `line` that starts in lower case is one an institution's name is set with: no verb, and no "to" or "why" of a title. */
+function joinersOnly(line: string): boolean {
+  return line.split(/\s+/).every((token) => {
+    const word = token.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');
+    return !/^\p{Ll}/u.test(word) || INSTITUTION_JOINERS.has(word);
+  });
+}
+
+/** Whether `line` is an affiliation: a word that an affiliation prints (AFFILIATION), and no lower case word but the ones an institution's name is set with (joinersOnly). */
+function affiliationLine(line: string): boolean {
+  return AFFILIATION.test(line) && joinersOnly(line);
+}
+
+/**
+ * Whether `line` is an institution's name or its address and no title: it
+ * holds an affiliation word, sets lower-case words only as an institution's
+ * name does (joinersOnly), and has no mark of a title (a colon, a question
+ * mark), and one of its comma-separated parts is either an institution's
+ * head word with up to three capitalised words before it and "of", "for" or
+ * the like after ("University of Somewhere Working Paper Series", "Johns
+ * Hopkins School of Medicine"), or capitalised words that end in one
+ * ("Example Research Laboratory"). A title that holds those words, set among
+ * words that are not an institution's ("Race, School Choice, and the
+ * University", "A History of the University of Chicago"), is none of them.
+ */
+function institutionLine(line: string): boolean {
+  if (!AFFILIATION.test(line) || /[:?!]/.test(line) || !joinersOnly(line)) return false;
+  return line.split(/[,;·•]/).some((part) => {
+    const words = part.trim().split(/\s+/);
+    const from = words[0]?.toLowerCase() === 'the' ? 1 : 0;
+    return words.some((w, j) => {
+      if (j < from || j - from > 3 || !AFFILIATION.test(w)) return false;
+      if (!words.slice(from, j).every((before) => /^\p{Lu}/u.test(before))) return false;
+      return INSTITUTION_OF.has(words[j + 1]?.toLowerCase() ?? '') || (j === words.length - 1 && j > from);
+    });
+  });
+}
+
 // An email address at the end of a byline, bare or in brackets ("John Smith (john@example.edu)").
 const BYLINE_EMAIL = /[\s,;]*[(<[]?\s*[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+\s*[)>\]]?\s*$/u;
 
@@ -876,19 +1499,24 @@ function bylineUnderTitle(c: NamedWork, lines: readonly string[], i: number): bo
 }
 
 /**
- * Whether line `i` of `lines` may be a work's title: it can be a title
- * (titleLike), and it is no label, heading, affiliation or byline that
- * `byline` says is surely one, no field's label ("Reviewed by:"), no sidebar
- * field that gives names (NAME_FIELD) or a date or keywords (SIDEBAR_FIELD),
- * no name set under a field's label (underNameField), and does not run on to
- * the next line ("Translated by").
+ * Whether `line` can be a title (titleLike) and is no label, no notice's or
+ * supplement's heading, and no sidebar field that gives names (NAME_FIELD) or
+ * a date or keywords (SIDEBAR_FIELD): a byline, an affiliation or a line that
+ * runs on is left to the caller.
+ */
+function titleCandidate(line: string): boolean {
+  return titleLike(line) && !label(line) && !notTheWorkHeading(line) && !sidebarField(line);
+}
+
+/**
+ * Whether line `i` of `lines` may be a work's title: it is a titleCandidate,
+ * and it is no affiliation or byline that `byline` says is surely one, no
+ * field's label ("Reviewed by:"), no name set under a field's label
+ * (underNameField), and does not run on to the next line ("Translated by").
  */
 function mayBeTitle(lines: readonly string[], i: number, byline: (line: string) => boolean): boolean {
   const line = lines[i]!;
-  return (
-    titleLike(line) && !label(line) && !notTheWorkHeading(line) && !byline(line) && !AFFILIATION.test(line) &&
-    !/:\s*$/.test(line) && !NAME_FIELD.test(line) && !SIDEBAR_FIELD.test(line) && !RUNS_ON.test(line) && !underNameField(lines, i)
-  );
+  return titleCandidate(line) && !byline(line) && !AFFILIATION.test(line) && !/:\s*$/.test(line) && !RUNS_ON.test(line) && !underNameField(lines, i);
 }
 
 /**
@@ -921,6 +1549,11 @@ const SIDEBAR_DATE_LABELS = ['received', 'revised', 'accepted', 'published', Str
 // A sidebar's date or keywords: "Published: 12 May 2014", "Published 12 May
 // 2014", "Published: May 12, 2014", "Keywords: ...".
 const SIDEBAR_FIELD = new RegExp(String.raw`^\W*(?:(?:${SIDEBAR_DATE_LABELS.join('|')})\s*:?\s*(?:\d|\p{L}+\.?\s+\d)|key\s*words?\s*:)`, 'iu');
+
+/** Whether `line` is a sidebar's field that gives names (NAME_FIELD) or a date or keywords (SIDEBAR_FIELD). */
+function sidebarField(line: string): boolean {
+  return NAME_FIELD.test(line) || SIDEBAR_FIELD.test(line);
+}
 
 // Capitalised words a title prints and a name does not: "Why Rhythm Is Not
 // Attention", "TIME CELLS OF THE HIPPOCAMPUS", "Timing Without Time Cells".
@@ -1091,12 +1724,23 @@ function runningText(line: string): boolean {
  */
 function namedIn(c: NamedWork, lines: readonly string[]): boolean {
   const keys = familyKeys(c).filter((k) => k.length >= 2);
-  if (keys.length === 0) return false;
+  return keys.length > 0 && keys.some(namedBy(lines));
+}
+
+/** The family keys of `c`'s authors that `lines` name, each as namedIn reads one. */
+function namedKeys(c: NamedWork, lines: readonly string[]): string[] {
+  const keys = familyKeys(c).filter((k) => k.length >= 2);
+  return keys.length > 0 ? keys.filter(namedBy(lines)) : [];
+}
+
+/** Whether a family key is named in `lines` (namedIn): the test, ready to ask of each key. */
+function namedBy(lines: readonly string[]): (key: string) => boolean {
   const text = lines.join('\n');
-  if (shareNamed(c, bylineWords(text)) > 0) return true;
+  const words = bylineWords(text);
   const cased = nfkcNormalize(text);
-  return keys.some((k) => {
-    for (const m of cased.matchAll(new RegExp(escapeRe(k), 'giu'))) {
+  return (key) => {
+    if (words.has(key)) return true;
+    for (const m of cased.matchAll(new RegExp(escapeRe(key), 'giu'))) {
       const before = cased[m.index - 1];
       const after = cased[m.index + m[0].length];
       const starts = before === undefined || !/\p{L}/u.test(before) || (/\p{Ll}/u.test(before) && /^\p{Lu}/u.test(m[0]));
@@ -1104,7 +1748,7 @@ function namedIn(c: NamedWork, lines: readonly string[]): boolean {
       if (starts && ends) return true;
     }
     return false;
-  });
+  };
 }
 
 // What a supplement's heading can set between "to" and the work's title:
@@ -1160,7 +1804,8 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
 /** What the opening of a PDF's `text` shows about whether it is `work`, looking for the title `printed`. */
 function identityByTitle(text: string, work: NamedWork, printed: string): PdfIdentity {
   const opening = openingLines(text);
-  const blockEnd = titleBlock(opening).length;
+  const block = titleBlock(opening);
+  const blockEnd = block.length;
   const title = letters(printed);
   // The opening's letters run together, and where each line's start in them.
   const folded = opening.map(letters);
@@ -1240,7 +1885,10 @@ function identityByTitle(text: string, work: NamedWork, printed: string): PdfIde
         );
       if (other !== undefined) why = `"${other}" above the title may be another work's`;
       else if (hasAuthors) {
-        if (!namedIn(work, near(last + 1, 1)) && !namedIn(work, near(first - 1, -1))) why = 'none of its authors is named next to the title';
+        // Named under the title, a title that goes on in the line there is a longer one (titleGoesOn); a byline printed above it is not read that way.
+        const after = namedIn(work, near(last + 1, 1));
+        if (!after && !namedIn(work, near(first - 1, -1))) why = 'none of its authors is named next to the title';
+        else if (after && titleGoesOn(work, block, last)) why = 'its title goes on in the next line, so what it prints is a longer title';
       } else if (!above.every(furniture)) {
         why = 'it has no author to look for next to the title, and lines above the title may be another work\'s';
       }
@@ -1253,46 +1901,120 @@ function identityByTitle(text: string, work: NamedWork, printed: string): PdfIde
   return { kind: 'refuted', why: `could not be confirmed as the cited work: its opening does not print its title, "${printed}"` };
 }
 
+/** The lines of a PDF's `text` that `hydrateFromText` may ask Crossref about as its title, in the order it asks them: all that leaves the machine for the search. */
+export function titleSearches(text: string): string[] {
+  return searchTitles(titleBlock(openingLines(text))).map((t) => t.title);
+}
+
 /**
  * The work a PDF's `text` is: the work an identifier printed in its opening
- * names, when that work's title and byline head the PDF; else the Crossref hit for
- * its title line whose whole title is the PDF's and whose authors the opening
- * names, the one with most of them named.
+ * names, when that work's title and byline head the PDF; else the Crossref hit
+ * for one of its title lines (searchTitles) whose whole title is the PDF's and
+ * whose authors the opening names, the one with most of them named.
+ *
+ * A DOI that no registry holds is asked again as the shorter DOIs it may be
+ * (gluedDoiCuts) where a text extraction ran a link or a date into it; a DOI
+ * that is whole is never cut, since a cut is tried only after the whole one is
+ * known to be unregistered.
  */
 export async function hydrateFromText(text: string): Promise<Hydration> {
   const opening = openingLines(text);
   const block = titleBlock(opening);
   const openingText = opening.join('\n');
+  const printedDois = doisIn(openingText).slice(0, MAX_TRIED);
+  const printedIds = arxivIdsIn(openingText).slice(0, MAX_TRIED);
+  // A DOI no registry holds may be a longer reading of one they do (gluedDoiCuts); a cut the PDF prints on its own gets its turn as a DOI of its own.
   const printed = [
-    ...doisIn(openingText).slice(0, MAX_TRIED).map((doi) => ({ look: () => hydrateDoi(doi), shown: `DOI ${doi}`, via: `the DOI printed in the PDF (${doi})` })),
-    ...arxivIdsIn(openingText).slice(0, MAX_TRIED).map((id) => ({ look: () => hydrateArxiv(id), shown: `arXiv:${id}`, via: `the arXiv ID printed in the PDF (${id})` })),
+    ...printedDois.map((doi) => ({
+      look: () => hydrateDoi(doi),
+      shown: `DOI ${doi}`,
+      via: `the DOI printed in the PDF (${doi})`,
+      cuts: gluedDoiCuts(doi).filter((c) => !printedDois.includes(c)),
+    })),
+    ...printedIds.map((id) => ({ look: () => hydrateArxiv(id), shown: `arXiv:${id}`, via: `the arXiv ID printed in the PDF (${id})`, cuts: [] as string[] })),
   ];
+  // What the opening prints, as letters run together: a work whose title is in it somewhere is printed there, if not as the PDF's own.
+  const printedText = opening.map(letters).join('');
+  const prints = (title: string): boolean => letters(title) !== '' && printedText.includes(letters(title));
   const notes: string[] = [];
+  const takes = (r: Hydration, shown: string): r is Hydration & { kind: 'found' } => {
+    if (r.kind === 'found' && titleHeadsPdf(r.candidate, block, opening)) return true;
+    notes.push(whyNot(shown, r, r.kind === 'found' && prints(r.candidate.title)));
+    return false;
+  };
   for (const p of printed) {
     const r = await p.look();
-    const spans = r.kind === 'found' ? titleSpans(r.candidate.title, block) : [];
-    if (r.kind === 'found' && titleHeadsPdf(r.candidate, spans, block, opening)) return { ...r, via: p.via };
-    notes.push(whyNot(p.shown, r, spans.length > 0));
+    if (takes(r, p.shown)) return { ...r, via: p.via };
+    if (r.kind !== 'none' || !r.unregistered) continue;
+    for (const cut of p.cuts) {
+      const again = await hydrateDoi(cut);
+      // A cut that no registry holds either is not worth a note (the whole DOI's says so), and the next is asked.
+      if (again.kind === 'none' && again.unregistered) continue;
+      if (takes(again, `DOI ${cut}`)) return { ...again, via: `the DOI printed in the PDF (${cut})` };
+      // A registered record that is not this PDF's, or a registry that could not say, ends the cuts.
+      break;
+    }
   }
   const others = notes.length ? `, and ${notes.join('; ')}` : '';
-  const refused = (why: string): Hydration => ({ kind: 'none', reason: `${why}${others}${ADD_BY_ID}` });
-  const title = titleLine(block);
-  if (!title) return refused('no title line could be read from the PDF');
-  // The title line is the PDF's own text: the search is asked for it as it is,
-  // and every message names it as one plain line.
-  const shownTitle = printableLine(title);
-  let hits: SourceCandidate[];
-  try {
-    hits = await crossrefSearch(title, { limit: 5 });
-  } catch (err) {
-    if (!(err instanceof SearchUnavailableError)) throw err;
-    return refused(`${printableLine(err.message)} for the title "${shownTitle}", so nothing says which work the PDF is`);
-  }
+  // A PDF that prints no identifier has none to add the work by. A search that finds no work, or could not be made, is no reason to think the work
+  // does not exist: its .bib entry carries an identifier of its own. Works that were found alike are named by their DOIs, and are added by one.
+  const refused = (why: string, tail: string): Hydration => ({
+    kind: 'none',
+    reason: `${why}${others}${printed.length > 0 ? ADD_BY_ID : tail}`,
+  });
+  const titles = searchTitles(block);
+  if (titles.length === 0) return refused('no title line could be read from the PDF', ADD_BY_BIB);
   const openingNames = nameWords(openingText);
+  for (const [n, searched] of titles.entries()) {
+    // The title line is the PDF's own text: the search is asked for it as it
+    // is, and every message names it as one plain line.
+    const shownTitle = printableLine(searched.title);
+    let hits: SourceCandidate[];
+    try {
+      hits = await crossrefSearch(searched.title, { limit: 5 });
+    } catch (err) {
+      if (!(err instanceof SearchUnavailableError)) throw err;
+      return refused(`${printableLine(err.message)} for the title "${shownTitle}", so nothing says which work the PDF is`, TRY_AGAIN_OR_BY_BIB);
+    }
+    const [best, next] = rankedHits(hits, block, opening, openingNames, titles.slice(0, n));
+    if (best && next && rankHits(best, next) === 0) {
+      return refused(
+        `Crossref has several works titled "${shownTitle}" whose authors the PDF names alike ` +
+          `(${[best, next].map((r) => printableLine(r.hit.doi ?? r.hit.title)).join(', ')})`,
+        ADD_BY_ID,
+      );
+    }
+    if (best) return { kind: 'found', candidate: best.hit, via: `a Crossref title search for "${shownTitle}"` };
+  }
+  const [first, ...rest] = titles.map((t) => `"${printableLine(t.title)}"`);
+  return refused(`Crossref has no work titled ${first} by an author the PDF names${rest.map((t) => `, nor ${t}`).join('')}`, ADD_BY_BIB);
+}
+
+/**
+ * The hits among `hits` whose whole title heads the PDF, with one of their
+ * authors named in it, best first: the title is printed as lines, or, where
+ * the text runs it together, as the letters and digits of lines.
+ */
+function rankedHits(
+  hits: readonly SourceCandidate[],
+  block: readonly string[],
+  opening: readonly string[],
+  openingNames: ReadonlySet<string>,
+  earlier: readonly SearchedTitle[],
+): RankedHit[] {
   const ranked: RankedHit[] = [];
   for (const hit of hits) {
-    const heads = titleSpans(hit.title, block).filter(
-      ([first, last]) => !anotherWorkAbove(hit, block, first) || bylineAbove(hit, block, first, opening[last + 1]),
+    const { spans, glued } = printedTitle(hit.title, block);
+    // A notice's heading above the title is no byline, whatever authors it names ("Comment on Roe et al."): the work under it is the notice's subject.
+    // The hit of a later search has lines above its title that were asked about as the PDF's title and found no work (`earlier`). A line that names
+    // its authors there ("Remarks on Roe and Doe") is not a byline unless names are all it holds, and a line of prose is no furniture: none of them
+    // may be there but a byline of the hit's authors alone (searchedAbove), and only a line that anotherWorkAbove reads as no other work's lets it head the PDF.
+    // A title that goes on in the line under it is a longer title, not the hit's (titleGoesOn), but for a byline printed right above it.
+    const heads = spans.filter(
+      ([first, last]) =>
+        !block.slice(0, first).some(notTheWorkHeading) &&
+        !searchedAbove(hit, block, earlier, first) &&
+        (headsAlone(hit, block, first, last) || (earlier.length === 0 && bylineAbove(hit, block, first, opening[last + 1]))),
     );
     if (heads.length === 0) continue;
     // The whole opening may name an author, but only a byline next to the
@@ -1300,24 +2022,37 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
     const inText = new Set(openingNames);
     for (const [first, last] of heads) {
       for (const w of bylineWords(linesAbove(block, first).join('\n'))) inText.add(w);
-      for (const w of wordsAfter(block, opening, last)) inText.add(w);
+      for (const w of wordsAfter(hit, block, opening, last, glued)) inText.add(w);
+      // Where the text ran the byline together, it can run over many lines (one affiliation mark to a line), so every hit's authors
+      // are read as far as the abstract: a work with fewer authors is not the better named for the names the window did not reach.
+      if (glued) for (const k of namedKeys(hit, block.slice(last + 1))) inText.add(k);
     }
     const named = shareNamed(hit, inText);
     if (named > 0) ranked.push({ hit, named, whole: shareNamed(hit, openingNames) });
   }
-  const [best, next] = ranked.sort(rankHits);
-  if (best && next && rankHits(best, next) === 0) {
-    return refused(
-      `Crossref has several works titled "${shownTitle}" whose authors the PDF names alike ` +
-        `(${[best, next].map((r) => printableLine(r.hit.doi ?? r.hit.title)).join(', ')})`,
-    );
-  }
-  if (best) return { kind: 'found', candidate: best.hit, via: `a Crossref title search for "${shownTitle}"` };
-  return refused(`Crossref has no work titled "${shownTitle}" by an author the PDF names`);
+  return ranked.sort(rankHits);
+}
+
+/**
+ * Whether a line asked about as the PDF's title before the one that found `c`
+ * (`earlier`) is printed above `c`'s title, at line `first`, and is not the byline
+ * of `c`'s authors alone: it may be another work's title, a note's, a summary's
+ * or a cover sheet's, whatever it reads like.
+ */
+function searchedAbove(c: NamedWork, block: readonly string[], earlier: readonly SearchedTitle[], first: number): boolean {
+  const ofAuthors = (line: string): boolean => {
+    const names = bylineNames(line);
+    return names !== undefined && names.every((name) => shareNamed(c, bylineWords(name)) > 0);
+  };
+  return earlier.some((e) => e.first < first && !block.slice(e.first, e.last + 1).every(ofAuthors));
 }
 
 // What a refused PDF's reason ends with: the way to add the work anyway.
 const ADD_BY_ID = ' — add it by its DOI instead: `pensmith add <doi>` (or `pensmith add <arXiv ID>`)';
+// A PDF that prints no DOI or arXiv ID has none to add it by: a .bib entry for the work carries its own.
+const ADD_BY_BIB = ' — add the work from a `.bib` entry instead: `pensmith add refs.bib`';
+// The same, when the search could not be made, which says nothing of whether the work exists.
+const TRY_AGAIN_OR_BY_BIB = ' — try again when Crossref answers, or add the work from a `.bib` entry instead: `pensmith add refs.bib`';
 
 /** A Crossref hit whose title heads the PDF: the share of its authors named (`named`), and of those printed whole, not read without an affiliation letter (`whole`). */
 interface RankedHit {

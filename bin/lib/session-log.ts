@@ -119,6 +119,16 @@ interface ResolvedRoot {
   spillRoot: string;
 }
 
+/** The file name of a paper's own session log, and of the global one (lowercase intentional). */
+const PAPER_LOG = 'SESSION.log';
+const GLOBAL_LOG = 'session.log';
+
+/** The paper's `.paper/` folder when `cwd` has one: where scope 'auto' logs. Null where it logs globally. */
+function paperFolderOf(cwd: string): string | null {
+  const candidate = paperDir(cwd);
+  return isFolder(candidate) ? candidate : null;
+}
+
 function resolveRoot(scope: NonNullable<OpenSessionLogOptions['scope']>, cwd: string): ResolvedRoot {
   let root: string;
   let useGlobalName = false;
@@ -130,21 +140,32 @@ function resolveRoot(scope: NonNullable<OpenSessionLogOptions['scope']>, cwd: st
     useGlobalName = true;
   } else {
     // 'auto' — paper if .paper/ exists as a directory; else global
-    const candidate = paperDir(cwd);
-    if (isFolder(candidate)) {
-      root = candidate;
+    const folder = paperFolderOf(cwd);
+    if (folder !== null) {
+      root = folder;
     } else {
       root = pensmithDataDir();
       useGlobalName = true;
     }
   }
 
-  const logFile = path.join(root, useGlobalName ? 'session.log' : 'SESSION.log');
+  const logFile = path.join(root, useGlobalName ? GLOBAL_LOG : PAPER_LOG);
   // The global log's spill folder is the one the file-tool guard protects, so
   // it is asked for by the same function and the two cannot drift apart. A
   // paper's spill folder lies inside `.paper/`, which the guard covers whole.
   const spillRoot = useGlobalName ? pensmithSessionsDir() : path.join(root, 'sessions');
   return { logFile, spillRoot };
+}
+
+/**
+ * The session log a command run in `cwd` writes to: the paper's own
+ * (`.paper/SESSION.log`) when `cwd` has a `.paper/` folder, else the global
+ * one. A dry run names it from here, so for the global one it names no file:
+ * where that lives is not resolved (it can fail where the dry run need not).
+ */
+export function sessionLogTarget(cwd: string): { global: false; file: string } | { global: true } {
+  const folder = paperFolderOf(cwd);
+  return folder === null ? { global: true } : { global: false, file: path.join(folder, PAPER_LOG) };
 }
 
 // ---------------------------------------------------------------------------

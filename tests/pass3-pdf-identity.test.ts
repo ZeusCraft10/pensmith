@@ -661,6 +661,47 @@ test('pass 3: a title in title case or capitals that names the work\'s authors, 
   }
 });
 
+// A journal's citation line, the place and dates of a conference, "RESEARCH
+// ARTICLE" and "Open access, freely available online" are page furniture when
+// they are the whole line: the work's own PDF prints them above its title, and
+// nothing in them is another work's. A line that holds the same words within a
+// longer title is a title, whatever it starts with.
+const FURNITURE_LINES = [
+  'Atmos. Chem. Phys., 20, 1–13, 2020',
+  'Minneapolis, Minnesota, June 2 - June 7, 2019.',
+  'RESEARCH ARTICLE',
+  'RESEARCHARTICLE',
+  'Open access, freely available online',
+];
+// A work with no personal author has no byline to name: its title must be the first line that can be one.
+const CORPORATE_WORK = { title: TIME_CELLS, names: [] };
+
+test('pass 3: a line of page furniture of a journal or a conference above a work\'s title and byline is not another work\'s', () => {
+  for (const line of FURNITURE_LINES) {
+    assert.equal(pdfIdentity([line, TIME_CELLS, 'Jane Doe and Kim Roe', 'Abstract We study time.'].join('\n'), DOE_ROE_WORK).kind, 'confirmed', line);
+    assert.equal(pdfIdentity([line, TIME_CELLS, 'Abstract We study time.'].join('\n'), CORPORATE_WORK).kind, 'confirmed', line);
+  }
+});
+
+test('pass 3: a PDF of another work under such a line, or with that work\'s title above it, is still not the work', () => {
+  for (const line of FURNITURE_LINES) {
+    const other = ['Why rhythm is not attention', 'John Smith'];
+    assert.notEqual(pdfIdentity([line, ...other, 'Abstract We study time.'].join('\n'), DOE_ROE_WORK).kind, 'confirmed', line);
+    assert.notEqual(pdfIdentity([...other, line, TIME_CELLS, 'Jane Doe and Kim Roe', 'Abstract We study time.'].join('\n'), DOE_ROE_WORK).kind, 'confirmed', line);
+    assert.notEqual(pdfIdentity([...other, line, TIME_CELLS, 'Abstract We study time.'].join('\n'), CORPORATE_WORK).kind, 'confirmed', line);
+  }
+});
+
+test('pass 3: a line that holds such words only within a title is another work\'s title above the work\'s', () => {
+  for (const above of [
+    'Open access, freely available online data and their users',
+    'Chem. Phys., 20, 1–13, 2020 and what came after',
+    'Minneapolis, Minnesota, June 2 - June 7, 2019 and the Trouble with Footers',
+  ]) {
+    assert.equal(pdfIdentity([above, TIME_CELLS, 'Abstract We study time.'].join('\n'), CORPORATE_WORK).kind, 'uncertain', above);
+  }
+});
+
 test('pass 3: a commentary listed after the work\'s own doubtful copy is not read in its place', async () => {
   const title = 'Time cells in the hippocampus';
   // pdf.js ran the label into the title, so the work's own copy is only suspected of being it.

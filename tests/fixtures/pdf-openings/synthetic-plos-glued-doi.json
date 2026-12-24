@@ -1,0 +1,37 @@
+{
+  "work": {
+    "title": "Sleep duration and screen time among children in a small town during a school year",
+    "families": [
+      "Lindqvist",
+      "Okafor",
+      "Mendes"
+    ],
+    "doi": "10.0000/pensmith.pone.0262768"
+  },
+  "source": "synthetic",
+  "cites": "A. Lindqvist, B. Okafor and C. Mendes (synthetic), doi:10.0000/pensmith.pone.0262768",
+  "licence": "none (synthetic)",
+  "synthetic": true,
+  "note": "synthetic: written for the tests from the shape of the real first page; no text of any paper is copied",
+  "lines": [
+    "RESEARCHARTICLE",
+    "Sleepdurationandscreentimeamong",
+    "childreninasmalltownduringa",
+    "schoolyear",
+    "AnnaLindqvist",
+    "1,2*",
+    ", BenOkafor",
+    "3*",
+    ", CarlaMendes",
+    "4",
+    "1Departmentof PublicHealth,Universityof Examples,Exampleton,Freeland,2Instituteof",
+    "Paediatrics,Universityof Examples,Exampleton,Freeland,3Schoolof Education,Universityof",
+    "Examples,Exampleton,Freeland,4CityHealthService,Exampleton,Freeland",
+    "Abstract",
+    "Wetrackedsleepandscreentimeof 140childrenacrossoneschoolyear.Thisisastand-in",
+    "abstractwrittenforatestanditreportsnoresults.",
+    "PLOSONE|https://doi.org/10.0000/pensmith.pone.0262768January21,20221",
+    "/21",
+    "Citation:LindqvistA,OkaforB,MendesC(2022)Sleepdurationandscreentime.PLoSONE17(1):e0262768.https://doi.org/10.0000/pensmith.pone.0262768"
+  ]
+}

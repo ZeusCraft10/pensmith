@@ -74,7 +74,7 @@ export const VERB_ALIASES: Readonly<Record<string, Ux02Verb>> = {
 const GPTZERO_HINT = 'The GPTZero score runs inside `pensmith done`';
 const NOT_A_VERB_HINTS: Readonly<Record<string, string>> = {
   revise: 'To repair a flagged citation, run `pensmith plan <N> --revise`',
-  humanize: 'Humanizing runs inside `pensmith done`',
+  humanize: 'The humanizer does not run in this version of pensmith; `pensmith done` exports the compiled draft as it is',
   score: GPTZERO_HINT,
   'gpt-zero': GPTZERO_HINT,
   gptzero: GPTZERO_HINT,

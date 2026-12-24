@@ -1,0 +1,28 @@
+{
+  "work": {
+    "title": "Walking and Public Transport Use in Medium-Sized Cities",
+    "families": [
+      "Varga",
+      "Brandt",
+      "Nair"
+    ],
+    "doi": "10.0000/pensmith-su12010001"
+  },
+  "source": "synthetic",
+  "cites": "E. Varga, T. Brandt and P. Nair (synthetic), doi:10.0000/pensmith-su12010001",
+  "licence": "none (synthetic)",
+  "synthetic": true,
+  "note": "synthetic: written for the tests from the shape of the real first page; no text of any paper is copied",
+  "lines": [
+    "sustainability",
+    "Article",
+    "Walking and Public Transport Use in Medium-Sized Cities",
+    "Elena Varga 1,*, Tomas Brandt 2 and Priya Nair 1",
+    "1 Department of Urban Studies, University of Examples, Exampleton, Freeland",
+    "2 Institute of Transport, University of Examples, Exampleton, Freeland",
+    "Received: 2 December 2019; Accepted: 18 December 2019; Published: 20 December 2019",
+    "Abstract: This stand-in for an abstract is written for a test and reports no results.",
+    "Keywords: walking; public transport; medium-sized cities",
+    "Sustainability 2020, 12, 1; doi:10.0000/pensmith-su12010001www.mdpi.com/journal/sustainability"
+  ]
+}

@@ -195,6 +195,14 @@ function buildIndex(root: string): CassetteIndex {
 }
 
 /**
+ * The requests (as their index keys) that the cassettes under `root` record
+ * more than once with different answers: a replay of one refuses to pick.
+ */
+export function ambiguousCassetteKeys(root: string = CASSETTES_ROOT): string[] {
+  return [...buildIndex(root).ambiguous].sort();
+}
+
+/**
  * Answer a request from the committed cassettes. Throws CassetteMissError when
  * there is no recording for exactly this request, or when two recordings for
  * the same request disagree (a POST whose body we do not key on, for example).

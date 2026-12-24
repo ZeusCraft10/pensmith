@@ -174,29 +174,37 @@ export function unusablePlanReason(n: number, e: unknown): string {
   return `its PLAN.md cannot be used (${why}); plan it again with \`pensmith plan ${n} --force\``;
 }
 
-/**
- * Drain every planned section into waves and write them wave-by-wave under a
- * bounded-parallel cap. See module header for the full invariant set.
- *
- * @param paperRoot project root containing `.paper/`
- * @returns one WaveResult per wave, in ascending wave order.
- */
-export async function runAllSections(
-  paperRoot: string,
-  opts: RunAllSectionsOpts,
-): Promise<WaveResult[]> {
-  // 1. Load + parse the outline (reader-order section list + dependency graph).
-  const outline = opts.outline ?? readOutlineOrThrow(paperRoot);
+/** What readWavePlans found: the plans to draft, and the sections left out with why. */
+export interface WavePlans {
+  plans: Map<string, PlanFrontmatter>;
+  unusable: SectionResult[];
+  skipped: SectionResult[];
+}
 
-  // 2. Build the slug→PlanFrontmatter map. A section with NO PLAN.md is skipped
-  //    (buildWaveGraph omits it). Honor an `only` allow-list by skipping any
-  //    section not named — those sections never enter the graph, so their
-  //    artifacts are never touched (section-as-phase isolation).
-  //    A PLAN.md whose frontmatter cannot be used fails its own section (and
-  //    blocks the sections that depend on it); the rest of the paper goes on.
-  //    A section with nothing to draft (a stub, or one already drafted
-  //    without --force) is left out too, and reported as skipped; a section
-  //    that depends on it is drafted, since its upstream is not failing.
+/**
+ * Read the PLAN.md and the DRAFT.md of each section of `outline`, as a wave
+ * write does before it schedules anything, and sort the sections into those
+ * to draft (`plans`, by slug), those whose PLAN.md cannot be used, and those
+ * with nothing to draft.
+ *
+ * A section with NO PLAN.md is skipped (buildWaveGraph omits it). Honor an
+ * `only` allow-list by skipping any section not named: those sections never
+ * enter the graph, so their artifacts are never touched (section-as-phase
+ * isolation). A PLAN.md whose frontmatter cannot be used fails its own
+ * section (and blocks the sections that depend on it); the rest of the paper
+ * goes on. A section with nothing to draft (a stub, or one already drafted
+ * without --force) is left out too, and reported as skipped; a section that
+ * depends on it is drafted, since its upstream is not failing.
+ *
+ * Throws to refuse a draft that is a folder or a link out of `.paper/`
+ * (readSectionDraft), whatever the section's status. A dry run of the wave
+ * makes these same reads, so it asks this and ignores the result.
+ */
+export async function readWavePlans(
+  paperRoot: string,
+  outline: ParsedOutline,
+  opts: { only?: string[]; force?: boolean },
+): Promise<WavePlans> {
   const allow = opts.only ? new Set(opts.only) : null;
   const plans = new Map<string, PlanFrontmatter>();
   const unusable: SectionResult[] = [];
@@ -219,6 +227,25 @@ export async function runAllSections(
     if (refusal) skipped.push({ slug: s.slug, n: s.n, status: 'skipped', error: refusal.reason });
     else plans.set(s.slug, plan);
   }
+  return { plans, unusable, skipped };
+}
+
+/**
+ * Drain every planned section into waves and write them wave-by-wave under a
+ * bounded-parallel cap. See module header for the full invariant set.
+ *
+ * @param paperRoot project root containing `.paper/`
+ * @returns one WaveResult per wave, in ascending wave order.
+ */
+export async function runAllSections(
+  paperRoot: string,
+  opts: RunAllSectionsOpts,
+): Promise<WaveResult[]> {
+  // 1. Load + parse the outline (reader-order section list + dependency graph).
+  const outline = opts.outline ?? readOutlineOrThrow(paperRoot);
+
+  // 2. Build the slug→PlanFrontmatter map (readWavePlans).
+  const { plans, unusable, skipped } = await readWavePlans(paperRoot, outline, opts);
 
   // 3. Build the wave graph (Kahn topo-sort + override validation + cycles).
   //    A `wave:` override the section's dependencies make impossible fails

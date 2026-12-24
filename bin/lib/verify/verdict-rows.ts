@@ -71,10 +71,10 @@ export function printableLine(s: string): string {
   return s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
 }
 
-/** `items` as a sentence lists them: "a", "a and b", "a, b and c". */
-export function andList(items: readonly string[]): string {
+/** `items` as a sentence lists them: "a", "a and b", "a, b and c" (with `joiner` 'or': "a or b", "a, b or c"). */
+export function andList(items: readonly string[], joiner: 'and' | 'or' = 'and'): string {
   if (items.length <= 1) return items[0] ?? '';
-  return `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+  return `${items.slice(0, -1).join(', ')} ${joiner} ${items.at(-1)}`;
 }
 
 /**
