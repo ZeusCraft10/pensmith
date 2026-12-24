@@ -151,6 +151,22 @@ export class ProxyTunnelError extends Error {
   }
 }
 
+/**
+ * The proxy answered the CONNECT for a tunnel with a status other than 200
+ * (403 and 407 refuse the user, 502 and 503 a proxy that cannot open it).
+ * Nothing was sent through it: a tunnel is opened before the first byte of the
+ * request, so the server never saw the request.
+ */
+export class ProxyRefusedError extends Error {
+  readonly code = 'PENSMITH_PROXY_REFUSED';
+  readonly status: number;
+  constructor(tunnelTarget: string, status: number) {
+    super(`the proxy refused to open a tunnel to ${tunnelTarget} (HTTP ${status})`);
+    this.name = 'ProxyRefusedError';
+    this.status = status;
+  }
+}
+
 // undici treats a socket error during connection setup as recoverable and
 // reconnects at once. When a proxy reads the CONNECT and then hangs up, that
 // becomes a tight loop: thousands of connections a second to the proxy for as
@@ -189,7 +205,17 @@ function proxyClientFactory(origin: URL, opts: object): Dispatcher {
       ? AbortSignal.any([o.signal, controller.signal])
       : controller.signal;
     try {
-      return await connect({ ...o, signal });
+      const tunnel = await connect({ ...o, signal });
+      if (tunnel.statusCode !== 200) {
+        // undici would fail the request the same way, but it reports every
+        // refusal as an aborted request, which says nothing of what the
+        // proxy answered. An error listener goes on before the socket is
+        // destroyed: one that breaks with none would end the process.
+        tunnel.socket.on('error', () => { /* the refused tunnel's socket */ });
+        tunnel.socket.destroy();
+        throw new ProxyRefusedError(o.path, tunnel.statusCode);
+      }
+      return tunnel;
     } catch (err) {
       throw asTunnelError(err);
     } finally {
@@ -288,16 +314,46 @@ export function missedDeadline(err: unknown): 'head' | 'idle' | null {
 }
 
 /**
+ * TLS failures that end a handshake before any byte of the request is written:
+ * the server's certificate was refused, or what answered did not speak TLS.
+ * Sending the request again to the same server fails the same way.
+ */
+const TLS_REFUSED_CODES: readonly string[] = [
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'ERR_SSL_WRONG_VERSION_NUMBER',
+  'UND_ERR_PRX_TLS',
+];
+
+/**
  * Error codes that prove a request never reached the server: its host name
- * did not resolve, or no connection or proxy tunnel to it was opened.
+ * did not resolve, no route, connection or proxy tunnel to it was opened, or
+ * the TLS handshake with it failed.
  */
 const NOT_SENT_CODES: ReadonlySet<string> = new Set([
   'ENOTFOUND',
   'EAI_AGAIN',
   'ECONNREFUSED',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
   'UND_ERR_CONNECT_TIMEOUT',
   'PENSMITH_PROXY_TUNNEL',
+  'PENSMITH_PROXY_REFUSED',
+  ...TLS_REFUSED_CODES,
 ]);
+
+/**
+ * Failures that asking the same server again cannot change: the proxy's
+ * refusal of the tunnel and a refused TLS handshake. They are not retried, so
+ * an SDK that retries a failed fetch on its own does not repeat them.
+ */
+const RESEND_CANNOT_HELP_CODES: ReadonlySet<string> = new Set(['PENSMITH_PROXY_REFUSED', ...TLS_REFUSED_CODES]);
 
 /** Whether `err` proves the request never reached the server, so sending it again cannot repeat its work. */
 function provablyNotSent(err: unknown): boolean {
@@ -307,16 +363,26 @@ function provablyNotSent(err: unknown): boolean {
   return typeof code === 'string' && NOT_SENT_CODES.has(code);
 }
 
+/** Whether sending the request that ended in `err` to the same server again would fail the same way. */
+function resendCannotHelp(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && RESEND_CANNOT_HELP_CODES.has(code);
+}
+
 /**
  * Whether the request `err` ended may have reached the server with no answer
  * back: the connection broke or the deadline passed after it was sent, or a
- * retry of such a request was refused. A provider may bill such a request.
+ * retry of such a request was refused. A provider may bill such a
+ * request. A retry that was refused (RequestNotResentError) proves nothing by
+ * itself: it says what stopped the first try, and that failure is judged as
+ * any other, so a request that never left is not charged, and one that may
+ * have left, whatever the failure, still is.
  */
 export function mayHaveReachedServer(err: unknown): boolean {
   return causeChain(err).some((e) => {
+    if (e instanceof RequestNotResentError) return !provablyNotSent((e as { cause?: unknown }).cause);
     const code = (e as { code?: unknown }).code;
-    return e instanceof RequestNotResentError
-      || (e instanceof HttpDeadlineError && e.mayHaveReachedServer)
+    return (e instanceof HttpDeadlineError && e.mayHaveReachedServer)
       || (typeof code === 'string' && SENT_THEN_BROKEN_CODES.has(code));
   });
 }
@@ -1635,16 +1701,20 @@ function cappedStream(body: Dispatcher.ResponseData['body'], url: string, limit:
  * dispatcher, the rate bucket and the per-attempt deadline all apply, and the
  * response body is streamed, never buffered, under a size limit.
  *
- * It does not retry or cache: the SDK retries 429, 529 and 5xx answers
- * itself, honouring retry-after. What it adds is the rule fetch() applies to a
- * POST: once a request may have reached the server and got no answer (its
- * deadline passed, or the connection broke after it was sent), this fetch
- * refuses to send it again (RequestNotResentError), so an SDK retry cannot
- * start a second billed generation. Make one per logical request, so that
- * rule covers exactly that request's retries.
+ * It does not retry or cache: the SDK retries 429, 529, 5xx answers and
+ * connection failures itself, honouring retry-after. What it adds is the rule
+ * fetch() applies to a POST: once a request may have reached the server and got
+ * no answer (its deadline passed, or the connection broke after it was sent),
+ * this fetch refuses to send it again (RequestNotResentError), so an SDK retry
+ * cannot start a second billed generation. A failure that sending again cannot change (the proxy
+ * refused the tunnel, the server's certificate was refused) is given back
+ * unchanged to a second ask of the same server, which is not made. Make one
+ * per logical request, so that these rules cover exactly that request's
+ * retries.
  */
 export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | URL | Request, init?: RequestInit) => Promise<Response> {
   let unanswered: { failure: unknown } | null = null;
+  let refused: { origin: string; failure: unknown } | null = null;
   return async (input, init = {}) => {
     if (typeof input !== 'string' && !(input instanceof URL)) {
       throw new TypeError('chokepointFetch: pass the URL and a RequestInit, not a Request');
@@ -1659,6 +1729,10 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
     if (unanswered && !IDEMPOTENT_METHODS.has(method)) {
       await recordEgress(asked, 'refused');
       throw new RequestNotResentError(url, unanswered.failure);
+    }
+    if (refused && refused.origin === new URL(url).origin) {
+      await recordEgress(asked, 'refused');
+      throw refused.failure;
     }
 
     if (isCassetteMode()) {
@@ -1684,6 +1758,7 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
       });
     } catch (e) {
       if (mustNotResend(e, method)) unanswered = { failure: e };
+      else if (resendCannotHelp(e)) refused = { origin: new URL(url).origin, failure: e };
       throw e;
     }
     const { statusCode, headers: rh, body: resBody } = head;

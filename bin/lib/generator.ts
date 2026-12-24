@@ -197,6 +197,18 @@ export function unansweredError(kind: ProviderErrorKind, message: string, cause?
   return new ProviderError(kind, status, message, { ...(cause === undefined ? {} : { cause }), mayHaveBilled: true });
 }
 
+/**
+ * What a failure says, on one line: the OpenSSL text that a TLS failure
+ * carries has a process-specific prefix, a source location and a newline.
+ */
+export function failureText(message: string): string {
+  return message
+    .replace(/^[0-9A-F]{8,}:error:[0-9A-F]+:/i, '')
+    .replace(/:\.\.\/deps\/openssl\/[^\s:]*:\d+:?/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** The error for a connection to `where` that broke after the request was sent (`detail` says how). */
 export function brokenConnectionError(where: string, detail: string, cause: unknown): ProviderError {
   return unansweredError('connection', `the connection to ${where} broke after the request was sent (${detail}). It was not sent again, ` +

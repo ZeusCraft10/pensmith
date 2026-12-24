@@ -96,7 +96,10 @@ export interface FakeProxy {
   close: () => Promise<void>;
 }
 
-export type ConnectBehaviour = 'tunnel' | 'refuse' | 'stall' | 'hang-up';
+/** What the proxy does with a CONNECT: 'refuse' answers 502, `{ refuse: status }` answers that status. */
+export type ConnectBehaviour = 'tunnel' | 'refuse' | { refuse: number } | 'stall' | 'hang-up';
+
+const REFUSAL_TEXT: Record<number, string> = { 403: 'Forbidden', 407: 'Proxy Authentication Required', 502: 'Bad Gateway' };
 
 /** Read from `sock` until a full request head (\r\n\r\n) has arrived. */
 function onHead(sock: net.Socket, cb: (head: string) => void): void {
@@ -147,8 +150,9 @@ export async function startFakeProxy(
         const target = line.split(' ')[1] ?? '';
         const pick = opts.onConnect ?? 'tunnel';
         const behaviour = typeof pick === 'function' ? pick(connects, target) : pick;
-        if (behaviour === 'refuse') {
-          sock.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n');
+        if (behaviour === 'refuse' || (typeof behaviour === 'object' && 'refuse' in behaviour)) {
+          const status = behaviour === 'refuse' ? 502 : behaviour.refuse;
+          sock.end(`HTTP/1.1 ${status} ${REFUSAL_TEXT[status] ?? 'Refused'}\r\nContent-Length: 0\r\n\r\n`);
           return;
         }
         if (behaviour === 'stall') return; // read the CONNECT, never answer

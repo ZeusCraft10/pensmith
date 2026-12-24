@@ -12,7 +12,8 @@
 // until it is done. Current models put thinking blocks before the text, so
 // the answer is the text blocks, read by type. The SDK retries 429, 529 and
 // 5xx answers, honouring retry-after; http.ts refuses to hand it back a
-// request that may have reached the API with no answer. A stream that fails
+// request that may have reached the API with no answer. A request that never
+// left (a refused certificate or tunnel) is not charged. A stream that fails
 // partway is charged the usage it reported, its output raised to what it had
 // streamed (its total arrives only in its last event).
 //
@@ -31,6 +32,7 @@ import {
   GenerationError,
   ProviderError,
   brokenConnectionError,
+  failureText,
   timeoutError,
   withStreamedOutput,
   type Effort,
@@ -206,7 +208,7 @@ function snapshotChars(message: { content?: ReadonlyArray<{ type: string }> } | 
 
 /** The message of the innermost error `err` was caused by: what actually failed under the SDK's wrapping. */
 function firstFailure(err: unknown): string {
-  return causeChain(err).at(-1)?.message ?? String(err);
+  return failureText(causeChain(err).at(-1)?.message ?? String(err));
 }
 
 /** A pensmith error for what the SDK threw. */
@@ -219,9 +221,7 @@ function providerError(err: unknown, model: string, timeoutMs: number): Generati
   }
   if (err instanceof Anthropic.APIConnectionError) {
     if (mayHaveReachedServer(err)) return brokenConnectionError('the Anthropic API', firstFailure(err), err);
-    const cause = (err as { cause?: unknown }).cause;
-    const detail = cause instanceof Error ? cause.message : err.message;
-    return new ProviderError('connection', null, `could not reach the Anthropic API: ${detail}`, { cause: err });
+    return new ProviderError('connection', null, `could not reach the Anthropic API: ${firstFailure(err)}`, { cause: err });
   }
   if (err instanceof Anthropic.APIError) {
     const status = typeof err.status === 'number' ? err.status : null;

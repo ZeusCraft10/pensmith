@@ -27,6 +27,7 @@ import { pensmithDataDir } from '../bin/lib/paths.js';
 import { isolatedCliEnv, scriptedCli, type Cli } from './lib/cli-env.js';
 import { costRows, costTotal } from './lib/cost-ledger.js';
 import { gatedGenerator, untilStarted } from './lib/gated-generator.js';
+import { wavePaper } from './lib/wave-paper.js';
 
 /** The scripted drafter that takes its time and reports a heavy usage (tests/lib/costly-drafter.ts). */
 const COSTLY_DRAFTER = fileURLToPath(new URL('./lib/costly-drafter.ts', import.meta.url));
@@ -794,22 +795,6 @@ test('the CLI refuses a step over the cap with exit 2 and a plain message', asyn
   assert.match(readFileSync(path.join(dir, '.paper', 'sections', '01-intro', 'PLAN.md'), 'utf8'), /^status: stub$/m, 'the plan was not written');
   rmSync(dir, { recursive: true, force: true });
 });
-
-/** A paper whose sections, one per slug, are planned and independent: a wave write drafts them all. */
-function wavePaper(prefix: string, slugs: readonly string[]): string {
-  const dir = mkdtempSync(path.join(tmpdir(), prefix));
-  const paper = path.join(dir, '.paper');
-  mkdirSync(paper, { recursive: true });
-  writeFileSync(path.join(paper, 'OUTLINE.md'),
-    '# Paper\n\n| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n' +
-    slugs.map((slug, i) => `| ${i + 1} | ${slug} | ${slug} | | 300 | |\n`).join(''));
-  slugs.forEach((slug, i) => {
-    const sec = path.join(paper, 'sections', `0${i + 1}-${slug}`);
-    mkdirSync(sec, { recursive: true });
-    writeFileSync(path.join(sec, 'PLAN.md'), `---\nsection: ${i + 1}\nslug: ${slug}\ntitle: ${slug}\nstatus: planned\nassigned_sources: []\n---\n# ${slug}\n\nBrief.\n`);
-  });
-  return dir;
-}
 
 test('a wave write at the cap names each refused section and exits 2', () => {
   // `pensmith write` with no section number drafts every planned section. Each

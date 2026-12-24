@@ -12,6 +12,7 @@
 import { fetch as httpFetch, mayHaveReachedServer, missedDeadline } from '../http.js';
 import {
   brokenConnectionError,
+  failureText,
   GenerationError,
   ProviderError,
   timeoutError,
@@ -114,7 +115,7 @@ export function openAiGenerator(opts: OpenAiGeneratorOptions): Generator {
         if (typeof failed.status === 'number') throw statusError(failed.status, failed.response?.body ?? '', host);
         const missed = missedDeadline(err);
         if (missed) throw timeoutError(missed, req.model, timeoutMs, err);
-        const detail = err instanceof Error ? err.message : String(err);
+        const detail = failureText(err instanceof Error ? err.message : String(err));
         if (mayHaveReachedServer(err)) throw brokenConnectionError(host, detail, err);
         throw new ProviderError('connection', null, `could not reach ${host}: ${detail}`, { cause: err });
       }
