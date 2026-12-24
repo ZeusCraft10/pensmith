@@ -340,6 +340,8 @@ type Standing = 'body' | 'note' | 'alone';
  * unless the citation stands in a note the author wrote: it is then written
  * where it stands, as part of that note's text, and makes no note. One that
  * is the whole note takes the full stop after it, which its text ends with.
+ * In the other styles a citation in a note is written where it stands, and
+ * the author's stop stays.
  */
 function markCitations(md: string, cites: readonly Citation[], rendered: RenderedCitations, standing: readonly Standing[]): string {
   let out = '';
@@ -351,7 +353,8 @@ function markCitations(md: string, cites: readonly Citation[], rendered: Rendere
       // A superscript citation (AMA) sits against the word it follows.
       if (!rendered.noteStyle && (rendered.citations[i] ?? '').startsWith('<sup>')) before = before.replace(/[ \t]+$/, '');
       out += before + CITE(i);
-      if (standing[i] === 'alone' && md[pos] === '.') pos += 1;
+      // In a note style the citation's text ends with the stop that was typed after it; in the other styles it does not.
+      if (rendered.noteStyle && standing[i] === 'alone' && md[pos] === '.') pos += 1;
       return;
     }
     const inline = rendered.inline[i] ?? '';
@@ -375,16 +378,20 @@ interface OfflineDoc {
 }
 
 /**
- * The order Pandoc reads the citations in, as indexes into `cites`, and where
- * each stands. A citation in a note is read where the note is referred to (an
- * inline note, where it stands), not where its text is written, which is how
- * a numbered style numbers a work and a note style tells a first citation
- * from a repeated one.
+ * The order Pandoc reads the citations in, as indexes into `cites`, where
+ * each stands, and which note of the author's holds it (an index into
+ * `noteBodies`, -1 for none). A citation in a note is read where the note is
+ * referred to (an inline note, where it stands), not where its text is
+ * written, which is how a numbered style numbers a work and a note style
+ * tells a first citation from a repeated one. A note that is referred to
+ * twice is printed twice by Pandoc, the second time as a repeat; a Markdown
+ * definition is written once, so it keeps the text of its first reading.
  */
-function readingOrder(md: string, cites: readonly Citation[]): { order: number[]; standing: Standing[] } {
+function readingOrder(md: string, cites: readonly Citation[]): { order: number[]; standing: Standing[]; noteOf: number[] } {
   const notes = noteBodies(md);
   // The first note that holds a citation is the outermost: notes come in the order they start.
-  const held = cites.map((c) => notes.find((n) => n.start <= c.start && c.end <= n.end));
+  const noteOf = cites.map((c) => notes.findIndex((n) => n.start <= c.start && c.end <= n.end));
+  const held = noteOf.map((k) => notes[k]);
   const at = (i: number): number => {
     const note = held[i];
     return note && note.at >= 0 ? note.at : cites[i]!.start;
@@ -396,7 +403,7 @@ function readingOrder(md: string, cites: readonly Citation[]): { order: number[]
     // Pandoc prints a citation that is the whole of a note as the note's text, not as a remark in parentheses.
     return !c.narrative && md.slice(note.start, c.start).trim() === '' && /^\.?\s*$/.test(md.slice(c.end, note.end)) ? 'alone' : 'note';
   });
-  return { order, standing };
+  return { order, standing, noteOf };
 }
 
 /** `html` without the full stop that ends it (and the closing tags and quotation marks after it): a citation's text in a note has none. */
@@ -404,8 +411,8 @@ const withoutFinalStop = (html: string): string => html.replace(/\.((?:<\/[a-z]+
 
 function prepareOffline(md: string, cites: readonly Citation[], entries: CslEntry[], style: string): OfflineDoc {
   if (cites.length === 0) return { marked: md, rendered: null, standing: [] };
-  const { order, standing } = readingOrder(md, cites);
-  const read = renderCitationsInDocument(entries, style, order.map((i) => cites[i]!));
+  const { order, standing, noteOf } = readingOrder(md, cites);
+  const read = renderCitationsInDocument(entries, style, order.map((i) => cites[i]!), order.map((i) => noteOf[i]!));
   // Back to the order the citations stand in the text, which the markers go by.
   const backToText = (xs: readonly string[]): string[] => {
     const out: string[] = [];

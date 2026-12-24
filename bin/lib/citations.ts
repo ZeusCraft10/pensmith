@@ -555,12 +555,18 @@ function toCiteprocItem(it: CiteItem, extra: Record<string, unknown> = {}): Reco
  * A narrative citation renders like Pandoc's: the author in the prose and the
  * year (or note) after it; in a numeric style it renders as the number alone.
  *
+ * In a note style each citation is a note of its own, except those that
+ * `noteOf` puts in one note: citations that follow one another with the same
+ * number there (a note the author wrote, which holds more than one) share it,
+ * as Pandoc counts them; -1 is no note.
+ *
  * Throws when a cited key has no entry in `entries`.
  */
 export function renderCitationsInDocument(
   entries: Array<Record<string, unknown>>,
   style: string,
   citations: ReadonlyArray<Pick<Citation, 'narrative' | 'items'>>,
+  noteOf: readonly number[] = [],
 ): RenderedCitations {
   ensureStyleTemplate(style);
   const known = new Set(entries.map((e) => String(e['id'] ?? '')));
@@ -577,7 +583,9 @@ export function renderCitationsInDocument(
   const list: Array<{ citationID: string; citationItems: unknown[]; properties: { noteIndex: number } }> = [];
   let noteIndex = 0;
   citations.forEach((c, i) => {
-    const n = noteStyle ? ++noteIndex : 0;
+    const sharesNote = (noteOf[i] ?? -1) >= 0 && noteOf[i] === noteOf[i - 1];
+    if (noteStyle && !sharesNote) noteIndex += 1;
+    const n = noteStyle ? noteIndex : 0;
     if (c.narrative) {
       const it = c.items[0]!;
       // The author part stays in the prose, so it is never a note itself.

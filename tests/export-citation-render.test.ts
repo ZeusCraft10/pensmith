@@ -267,7 +267,78 @@ test('Chicago notes (every form of a note): the Markdown export\'s notes read th
   assert.deepEqual(fromMd, fromDocx);
 });
 
-test('done --format md, Chicago notes: the footnote of the 92 paper holds its citation in the exported file', async () => {
+// Two works: a `[^a]:` line under a paragraph's text is text, so the citation in it is the body's, and numbered after
+// the body citation above it; and a note that cites two works is one note, so the body citation after it is not
+// read as a repeat of the note's last work.
+const TWO_WORK_DRAFTS = {
+  runsOn: 'A.[^a] B [@zeta2020].\n[^a]: See [@alpha2019].\n',
+  twoInNote: 'A.[^a] B [@zeta2020].\n\n[^a]: See [@alpha2019].\n    Continued [@zeta2020].\n',
+};
+
+for (const [name, draft] of Object.entries(TWO_WORK_DRAFTS)) {
+  test(`Chicago notes (${name}): the Markdown export's notes read the way the docx's notes of the same paper read`, needsTool('pandoc'), async () => {
+    const fromMd = printedNotes(await exportNoteDraft(draft, 'md', MULTI_BIB), 'markdown');
+    const fromDocx = printedNotes(await exportNoteDraft(draft, 'docx', MULTI_BIB), 'docx');
+    assert.deepEqual(fromMd, fromDocx);
+  });
+}
+
+test('Chicago notes: a `[^a]:` line under a paragraph\'s text is text, and its citation is a note of the body', async () => {
+  const md = readFileSync(await exportNoteDraft(TWO_WORK_DRAFTS.runsOn, 'md', MULTI_BIB), 'utf8');
+  assert.match(md, /^\[\^a\]: See\.\[\^2\]$/m, md);
+  assert.match(md, /^\[\^1\]: Zed Zeta, “Tidal Sediment Transport,” \*Estuarine Science\*, 2020, https:\/\/doi\.org\/10\.1000\/zeta\.$/m, md);
+  assert.match(md, /^\[\^2\]: Al Alpha, “Barrage Effects,” \*K\*, 2019, https:\/\/doi\.org\/10\.1000\/alpha\.$/m, md);
+});
+
+test('Chicago notes: the body citation after a note that holds two citations is the short form with the title', async () => {
+  const md = readFileSync(await exportNoteDraft(TWO_WORK_DRAFTS.twoInNote, 'md', MULTI_BIB), 'utf8');
+  assert.match(md, /^\[\^1\]: Zeta, “Tidal Sediment Transport\.”$/m, md);
+});
+
+// In a style that makes no notes of its own, a note the author wrote that is only a citation keeps the full
+// stop the author put after it: the citation is not the note's text, as a Chicago note's is.
+const STOPPED_NOTES = {
+  footnote: 'Barrages change estuaries.[^a]\n\n[^a]: [@alpha2019, p. 3].\n',
+  inline: 'Barrages change estuaries.^[[@alpha2019].] Tides rise.\n',
+};
+
+test('IEEE, APA and AMA: a note that is only a citation keeps the author\'s full stop', async () => {
+  const ieee = readFileSync(await exportNoteDraft(STOPPED_NOTES.footnote, 'md', NOTE_BIB, 'ieee'), 'utf8');
+  assert.match(ieee, /^\[\^a\]: \[1, p\. 3\]\.$/m, ieee);
+  const apa = readFileSync(await exportNoteDraft(STOPPED_NOTES.inline, 'md', NOTE_BIB, 'apa'), 'utf8');
+  assert.match(apa, /estuaries\.\^\[\(Alpha, 2019\)\.\] Tides rise\./, apa);
+  const ama = readFileSync(await exportNoteDraft(STOPPED_NOTES.footnote, 'md', NOTE_BIB, 'ama'), 'utf8');
+  assert.match(ama, /^\[\^a\]:\s*<sup>[^<]*<\/sup>\.$/m, ama);
+});
+
+test('offline LaTeX, IEEE and APA: a note that is only a citation keeps the author\'s full stop', async () => {
+  const ieee = readFileSync(await exportNoteDraft(STOPPED_NOTES.footnote, 'latex', NOTE_BIB, 'ieee'), 'utf8');
+  assert.match(ieee, /: \[1, p\. 3\]\.$/m, ieee);
+  const apa = readFileSync(await exportNoteDraft(STOPPED_NOTES.inline, 'latex', NOTE_BIB, 'apa'), 'utf8');
+  assert.match(apa, /\[\(Alpha, 2019\)\.\] Tides rise\./, apa);
+});
+
+/** What Pandoc prints for the file `path` (read as `from`) in plain text, from the first section on, whitespace collapsed. */
+function printedBody(path: string, from: 'markdown' | 'docx'): string {
+  const r = spawnSync('pandoc', ['-f', from, '-t', 'plain', '--columns=100000', path], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.slice(r.stdout.search(/^Intro$/m)).replace(/\s+/g, ' ').trim();
+}
+
+// The notes the author wrote that are only a citation, and a `[^a]:` line that is text, in the numbered and the
+// author-date style.
+const NUMBERED_DRAFTS = { ...STOPPED_NOTES, runsOn: TWO_WORK_DRAFTS.runsOn };
+for (const style of ['ieee', 'apa']) {
+  for (const [name, draft] of Object.entries(NUMBERED_DRAFTS)) {
+    test(`${style} (${name}): the Markdown export reads the way the docx of the same paper reads`, needsTool('pandoc'), async () => {
+      const fromMd = printedBody(await exportNoteDraft(draft, 'md', MULTI_BIB, style), 'markdown');
+      const fromDocx = printedBody(await exportNoteDraft(draft, 'docx', MULTI_BIB, style), 'docx');
+      assert.equal(fromMd, fromDocx);
+    });
+  }
+}
+
+test('done --format md, Chicago notes: a footnote the author wrote holds its citation in the exported file', async () => {
   const root = await compiledPaper({
     title: 'Tidal Barrages', bib: NOTE_BIB, configToml: '[project]\ncitation_style = "chicago-notes-bib"\n',
     sections: [{ slug: 'intro', title: 'Intro', draft: NOTE_DRAFTS.footnote, sources: ['alpha2019'] }],
