@@ -119,6 +119,9 @@ export const WORK_NOTES: ReadonlyArray<readonly [string, string]> = [
   ['[@k; National Academy of Sciences, 2019]', 'Sciences, 2019'],
   ['[@k; Friends of the Earth, 2017]', 'Earth, 2017'],
   ['[@k; The Lancet 2020]', 'Lancet 2020'],
+  ['[@k; Dept. of Health, 2012]', 'Health, 2012'],
+  ['[@k; Bank Of England, 2019]', 'England, 2019'],
+  ['[@k; U.S. Department of Labor, 2019]', 'Labor, 2019'],
   // A part of a work, named with a number or a letter, before `of` or `on`.
   ['[@k, Theorem 2 of Smith 2019]', 'Smith 2019'],
   ['[@k, Appendix A of Smith 2019]', 'Smith 2019'],
@@ -126,6 +129,8 @@ export const WORK_NOTES: ReadonlyArray<readonly [string, string]> = [
   ['[@k, Algorithm 1 on Smith 2019]', 'Smith 2019'],
   ['[@k, chs. 2-3 of Doe 2019]', 'Doe 2019'],
   ['[@k, on Smith 2019, pg. 4]', 'Smith 2019'],
+  ['[@k, on Smith 2019, eq. (3)]', 'Smith 2019'],
+  ['[@k, Lemma 2.1(b) of Smith 2019]', 'Smith 2019'],
   ['[@k, based largely on Doe 2019]', 'Doe 2019'],
   ['[@k, a critique of Doe 2019 and of Roe 2020]', 'Roe 2020'],
   // A lead just before the citation leads the names inside it.
@@ -193,6 +198,7 @@ export const CHEMISTRY_NAMES: readonly string[] = [
   'The [1]benzothieno[3,2-b]benzothiophene film.',
   'A [3,3]–sigmatropic shift.',
   'The [1,2]-as-indaceno core is flat.',
+  'A [3]-in-[3]catenane knot.',
 ];
 
 /** Each a numeric citation marker, with the markers it gives. */
@@ -215,6 +221,7 @@ export const MARKERS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Shown [3]the first time.', ['[3]']],
   ['Shown [1]and[13] so.', ['[1]', '[13]']],
   ['Shown [1]’s way.', ['[1]']],
+  ['Shown [3]–and more.', ['[3]']],
   ['Shown earlier[1]The second claim follows.', ['[1]']],
   ['Shown here[2]In a trial.', ['[2]']],
   ['[3]J. Smith and A. Lee wrote a book.', ['[3]']],

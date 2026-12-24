@@ -2868,8 +2868,9 @@ const BARE_WORK = String.raw`(?<![\p{L}\p{N}])${authors(SURNAME_ANY, SOME_MORE_N
 // `A Smith`).
 const TOPIC_WORD = /(?:^|[\s(\["'“‘—])(?:[Ff]or|[Oo]n|[Oo]f|[Aa]bout|[Cc]omparing|[Dd]uring|[Aa]cross|[Ww]ithin|[Ee]sp\.|the|a|an) $/u;
 // `of`, `for` and `on` are part of a name after a capitalised word (`Bank of
-// England`, `Friends of the Earth`), unless that word opens a sentence.
-const NAMED_WITH = /(?<![\p{L}\p{N}'’-])(?<![.!?]["”’)\]]* )\p{Lu}[\p{L}'’-]*\p{Ll}[\p{L}'’-]* (?:of|for|on)(?: the)? $/u;
+// England`, `Friends of the Earth`), unless that word opens a sentence, which a
+// stop after an initial or a short title (`U.S.`, `St.`) does not end.
+const NAMED_WITH = /(?<![\p{L}\p{N}'’-])(?<!(?:^|\p{Ll}\p{Ll}|[\p{N})\]"”’])[.!?]["”’)\]]* )\p{Lu}[\p{L}'’-]*\p{Ll}[\p{L}'’-]*\.? (?:[Oo]f|[Ff]or|[Oo]n)(?: [Tt]he)? $/u;
 const JOINED_BY_AND = /^\s*(?:,\s*)?and\s+$/u;
 // The name is a work all the same where its own words say so: `et al.`, `&` or
 // `and` between names, a list of names, a page or another locator, a year with
@@ -2897,8 +2898,8 @@ const PAGE_OR_YEAR_AFTER = new RegExp([
   String.raw`\s*:\s*\d`,
   String.raw`\s*,\s*(?:\d|(?:[ivxl]+|[IVXL]{2,})(?![\p{L}\p{N}]))`,
   String.raw`\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*|\/\s*)(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`,
-  // A short abbreviation and its number (`pg. 4`).
-  String.raw`\s*,?\s*\p{Ll}{1,5}\.\s*\d`,
+  // A short abbreviation and its number (`pg. 4`, `eq. (3)`).
+  String.raw`\s*,?\s*\p{Ll}{1,5}\.\s*\(?\d`,
 ].join('|'), 'uy');
 // `of` and `on`, with an article or without, are no topic words after a noun or
 // participle that takes a work as its object (`a critique of Doe 2019`; this
@@ -2907,7 +2908,7 @@ const PAGE_OR_YEAR_AFTER = new RegExp([
 // (`p. 3 of`, `Theorem 2 of`, `Appendix A of`, `chs. 2-3 of`).
 const OF_OR_ON = /(?<=^|[\s(\["'“‘—])(?:of|on)(?: (?:the|a|an))? $/iu;
 const TAKES_A_WORK = /(?<![\p{L}\p{N}])(?:critiques?|reviews?|readings?|accounts?|discussions?|analys[ei]s|summar(?:y|ies)|criticisms?|reanalys[ei]s|replications?|extensions?|building|drawing|based|relying|following) (?:\p{Ll}+ly )?(?:\()?$/iu;
-const PART_VALUE = String.raw`(?:[A-Z]?\d+(?:\.\d+)*(?:ff|[a-z])?|[ivxlcdm]+(?![\p{L}])|[A-Z](?![\p{L}]))\.?`;
+const PART_VALUE = String.raw`(?:[A-Z]?\d+(?:\.\d+)*(?:ff|[a-z]|\([a-z\d]{1,4}\))?|[ivxlcdm]+(?![\p{L}])|[A-Z](?![\p{L}]))\.?`;
 const PART_VALUES = String.raw`\s*${PART_VALUE}(?:\s*(?:[-–—,&]|and)\s*${PART_VALUE})*(?:\s*ff?\.)?,? $`;
 const PARTS_BEFORE_OF: readonly RegExp[] = [
   new RegExp(`${LOCATOR_WORD}${PART_VALUES}`, 'iu'),
@@ -3156,9 +3157,9 @@ const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}
 const UNSPACED_SCRIPT = String.raw`[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]`;
 const NAME_CHARACTER = String.raw`(?!${UNSPACED_SCRIPT})[\p{L}\p{Nd}]`;
 const FUNCTION_WORDS = 'and or as in to the of for on is are was were be that this these which who by with from at but also has have had it not than can may';
-const WORD_AFTER_MARKER = String.raw`(?:(?:${FUNCTION_WORDS.split(' ').map((w) => `[${w[0]!.toUpperCase()}${w[0]}]${w.slice(1)}`).join('|')})(?![\p{L}\p{N}]|[-‐‑–]\p{L})|\p{Lu}\.(?=\s|\p{Lu}\.))`;
+const WORD_AFTER_MARKER = String.raw`(?:(?:${FUNCTION_WORDS.split(' ').map((w) => `[${w[0]!.toUpperCase()}${w[0]}]${w.slice(1)}`).join('|')})(?![\p{L}\p{N}]|[-‐‑–][\p{L}\[])|\p{Lu}\.(?=\s|\p{Lu}\.))`;
 const NUMERIC_MARKER = new RegExp(
-  String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])(?!(?!${WORD_AFTER_MARKER})${NAME_CHARACTER})(?![-‐‑–]${NAME_CHARACTER})`,
+  String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])(?![-‐‑–]?(?!${WORD_AFTER_MARKER})${NAME_CHARACTER})`,
   'gu',
 );
 
