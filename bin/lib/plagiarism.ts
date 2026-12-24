@@ -4,8 +4,10 @@
 // (DONE-02): warns, never blocks export, never throws — mirrors verify/freshness.ts.
 //
 // The check takes one distinctive phrase from each paragraph of the compiled
-// draft, spread across the whole paper when there are more paragraphs than
-// probes (deterministic, no LLM), searches each as an exact quoted phrase,
+// draft, from the author's own words and never from a quotation (the verifier
+// checks those against their sources), spread across the whole paper when
+// there are more paragraphs than probes (deterministic, no LLM), searches each
+// as an exact quoted phrase,
 // word for word, on the DuckDuckGo HTML endpoint through the http.ts
 // chokepoint, and renders the plagiarism section for
 // VERIFICATION.md that states how many phrases were checked.
@@ -26,7 +28,7 @@
 import { fetch as httpFetch } from './http.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from './network-mode.js';
 import { Semaphore } from './budget.js';
-import { replaceCitations } from './citation-grammar.js';
+import { findQuotes, replaceCitations } from './citation-grammar.js';
 
 // ============================================================
 //   Public types
@@ -108,7 +110,9 @@ const PHRASE_WORDS = 8;
  * The runs of plain words in a paragraph: citations (prefixes, keys and
  * locators included) and markdown are taken out, and a run ends at each
  * citation and each sentence end, so a phrase never spans text the reader
- * does not see as one stretch of words.
+ * does not see as one stretch of words. Quotations are already gone
+ * (withoutQuotations); the quote marks stripped here are those the grammar
+ * does not read as a quotation.
  */
 function wordRuns(paragraph: string): string[][] {
   const plain = replaceCitations(paragraph, () => '\n')
@@ -134,6 +138,48 @@ function paragraphPhrase(paragraph: string, minWords: number): string | null {
   return null;
 }
 
+/**
+ * `text` with each quotation taken out, so no probe phrase holds words that
+ * are not the author's. These are the spans the verifier reads as quotations
+ * (findQuotes), block quotes and marks inside a sentence alike. Each leaves a
+ * sentence end, which ends the run of words there, so a phrase neither takes
+ * in the quoted words nor runs across them; a line break would do the same,
+ * but beside the break of a wrapped line it would split the paragraph in two.
+ */
+function withoutQuotations(text: string): string {
+  let out = '';
+  let at = 0;
+  for (const q of findQuotes(text)) {
+    // Sorted by start: one that starts inside the previous goes with it (a
+    // quotation in a citation's own text, inside another quotation).
+    if (q.start < at) {
+      at = Math.max(at, q.end);
+      continue;
+    }
+    out += text.slice(at, q.start) + ' . ';
+    at = q.end;
+  }
+  return out + text.slice(at);
+}
+
+/**
+ * True when the check had nothing to search because the paper's quotations were
+ * left out (withoutQuotations) and no phrase of the author's words was left:
+ * `results` is empty for a draft that holds a quotation. Nothing was
+ * searched then, which is not a clean result. A draft too short to give a
+ * phrase, with no quotation, is not this.
+ */
+export function searchedNothingForQuotations(draftMd: string, results: ReadonlyArray<PlagiarismResult>): boolean {
+  return results.length === 0 && findQuotes(draftMd).length > 0;
+}
+
+/**
+ * What is said when the check searched nothing for that reason, written to
+ * follow "The" or "the" (the report, the terminal list and the confirmation
+ * each say it in a sentence of their own).
+ */
+export const QUOTATIONS_ONLY_NOTE = 'plagiarism check searched nothing: the text is quotations, which it does not search';
+
 /** `n` items of `xs`, evenly spaced from the first to the last. */
 function spread<T>(xs: readonly T[], n: number): T[] {
   if (xs.length <= n) return [...xs];
@@ -146,8 +192,10 @@ function spread<T>(xs: readonly T[], n: number): T[] {
  * PHRASE_WORDS words, at least `minWords`) from each paragraph, word for
  * word as the paper has it, short words included, so each can be searched
  * as an exact phrase. With more paragraphs than `maxPhrases`, the paragraphs
- * probed are spread evenly from the first to the last. Headings and code are
- * not probed. Deterministic: the same text always gives the same phrases.
+ * probed are spread evenly from the first to the last. Headings, code and
+ * quotations are not probed: a phrase holds only the author's words, and
+ * stops where a quotation starts. Deterministic: the same text always gives
+ * the same phrases.
  */
 export function extractDistinctivePhrases(
   text: string,
@@ -155,7 +203,7 @@ export function extractDistinctivePhrases(
   maxPhrases = 10,
 ): string[] {
   if (typeof text !== 'string' || text.trim().length === 0) return [];
-  const prose = text.replace(/^(```|~~~)[\s\S]*?^\1[^\n]*$/gm, '');
+  const prose = withoutQuotations(text).replace(/^(```|~~~)[\s\S]*?^\1[^\n]*$/gm, '');
   const seen = new Set<string>();
   const phrases: string[] = [];
   for (const paragraph of prose.split(/\n\s*\n/)) {
@@ -340,11 +388,14 @@ export function plagiarismCoverage(results: ReadonlyArray<PlagiarismResult>): st
 /**
  * Render the `## Plagiarism Check (DONE-02)` section for VERIFICATION.md.
  * Deterministic, no LLM. States its coverage, and shows a phrase that was not
- * checked as such, never as "no matches". Advisory: this check never blocks
- * export — it only feeds the DONE-09 export-confirmation gate.
+ * checked as such, never as "no matches". A paper of quotations only
+ * (`quotationsOnly`, see searchedNothingForQuotations) says that nothing was
+ * searched. Advisory: this check never blocks export — it only feeds the
+ * DONE-09 export-confirmation gate.
  */
 export function renderPlagiarismSection(
   results: ReadonlyArray<PlagiarismResult>,
+  opts: { quotationsOnly?: boolean } = {},
 ): string {
   const lines = [
     '## Plagiarism Check',
@@ -352,10 +403,14 @@ export function renderPlagiarismSection(
     'Advisory only — never blocks export; it is shown again when you confirm the export.',
     '',
   ];
+  const quotationsOnly = results.length === 0 && opts.quotationsOnly === true;
   if (results.length > 0) lines.push(plagiarismCoverage(results), '');
+  else if (quotationsOnly) {
+    lines.push(`The ${QUOTATIONS_ONLY_NOTE}, so it does not show the paper is clean.`, '');
+  }
   lines.push('| Phrase | Matches |', '|--------|---------|');
   if (results.length === 0) {
-    lines.push('| _(none)_ | no distinctive phrases probed |');
+    lines.push(quotationsOnly ? '| _(none)_ | not searched: the text is quotations |' : '| _(none)_ | no distinctive phrases probed |');
     return lines.join('\n');
   }
   for (const r of results) {

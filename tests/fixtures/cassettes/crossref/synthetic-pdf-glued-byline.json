@@ -1,0 +1,149 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Sleepdurationandscreentimeamong&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message": {
+        "total-results": 2,
+        "items": [
+          {
+            "DOI": "10.0000/pensmith-glued-byline-three",
+            "type": "journal-article",
+            "title": [
+              "Sleep duration and screen time among children in a small town during a school year"
+            ],
+            "author": [
+              {
+                "given": "Anna",
+                "family": "Lindqvist",
+                "sequence": "first",
+                "affiliation": []
+              },
+              {
+                "given": "Ben",
+                "family": "Okafor",
+                "sequence": "additional",
+                "affiliation": []
+              },
+              {
+                "given": "Carla",
+                "family": "Mendes",
+                "sequence": "additional",
+                "affiliation": []
+              }
+            ],
+            "container-title": [
+              "Journal of Test Fixtures"
+            ],
+            "issued": {
+              "date-parts": [
+                [
+                  2022
+                ]
+              ]
+            },
+            "volume": "1",
+            "page": "1-10"
+          },
+          {
+            "DOI": "10.0000/pensmith-glued-byline-two",
+            "type": "journal-article",
+            "title": [
+              "Sleep duration and screen time among children in a small town during a school year"
+            ],
+            "author": [
+              {
+                "given": "Anna",
+                "family": "Lindqvist",
+                "sequence": "first",
+                "affiliation": []
+              },
+              {
+                "given": "Ben",
+                "family": "Okafor",
+                "sequence": "additional",
+                "affiliation": []
+              }
+            ],
+            "container-title": [
+              "Journal of Test Fixtures"
+            ],
+            "issued": {
+              "date-parts": [
+                [
+                  2019
+                ]
+              ]
+            },
+            "volume": "1",
+            "page": "1-10"
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Soilmoisturememoryandcropyieldinsemi&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message": {
+        "total-results": 1,
+        "items": [
+          {
+            "DOI": "10.0000/pensmith-glued-byline-only",
+            "type": "journal-article",
+            "title": [
+              "Soil moisture memory and crop yield in semi-arid farmland over two seasons"
+            ],
+            "author": [
+              {
+                "given": "Ilsa",
+                "family": "Velmora",
+                "sequence": "first",
+                "affiliation": []
+              },
+              {
+                "given": "Joren",
+                "family": "Quillan",
+                "sequence": "additional",
+                "affiliation": []
+              },
+              {
+                "given": "Mirel",
+                "family": "Danthorpe",
+                "sequence": "additional",
+                "affiliation": []
+              }
+            ],
+            "container-title": [
+              "Journal of Test Fixtures"
+            ],
+            "issued": {
+              "date-parts": [
+                [
+                  2021
+                ]
+              ]
+            },
+            "volume": "1",
+            "page": "1-10"
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

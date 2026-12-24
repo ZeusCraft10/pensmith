@@ -1,22 +1,27 @@
-// tests/write-cap-holds.test.ts — a wave write refused over the estimates of
-// sections still running says so, and does not call the paper capped.
+// tests/write-cap-holds.test.ts — a wave write whose sections could together
+// pass the paper's cost cap drafts them in turns, and drafts every one.
 //
-// Each call running holds its estimate against the paper's cost cap. A wave
-// write stopped at the first refusal and skipped every section not yet
-// started with "the paper is at its cost cap", even when only the holds of
-// the sections running stood in the way and the paper had spent almost
-// nothing. Now such a refusal says which calls it waited on, and a section
-// not yet started checks the cap for itself.
+// Each call running holds its output limit against the cap. The sections of a
+// wave used to hold only what a write is expected to use (a sixth of its
+// limit), so every section of the wave started, each could use up to its
+// limit, and the paper ended well past the cap. A section whose call would
+// pass the cap beside the calls running now waits for them, and is drafted
+// when they have finished; it is refused, and the sections after it are
+// skipped, only when the paper itself has no room.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { _setGeneratorForTest, type Generator } from '../bin/lib/anthropic.js';
+import { _setGeneratorForTest } from '../bin/lib/anthropic.js';
+import { callCost, resolveCall } from '../bin/lib/llm-config.js';
 import { writeOutline, type Outline } from '../bin/lib/outline-store.js';
 import { renderPlan } from '../bin/lib/plan-store.js';
 import { initState } from '../bin/lib/state.js';
+import { costRows, costTotal } from './lib/cost-ledger.js';
+import { withEnv } from './lib/env.js';
+import { gatedGenerator, untilStarted } from './lib/gated-generator.js';
 import { runWrite, useWriteHarness } from './lib/write-harness.js';
 
 const SLUGS = ['one', 'two', 'three', 'four'] as const;
@@ -48,70 +53,51 @@ async function paper(): Promise<string> {
   return root;
 }
 
-/** A drafter whose calls wait for `gate`; `started` counts the calls that reached it. */
-function waitingDrafter(gate: Promise<void>, counter: { started: number }): Generator {
-  return {
-    async generate(req) {
-      counter.started += 1;
-      await gate;
-      const user = req.messages[0]!.content;
-      return {
-        text: JSON.stringify({ draft: `A new draft for: ${user}`, gaps: [] }),
-        model: req.model, stop: 'complete', stopReason: 'end_turn',
-        // Far under the estimate: the paper spends almost nothing.
-        usage: [{ model: req.model, inputTokens: 10, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 }],
-      };
-    },
-  };
-}
-
-const NOT_DRAFTED = /section (\d) \((\w+)\): (REFUSED|not drafted)[^\n]*/g;
-
 const io = useWriteHarness();
 
-test('a wave write refused over the estimates of sections still running says so, and never calls the paper capped', async (t) => {
-  const savedCap = process.env['PENSMITH_COST_CAP_USD'];
-  t.after(() => {
-    if (savedCap === undefined) delete process.env['PENSMITH_COST_CAP_USD'];
-    else process.env['PENSMITH_COST_CAP_USD'] = savedCap;
+test('a wave write whose sections could together pass the cap drafts them two at a time, and drafts every one', async (t) => {
+  // The model's price comes from runtime.json in the data folder, which other test files running at the
+  // same time write; a folder of this test's own keeps their prices out.
+  const home = mkdtempSync(join(tmpdir(), 'pensmith-write-cap-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  await withEnv({
+    XDG_DATA_HOME: home, XDG_CACHE_HOME: home, XDG_CONFIG_HOME: home, LOCALAPPDATA: home, HOME: home, USERPROFILE: home,
+    PENSMITH_COST_CAP_USD: undefined,
+  }, async () => {
+    const root = await paper();
+
+    // Room for two writes at their output limits, and not for a third: the
+    // check on a second call counts the first at its limit and itself at its
+    // estimate, which is well under a limit.
+    const call = await resolveCall({ role: 'write' });
+    const limit = callCost(call, { inputTokens: 0, outputTokens: call.maxTokens });
+    const estimate = callCost(call, { inputTokens: 0, outputTokens: call.expectedOutputTokens });
+    assert.ok(estimate > 0 && limit > 2 * estimate, 'a write may use much more than it is expected to');
+    const cap = limit * 2;
+    process.env['PENSMITH_COST_CAP_USD'] = String(cap);
+
+    // Far under the estimate: each call is charged almost nothing.
+    const { generator, open, count } = gatedGenerator(
+      (model) => ({ model, inputTokens: 10, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 }),
+      (req) => JSON.stringify({ draft: `A new draft for: ${req.messages[0]!.content}`, gaps: [] }),
+    );
+    _setGeneratorForTest(generator);
+    // All four sections start at once (the default is five at a time).
+    const run = runWrite(root, { 'max-parallel': '4' });
+    // Wait for two sections to reach the drafter, then give the other two time to (wrongly) follow.
+    await untilStarted(count, 2);
+    assert.equal(count.started, 2, 'two sections reached the drafter, and the other two wait for them');
+    open();
+    const res = await run;
+
+    assert.equal(res['exitCode'], 0, io.stderr);
+    assert.equal(count.started, 4, 'every section reached the drafter in the end');
+    assert.equal(count.mostInFlight, 2, 'never more than two at once');
+    const drafted = SLUGS.filter((_, i) => existsSync(join(sectionDir(root, i + 1), 'DRAFT.md')));
+    assert.equal(drafted.length, 4, `drafted: ${drafted.join(', ')}`);
+    assert.doesNotMatch(io.stderr, /cost cap|still running/, 'no section was refused or skipped');
+    assert.equal(costRows(root).length, 4, 'every call is in the ledger');
+    const total = costTotal(root);
+    assert.ok(total <= cap + (limit - estimate), `the ledger holds ${total}, more than the cap ${cap} and one call's limit less its estimate`);
   });
-  const root = await paper();
-
-  // What one section's call is expected to cost: every call is refused under a tiny cap, naming its estimate.
-  process.env['PENSMITH_COST_CAP_USD'] = '0.000001';
-  _setGeneratorForTest(waitingDrafter(Promise.resolve(), { started: 0 }));
-  await runWrite(root, { 'max-parallel': '3' });
-  const estimates = [...io.stderr.matchAll(/plus about \$(\d+\.\d+) for this call/g)].map((m) => Number(m[1]));
-  assert.ok(estimates.length > 0 && estimates.every((e) => e > 0), io.stderr);
-  const estimate = Math.max(...estimates);
-
-  // Room for two sections' estimates, not three. Three sections start at once:
-  // two hold their estimates and wait, and the third is refused. The fourth
-  // starts in the third's place while the two still run.
-  process.env['PENSMITH_COST_CAP_USD'] = String(estimate * 2.5);
-  io.stderr = '';
-  process.exitCode = 0;
-  let open!: () => void;
-  const gate = new Promise<void>((resolve) => { open = resolve; });
-  const counter = { started: 0 };
-  _setGeneratorForTest(waitingDrafter(gate, counter));
-  const run = runWrite(root, { 'max-parallel': '3' });
-  for (let i = 0; i < 2000 && (counter.started < 2 || [...io.stderr.matchAll(NOT_DRAFTED)].length < 2); i++) {
-    await new Promise((r) => setTimeout(r, 5));
-  }
-  open();
-  const res = await run;
-
-  assert.equal(counter.started, 2, 'two sections reached the drafter');
-  assert.equal(res['exitCode'], 2, io.stderr);
-  const notDrafted = [...io.stderr.matchAll(NOT_DRAFTED)];
-  assert.equal(notDrafted.length, 2, io.stderr);
-  for (const [line, n] of notDrafted) {
-    assert.match(line, /REFUSED — this step could take the paper past its cost cap: .*for calls still running/, line);
-    assert.match(line, /Run the step again once the calls running now have finished\./, line);
-    assert.ok(!existsSync(join(sectionDir(root, Number(n)), 'DRAFT.md')), `section ${n} was not drafted`);
-  }
-  assert.doesNotMatch(io.stderr, /the paper is at its cost cap/, 'the paper spent almost nothing: it is not at its cap');
-  const drafted = SLUGS.filter((_, i) => existsSync(join(sectionDir(root, i + 1), 'DRAFT.md')));
-  assert.equal(drafted.length, 2, `drafted: ${drafted.join(', ')}`);
 });

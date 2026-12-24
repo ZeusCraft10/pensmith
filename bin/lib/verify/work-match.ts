@@ -49,7 +49,7 @@
 import { CHARACTER_REFERENCE, decodeEntities as readReference } from '../csl-html.js';
 import { levenshtein } from '../fuzzy.js';
 import { nfkcNormalize } from '../normalize.js';
-import { cslDateYear, cslNames, firstString, NAMESPACE_PREFIX, SCRIPT_INDENTATION, SCRIPT_NAME, str, TAG_END, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
+import { cslDateYear, cslNames, firstString, namesVolumeOrEdition, NAMESPACE_PREFIX, SCRIPT_INDENTATION, SCRIPT_NAME, str, TAG_END, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
 import { TEXT_COMMANDS } from '../tex-math.js';
 import { oneLine } from './verdict-rows.js';
 
@@ -802,13 +802,17 @@ function numbersAgree(a: string[], b: string[]): boolean {
   return true;
 }
 
-/** The part of a title before its subtitle separator, when it has one of at least `minWords` words. */
-function mainTitle(title: string, minWords: number): string | null {
+/**
+ * A title cut at its subtitle separator: the main title before it, of at least
+ * `minWords` words, and the rest from the separator on (plain-text, as
+ * compared). Null when the title has no separator or its main title is shorter.
+ */
+function splitTitle(title: string, minWords: number): { main: string; rest: string } | null {
   const s = plain(title);
   const m = /\s*:\s|\s+-\s+|[?!]\s+/.exec(s);
   if (!m || m.index === 0) return null;
   const main = s.slice(0, m.index);
-  return tokens(main).length >= minWords ? main : null;
+  return tokens(main).length >= minWords ? { main, rest: s.slice(m.index) } : null;
 }
 
 /**
@@ -818,26 +822,47 @@ function mainTitle(title: string, minWords: number): string | null {
  * may be several readings of the entry's one title (ClaimedWork.alsoTitle):
  * it matches when any reading does, and otherwise scores as the closest.
  */
-export function matchTitle(claimed: string | readonly string[], record: Pick<WorkRecord, 'title' | 'subtitle' | 'altTitles'>): { ok: boolean; score: number } {
+export function matchTitle(claimed: string | readonly string[], record: Pick<WorkRecord, 'title' | 'subtitle' | 'altTitles' | 'catalogue'>): { ok: boolean; score: number } {
   // The record's whole titles. A subtitle kept in a field of its own
   // (Crossref, DataCite, Open Library) belongs to the whole title, so the
   // bare `title` is only the record's main title.
-  const recordTitles = [wholeTitle(record), ...(record.altTitles ?? [])].flatMap(readings);
+  const wholeTitles = readings(wholeTitle(record));
+  const recordTitles = [...wholeTitles, ...(record.altTitles ?? []).flatMap(readings)];
   // A one-word main title ("BERT") is too little to stand for a whole title
   // the entry cut short; the entry's own main title may be one word.
-  const recordMains = [
-    ...(record.subtitle && tokens(record.title).length >= 2 ? readings(record.title) : []),
-    ...recordTitles.map((t) => mainTitle(t, 2)).filter((t): t is string => t !== null),
+  const keptApart = record.subtitle && tokens(record.title).length >= 2 ? readings(record.title) : [];
+  const splits = recordTitles.flatMap((t) => splitTitle(t, 2) ?? []);
+  const recordMains = [...keptApart, ...splits.map((x) => x.main)];
+  // The main titles of a catalogue's record that are compared with the entry's
+  // own main title: those whose subtitle does not name a volume or an edition.
+  const catalogueMains = !record.catalogue ? [] : [
+    ...(record.subtitle && namesVolumeOrEdition(record.subtitle) ? [] : keptApart),
+    ...splits.filter((x) => !namesVolumeOrEdition(x.rest)).map((x) => x.main),
   ];
   // The entry may leave out the record's subtitle (claimed against a record
   // main title), or the record may lack the entry's (the entry's main title
   // against a whole record title). Two different subtitles pair neither way.
   const pairs: Array<[string, string]> = [claimed].flat().flatMap(readings).flatMap((c): Array<[string, string]> => {
-    const claimedMain = mainTitle(c, 1);
+    const split = splitTitle(c, 1);
+    // An entry whose own subtitle may name a volume or an edition is a claim
+    // about that book, which the title a catalogue's record has once its series
+    // is cut (an alternative reading of it, no title the cataloguer printed)
+    // does not hold: the entry's main title is compared with the record's
+    // whole title only.
+    const volumed = record.catalogue === true && split !== null && namesVolumeOrEdition(split.rest);
+    const claimedMain = split?.main;
+    const mainAgainst = volumed ? wholeTitles : recordTitles;
+    // A library catalogue words a book's subtitle as its cataloguer did, so
+    // two subtitles do not tell two books apart there: the main titles, of
+    // two words or more on both sides, are what is compared. Not when either
+    // subtitle may name a volume or an edition, which is what does tell two
+    // books with one main title apart.
+    const catalogued = record.catalogue && split && tokens(split.main).length >= 2 && !volumed ? split.main : null;
     return [
       ...recordTitles.map((r): [string, string] => [c, r]),
       ...recordMains.map((r): [string, string] => [c, r]),
-      ...(claimedMain ? recordTitles.map((r): [string, string] => [claimedMain, r]) : []),
+      ...(claimedMain ? mainAgainst.map((r): [string, string] => [claimedMain, r]) : []),
+      ...(catalogued ? catalogueMains.map((r): [string, string] => [catalogued, r]) : []),
     ];
   });
   let best = 0;
@@ -1535,10 +1560,17 @@ const PREPRINT_VENUE = /\b(?:arxiv|biorxiv|medrxiv|chemrxiv|psyarxiv|ssrn|resear
  */
 function checkYear(year: number, record: WorkRecord, problems: string[], notes: string[]): void {
   const latest = Math.max(...record.years);
+  const near = record.years.some((y) => Math.abs(y - year) <= 1);
   if (record.everyVersion) {
     if (year <= latest + 1) notes.push(`${record.registry}'s record names every version of the work and gives no first version's year, so the year was checked only against its latest, ${latest}`);
     else problems.push(`the year ${year} is after ${latest}, the year of the latest version ${record.registry} gives`);
-  } else if (!record.years.some((y) => Math.abs(y - year) <= 1)) {
+  } else if (record.catalogue) {
+    // A catalogue dates a book by the printing it holds, which may be a later
+    // one than the entry cites: an earlier year cannot be told from a first
+    // edition's, and only a later one is refuted.
+    if (year > latest + 1) problems.push(`the year ${year} is after ${latest}, the year ${record.registry} gives`);
+    else if (!near) notes.push(`${record.registry}'s date, ${latest}, may be a later printing's`);
+  } else if (!near) {
     problems.push(`the year ${year} is not within a year of ${record.years.join(' or ')}, the year ${record.registry} gives`);
   }
 }
@@ -1549,10 +1581,15 @@ export function matchWork(claimed: ClaimedWork, record: WorkRecord): WorkMatch {
   const notes: string[] = [];
 
   // A title neither reading matches reports the score of the closer one.
-  const title = matchTitle(claimed.alsoTitle === undefined ? claimed.title : [claimed.title, claimed.alsoTitle], record);
+  const claimedTitle = claimed.alsoTitle === undefined ? claimed.title : [claimed.title, claimed.alsoTitle];
+  const title = matchTitle(claimedTitle, record);
   if (!title.ok) {
     const theirs = plain(oneLine(wholeTitle(record)));
     problems.push(`the title is not the one ${record.registry} gives ("${theirs}")`);
+  } else if (record.catalogue && !matchTitle(claimedTitle, { title: record.title, ...(record.subtitle ? { subtitle: record.subtitle } : {}) }).ok) {
+    // Matched only through the catalogue's allowances (a series cut, a
+    // subtitle of its own wording): the reader is told what it prints.
+    notes.push(`${record.registry} prints the title as "${plain(oneLine(wholeTitle(record)))}"`);
   }
 
   const authorScore = checkAuthors(claimed.authors, record, problems, notes, claimed.collaboration);

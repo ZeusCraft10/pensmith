@@ -71,7 +71,9 @@ unparseable `## Pass-2` table is treated as issues-present, never a silent clean
    for docx and pdf), that includes Pandoc's own reading of the text: a
    quotation Pandoc prints that the verifier did not read blocks as
    `UNPARSEABLE`, and a key only Pandoc reads is checked. Without Pandoc, done
-   warns that the comparison did not run.
+   warns that the comparison did not run. The export is then made once and thrown
+   away, so a refusal that only the finished file shows (a character the PDF's TeX
+   cannot set, a path the file carries) comes before the audit and the question.
 
 1. **Whole-paper Pass 4** (DONE-01): run `runPass4` over `.paper/DRAFT.md`. The
    per-paragraph orphan counts (HIGH-confidence, R8) feed the DONE-09 gate. A
@@ -79,7 +81,9 @@ unparseable `## Pass-2` table is treated as issues-present, never a silent clean
 
 2. **Plagiarism check** (DONE-02, advisory): run `runPlagiarism` over the draft
    (distinctive 5+-word phrases via the DuckDuckGo HTML endpoint, offline
-   cassette in CI). Any phrase with web matches feeds the gate; it never blocks.
+   cassette in CI). Any phrase with web matches feeds the gate; it never blocks. Quotations are
+   left out of the phrases, and a paper whose only text is quotation reads "the
+   plagiarism check searched nothing", never clean.
 
 3. **Honesty score — before** (DONE-04, framed VERBATIM from
    `references/honesty-framing.md`): `scoreHonesty(draft)`. Skip cleanly (banner,
@@ -123,7 +127,8 @@ unparseable `## Pass-2` table is treated as issues-present, never a silent clean
    pdf → `zeroTracePdf` (info dictionary, XMP and TeX banners removed); md →
    one document-level citeproc session. The trace scanner then reads every
    file that would ship; a finding refuses the export (exit 2) and nothing is
-   written. A Pandoc failure prints Pandoc's own message and exits 1. Only
+   written. A character pdflatex cannot set is refused with exit 2, naming it and where
+   it stands; any other Pandoc failure prints Pandoc's own message and exits 1. Only
    after a successful export is the source `.paper/VERIFICATION.md` written.
 
 8. **Shell fallback** (TIER-06 equivalence path): `pensmith done [--yolo]

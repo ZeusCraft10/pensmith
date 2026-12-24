@@ -1,0 +1,32 @@
+{
+  "work": {
+    "title": "Dropout: A Simple Way to Prevent Neural Networks from Overfitting",
+    "families": [
+      "Srivastava",
+      "Hinton",
+      "Krizhevsky",
+      "Sutskever",
+      "Salakhutdinov"
+    ]
+  },
+  "source": "synthetic",
+  "cites": "N. Srivastava et al., J. Mach. Learn. Res. 15, 1929-1958 (2014)",
+  "licence": "none (synthetic)",
+  "synthetic": true,
+  "note": "synthetic: written for the tests from the shape of the real first page; no text of any paper is copied",
+  "lines": [
+    "Journal of Machine Learning Research 15 (2014) 1929-1958 Submitted 11/13; Published 6/14",
+    "Dropout: A Simple Way to Prevent Neural Networks from",
+    "Overfitting",
+    "Nitish Srivastava",
+    "Geoffrey Hinton",
+    "Alex Krizhevsky",
+    "Ilya Sutskever",
+    "Ruslan Salakhutdinov",
+    "Department of Computer Science",
+    "University of Toronto",
+    "Editor: Yoshua Bengio",
+    "Abstract",
+    "This stand-in for an abstract is written for a test and describes no method."
+  ]
+}

@@ -260,6 +260,27 @@ async function keepGptzeroConsent(paperRoot: string, consent: boolean): Promise<
 }
 
 /**
+ * Where a run of `done` stands on the GPTZero consent, by what is settled
+ * without asking, in the order decideGptzeroConsent asks it: no key; `--no-score`
+ * (`score` false); offline (`offline`, which the caller says: a dry run is
+ * offline for itself, and its account is of the run it describes); `--score`
+ * (`score` true), the user's consent; the answer kept for the paper; else
+ * 'ask'. Changes nothing and prints nothing, so a dry run can ask it.
+ */
+export function gptzeroConsentStage(
+  paperRoot: string,
+  opts: { score: boolean | undefined; offline: boolean },
+): 'no-key' | 'no-score' | 'offline' | 'given' | 'kept' | 'declined' | 'ask' {
+  if (!process.env['GPTZERO_API_KEY']) return 'no-key';
+  if (opts.score === false) return 'no-score';
+  if (opts.offline) return 'offline';
+  if (opts.score === true) return 'given';
+  const kept = readGptzeroConsent(paperRoot);
+  if (kept === undefined) return 'ask';
+  return kept ? 'kept' : 'declined';
+}
+
+/**
  * Decide, once per run, whether the paper text may go to GPTZero. It goes
  * only with GPTZERO_API_KEY set and the user's consent, which is asked once
  * per paper and kept (.paper/config.toml [honesty] gptzero_consent):
@@ -276,15 +297,17 @@ export async function decideGptzeroConsent(
   paperRoot: string,
   opts: { score?: boolean; terminal: boolean },
 ): Promise<GptzeroConsent> {
-  if (!process.env['GPTZERO_API_KEY']) return { consent: false, skip: 'no-key' };
-  if (opts.score === false) return { consent: false, skip: 'no-score' };
-  if (isOfflineMode()) return { consent: false, skip: 'offline' };
-  if (opts.score === true) {
-    await keepGptzeroConsent(paperRoot, true);
-    return { consent: true };
+  switch (gptzeroConsentStage(paperRoot, { score: opts.score, offline: isOfflineMode() })) {
+    case 'no-key': return { consent: false, skip: 'no-key' };
+    case 'no-score': return { consent: false, skip: 'no-score' };
+    case 'offline': return { consent: false, skip: 'offline' };
+    case 'given':
+      await keepGptzeroConsent(paperRoot, true);
+      return { consent: true };
+    case 'kept': return { consent: true };
+    case 'declined': return { consent: false, skip: 'declined' };
+    case 'ask': break;
   }
-  const kept = readGptzeroConsent(paperRoot);
-  if (kept !== undefined) return kept ? { consent: true } : { consent: false, skip: 'declined' };
   if (!opts.terminal) {
     process.stdout.write(
       'pensmith: GPTZero honesty score skipped: it needs your consent to send the paper text to GPTZero, and nothing was sent. ' +

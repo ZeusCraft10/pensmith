@@ -134,6 +134,11 @@ test('add --remap --section: a section that cannot be resolved gets the reason, 
       '(or `pensmith status` to see the sections), or name the section\'s folder with --slug. No sections remapped.'],
     [bare, ['--section', 'abc'], 'pensmith add: --section abc: a section number is a positive integer up to 99. No sections remapped.'],
     [bare, ['--section', '0'], 'pensmith add: --section 0: a section number is a positive integer up to 99. No sections remapped.'],
+    // A slug that starts with a dash is no section's folder, with or without an outline to compare it with.
+    [bare, ['--section', '1', '--slug', '-x'],
+      'pensmith add: --section 1: --slug "-x" is not a section slug: it must start with a letter or a digit. No sections remapped.'],
+    [outlined, ['--section', '2', '--slug', '--version'],
+      'pensmith add: --section 2: --slug "--version" is not a section slug: it must start with a letter or a digit. No sections remapped.'],
     [outlined, ['--section', '2', '--slug', 'foo'],
       'pensmith add: --section 2: --slug foo is not section 2\'s folder: the outline names it \'methods\' — ' +
       'drop --slug, or change the outline with `pensmith outline`. No sections remapped.'],

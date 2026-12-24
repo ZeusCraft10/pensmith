@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computeDraftHash } from '../../bin/lib/draft-hash.js';
+import { paperGatesDir } from '../../bin/lib/paths.js';
 import { fixtureBibHashes, writeCompileManifestFixture, writeVerificationFixture } from './verification-fixture.js';
 import { parseBibForPass1 } from '../../bin/lib/verify/pass1.js';
 import { readAcknowledgements, recordAcknowledgement, workBinding } from '../../bin/lib/verify/acknowledgements.js';
@@ -177,6 +178,11 @@ export function nothingExported(root: string, label?: string): void {
   assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], message);
 }
 
+/** The staging and holding folders of an export that are left in the paper's `.paper/` at `root`: none, once an export has ended. */
+export function stagingFolders(root: string): string[] {
+  return readdirSync(join(root, '.paper')).filter((n) => n.startsWith('.export-'));
+}
+
 /**
  * A new folder (named from `prefix`) holding a paper whose intake `pensmith
  * new` finished, from an assignment.txt and INTAKE_ANSWERS: its next step is
@@ -190,12 +196,23 @@ export function startedPaper(prefix: string): string {
   return root;
 }
 
+/** A new folder (named from `prefix`) holding an empty `.paper/` and `files` (name to text) beside it. */
+export function projectWith(prefix: string, files: Record<string, string> = {}): string {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  mkdirSync(join(root, '.paper'));
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
+  return root;
+}
+
 /** The last decision line done printed when it needed an answer (`{"pending": …}`), parsed. */
 export function pendingDecision(stdout: string): Record<string, unknown> {
   const line = stdout.split('\n').filter((l) => l.includes('{"pending":')).pop();
   if (line === undefined) throw new Error(`no decision line on stdout:\n${stdout}`);
   return JSON.parse(line.slice(line.indexOf('{"pending":'))) as Record<string, unknown>;
 }
+
+/** The confirmation `done` keeps for the answer of a paper in `root` (`.paper/gates/export.json`). */
+export const keptGateFile = (root: string): string => join(paperGatesDir(root), 'export.json');
 
 /** A CLI run as the CLI tests read it: the exit status, and stdout then stderr. */
 export interface CliOutput { status: number | null; out: string }

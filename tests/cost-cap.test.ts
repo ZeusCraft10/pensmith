@@ -17,16 +17,32 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { complete, GenerationError, _setGeneratorForTest, type Generator } from '../bin/lib/anthropic.js';
-import { CostCapConfigError, CostCapExceededError, resolveCostCap } from '../bin/lib/budget.js';
+import { CostCapConfigError, CostCapExceededError, reserveWithinCostCap, resolveCostCap, type CostCapHold } from '../bin/lib/budget.js';
+import { CHARS_PER_TOKEN } from '../bin/lib/generator.js';
+import { callCost, resolveCall } from '../bin/lib/llm-config.js';
 import { scoreHonestyWithOptions } from '../bin/lib/honesty.js';
 import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
 import { pensmithDataDir } from '../bin/lib/paths.js';
-import { isolatedCliEnv } from './lib/cli-env.js';
+import { isolatedCliEnv, scriptedCli, type Cli } from './lib/cli-env.js';
+import { costRows, costTotal } from './lib/cost-ledger.js';
+import { gatedGenerator, untilStarted } from './lib/gated-generator.js';
 
-const ENV_KEYS = ['PENSMITH_NO_LLM', 'PENSMITH_COST_CAP_USD', 'PENSMITH_OFFLINE', 'GPTZERO_API_KEY', 'PENSMITH_TEST_CASSETTES'];
+/** The scripted drafter that takes its time and reports a heavy usage (tests/lib/costly-drafter.ts). */
+const COSTLY_DRAFTER = fileURLToPath(new URL('./lib/costly-drafter.ts', import.meta.url));
+
+/** The real CLI with that drafter, under the default cap. */
+const costlyCli = (): Cli => scriptedCli(COSTLY_DRAFTER, { PENSMITH_COST_CAP_USD: undefined });
+
+/** The variables that say where the data folder is, pointed at a folder of this file's own. */
+const HOME_VARS = ['XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'LOCALAPPDATA', 'HOME', 'USERPROFILE'];
+const ENV_KEYS = [
+  'PENSMITH_NO_LLM', 'PENSMITH_COST_CAP_USD', 'PENSMITH_OFFLINE', 'GPTZERO_API_KEY', 'PENSMITH_TEST_CASSETTES',
+  ...HOME_VARS,
+];
 let saved: Record<string, string | undefined> = {};
 let root: string;
+let home: string;
 let origCwd: string;
 let calls = 0;
 
@@ -42,6 +58,10 @@ beforeEach(() => {
   for (const k of ['PENSMITH_NO_LLM', 'PENSMITH_COST_CAP_USD', 'PENSMITH_OFFLINE']) delete process.env[k];
   root = mkdtempSync(path.join(tmpdir(), 'pensmith-cost-cap-'));
   mkdirSync(path.join(root, '.paper'), { recursive: true });
+  // The model's price comes from runtime.json in the data folder, which other test files
+  // running at the same time write; a folder of this file's own keeps their prices out.
+  home = mkdtempSync(path.join(tmpdir(), 'pensmith-cost-cap-home-'));
+  for (const k of HOME_VARS) process.env[k] = home;
   origCwd = process.cwd();
   process.chdir(root);
   calls = 0;
@@ -56,6 +76,7 @@ afterEach(() => {
     else process.env[k] = saved[k];
   }
   rmSync(root, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
 });
 
 /** Seed the ledger with `rows` of [scopeId, costUsd]. */
@@ -413,66 +434,218 @@ test('a call made for a named paper is capped and recorded on that paper, not wh
   rmSync(other, { recursive: true, force: true });
 });
 
+/** Wait for `work`, and fail the test, naming `what`, when it has not settled by the deadline (a hold that was never given back would otherwise hang the file). */
+async function within<T>(work: Promise<T>, what: string, ms = 30_000): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what}: not settled after ${ms} ms`)), ms); });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What `ASK` is expected to cost, and what it costs if it uses all of its output limit, on the default write model. */
+async function askPrices(): Promise<{ estimate: number; limit: number }> {
+  const call = await resolveCall({ role: ASK.role });
+  const inputTokens = Math.ceil((ASK.system.length + ASK.messages[0]!.content.length) / CHARS_PER_TOKEN);
+  return {
+    estimate: callCost(call, { inputTokens, outputTokens: call.expectedOutputTokens }),
+    limit: callCost(call, { inputTokens, outputTokens: call.maxTokens }),
+  };
+}
+
 // A wave write drafts up to five sections at once. Each call used to compare
 // the ledger with the cap on its own, and the ledger row is written only when
 // a call returns, so every section of the wave passed against the same total
-// and the wave spent well past the cap. Each call running now holds its
-// estimate against the cap until its cost is in the ledger.
-test('calls running at the same time each hold their estimate against the cap, so a parallel wave cannot all pass', async () => {
-  process.env['PENSMITH_COST_CAP_USD'] = '0.000001';
-  const estimate = await complete(ASK).then(
-    () => assert.fail('a call past a tiny cap should be refused'),
-    (e: unknown) => (e as CostCapExceededError).estimatedAdd,
-  );
-  assert.ok(estimate > 0);
-  // Room for two calls' estimates, not three.
-  process.env['PENSMITH_COST_CAP_USD'] = String(estimate * 2.5);
+// and the wave spent well past the cap. Then each call running held what it
+// was expected to cost, which still let every section use up to its output
+// limit (six times what a write is expected to use), and the wave spent more
+// than the cap by the number of sections running. Now each call running holds
+// its output limit, and a call that would pass the cap with them waits for
+// them to finish.
+test('calls running at the same time each hold their output limit against the cap, so a call that would pass it waits and every call runs', async () => {
+  const { estimate, limit } = await askPrices();
+  assert.ok(estimate > 0 && limit > 2 * estimate, 'a write call may use much more than it is expected to');
+  // Room for two calls at their limits (the second is checked at its estimate), not for a third.
+  process.env['PENSMITH_COST_CAP_USD'] = String(limit * 2);
 
-  let open!: () => void;
-  const gate = new Promise<void>((resolve) => { open = resolve; });
-  let started = 0;
-  _setGeneratorForTest({
-    async generate(req) {
-      started += 1;
-      await gate;
-      // The call costs about what it was expected to: its output, priced like the estimate.
-      return { text: 'An answer.', model: req.model, stop: 'complete', stopReason: 'end_turn', usage: [{ model: req.model, inputTokens: 0, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 }] };
-    },
-  });
-  const refusals: CostCapExceededError[] = [];
-  const runs = Array.from({ length: 5 }, () => complete(ASK).then(
-    () => 'ran',
-    (e: unknown) => {
-      if (!(e instanceof CostCapExceededError)) throw e;
-      refusals.push(e);
-      return 'refused';
-    },
-  ));
-  // Wait until every call has either reached the provider or been refused. The checks take turns and each reads
-  // the ledger, so on a busy machine the last refusal can be more than a second away: the limit is there only so
-  // that a call that never settles fails the test, and it is long.
-  const giveUpAt = Date.now() + 30_000;
-  while (started + refusals.length < 5 && Date.now() < giveUpAt) await new Promise((r) => setTimeout(r, 2));
-  assert.equal(started, 2, 'only the calls whose estimates fit under the cap together reach the provider');
-  assert.equal(refusals.length, 3);
-  for (const e of refusals) {
-    assert.match(e.message, /still running/, e.message);
-    assert.equal(calls, 0);
-  }
+  const { generator, open, count } = gatedGenerator((model) => ({ model, inputTokens: 0, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 }));
+  _setGeneratorForTest(generator);
+  const settled = Promise.allSettled(Array.from({ length: 5 }, () => complete(ASK)));
+  await untilStarted(count, 2);
+  assert.equal(count.started, 2, 'only two calls fit under the cap together, so the other three wait');
   open();
-  assert.deepEqual((await Promise.all(runs)).sort(), ['ran', 'ran', 'refused', 'refused', 'refused']);
+  const results = await within(settled, 'the five calls');
+  assert.deepEqual(results.map((r) => r.status), Array(5).fill('fulfilled'), 'the calls that waited ran once there was room, and none was refused');
+  assert.equal(count.started, 5);
+  assert.equal(count.mostInFlight, 2, 'never more than two at once');
+  assert.equal(costRows(root).length, 5, 'every call is in the ledger');
+  const total = costTotal(root);
+  assert.ok(total <= 2 * limit + (limit - estimate), `the ledger holds ${total}, more than the cap and one call's limit less its estimate`);
 
-  // Once those calls are in the ledger, what they held is free again.
+  // Once those calls are in the ledger, what they held is free again. A hold that was
+  // never given back would make these calls wait for ever, so each is bounded.
   _setGeneratorForTest(echo);
-  await complete(ASK);
+  await within(complete(ASK), 'a call after the five');
   assert.equal(calls, 1);
   // A call that fails gives its share back too.
   _setGeneratorForTest({ async generate() { throw new GenerationError('LLM_EMPTY', 'no answer'); } });
-  await assert.rejects(complete(ASK), GenerationError);
-  await assert.rejects(complete(ASK), GenerationError);
+  await assert.rejects(within(complete(ASK), 'a failing call'), GenerationError);
+  await assert.rejects(within(complete(ASK), 'a second failing call'), GenerationError);
   _setGeneratorForTest(echo);
-  await complete(ASK);
+  await within(complete(ASK), 'a call after the failures');
   assert.equal(calls, 2);
+});
+
+test('calls that use all of their output limit take the paper at most one call\'s limit less its estimate past the cap, and the calls after that are refused', async () => {
+  const { estimate, limit } = await askPrices();
+  // The second call fits beside the first (a limit and an estimate under the cap), and the two end past it.
+  const cap = limit * 1.5;
+  process.env['PENSMITH_COST_CAP_USD'] = String(cap);
+
+  const call = await resolveCall({ role: ASK.role });
+  const { generator, open, count } = gatedGenerator((model) => ({ model, inputTokens: 0, outputTokens: call.maxTokens, cacheReadTokens: 0, cacheWriteTokens: 0 }));
+  _setGeneratorForTest(generator);
+  const runs = Array.from({ length: 5 }, () => complete(ASK).then(() => 'ran', (e: unknown) => {
+    if (!(e instanceof CostCapExceededError)) throw e;
+    assert.equal(e.byHolds, false, 'the paper is at its cap, not held back by calls that are running');
+    return 'refused';
+  }));
+  await untilStarted(count, 2);
+  assert.equal(count.started, 2, 'only two calls fit under the cap together, so the other three wait');
+  open();
+  assert.deepEqual((await within(Promise.all(runs), 'the five calls')).sort(), ['ran', 'ran', 'refused', 'refused', 'refused']);
+  assert.equal(count.started, 2, 'the refused calls never reached the provider');
+  const total = costTotal(root);
+  assert.ok(total <= cap + (limit - estimate) + 1e-9, `the ledger holds ${total}, past the cap ${cap} by more than one call's limit less its estimate`);
+});
+
+// The review's repro, through the library: the paper had spent $4.00 of the
+// default $5 cap, and five write calls each used 2,000 input and 40,000
+// output tokens ($0.808). Four of them ran at once and the paper ended at
+// $7.232. Only one call now fits under the cap while it runs, and once it is
+// in the ledger the paper cannot take another.
+test('five write calls started together on a paper with $4.00 spent of the $5 cap run one at a time, and the other four are refused as the paper is capped', async () => {
+  spent(root, [['write-1', 4.00]]);
+  const { generator, open, count } = gatedGenerator((model) => ({ model, inputTokens: 2_000, outputTokens: 40_000, cacheReadTokens: 0, cacheWriteTokens: 0 }));
+  _setGeneratorForTest(generator);
+  const settled = Promise.allSettled(Array.from({ length: 5 }, () => complete({ ...ASK, role: 'write' })));
+  await untilStarted(count, 1);
+  open();
+  const results = await within(settled, 'the five calls');
+  const ran = results.filter((r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof complete>>> => r.status === 'fulfilled');
+  const refused = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+  assert.equal(ran.length, 1, 'one call ran');
+  assert.equal(refused.length, 4);
+  for (const r of refused) {
+    assert.ok(r.reason instanceof CostCapExceededError, `got ${String(r.reason)}`);
+    assert.equal(r.reason.byHolds, false, 'the paper is capped: waiting for the running call would not help');
+    assert.doesNotMatch(r.reason.message, /still running/, r.reason.message);
+  }
+  assert.equal(count.mostInFlight, 1, 'one call at a time');
+  const rows = costRows(root);
+  assert.equal(rows.length, 2, 'the seed row and the one call');
+  assert.ok(Math.abs(costTotal(root) - (4 + ran[0]!.value.costUsd!)) < 1e-9);
+  assert.ok(Math.abs(ran[0]!.value.costUsd! - 0.808) < 1e-9, `the call cost ${ran[0]!.value.costUsd}`);
+});
+
+test('a call is checked at its estimate alone, the calls beside it are held at their limit, and calls that wait go on in the order they were made as holds are given back', async () => {
+  process.env['PENSMITH_COST_CAP_USD'] = '5';
+  // A lone call is checked at its estimate: $1 of the $5 cap, though it may use $4.50.
+  const first = await reserveWithinCostCap(1, root, 4.5);
+  const admitted: string[] = [];
+  const holds: CostCapHold[] = [];
+  const second = reserveWithinCostCap(1, root, 4.5).then((hold) => { admitted.push('second'); holds.push(hold); });
+  // A call that would fit beside the first does not go ahead of the one made before it.
+  const third = reserveWithinCostCap(0.25, root, 0.25).then((hold) => { admitted.push('third'); holds.push(hold); });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(admitted, [], 'beside a call that may use $4.50, no call that is expected to use $1 or more fits under $5, and the third waits its turn');
+  first();
+  await within(Promise.all([second, third]), 'the waiting calls');
+  assert.deepEqual(admitted, ['second', 'third']);
+  for (const hold of holds) hold();
+});
+
+// What the running calls hold is kept as running totals: each hold adds its
+// limit and each release takes it off, in the order the calls came and went.
+// A cap that a call just fits under is decided by those totals. Here the
+// limits 0.66, 0.55 and 0.32 are held and the first is given back, which
+// leaves 0.55 + 0.32 held, and a call of 0.1 beside them is 0.97 exactly,
+// the cap. A sum of the same limits taken afresh from the three that are left
+// is 0.8700000000000001 and would make the call wait for nothing.
+test('a call that fits the cap exactly beside the calls still running is let through, with the holds kept as running totals', async () => {
+  process.env['PENSMITH_COST_CAP_USD'] = '100';
+  const first = await reserveWithinCostCap(0.66, root, 0.66);
+  const second = await reserveWithinCostCap(0.55, root, 0.55);
+  const third = await reserveWithinCostCap(0.32, root, 0.32);
+  first();
+  process.env['PENSMITH_COST_CAP_USD'] = '0.97';
+  const fourth = reserveWithinCostCap(0.1, root, 0.1);
+  const admitted = await Promise.race([fourth.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 500))]);
+  // Whatever the verdict, give the others back so that the call is not left waiting.
+  second();
+  third();
+  (await within(fourth, 'the fourth call, once the others are given back'))();
+  assert.equal(admitted, true, 'the call fits the $0.97 cap beside $0.55 and $0.32 held, and was made to wait');
+});
+
+// The checks on a paper take turns, and one that waits keeps its turn: a call
+// made behind a waiting one is checked, and refused if the paper has no room
+// for it, only once the waiting one has been let through. This is the case
+// with no call waiting ahead.
+test('a call is refused at once, not made to wait, when the paper itself has no room, whatever is running and with no call waiting ahead of it', async () => {
+  spent(root, [['write-1', 4.5]]);
+  const running = await reserveWithinCostCap(0.25, root, 0.25);
+  await assert.rejects(within(reserveWithinCostCap(1, root, 1), 'the refused call', 5_000), (e: unknown) => {
+    assert.ok(e instanceof CostCapExceededError, `got ${String(e)}`);
+    assert.equal(e.byHolds, false);
+    assert.doesNotMatch(e.message, /still running/, e.message);
+    return true;
+  });
+  running();
+});
+
+test('calls that wait are all let go when the cost cap becomes unreadable, none left behind', async () => {
+  const { limit } = await askPrices();
+  process.env['PENSMITH_COST_CAP_USD'] = String(limit * 1.1);
+  const { generator, open, count } = gatedGenerator((model) => ({ model, inputTokens: 0, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 }));
+  _setGeneratorForTest(generator);
+  const settled = Promise.allSettled(Array.from({ length: 4 }, () => complete(ASK)));
+  await untilStarted(count, 1);
+  assert.equal(count.started, 1, 'the others wait for the first');
+  // A mistake in the file is reported by every check, and each call that waits makes one when it is let go.
+  writeFileSync(path.join(root, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 1,50\n');
+  open();
+  const results = await within(settled, 'the four calls');
+  // Whichever call took its turn first is the one that ran; the order the calls reach their turn in is not the order they were made in.
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected', 'rejected', 'rejected']);
+  for (const r of results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')) assert.ok(r.reason instanceof CostCapConfigError, String(r.reason));
+  assert.equal(count.started, 1, 'the refused calls never reached the provider');
+});
+
+// A call that costs nothing adds nothing to the total, so it has no room to
+// wait for: it runs at once, whoever is running or waiting beside it.
+test('a call that costs nothing does not wait for the calls running, nor behind a call that does', async () => {
+  await withLocalModel(async (priceAt) => {
+    // At $100 per million tokens one write call is expected to cost $1 and may cost $6.40, over the $5 cap.
+    priceAt(100);
+    const { generator, open, count } = gatedGenerator((model) => ({ model, inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 }));
+    _setGeneratorForTest(generator);
+    // One paid call runs, and a second waits for it: the cap allows no more beside a call that may use its whole limit.
+    const running = complete(ASK);
+    await untilStarted(count, 1);
+    const waiting = complete(ASK);
+    await new Promise((r) => setTimeout(r, 250));
+    assert.equal(count.started, 1, 'the second paid call waits for the first');
+    priceAt(0);
+    const free = complete(ASK);
+    await untilStarted(count, 2);
+    assert.equal(count.started, 2, 'the free call was sent at once, while the paid call waited');
+    open();
+    await within(Promise.all([running, waiting, free]), 'the three calls');
+    assert.equal(count.started, 3);
+  });
 });
 
 test('the GPTZero score is skipped when the paper is at its cost cap', async () => {
@@ -547,6 +720,81 @@ test('a wave write over a config.toml it cannot parse refuses the first section 
     }
     assert.doesNotMatch(r.stderr, /\$5\.00|the default/);
     assert.doesNotMatch(r.stderr, /\n\s+at /, 'no stack trace');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** Which of the sections `slugs` name, in order, the draft files of `dir` hold. */
+function draftedSections(dir: string, slugs: readonly string[]): string[] {
+  return slugs.filter((slug, i) => existsSync(path.join(dir, '.paper', 'sections', `0${i + 1}-${slug}`, 'DRAFT.md')));
+}
+
+// A wave write of five sections ran them at once, each held at what a write is
+// expected to use, and each then used its 40,000 output tokens: from $4.00
+// spent of the $5 cap the paper ended at $7.232, five rows over, exit 2. Only
+// one call fits beside nothing running, and the paper cannot take a second
+// once it has been charged.
+test('a wave write of five sections on a paper with $4.00 spent of the $5 cap drafts one section, and names the other four as refused over the cap', () => {
+  const slugs = ['s1', 's2', 's3', 's4', 's5'] as const;
+  const dir = wavePaper('pensmith-cap-wave-', slugs);
+  spent(dir, [['write-1', 4.00]]);
+  const run = costlyCli();
+  const r = run(dir, ['write']);
+  try {
+    assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
+    const rows = costRows(dir);
+    assert.equal(rows.length, 2, `the seed row and one call: ${JSON.stringify(rows)}`);
+    assert.ok(Math.abs(costTotal(dir) - 4.808) < 1e-9, 'the paper spent $4.808');
+    const drafted = draftedSections(dir, slugs);
+    assert.equal(drafted.length, 1, `one section was drafted: ${drafted.join(', ')}`);
+    for (const slug of slugs.filter((s) => !drafted.includes(s))) {
+      const n = slugs.indexOf(slug) + 1;
+      // The sections all start at once, so each is refused in its own call; one that had not started is skipped.
+      assert.match(r.stderr, new RegExp(`section ${n} \\(${slug}\\): (?:REFUSED — this step could take the paper past its cost cap|not drafted, because the paper is at its cost cap)`), `section ${n} is named\n${r.stderr}`);
+    }
+    assert.doesNotMatch(r.stderr, /still running/, 'no section is refused over the calls running beside it');
+    assert.doesNotMatch(r.stderr, /\n\s+at /, 'no stack trace');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// One section at a time the paper ended at the same $4.808 before, and still
+// does: the first section is drafted, the second is refused over the cap, and
+// the ones that have not started are skipped, each named.
+test('a wave write one section at a time on a paper with $4.00 spent of the $5 cap drafts the first section, refuses the second and skips the rest', () => {
+  const slugs = ['s1', 's2', 's3', 's4', 's5'] as const;
+  const dir = wavePaper('pensmith-cap-wave-serial-', slugs);
+  spent(dir, [['write-1', 4.00]]);
+  const run = costlyCli();
+  const r = run(dir, ['write', '--max-parallel', '1']);
+  try {
+    assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
+    assert.equal(costRows(dir).length, 2, 'the seed row and one call');
+    assert.deepEqual(draftedSections(dir, slugs), ['s1']);
+    assert.match(r.stderr, /section 2 \(s2\): REFUSED — this step could take the paper past its cost cap/);
+    for (const n of [3, 4, 5]) assert.match(r.stderr, new RegExp(`section ${n} \\(s${n}\\): not drafted, because the paper is at its cost cap\\.`), r.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Holding each call at its output limit must not refuse a section of a fresh
+// paper: five sections of $0.808 each fit the default cap once the calls take
+// turns, and the fifth waits for one of the others instead of being refused.
+test('a wave write of five sections on a fresh paper drafts all five under the default cap', () => {
+  const slugs = ['s1', 's2', 's3', 's4', 's5'] as const;
+  const dir = wavePaper('pensmith-cap-wave-fresh-', slugs);
+  const run = costlyCli();
+  const r = run(dir, ['write']);
+  try {
+    assert.equal(r.status, 0, `stdout=${r.stdout} stderr=${r.stderr}`);
+    assert.deepEqual(draftedSections(dir, slugs), [...slugs], 'every section was drafted');
+    const rows = costRows(dir);
+    assert.equal(rows.length, 5);
+    assert.ok(Math.abs(costTotal(dir) - 5 * 0.808) < 1e-9, 'five calls of $0.808');
+    assert.doesNotMatch(r.stderr, /cost cap/, r.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

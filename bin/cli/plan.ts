@@ -26,11 +26,10 @@ import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
 import { InsideClaudeCodeError, MissingApiKeyError, modelUnavailable, refuseNoModel, requireModel } from '../lib/anthropic.js';
-import { parseSectionNumber, sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
+import { outlineReadOnce, parseSectionNumber, printRefusal, resolveSectionSlug, sectionNumberOrWhy, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
 import { isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { readGate, stopForAnswer } from '../lib/gates.js';
-import { lastCheckedOutline } from '../lib/outline-read.js';
 import { renderPlan } from '../lib/plan-store.js';
 import { plannerRequest, type PlannerRefusalCode } from '../lib/planner-request.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
@@ -66,6 +65,25 @@ export function asksModel(args: Record<string, unknown>, root: string): boolean 
   const n = parseSectionNumber(args['n']);
   return args['yolo'] === true || n === null || readGate(root, 'revise', n) === null;
 }
+
+/** The line that refuses `--research` (no final newline). */
+const researchUnavailable = (n: number): string =>
+  'pensmith plan: --research is not available in this version, so nothing was searched or written. ' +
+  'Run `pensmith research` to search the registries for the paper, or `pensmith add <doi | arXiv ID | PDF>` to add a work, ' +
+  `then \`pensmith plan ${n} --force\` to plan the section with it.`;
+
+/** What the record of a refused `plan` names: the first of the three checks of argumentChecks that refuses, as the checks were once separate. */
+const refusedMode = (args: Record<string, unknown>): 'invalid-input' | 'research-unavailable' | 'not-in-outline' =>
+  parseSectionNumber(args['n']) === null ? 'invalid-input' : typeof args['research'] === 'string' ? 'research-unavailable' : 'not-in-outline';
+
+/** What `plan` refuses in the words it was typed with, in the order it asks: the number, `--research`, then the slug. */
+export const argumentChecks: ArgumentChecks = {
+  refusals: (args, root, outline) => {
+    const num = sectionNumberOrWhy('plan', args['n']);
+    if (num.n === null) return num.why;
+    return typeof args['research'] === 'string' ? researchUnavailable(num.n) : sectionSlugProblem('plan', root, num.n, args['slug'], outline?.());
+  },
+};
 
 export const planCommand = defineCommand({
   meta: {
@@ -105,23 +123,15 @@ export const planCommand = defineCommand({
   },
   async run({ args }) {
     const root = projectRoot();
-    const n = sectionNumberArg('plan', args.n);
-    if (n === null) return { ok: false, mode: 'invalid-input' };
-    // No section-scoped search is wired in this version. Saying a search ran
-    // when none did, and writing a RESEARCH.md the router reads as research
-    // done, would tell the user the registries hold nothing.
-    if (typeof args.research === 'string') {
-      process.stderr.write(
-        'pensmith plan: --research is not available in this version, so nothing was searched or written. ' +
-          'Run `pensmith research` to search the registries for the paper, or `pensmith add <doi | arXiv ID | PDF>` to add a work, ' +
-          `then \`pensmith plan ${n} --force\` to plan the section with it.\n`,
-      );
-      process.exitCode = EXIT_REFUSED;
-      return { ok: false, mode: 'research-unavailable' };
-    }
-    const outline = lastCheckedOutline(root);
-    const slug = sectionSlugArg('plan', root, n, args.slug, outline);
-    if (slug === null) return { ok: false, mode: 'not-in-outline' };
+    // The number, `--research` and the slug are refused here by the checks the dry run reports (argumentChecks).
+    // No section-scoped search is wired in this version: saying a search ran when none did, and writing a
+    // RESEARCH.md the router reads as research done, would tell the user the registries hold nothing.
+    // The outline is read once: the list the slug was checked against is the list the section is planned from.
+    const outlineOf = outlineReadOnce(root);
+    if (printRefusal(argumentChecks.refusals(args, root, outlineOf))) return { ok: false, mode: refusedMode(args) };
+    const n = parseSectionNumber(args.n)!;
+    const outline = outlineOf();
+    const slug = resolveSectionSlug(root, n, args.slug, outline)!; // the check above found it in this list
 
     // `plan <N> --revise` repairs a citation through runRevise, whose
     // membership guard refuses a replacement outside assigned_sources.

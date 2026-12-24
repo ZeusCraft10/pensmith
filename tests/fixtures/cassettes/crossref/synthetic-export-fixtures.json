@@ -435,5 +435,41 @@
     "responseHeaders": {
       "content-type": "application/json"
     }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/export-fixture-bob2020",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/export-fixture-bob2020",
+        "type": "journal-article",
+        "title": [
+          "Notes kept in /home/bob/tide_notes/x.txt"
+        ],
+        "author": [
+          {
+            "given": "Bo",
+            "family": "Bob",
+            "sequence": "first",
+            "affiliation": []
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
   }
 ]

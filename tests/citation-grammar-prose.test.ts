@@ -944,6 +944,15 @@ test('raw citations: a reference list under another heading, in another language
   ]) {
     assert.deepEqual(raws(`Text.\n\n## Sources\n\n${prose}\n`), [], prose);
   }
+  // An author-date list item is reported (as its authors and year, which its
+  // own pattern reads first).
+  assert.deepEqual(raws('Text [@k].\n\n- Ghost, G. (2020). Title. *J*, 3, 1–10.\n'), [['reference', 'Ghost, G. (2020)']]);
+  // A volume with its pages is an entry after a lead-in a source has, and is
+  // none in a statistic (the cases of the false-block tests have more).
+  for (const typed of ['As 12(3), 45-67 shows it.', 'See 12(3), 45-67 and the rest.', 'It is in 10.9999/n1, 12(3), 45-67 and more.']) {
+    assert.ok(raws(typed).some(([k, r]) => k === 'reference' && r === '12(3), 45-67'), typed);
+  }
+  assert.deepEqual(raws('Doses were 10 (2), 5-15 mg, and age was 54 (12), 21-80 years.'), []);
   // A list of events, people or places is not a reference list.
   assert.deepEqual(raws('- 1998: the first survey ran.\n- 2004: the second survey ran.\n'), []);
   assert.deepEqual(raws('- Paris, France, 2019: the summit met.\n- Rome, Italy, 2021: it met again.\n'), []);

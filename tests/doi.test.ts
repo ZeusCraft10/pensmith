@@ -18,6 +18,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  arxivFromLink,
   normalizeDoi,
   normalizeArxiv,
   normalizePmid,
@@ -26,6 +27,7 @@ import {
   isArxiv,
   isPmid,
   isPmcid,
+  gluedDoiCuts,
 } from '../bin/lib/doi.js';
 
 // ---------------------------------------------------------------------------
@@ -297,6 +299,42 @@ test('normalizeArxiv: no whitespace between the arxiv: prefix and the ID', () =>
   }
 });
 
+test('arxivFromLink: slashes at the end of an abstract or PDF link are not part of the ID', () => {
+  assert.equal(arxivFromLink('https://arxiv.org/abs/hep-th/9711200/'), 'hep-th/9711200');
+  assert.equal(arxivFromLink('https://arxiv.org/abs/1706.03762/'), '1706.03762');
+  assert.equal(arxivFromLink('https://arxiv.org/pdf/1706.03762/'), '1706.03762');
+  assert.equal(arxivFromLink('https://arxiv.org/abs/1706.03762//'), '1706.03762');
+  // Slashes before a query or a fragment, and after the ".pdf" a link may end in.
+  assert.equal(arxivFromLink('https://arxiv.org/abs/1706.03762/?context=cs'), '1706.03762');
+  assert.equal(arxivFromLink('https://arxiv.org/abs/hep-th/9711200/#abstract'), 'hep-th/9711200');
+  assert.equal(arxivFromLink('https://arxiv.org/pdf/1706.03762v5.pdf/'), '1706.03762v5');
+  // Slashes alone are no ID.
+  assert.equal(arxivFromLink('https://arxiv.org/abs//'), '');
+});
+
+test('arxivFromLink: the forms that read before still read the same', () => {
+  assert.equal(arxivFromLink('https://arxiv.org/pdf/1706.03762v5.pdf'), '1706.03762v5');
+  assert.equal(arxivFromLink('https://arxiv.org/pdf/1706.03762.pdf'), '1706.03762');
+  assert.equal(arxivFromLink('https://arxiv.org/abs/1706.03762v7'), '1706.03762v7');
+  assert.equal(arxivFromLink('http://arxiv.org/abs/math.DG/0211159v1'), 'math.DG/0211159v1');
+  assert.equal(arxivFromLink('https://arxiv.org/abs/1706.03762?context=cs'), '1706.03762');
+  assert.equal(arxivFromLink('https://arxiv.org/abs/1706.03762#abstract'), '1706.03762');
+  // Not an abstract or PDF link, or no ID after it.
+  assert.equal(arxivFromLink('https://arxiv.org/list/cs.CL/recent'), '');
+  assert.equal(arxivFromLink('https://arxiv.org/abs/'), '');
+  assert.equal(arxivFromLink('https://example.org/abs/1706.03762'), '');
+});
+
+test('arxivFromLink: a long run of slashes is read in linear time', () => {
+  const started = Date.now();
+  assert.equal(arxivFromLink(`https://arxiv.org/abs/1${'/'.repeat(20000)} x`), '');
+  assert.equal(arxivFromLink(`https://arxiv.org/abs/1706.03762${'/'.repeat(20000)}`), '1706.03762');
+  assert.equal(arxivFromLink(`https://arxiv.org/abs/${'a/'.repeat(20000)} x`), '');
+  // About a millisecond here; the bound only has to be far below what a pattern that
+  // is cubic in the run takes (minutes), not to hold on a busy runner.
+  assert.ok(Date.now() - started < 10_000, `${Date.now() - started} ms`);
+});
+
 // ---------------------------------------------------------------------------
 // normalizePmid — D-18 spec
 // ---------------------------------------------------------------------------
@@ -356,4 +394,48 @@ test('isDoi / isArxiv / isPmid / isPmcid mirror normalize* !== null', () => {
   assert.equal(isArxiv('garbage'), false);
   assert.equal(isPmid('abc'), false);
   assert.equal(isPmcid('1234567'), false); // missing PMC prefix
+});
+
+// ---------------------------------------------------------------------------
+// gluedDoiCuts: a DOI a text extraction ran the next words into
+// ---------------------------------------------------------------------------
+
+test('gluedDoiCuts: a link, a date or a word run on after the last digits is cut off, at most twice', () => {
+  // A journal's address, as an MDPI page prints it after its DOI.
+  assert.deepEqual(gluedDoiCuts('10.0000/pensmith-su12010001www.mdpi.com/journal/sustainability'), ['10.0000/pensmith-su12010001']);
+  assert.deepEqual(gluedDoiCuts('10.0000/pensmith-su12010001https://www.mdpi.com/journal/sustainability'), ['10.0000/pensmith-su12010001']);
+  // A date, as a PLOS footer sets it, with its page number run on.
+  assert.deepEqual(gluedDoiCuts('10.0000/pensmith.pone.0262768january21,20221'), ['10.0000/pensmith.pone.0262768']);
+  assert.deepEqual(gluedDoiCuts('10.0000/pensmith.pone.0185809october18,20171'), ['10.0000/pensmith.pone.0185809']);
+  // A DOI is case-insensitive, so capitals are read as lower case.
+  assert.deepEqual(gluedDoiCuts('10.0000/pensmith.pone.0262768January21,20221'), ['10.0000/pensmith.pone.0262768']);
+  // A word after the digits.
+  assert.deepEqual(gluedDoiCuts('10.1234/abc.0012345received'), ['10.1234/abc.0012345']);
+  // More than two readings are cut to two, the leftmost first: that is the nearest to where the DOI ends.
+  assert.deepEqual(gluedDoiCuts('10.0000/x.00123456www.example.org/journal/some.0045678january2,2020'), [
+    '10.0000/x.00123456',
+    '10.0000/x.00123456www.example.org/journal/some.0045678',
+  ]);
+});
+
+test('gluedDoiCuts: a DOI that is whole has nothing to cut, and a cut is itself a DOI', () => {
+  for (const doi of [
+    '10.1038/nature14539',
+    '10.1038/s41598-021-84393-5',
+    '10.1371/journal.pone.0262768',
+    '10.1371/journal.pmed.0020124',
+    '10.1002/anie.201601582',
+    '10.1016/j.cell.2015.01.001',
+    '10.1126/science.aaa8415',
+    '10.18653/v1/N19-1423',
+    '10.5194/acp-20-1-2020',
+    '10.3390/su12010001',
+    '10.48550/arXiv.1412.6980',
+  ]) {
+    assert.deepEqual(gluedDoiCuts(doi), [], doi);
+  }
+  assert.deepEqual(gluedDoiCuts('not a doi'), []);
+  assert.deepEqual(gluedDoiCuts(''), []);
+  // Nothing is left of the DOI to cut it to.
+  assert.deepEqual(gluedDoiCuts('10.1234/www.example.org'), []);
 });

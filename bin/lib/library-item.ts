@@ -305,6 +305,31 @@ function containerOf(v: unknown): string | undefined {
 // CSL keys citation-js adds to a parsed entry that are not bibliographic.
 const PARSE_ONLY_KEYS: ReadonlySet<string> = new Set(['_graph', 'id', 'citation-key', 'custom']);
 
+// CSL variables that citation-js fills from BibTeX's list fields (publisher,
+// institution, school and organization; address), and so reads as lists split
+// at " and ". Each names one body or one place in CSL.
+const LITERAL_LIST_VARIABLES: readonly string[] = ['publisher', 'publisher-place'];
+
+/**
+ * `csl` with each of its list-read literals made one text again. BibTeX's
+ * `publisher = {Springer Science and Business Media LLC}` is read as two
+ * publishers, "Springer Science" and "Business Media LLC", which the library
+ * (and CSL) cannot hold as the name of a publisher. The parts citation-js read
+ * are joined as they were split, which keeps the text it decoded ("\&" is "&",
+ * "{\'E}cole" is "École"); the entry's own text, TeX and all, is kept as it was.
+ */
+export function joinLiteralLists(csl: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...csl };
+  for (const k of LITERAL_LIST_VARIABLES) {
+    const v = out[k];
+    if (!Array.isArray(v) || !v.every((part) => typeof part === 'string')) continue;
+    const joined = (v as string[]).map((part) => part.trim()).filter((part) => part !== '').join(' and ');
+    if (joined === '') delete out[k];
+    else out[k] = joined;
+  }
+  return out;
+}
+
 /**
  * The library item for a bibliography entry, under its own key: the CSL
  * variables citation-js read, the identifiers it drops (eprint, PMID) from the
@@ -320,7 +345,7 @@ export function itemFromBibEntry(
   provenance: Provenance,
 ): LibraryItem {
   const item: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(csl ?? {})) {
+  for (const [k, v] of Object.entries(joinLiteralLists(csl ?? {}))) {
     if (!PARSE_ONLY_KEYS.has(k) && v !== undefined && v !== null && v !== '') item[k] = v;
   }
   const f = fields ?? {};

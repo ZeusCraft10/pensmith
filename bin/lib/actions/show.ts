@@ -282,6 +282,7 @@ const ExportIssues = z.object({
   orphan_claims: z.number().optional(),
   plagiarism_hits: z.array(z.unknown()).optional(),
   plagiarism_not_checked: z.number().optional(),
+  plagiarism_quotations_only: z.boolean().optional(),
 }).passthrough();
 
 const IN_THE_TEXT_SHOWN = 'in the text shown before this question';
@@ -434,6 +435,7 @@ function exportQuestion(record: GateRecord): BuiltQuestion | null {
   const incomplete = [
     ...(unjudged > 0 ? [`${unjudged} claim(s) not judged`] : []),
     ...(unsearched > 0 ? [`${unsearched} phrase(s) not searched`] : []),
+    ...(found?.plagiarism_quotations_only === true ? ['the plagiarism check searched nothing (the text is quotations)'] : []),
   ];
   const facts = [
     `Format: ${format}.`,

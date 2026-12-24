@@ -115,3 +115,11 @@ test("drafter: a word such as untrusted_data is the paper's own, not the data ma
   const draft = 'Taint tracking marks each untrusted_data flow and each UNTRUSTED_DATA sink [@a].\n';
   assert.deepEqual(draftProblems({ draft, gaps: [] }, ['a']), []);
 });
+
+test('drafter: a statistic is not sent back as a reference list, and a typed reference list is told how to write text that only looks like one', () => {
+  const stat = draftProblems({ draft: 'Age, mean (SD), range: 34 (8), 21–60 years [@a].\n', gaps: [] }, ['a']);
+  assert.deepEqual(stat, []);
+  const list = draftProblems({ draft: 'Barrages trap sediment [@a].\n\n## References\n\n- Smith, John. Ghost Title. Phantom Press, 2020.\n', gaps: [] }, ['a']).join('\n');
+  assert.match(list, /types a reference list, "## References"; leave it out/);
+  assert.match(list, /write a backslash before its opening bracket, `\\\(`, or before the full stop after the first words of the item, `Group A\\\.`/);
+});

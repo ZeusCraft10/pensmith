@@ -411,7 +411,7 @@ export const intakeCommand = defineCommand({
     },
     'pii-redact': {
       type: 'boolean',
-      description: `Opt-in: redact ${describeRecognisedPii()} from the assignment and your answers before they are stored or sent to a model; anything else is stored and sent as written.`,
+      description: `Opt-in: redact ${describeRecognisedPii()} from the assignment and your answers before they are stored or sent to a model. It is best effort: a detail in another shape, or run together with other digits, can be missed. Anything else is stored and sent as written.`,
     },
     'citation-style': {
       type: 'string',

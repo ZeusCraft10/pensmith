@@ -27,6 +27,7 @@ import {
   findUnparseableCitations,
   lineAt,
   linkDestinations,
+  NOT_A_REFERENCE_LIST,
 } from './citation-grammar.js';
 import { findMetadataBlocks } from './metadata-block.js';
 import { findRefsContainers } from './refs-container.js';
@@ -259,7 +260,7 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
   const raw = findRawCitations(d.draft, cites);
   for (const r of raw) {
     problems.push(r.kind === 'reference'
-      ? `it types a reference list, "${r.raw.slice(0, QUOTED)}"; leave it out (the reference list is written from the sources) and cite each source as [@citekey] where it supports a claim`
+      ? `it types a reference list, "${r.raw.slice(0, QUOTED)}"; leave it out (the reference list is written from the sources) and cite each source as [@citekey] where it supports a claim; ${NOT_A_REFERENCE_LIST}`
       : `it writes a citation as text, "${r.raw.slice(0, QUOTED)}"; cite a source as [@citekey], or leave the claim out and list it in gaps`);
   }
   // A link to a DOI, arXiv or PubMed page is reported once, as the citation written as text above.

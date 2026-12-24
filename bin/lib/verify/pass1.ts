@@ -58,16 +58,20 @@ import {
   inSorted,
   isIdentifierKind,
   LINE_MARKER,
+  mdLines,
+  NOT_A_REFERENCE_LIST,
   OBJECT_MARK,
   QUOTE_MARKERS,
   rawCitationsInProse,
   rawCitationsInTypedMath,
+  volumesInFormulas,
   type PrintedProse,
+  type RawCitation,
   type RawCitationKind,
   type RawCitationOptions,
 } from '../citation-grammar.js';
 import { isOfflineMode } from '../network-mode.js';
-import { oneLine } from './verdict-rows.js';
+import { andList, oneLine } from './verdict-rows.js';
 import { arxivDoi, arxivFromDoi, normalizeDoi, sameDoi } from '../doi.js';
 import type { WorkRecord } from '../sources/work-record.js';
 import { listsNoAuthors, matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
@@ -380,15 +384,34 @@ async function verdictForCitekey(
   return r;
 }
 
-/** Look the entry up by its identifiers and compare it with the record found. */
+/**
+ * Look the entry up by its identifiers and compare it with the record found.
+ * An entry whose only identifier is an arXiv ID that its `journal`, `note` or
+ * `howpublished` text prints is compared with that preprint, and the verdict
+ * says so, so the user knows which field to correct.
+ */
 async function checkIdentifiers(
   ctx: CiteContext,
   claimed: BibEntry,
   fields: Record<string, string> | undefined,
   work: ClaimedWork,
 ): Promise<Pass1Result> {
-  const ck = ctx.ck;
   const ids = workIdentifiers(claimed, fields);
+  const r = await lookUpIds(ctx, claimed, fields, ids, work);
+  const printedIn = ids[0]?.printedIn;
+  if (!printedIn) return r;
+  return { ...r, reason: `${r.reason}; the entry has no identifier field of its own, so ${ids[0]!.shown} was read from its ${andList(printedIn)} ${printedIn.length > 1 ? 'fields' : 'field'}` };
+}
+
+/** Ask the registries about `ids` in order and compare the first record found with the entry. */
+async function lookUpIds(
+  ctx: CiteContext,
+  claimed: BibEntry,
+  fields: Record<string, string> | undefined,
+  ids: WorkId[],
+  work: ClaimedWork,
+): Promise<Pass1Result> {
+  const ck = ctx.ck;
   // Offline (--offline / --dry-run): nothing can be looked up. Saying OK would
   // pass an unchecked citation and FABRICATED would accuse a real one.
   if (isOfflineMode()) {
@@ -496,7 +519,7 @@ const RAW_REASON: Readonly<Record<RawCitationKind, string>> = {
   'author-year': typedReason('an author-year citation typed as text', 'write its bracket as \\('),
   'numeric': typedReason('a numeric citation marker typed as text', 'write its bracket as \\['),
   'reference': `a reference list typed into the draft, which nothing checks — cite each work it lists as [@key] ${FROM_BIB} ` +
-    'and leave it out: pensmith writes the reference list from CITATIONS.bib',
+    `and leave it out: pensmith writes the reference list from CITATIONS.bib; ${NOT_A_REFERENCE_LIST}`,
 };
 
 /**
@@ -521,6 +544,18 @@ const asPrinted = (s: string): string => printedText(s.replace(LINE_MARKER, ''))
 
 /** `s` with no space in it: Pandoc prints a line break, an escaped space or `&nbsp;` where a draft has a space, or the other way round. */
 const unspaced = (s: string): string => s.replace(/\s+/g, '');
+
+/**
+ * Whether a printed token is one of the copies `left` holds, by its text
+ * without spaces: each copy passes one printed token, so a second only
+ * Pandoc prints is not passed.
+ */
+const passesOnce = (left: Map<string, number>) => (printed: string): boolean => {
+  const key = unspaced(printed);
+  const n = left.get(key) ?? 0;
+  if (n > 0) left.set(key, n - 1);
+  return n > 0;
+};
 
 /**
  * The brackets `md` escapes (`\(`, `\[`, `\)`, `\]`), to tell which typed
@@ -585,12 +620,76 @@ function quotedMarkers(inDraft: readonly string[], inPandocQuotations: readonly 
   };
   for (const raw of inDraft) count(raw, 1);
   for (const raw of inPandocQuotations) count(raw, -1);
+  return passesOnce(left);
+}
+
+/**
+ * The full stops `md` escapes (`\.`), to tell which entries Pandoc's prose
+ * reads whole that the draft says are none: `- Group A\. Participants ...`
+ * is no entry for the draft's reading, which needs the full stop after the
+ * item's first words, and Pandoc prints it with the backslash dropped. A
+ * printed entry is escaped where it opens with the words of a line of the
+ * draft up to its escaped full stop. Each escaped full stop passes one
+ * entry, so a second copy that only Pandoc prints still blocks. A backslash
+ * in code escapes nothing. A block quote's marks are no part of the printed text.
+ */
+function escapedStops(md: string): (printed: string) => boolean {
+  const code = codeRanges(md);
+  const openings: string[] = [];
+  for (const line of mdLines(md)) {
+    const stop = [...line.text.matchAll(/\\\./g)].find((m) => !escapedAt(md, line.start + m.index) && !inSorted(code, line.start + m.index));
+    if (stop === undefined) continue;
+    const opening = unspaced(asPrinted(line.text.slice(0, stop.index + 2).replace(/^[ \t>]+/, '')));
+    if (opening !== '') openings.push(opening);
+  }
   return (printed) => {
-    const marker = unspaced(printed);
-    const n = left.get(marker) ?? 0;
-    if (n > 0) left.set(marker, n - 1);
-    return n > 0;
+    const row = unspaced(printed);
+    const at = openings.findIndex((opening) => row.startsWith(opening));
+    if (at < 0) return false;
+    openings.splice(at, 1);
+    return true;
   };
+}
+
+/**
+ * Whether the draft's escapes clear `row`, a row of Pandoc's prose, whose
+ * token prints as `printed` (asPrinted): a row read whole is cleared by an
+ * escaped full stop (`stopped`), any other that is no identifier by an
+ * escaped bracket (`bracketed`). Each predicate passes the token it is asked
+ * about once.
+ */
+function clearedByEscape(
+  row: RawCitation,
+  printed: string,
+  stopped: (printed: string) => boolean,
+  bracketed: (printed: string) => boolean,
+): boolean {
+  return row.whole === true ? row.kind === 'reference' && stopped(printed) : !isIdentifierKind(row.kind) && bracketed(printed);
+}
+
+/**
+ * The rows of Pandoc's prose that head a list of sources that may name
+ * something else (`Sources`) and have no entry to head once the escapes `md`
+ * holds are read: Pandoc prints an entry the draft escapes (`Group A\.`, `\(2021)`)
+ * with the backslash dropped and reads the heading for it, where the draft's
+ * own reading finds neither. The heading passes when every row of the lines it
+ * is read for passes by an escape of its own: an entry read whole by a full
+ * stop (escapedStops), any other by a bracket (escapedBrackets).
+ */
+function headingsOfEscapedEntries(rows: readonly RawCitation[], md: string): ReadonlySet<RawCitation> {
+  const out = new Set<RawCitation>();
+  // Only a row that heads a scope is read, and few drafts have one.
+  if (!rows.some((row) => row.scopeEnd !== undefined)) return out;
+  const stopped = escapedStops(md);
+  const bracketed = escapedBrackets(md);
+  for (const row of rows) {
+    if (row.scopeEnd === undefined) continue;
+    const entries = rows.filter((r) => r.start >= row.end && r.start < row.scopeEnd!);
+    const escapedEntry = (entry: RawCitation): boolean =>
+      clearedByEscape(entry, asPrinted(oneLine(entry.raw)), stopped, bracketed);
+    if (entries.length > 0 && entries.every(escapedEntry)) out.add(row);
+  }
+  return out;
 }
 
 /**
@@ -718,14 +817,23 @@ export async function runPass1(
     const shown = prose.text.replaceAll(OBJECT_MARK, '…');
     let escaped: ((printed: string) => boolean) | undefined;
     const isEscaped = (printed: string): boolean => (escaped ??= escapedBrackets(draftMd))(printed);
+    let stopped: ((printed: string) => boolean) | undefined;
+    const isStopEscaped = (printed: string): boolean => (stopped ??= escapedStops(draftMd))(printed);
     const quotedInProse: string[] = [];
-    const printedRows = rawCitationsInProse(prose, quotedInProse);
+    // The volumes the draft types in a formula it read as math: its reading
+    // passes them over, and Pandoc's prose, which holds no math there, reads
+    // them as typed, so each passes one printed copy of the same text and a
+    // second copy only Pandoc prints is read by what stands before it.
+    let inFormulas: ((printed: string) => boolean) | undefined;
+    const isInFormula = (printed: string): boolean => (inFormulas ??= passesOnce(volumesInFormulas(draftMd)))(printed);
+    const printedRows = rawCitationsInProse(prose, quotedInProse, isInFormula);
     const isQuoted = quotedMarkers(quotedInDraft, quotedInProse);
+    const unheaded = headingsOfEscapedEntries(printedRows, draftMd);
     for (const raw of printedRows) {
       const where = `Pandoc prints it as text: "${excerpt(shown, raw.start, raw.raw.length)}", where the verifier's own reading of the draft found none`;
       const quoted = raw.kind === 'numeric' && inSorted(prose.plainQuotations, raw.start);
       const passes = (printed: string): boolean =>
-        !raw.whole && !isIdentifierKind(raw.kind) && ((quoted && isQuoted(printed)) || isEscaped(printed));
+        unheaded.has(raw) || (quoted && isQuoted(printed)) || clearedByEscape(raw, printed, isStopEscaped, isEscaped);
       report(raw.kind, raw.raw, where, passes);
     }
   }

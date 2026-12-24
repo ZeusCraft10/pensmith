@@ -50,6 +50,16 @@ test('`new --help` lists each kind by name and says anything else is stored and 
   assertNamesEveryKind('the help', line, line.slice(0, 700), 400);
 });
 
+test('`new --help` says the redaction is best effort, as README.md and PRIVACY.md do', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pensmith-pii-help-'));
+  const r = runCli(['new', '--help'], dir);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const help = flat((r.stdout + r.stderr).replace(/\u001b\[[0-9;]*m/g, ''));
+  const line = help.slice(help.indexOf('--pii-redact'), help.indexOf('--pii-redact') + 700);
+  assert.match(line, /best effort/i, line);
+  for (const doc of ['README.md', 'PRIVACY.md']) assert.match(flat(read(doc)), /best effort/i, `${doc} says it too`);
+});
+
 test('the check on the help finds a label anywhere after the option and the sentence about everything else only near it', () => {
   const labels = KINDS.map((kind) => PII_KIND_LABELS[kind]).join(', ');
   const sentence = 'Anything else is stored and sent as written.';
