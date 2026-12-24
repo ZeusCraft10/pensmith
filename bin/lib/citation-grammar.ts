@@ -1829,9 +1829,12 @@ export interface NoteBody {
   at: number;
 }
 
-// A footnote's definition at the margin of the text (a definition in a list
-// item or a block quote is not read): up to three spaces, `[^label]:`.
-const NOTE_DEFINITION_LINE = /^ {0,3}\[\^([^\]\s]+)\]:/;
+// A footnote's definition at the margin of the text or in block quotes (one
+// in a list item is not read): the quote marks, then up to three spaces and
+// `[^label]:`.
+const NOTE_DEFINITION_LINE = /^((?: {0,3}>[ ]?)*) {0,3}\[\^([^\]\s]+)\]:/;
+// One mark of a block quote, and the space after it.
+const QUOTE_MARK = /^ {0,3}>[ ]?/;
 
 /**
  * The offset of the `]` that closes the bracket opened at `open`, or -1 where
@@ -1855,7 +1858,8 @@ function closingBracket(md: string, open: number, skip: readonly Range[]): numbe
  * the lines that continue it, and each inline note, with the offset where
  * Pandoc reads it. A definition holds the lines after its label that are
  * indented four columns or more, on after blank lines too, and the lines that
- * run on from its paragraph with no blank line between. A note in code, math
+ * run on from its paragraph with no blank line between; in a block quote the
+ * lines carry its marks. A note in code, math
  * or markup is none, nor is a superscript around brackets (opensInlineNote).
  * The text of a note is read as the rest of the draft is: a citation in it
  * stands where `findCitations` finds it.
@@ -1872,10 +1876,21 @@ export function noteBodies(md: string): NoteBody[] {
     const label = lines[i]!.start + open[0].indexOf('[');
     if (inSorted(skip, label)) continue;
     defined.add(label);
+    // The note stands as deep in block quotes as its line is marked.
+    const depth = open[1]!.split('>').length - 1;
     let end = lines[i]!.end;
     let blank = false;
     for (let j = i + 1; j < lines.length; j += 1) {
-      const { indent, t } = indentAndText(lines[j]!.text);
+      let text = lines[j]!.text;
+      let marks = 0;
+      for (let mark = QUOTE_MARK.exec(text); marks < depth && mark; mark = QUOTE_MARK.exec(text)) {
+        text = text.slice(mark[0].length);
+        marks += 1;
+      }
+      const { indent, t } = indentAndText(text);
+      // A line that has lost a quote mark goes on with the paragraph above it
+      // or ends the note; a blank one ends the quote.
+      if (marks < depth && (t === '' || blank || !paragraphLine(indent, t))) break;
       if (t === '') {
         blank = true;
         continue;
@@ -1886,7 +1901,7 @@ export function noteBodies(md: string): NoteBody[] {
       end = lines[j]!.end;
       blank = false;
     }
-    out.push({ label: open[1]!, start: lines[i]!.start + open[0].length, end, at: -1 });
+    out.push({ label: open[2]!, start: lines[i]!.start + open[0].length, end, at: -1 });
   }
   // A footnote is read at the first mark that refers to it.
   const marks = new Map<string, number>();

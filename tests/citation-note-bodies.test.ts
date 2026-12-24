@@ -39,6 +39,29 @@ test('noteBodies: a definition right under another is a note of its own, and one
   ]);
 });
 
+test('noteBodies: a definition in a block quote runs over the quoted lines that continue it, and over a line of the paragraph that has lost its mark', () => {
+  const md = [
+    '> A quoted.[^a]',
+    '>',
+    '> [^a]: In a quote [@k].',
+    '>     Continued, indented.',
+    '>',
+    '>     A second paragraph.',
+    'Runs on without a mark.',
+    '',
+    'Outside.',
+    '',
+  ].join('\n');
+  assert.deepEqual(read(md), [[
+    'a',
+    ' In a quote [@k].\n>     Continued, indented.\n>\n>     A second paragraph.\nRuns on without a mark.',
+    md.indexOf('[^a]'),
+  ]]);
+  // A line outside the quote that starts after a blank line is no part of it, nor is a quoted line of a shallower quote's paragraph.
+  assert.deepEqual(read('> [^a]: One.\n\nOutside [@k].\n'), [['a', ' One.', -1]]);
+  assert.deepEqual(read('>> [^a]: Deep.\n> Shallower.\n'), [['a', ' Deep.\n> Shallower.', -1]]);
+});
+
 test('noteBodies: a note is read at its first mark, and a note no mark refers to at none', () => {
   const md = 'A.[^x] B.[^x] C.[^y]\n\n[^x]: one.\n\n[^y]: two.\n\n[^z]: three.\n';
   assert.deepEqual(noteBodies(md).map((n) => [n.label, n.at]), [['x', 2], ['y', md.indexOf('[^y]')], ['z', -1]]);
