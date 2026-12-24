@@ -44,7 +44,7 @@ export const runtimeConfigPresenceProbe: Probe = {
         severity: 'FAIL',
         summary: 'runtime.json cannot be read',
         detail: e.problem,
-        fix: `${RuntimeConfigError.REMEDY}.`,
+        fix: `${e.remedy}.`,
       };
     }
     // Re-key from snake_case (the capability-fact shape) to the doctor's
