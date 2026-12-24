@@ -211,7 +211,16 @@ const MISPLACED_CAPS = [
   ['a cost_cap_usd at the top level', 'cost_cap_usd = 0.10\n', /cost_cap_usd is set outside \[budget\] in \.paper\/config\.toml/],
   ['a budget that is a number', 'budget = 0.10\n', /budget in \.paper\/config\.toml is 0\.1, not a \[budget\] table/],
   ['a budget that is text', 'budget = "0.10"\n', /budget in \.paper\/config\.toml is "0\.10", not a \[budget\] table/],
+  // TOML's date, date-time and time of day are values smol-toml hands over as a Date, which is not a table: each used to count
+  // as an empty [budget] and ran the paper under the $5 default. (The quoted value is the Date's own spelling, so these three
+  // rows pin that the value is quoted and nothing of how it is spelt.)
   ['a budget that is a date', 'budget = 1979-05-27\n', /budget in \.paper\/config\.toml is "1979-05-27", not a \[budget\] table/],
+  ['a budget that is a date and a time', 'budget = 1979-05-27T07:32:00Z\n', /budget in \.paper\/config\.toml is "1979-05-27T07:32:00[^"]*", not a \[budget\] table/],
+  ['a budget that is a local date and time', 'budget = 1979-05-27T07:32:00\n', /budget in \.paper\/config\.toml is "1979-05-27T07:32:00[^"]*", not a \[budget\] table/],
+  ['a budget that is a time of day', 'budget = 07:32:00\n', /budget in \.paper\/config\.toml is "07:32:00[^"]*", not a \[budget\] table/],
+  // A list of dates is not a list of tables, and the refusal must not send the user to look for a [[budget]] table.
+  ['a budget that is a list of dates', 'budget = [1979-05-27, 1980-01-01]\n', /budget in \.paper\/config\.toml is \["1979-05-27","1980-01-01"\], not a \[budget\] table/],
+  ['a budget that is a table in a list with a date', 'budget = [ { x = 1 }, 1979-05-27 ]\n', /budget in \.paper\/config\.toml is \[\{"x":1\},"1979-05-27"\], not a \[budget\] table/],
   ['a list of budget tables', '[[budget]]\ncost_cap_usd = 0.10\n', /budget in \.paper\/config\.toml is a list of tables \(\[\[budget\]\]\), not one \[budget\] table/],
   ['a table written [Budget]', '[Budget]\ncost_cap_usd = 0.10\n', /\[Budget\] in \.paper\/config\.toml is not \[budget\]/],
   ['a table written [BUDGET]', '[BUDGET]\ncost_cap_usd = 0.10\n', /\[BUDGET\] in \.paper\/config\.toml is not \[budget\]/],
@@ -272,7 +281,7 @@ test('a cap written in a form TOML reads as the [budget] table is read, and a fi
   ].join('\n')), { capUsd: 0.1, warnAtUsd: 0.05, source: 'config.toml' });
 });
 
-test('the CLI refuses a write over a cap written outside [budget] with exit 2 and the line, and drafts nothing', () => {
+test('the CLI refuses a write over a cap written outside [budget], or a budget that is a date, with exit 2 and the line, and drafts nothing', () => {
   const dir = wavePaper('pensmith-cost-cap-misplaced-', ['intro']);
   writeFileSync(path.join(dir, '.paper', 'config.toml'), 'cost_cap_usd = 0.10\n');
   try {
@@ -280,6 +289,15 @@ test('the CLI refuses a write over a cap written outside [budget] with exit 2 an
     assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
     assert.match(r.stderr, /REFUSED — cost_cap_usd is set outside \[budget\] in \.paper\/config\.toml \(at the top level\)/);
     assert.doesNotMatch(r.stderr, /\$5\.00|the default|\n\s+at /);
+    assert.ok(!existsSync(path.join(dir, '.paper', 'sections', '01-intro', 'DRAFT.md')), 'nothing was drafted');
+    assert.ok(!existsSync(path.join(dir, '.paper', 'COSTS.jsonl')), 'nothing was charged');
+    // A `budget` that is a date is no [budget] table either. It used to read as an empty one: the write ran under the
+    // $5 default and went on to ask the provider (exit 1 here, where the cassettes have no answer; in production, a paid call).
+    writeFileSync(path.join(dir, '.paper', 'config.toml'), 'budget = 1979-05-27\n');
+    const dated = cli(dir, ['write'], { PENSMITH_TEST_CASSETTES: '1' });
+    assert.equal(dated.status, 2, `stdout=${dated.stdout} stderr=${dated.stderr}`);
+    assert.match(dated.stderr, /REFUSED — budget in \.paper\/config\.toml is "1979-05-27", not a \[budget\] table/);
+    assert.doesNotMatch(dated.stderr, /\$5\.00|the default|could not reach|\n\s+at /);
     assert.ok(!existsSync(path.join(dir, '.paper', 'sections', '01-intro', 'DRAFT.md')), 'nothing was drafted');
     assert.ok(!existsSync(path.join(dir, '.paper', 'COSTS.jsonl')), 'nothing was charged');
     // Under [budget] it is a cap: the same call is then refused over the cap, not over the file.
