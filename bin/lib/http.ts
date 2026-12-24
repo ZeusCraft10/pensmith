@@ -151,6 +151,22 @@ export class ProxyTunnelError extends Error {
   }
 }
 
+/**
+ * The proxy answered the CONNECT for a tunnel with a status other than 200
+ * (403 and 407 refuse the user, 502 and 503 a proxy that cannot open it).
+ * Nothing was sent through it: a tunnel is opened before the first byte of the
+ * request, so the server never saw the request.
+ */
+export class ProxyRefusedError extends Error {
+  readonly code = 'PENSMITH_PROXY_REFUSED';
+  readonly status: number;
+  constructor(tunnelTarget: string, status: number) {
+    super(`the proxy refused to open a tunnel to ${tunnelTarget} (HTTP ${status})`);
+    this.name = 'ProxyRefusedError';
+    this.status = status;
+  }
+}
+
 // undici treats a socket error during connection setup as recoverable and
 // reconnects at once. When a proxy reads the CONNECT and then hangs up, that
 // becomes a tight loop: thousands of connections a second to the proxy for as
@@ -158,9 +174,14 @@ export class ProxyTunnelError extends Error {
 // request instead, and fetch()'s own retry then applies its backoff.
 const LOOPING_TUNNEL_ERROR_CODES: ReadonlySet<string> = new Set(['UND_ERR_SOCKET', 'UND_ERR_INFO']);
 
-function asTunnelError(err: unknown): unknown {
+/** Whether `err` carries an error code that is one of `codes`. */
+function hasCode(err: unknown, codes: ReadonlySet<string>): boolean {
   const code = (err as { code?: unknown } | null)?.code;
-  return typeof code === 'string' && LOOPING_TUNNEL_ERROR_CODES.has(code) ? new ProxyTunnelError(err) : err;
+  return typeof code === 'string' && codes.has(code);
+}
+
+function asTunnelError(err: unknown): unknown {
+  return hasCode(err, LOOPING_TUNNEL_ERROR_CODES) ? new ProxyTunnelError(err) : err;
 }
 
 // undici's ProxyAgent only calls the promise form of connect().
@@ -189,7 +210,17 @@ function proxyClientFactory(origin: URL, opts: object): Dispatcher {
       ? AbortSignal.any([o.signal, controller.signal])
       : controller.signal;
     try {
-      return await connect({ ...o, signal });
+      const tunnel = await connect({ ...o, signal });
+      if (tunnel.statusCode !== 200) {
+        // undici would fail the request the same way, but it reports every
+        // refusal as an aborted request, which says nothing of what the
+        // proxy answered. An error listener goes on before the socket is
+        // destroyed: one that breaks with none would end the process.
+        tunnel.socket.on('error', () => { /* the refused tunnel's socket */ });
+        tunnel.socket.destroy();
+        throw new ProxyRefusedError(o.path, tunnel.statusCode);
+      }
+      return tunnel;
     } catch (err) {
       throw asTunnelError(err);
     } finally {
@@ -235,7 +266,11 @@ export class HttpDeadlineError extends Error {
   }
 }
 
-/** A response body grew past the size the request allowed. */
+/**
+ * A response was refused for its size: its head declared more than the request
+ * allowed, or its body grew past it. The server answered, so a request that
+ * is billed (a model's) may have been worked on (see mayHaveReachedServer).
+ */
 export class ResponseTooLargeError extends Error {
   readonly code = 'PENSMITH_HTTP_TOO_LARGE';
   readonly limitBytes: number;
@@ -258,6 +293,31 @@ export class RequestNotResentError extends Error {
     super(`http: not sending the request to ${new URL(url).host} again; the first attempt may have reached it`, { cause: first });
     this.name = 'RequestNotResentError';
   }
+}
+
+/**
+ * A server answered a POST with a 5xx. It may have sent that after it worked
+ * on the request (a gateway answers for the server behind it), so the request
+ * is not asked for again: a retried POST could start a second billed
+ * generation.
+ */
+export class ServerAnsweredError extends Error {
+  readonly code = 'PENSMITH_HTTP_SERVER_ANSWERED';
+  readonly status: number;
+  constructor(url: string, status: number) {
+    super(`http: ${new URL(url).host} answered HTTP ${status}; the request may have been worked on, so it is not sent again`);
+    this.name = 'ServerAnsweredError';
+    this.status = status;
+  }
+}
+
+/**
+ * Whether a server's answer with `status` may have been sent after it worked
+ * on the request: any 5xx but 529, which says the server was too busy to
+ * start. A POST so answered is not sent again, and a model call is charged.
+ */
+export function mayFollowWork(status: number): boolean {
+  return status >= 500 && status !== 529;
 }
 
 /** `err` and the errors it was caused by, outermost first, at most six deep (an SDK wraps a fetch failure). */
@@ -288,36 +348,69 @@ export function missedDeadline(err: unknown): 'head' | 'idle' | null {
 }
 
 /**
+ * Failures that asking the same server again cannot change, and that end
+ * before any byte of the request is written: the proxy refused the tunnel, or
+ * the TLS handshake failed (the server's certificate was refused, or what
+ * answered did not speak TLS). They are not retried, so an SDK that retries a
+ * failed fetch on its own does not repeat them.
+ */
+const RESEND_CANNOT_HELP_CODES: ReadonlySet<string> = new Set([
+  'PENSMITH_PROXY_REFUSED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'ERR_SSL_WRONG_VERSION_NUMBER',
+  'UND_ERR_PRX_TLS',
+]);
+
+/**
  * Error codes that prove a request never reached the server: its host name
- * did not resolve, or no connection or proxy tunnel to it was opened.
+ * did not resolve, no route, connection or proxy tunnel to it was opened, or
+ * the TLS handshake with it failed.
  */
 const NOT_SENT_CODES: ReadonlySet<string> = new Set([
   'ENOTFOUND',
   'EAI_AGAIN',
   'ECONNREFUSED',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
   'UND_ERR_CONNECT_TIMEOUT',
   'PENSMITH_PROXY_TUNNEL',
+  ...RESEND_CANNOT_HELP_CODES,
 ]);
 
 /** Whether `err` proves the request never reached the server, so sending it again cannot repeat its work. */
 function provablyNotSent(err: unknown): boolean {
   if (err instanceof HttpDeadlineError) return !err.mayHaveReachedServer;
   if (err instanceof SsrfBlockedError || err instanceof OfflineEgressError || err instanceof EgressLogError) return true;
-  const code = (err as { code?: unknown } | null)?.code;
-  return typeof code === 'string' && NOT_SENT_CODES.has(code);
+  return hasCode(err, NOT_SENT_CODES);
 }
 
 /**
  * Whether the request `err` ended may have reached the server with no answer
- * back: the connection broke or the deadline passed after it was sent, or a
- * retry of such a request was refused. A provider may bill such a request.
+ * back that could be used: the connection broke or the deadline passed after
+ * it was sent, a server answered with a 5xx it may have sent after working on
+ * the request, or answered with more than was allowed (ResponseTooLargeError),
+ * or a retry of such a request was refused. A provider may bill such a
+ * request. Only callers whose request is billed ask: a registry lookup or a
+ * PDF refused for its size is not charged. A retry that was refused
+ * (RequestNotResentError) proves nothing by itself: it says what stopped the
+ * first try, and that failure is judged as any other, so a request that never
+ * left is not charged, and one that may have left, whatever the failure,
+ * still is.
  */
 export function mayHaveReachedServer(err: unknown): boolean {
   return causeChain(err).some((e) => {
-    const code = (e as { code?: unknown }).code;
-    return e instanceof RequestNotResentError
+    if (e instanceof RequestNotResentError) return !provablyNotSent(e.cause);
+    return e instanceof ServerAnsweredError
+      || e instanceof ResponseTooLargeError
       || (e instanceof HttpDeadlineError && e.mayHaveReachedServer)
-      || (typeof code === 'string' && SENT_THEN_BROKEN_CODES.has(code));
+      || hasCode(e, SENT_THEN_BROKEN_CODES);
   });
 }
 
@@ -1635,16 +1728,27 @@ function cappedStream(body: Dispatcher.ResponseData['body'], url: string, limit:
  * dispatcher, the rate bucket and the per-attempt deadline all apply, and the
  * response body is streamed, never buffered, under a size limit.
  *
- * It does not retry or cache: the SDK retries 429, 529 and 5xx answers
- * itself, honouring retry-after. What it adds is the rule fetch() applies to a
- * POST: once a request may have reached the server and got no answer (its
- * deadline passed, or the connection broke after it was sent), this fetch
- * refuses to send it again (RequestNotResentError), so an SDK retry cannot
- * start a second billed generation. Make one per logical request, so that
- * rule covers exactly that request's retries.
+ * It does not retry or cache: the SDK retries 429, 529 and connection
+ * failures itself, honouring retry-after. What it adds is the rule fetch()
+ * applies to a POST: once a request may have reached the server and got no
+ * answer (its deadline passed, or the connection broke after it was sent), or
+ * a server answered it with a 5xx (the SDK would send it again, and the server
+ * may have worked on it) or with a head that declares more than the size limit,
+ * this fetch refuses to send it again
+ * (RequestNotResentError, and `x-should-retry: false` on the answer, which the
+ * SDK obeys before its status rules), so an SDK retry cannot start a second
+ * billed generation. A 529 says the server was too busy to start, so it keeps
+ * the SDK's retry. A failure that sending again cannot change (the proxy
+ * refused the tunnel, the server's certificate was refused) is given back
+ * unchanged to a second ask of the same server, which is not made. Make one
+ * per logical request, so that these rules cover exactly that request's
+ * retries.
  */
 export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | URL | Request, init?: RequestInit) => Promise<Response> {
+  // How the request failed or was answered when the server may have worked on it, once a POST of it is not to be sent again.
   let unanswered: { failure: unknown } | null = null;
+  // A failure that asking the same server again cannot change, kept for its origin.
+  let refused: { origin: string; failure: unknown } | null = null;
   return async (input, init = {}) => {
     if (typeof input !== 'string' && !(input instanceof URL)) {
       throw new TypeError('chokepointFetch: pass the URL and a RequestInit, not a Request');
@@ -1659,6 +1763,10 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
     if (unanswered && !IDEMPOTENT_METHODS.has(method)) {
       await recordEgress(asked, 'refused');
       throw new RequestNotResentError(url, unanswered.failure);
+    }
+    if (refused && refused.origin === new URL(url).origin) {
+      await recordEgress(asked, 'refused');
+      throw refused.failure;
     }
 
     if (isCassetteMode()) {
@@ -1684,19 +1792,32 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
       });
     } catch (e) {
       if (mustNotResend(e, method)) unanswered = { failure: e };
+      else if (hasCode(e, RESEND_CANNOT_HELP_CODES)) refused = { origin: new URL(url).origin, failure: e };
       throw e;
     }
     const { statusCode, headers: rh, body: resBody } = head;
+    const responseHead = responseHeaders(rh);
+    if (!IDEMPOTENT_METHODS.has(method) && mayFollowWork(statusCode)) {
+      // The SDK would send it again, and the server may have worked on it.
+      unanswered = { failure: new ServerAnsweredError(url, statusCode) };
+      responseHead.set('x-should-retry', 'false');
+    }
     if (bodyless(method, statusCode)) {
       // Not dump(): llhttp reads the body a 205 declares, and nothing here ends
       // that wait but the body going quiet, which a trickle never does.
       discardBody(resBody);
-      return new Response(null, { status: statusCode, headers: responseHeaders(rh) });
+      return new Response(null, { status: statusCode, headers: responseHead });
     }
-    assertDeclaredLength(rh, resBody, url, opts.maxBodyBytes);
+    try {
+      assertDeclaredLength(rh, resBody, url, opts.maxBodyBytes);
+    } catch (e) {
+      // The server answered, so a POST of it may have been worked on: it is not sent again.
+      if (mustNotResend(e, method)) unanswered = { failure: e };
+      throw e;
+    }
     return new Response(cappedStream(resBody, url, opts.maxBodyBytes), {
       status: statusCode,
-      headers: responseHeaders(rh),
+      headers: responseHead,
     });
   };
 }

@@ -32,6 +32,12 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { spawnedEnv } from './lib/cli-env.js';
+import { newPaper, sectionDir } from './lib/planned-paper.js';
+import { escapeRe } from '../bin/lib/citation-grammar.js';
+import { pensmithDataDir } from '../bin/lib/paths.js';
 
 function mkPaperRoot(): string {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-runtime-'));
@@ -231,3 +237,227 @@ test('runtime: PENSMITH_S2_API_KEY value never persisted to capabilities/state/h
     }
   },
 );
+
+// ---------------------------------------------------------------------------
+// A runtime.json that cannot be read is a refusal that names the file, not a
+// stack trace or "probe crashed": a trailing comma (a JSON syntax error) or a
+// baseUrl with no scheme (a schema error) used to escape as the raw
+// SyntaxError or SchemaValidationError, which describeFailure did not know,
+// and so did a file a newer pensmith wrote (a ForwardIncompatError).
+// ---------------------------------------------------------------------------
+
+/** The text of a runtime.json with a trailing comma, which is JSON's most common mistake: line 1, column 98. */
+const TRAILING_COMMA = '{"$schemaVersion":1,"providers":{"anthropic":{"name":"anthropic","apiKeyEnv":"ANTHROPIC_API_KEY",}}}';
+/** A baseUrl with no scheme. */
+const NO_SCHEME = JSON.stringify({ $schemaVersion: 1, providers: { anthropic: { name: 'anthropic', apiKeyEnv: 'ANTHROPIC_API_KEY', baseUrl: '127.0.0.1:11434/v1' } } });
+/** A runtime.json that a newer pensmith wrote. */
+const NEWER = JSON.stringify({ $schemaVersion: 99, providers: { anthropic: { name: 'anthropic', apiKeyEnv: 'ANTHROPIC_API_KEY' } } });
+
+/** The global runtime.json of the data folder `mkPaperRoot` made. */
+function globalRuntimeFile(): string {
+  return path.join(pensmithDataDir(), 'runtime.json');
+}
+
+function writeGlobalRuntime(text: string): string {
+  const file = globalRuntimeFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  return file;
+}
+
+test('a runtime.json with a trailing comma is a RuntimeConfigError that names the file, the line and the column', async () => {
+  mkPaperRoot();
+  const file = writeGlobalRuntime(TRAILING_COMMA);
+  const { loadRuntimeConfig, RuntimeConfigError } = await import('../bin/lib/runtime.js');
+  await assert.rejects(() => loadRuntimeConfig(), (e: unknown) => {
+    assert.ok(e instanceof RuntimeConfigError, String(e));
+    assert.equal(e.exitCode, 2);
+    assert.ok(e.message.startsWith(`${file} is not valid JSON (line 1 column 98: `), e.message);
+    assert.ok(!e.message.includes('\n'), 'one line');
+    assert.ok(e.cause instanceof SyntaxError, 'the parser\'s own error is kept');
+    return true;
+  });
+});
+
+test('the line and column of a runtime.json error count the lines before it', async () => {
+  mkPaperRoot();
+  const file = writeGlobalRuntime('{\n  "$schemaVersion": 1,\n  "providers": {\n    "anthropic": { "name": "anthropic", "apiKeyEnv": "ANTHROPIC_API_KEY" },\n  }\n}\n');
+  const { loadRuntimeConfig, RuntimeConfigError } = await import('../bin/lib/runtime.js');
+  await assert.rejects(() => loadRuntimeConfig(), (e: unknown) => {
+    assert.ok(e instanceof RuntimeConfigError, String(e));
+    assert.match(e.message, new RegExp(`^${escapeRe(file)} is not valid JSON \\(line 5 column 3: `), e.message);
+    return true;
+  });
+  // A file that stops short is refused at its end.
+  writeGlobalRuntime('{"$schemaVersion":1,\n"providers":');
+  await assert.rejects(() => loadRuntimeConfig(), (e: unknown) => {
+    assert.ok(e instanceof RuntimeConfigError, String(e));
+    assert.match(e.message, /is not valid JSON \(line 2 column 13: /, e.message);
+    return true;
+  });
+  // And a file with nothing in it, or with text that is not JSON at all, is refused without any of its text.
+  for (const text of ['', '   \n', 'providers = "x"\n']) {
+    writeGlobalRuntime(text);
+    await assert.rejects(() => loadRuntimeConfig(), (e: unknown) => {
+      assert.ok(e instanceof RuntimeConfigError, `${JSON.stringify(text)}: ${String(e)}`);
+      assert.match(e.message, /is not valid JSON \(/, e.message);
+      assert.ok(!e.message.includes('providers = '), 'none of the file is printed');
+      return true;
+    });
+  }
+});
+
+test('a runtime.json that holds text where a key is written never prints it, in a syntax error or a schema error', async () => {
+  mkPaperRoot();
+  const { loadRuntimeConfig, RuntimeConfigError } = await import('../bin/lib/runtime.js');
+  const KEY = 'sk-ant-api03-DO-NOT-PRINT-THIS';
+  // The env var's name was meant, and a key was pasted; the comma after it is the mistake.
+  writeGlobalRuntime(`{"$schemaVersion":1,"providers":{"anthropic":{"name":"anthropic","apiKeyEnv":"${KEY}",}}}`);
+  await assert.rejects(() => loadRuntimeConfig(), (e: unknown) => {
+    assert.ok(e instanceof RuntimeConfigError, String(e));
+    assert.ok(!e.message.includes(KEY), e.message);
+    return true;
+  });
+  // A provider whose name is not one of the two the schema knows: its value is the key.
+  writeGlobalRuntime(JSON.stringify({ $schemaVersion: 1, providers: { anthropic: { name: KEY, apiKeyEnv: 'ANTHROPIC_API_KEY' } } }));
+  await assert.rejects(() => loadRuntimeConfig(), (e: unknown) => {
+    assert.ok(e instanceof RuntimeConfigError, String(e));
+    assert.match(e.message, /providers\.anthropic\.name: /);
+    assert.ok(!e.message.includes(KEY), e.message);
+    return true;
+  });
+});
+
+test('a runtime.json with a baseUrl that has no scheme is a RuntimeConfigError that names the setting and the file', async () => {
+  mkPaperRoot();
+  const file = writeGlobalRuntime(NO_SCHEME);
+  const { loadRuntimeConfig, RuntimeConfigError } = await import('../bin/lib/runtime.js');
+  await assert.rejects(() => loadRuntimeConfig(), (e: unknown) => {
+    assert.ok(e instanceof RuntimeConfigError, String(e));
+    assert.equal(e.exitCode, 2);
+    assert.ok(e.message.startsWith(`${file} is not a valid runtime configuration (providers.anthropic.baseUrl: `), e.message);
+    assert.ok(!e.message.includes('\n'), 'one line');
+    assert.doesNotMatch(e.message, /SchemaValidationError/);
+    return true;
+  });
+});
+
+test('a paper\'s own runtime.json that cannot be read names that file, and a missing one still means the defaults', async () => {
+  mkPaperRoot();
+  const paperRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-paper-'));
+  const { loadRuntimeConfig, RuntimeConfigError } = await import('../bin/lib/runtime.js');
+  assert.ok((await loadRuntimeConfig({ scope: 'auto', paperRoot })).providers['anthropic'], 'no file at either scope: the defaults');
+  const file = path.join(paperRoot, 'runtime.json');
+  fs.writeFileSync(file, TRAILING_COMMA);
+  await assert.rejects(() => loadRuntimeConfig({ scope: 'auto', paperRoot }), (e: unknown) => {
+    assert.ok(e instanceof RuntimeConfigError, String(e));
+    assert.ok(e.message.startsWith(`${file} is not valid JSON (line 1 column 98: `), e.message);
+    return true;
+  });
+  await assert.rejects(() => loadRuntimeConfig({ scope: 'paper', paperRoot }), RuntimeConfigError);
+});
+
+test('a runtime.json from a newer pensmith is refused as a RuntimeConfigError that says so, never read as the defaults', async () => {
+  mkPaperRoot();
+  const file = writeGlobalRuntime(NEWER);
+  const { loadRuntimeConfig, RuntimeConfigError } = await import('../bin/lib/runtime.js');
+  const { ForwardIncompatError } = await import('../bin/lib/migrations/loader.js');
+  await assert.rejects(() => loadRuntimeConfig(), (e: unknown) => {
+    assert.ok(e instanceof RuntimeConfigError, String(e));
+    assert.equal(e.exitCode, 2);
+    assert.ok(e.message.startsWith(`${file} was written by a newer pensmith (version 99; this one reads version 1). `), e.message);
+    // The way on is to upgrade: the file's settings are not the defaults, and deleting it would drop them.
+    assert.match(e.message, /Upgrade pensmith/);
+    assert.doesNotMatch(e.message, /delete it/);
+    assert.equal(e.message.split('\n').length, 1);
+    assert.ok(e.cause instanceof ForwardIncompatError, 'the loader\'s own refusal is kept as the cause');
+    return true;
+  });
+});
+
+// ---- the real CLI ----
+
+const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
+
+/** The real CLI in `cwd`, with `runtimeJson` as the global runtime.json of a data folder of its own and a key that is never sent. */
+function cliWithRuntime(runtimeJson: string, cwd: string, args: readonly string[]): { status: number | null; stdout: string; stderr: string; file: string } {
+  const env = spawnedEnv({
+    ANTHROPIC_API_KEY: 'sk-ant-dummy', PENSMITH_NO_LLM: undefined, PENSMITH_OFFLINE: undefined, PENSMITH_COST_CAP_USD: undefined,
+    PENSMITH_TEST_CASSETTES: '1',
+  }, 'pensmith-runtime-cli-');
+  const file = path.join(pensmithDataDir(process.platform, env), 'runtime.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, runtimeJson);
+  const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), PENSMITH_TS, ...args], { cwd, env, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL' });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', file };
+}
+
+/** The lines of `text` that say a runtime.json was refused. */
+const refusalLines = (text: string): string[] => text.split('\n').filter((l) => /runtime\.json/.test(l));
+
+// One run of the real CLI shows the wiring (describeFailure maps the error to one line and exit 2); what each
+// kind of mistake says is checked in-process by the tests above, since the wiring depends only on the class.
+test('write over a runtime.json with a trailing comma exits 2 with one line naming the file, and no stack trace', async () => {
+  const dir = await newPaper();
+  try {
+    const r = cliWithRuntime(TRAILING_COMMA, dir, ['write']);
+    assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
+    const lines = refusalLines(r.stderr);
+    assert.equal(lines.length, 1, r.stderr);
+    assert.ok(lines[0]!.startsWith(`pensmith: REFUSED — ${r.file} `), lines[0]);
+    assert.match(lines[0]!, / is not valid JSON \(line 1 column 98: /);
+    assert.doesNotMatch(r.stderr, /\n\s+at |SyntaxError|SchemaValidationError|ForwardIncompatError|diskVersion/);
+    assert.ok(!fs.existsSync(path.join(sectionDir(dir, 1, 'arrays'), 'DRAFT.md')), 'nothing was drafted');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('bare pensmith over a runtime.json that cannot be read gives the same line, not "dispatch of \'new\' failed"', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-runtime-bare-'));
+  fs.writeFileSync(path.join(dir, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
+  try {
+    const r = cliWithRuntime(TRAILING_COMMA, dir, []);
+    assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
+    const lines = refusalLines(r.stderr);
+    assert.equal(lines.length, 1, r.stderr);
+    assert.ok(lines[0]!.startsWith(`pensmith: REFUSED — ${r.file} is not valid JSON (line 1 column 98: `), lines[0]);
+    assert.doesNotMatch(r.stderr, /dispatch of|\n\s+at /);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** What the doctor's runtime-config row says of a runtime.json at `file` that cannot be read: a FAIL that names the file and the mistake (`says`) and the way on. */
+function assertUnreadableRuntimeRow(probe: { severity: string; summary: string; detail?: string; fix?: string }, file: string, says: RegExp, newer: boolean): void {
+  assert.equal(probe.severity, 'FAIL', JSON.stringify(probe));
+  assert.equal(probe.summary, 'runtime.json cannot be read');
+  assert.ok(probe.detail?.startsWith(`${file} `), probe.detail);
+  assert.match(probe.detail!, says);
+  assert.match(probe.fix ?? '', newer ? /^Upgrade pensmith/ : /^Fix the file, or delete it to use the defaults\./);
+  assert.doesNotMatch(`${probe.summary} ${probe.detail}`, /crashed|\n\s+at /);
+}
+
+test('doctor shows a FAIL row for the runtime config that names the file, not "crashed"', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-runtime-doctor-'));
+  try {
+    const r = cliWithRuntime(TRAILING_COMMA, dir, ['doctor', '--json']);
+    const probes = (JSON.parse(r.stdout) as { probes: Record<string, { severity: string; summary: string; detail?: string; fix?: string }> }).probes;
+    assertUnreadableRuntimeRow(probes['runtime-config-presence']!, r.file, / is not valid JSON \(line 1 column 98: /, false);
+    assert.equal(r.status, 1, 'a FAIL row fails the doctor, as it does for any probe');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the doctor\'s runtime config row is a FAIL that names the file for a baseUrl with no scheme and for a newer pensmith\'s file', async () => {
+  mkPaperRoot();
+  const { runtimeConfigPresenceProbe } = await import('../bin/lib/doctor/probes/runtime-config-presence.js');
+  for (const [text, says, newer] of [
+    [NO_SCHEME, /providers\.anthropic\.baseUrl: /, false],
+    [NEWER, / was written by a newer pensmith \(version 99; this one reads version 1\)/, true],
+  ] as const) {
+    const file = writeGlobalRuntime(text);
+    assertUnreadableRuntimeRow(await runtimeConfigPresenceProbe.run(), file, says, newer);
+  }
+});

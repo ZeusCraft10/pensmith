@@ -4,18 +4,22 @@
 // The request goes through bin/lib/http.ts like any other. It does not stream,
 // so it gets a minutes-long deadline. It is sent once: http.ts sends a POST
 // again only after a 429 or a failure that proves it never reached the
-// server, never after a 5xx, a broken connection or a missed deadline. The
-// output limit is sent as
+// server, never after a 5xx, a broken connection or a missed deadline. A 5xx
+// other than 529 is charged at the estimate, as the server may have sent it
+// after the model worked on the request, and so is an answer with no token
+// counts (complete() prices what it estimates the call used). The output
+// limit is sent as
 // max_completion_tokens, which OpenAI's reasoning models require (they refuse
 // max_tokens), and finish_reason says whether the answer is whole.
 
-import { fetch as httpFetch, mayHaveReachedServer, missedDeadline } from '../http.js';
+import { fetch as httpFetch, mayFollowWork, mayHaveReachedServer, missedDeadline } from '../http.js';
 import {
   brokenConnectionError,
+  failureText,
   GenerationError,
   ProviderError,
+  serverStatusError,
   timeoutError,
-  unansweredError,
   type GenerateRequest,
   type GenerateResult,
   type Generator,
@@ -55,13 +59,9 @@ function statusError(status: number, body: string, host: string): ProviderError 
   if (status === 403) return new ProviderError('permission', status, `${host} refused the request (HTTP 403): ${detail}`);
   if (status === 404) return new ProviderError('not_found', status, `${host} does not know this model or path (HTTP 404): ${detail}`);
   if (status === 429) return new ProviderError('rate_limited', status, `${host} kept rate limiting after retries (HTTP 429): ${detail}`);
-  if (status === 502 || status === 504) {
-    // A gateway answered for the server behind it, which may still have
-    // generated (and billed) the answer.
-    return unansweredError('server', `${host} answered HTTP ${status} for the server behind it, so the model may have worked on the request ` +
-      `and it may still be billed; it was not sent again, and its estimated cost is counted in .paper/COSTS.jsonl: ${detail}`, undefined, status);
-  }
-  if (status >= 500) return new ProviderError('server', status, `${host} failed (HTTP ${status}); the request was not sent again: ${detail}`);
+  if (mayFollowWork(status)) return serverStatusError(status, host, detail);
+  // 529 says the server was too busy to start: no work was done, and the request is still not sent again.
+  if (status === 529) return new ProviderError('server', status, `${host} is overloaded (HTTP 529); the request was not sent again: ${detail}`);
   return new ProviderError('bad_request', status, `${host} refused the request (HTTP ${status}): ${detail}`);
 }
 
@@ -114,7 +114,7 @@ export function openAiGenerator(opts: OpenAiGeneratorOptions): Generator {
         if (typeof failed.status === 'number') throw statusError(failed.status, failed.response?.body ?? '', host);
         const missed = missedDeadline(err);
         if (missed) throw timeoutError(missed, req.model, timeoutMs, err);
-        const detail = err instanceof Error ? err.message : String(err);
+        const detail = failureText(err instanceof Error ? err.message : String(err));
         if (mayHaveReachedServer(err)) throw brokenConnectionError(host, detail, err);
         throw new ProviderError('connection', null, `could not reach ${host}: ${detail}`, { cause: err });
       }
@@ -129,19 +129,20 @@ export function openAiGenerator(opts: OpenAiGeneratorOptions): Generator {
       const choice = parsed.choices?.[0];
       const model = typeof parsed.model === 'string' && parsed.model ? parsed.model : req.model;
       const stop = choice?.message?.refusal ? 'refused' : stopKind(choice?.finish_reason);
+      // A server that answers with no token counts is not a free one: with
+      // none, complete() charges what the call is estimated to have used.
+      const input = parsed.usage?.prompt_tokens;
+      const output = parsed.usage?.completion_tokens;
+      const usage = typeof input === 'number' && typeof output === 'number'
+        ? [{ model, inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0 }]
+        : [];
       return {
         text: typeof choice?.message?.content === 'string' ? choice.message.content : '',
         model,
         stop,
         stopReason: choice?.finish_reason ?? null,
         ...(stop === 'refused' ? { refusal: { category: choice?.finish_reason ?? null, explanation: choice?.message?.refusal ?? null } } : {}),
-        usage: [{
-          model,
-          inputTokens: parsed.usage?.prompt_tokens ?? 0,
-          outputTokens: parsed.usage?.completion_tokens ?? 0,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
-        }],
+        usage,
       };
     },
   };

@@ -4,7 +4,7 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -53,7 +53,7 @@ export interface CliStreams { status: number | null; stdout: string; stderr: str
 export type Cli = (cwd: string, args: readonly string[], env?: Record<string, string>) => CliStreams;
 
 /** The environment of a spawned CLI: isolatedCliEnv's, with the Windows spellings of the home folder set to the same one. */
-function spawnedEnv(overrides: Record<string, string | undefined>, homePrefix: string): Record<string, string> {
+export function spawnedEnv(overrides: Record<string, string | undefined>, homePrefix: string): Record<string, string> {
   const env = isolatedCliEnv(overrides, homePrefix);
   env['USERPROFILE'] = env['APPDATA'] = env['HOME']!;
   return env;
@@ -71,6 +71,28 @@ function cliOn(env: Record<string, string>, script: string, preload: readonly st
     });
     return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
   };
+}
+
+/**
+ * The real CLI (bin/pensmith.ts under tsx) in `cwd`, on isolatedCliEnv's
+ * environment with `overrides` applied, without blocking this process (a
+ * server of the test answers it meanwhile).
+ */
+export function cliAsync(cwd: string, args: readonly string[], overrides: Record<string, string | undefined>): Promise<CliStreams> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--import', TSX, PENSMITH_TS, ...args], {
+      cwd,
+      env: isolatedCliEnv(overrides),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 120_000,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
+    child.stderr.on('data', (d: Buffer) => { stderr += d.toString('utf8'); });
+    child.on('error', reject);
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
 }
 
 /** What a CLI that replays recorded registry answers does not inherit from the shell that started it (its switches, provider keys, contact address and cost cap), and the cassettes switched on. */

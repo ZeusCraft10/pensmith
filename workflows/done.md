@@ -75,8 +75,12 @@ the question names it.
    for docx and pdf), that includes Pandoc's own reading of the text: a
    quotation Pandoc prints that the verifier did not read blocks as
    `UNPARSEABLE`, and a key only Pandoc reads is checked. Without Pandoc, done
-   warns that the comparison did not run. The export is then made once and thrown
-   away, so a refusal that only the finished file shows (a character the PDF's TeX
+   warns that the comparison did not run. The citation style is then read from
+   `.paper/config.toml`; a file that does not parse (or that links out of the
+   paper) is refused with exit 2, `--raw` and `--yolo` included, and nothing is
+   exported; it is not read as "no style set". With `--yolo` the cost cap's
+   pre-flight reads the file first and refuses with the line about the cap. The export is then made once and
+   thrown away, so a refusal that only the finished file shows (a character the PDF's TeX
    cannot set, a path the file carries) comes before the audit and the question.
 
 1. **Whole-paper Pass 4** (DONE-01): run `runPass4` over `.paper/DRAFT.md`. The
@@ -146,8 +150,9 @@ the question names it.
    builds the files in a staging folder inside `.paper/`, then moves them into
    the DISTINCT export dir. Citations render in the user's chosen style
    (config.toml `[project] citation_style`, else a "Citation style:" answer in
-   INTAKE.md, else the discipline preset in disciplines.json). docx/pdf/latex
-   run Pandoc with relative paths (latex with `--standalone`); docx →
+   INTAKE.md, else the discipline preset in disciplines.json; a config.toml that
+   cannot be read was refused at step 0, it does not fall through to the next).
+   docx/pdf/latex run Pandoc with relative paths (latex with `--standalone`); docx →
    `zeroTracePatch` (docProps rebuilt from an allowlist, custom.xml dropped);
    pdf → `zeroTracePdf` (info dictionary, XMP and TeX banners removed); md →
    one document-level citeproc session (in a note style, a citation that stands

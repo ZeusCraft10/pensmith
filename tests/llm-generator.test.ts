@@ -32,7 +32,7 @@ import { pensmithDataDir } from '../bin/lib/paths.js';
 import { estimateCost } from '../bin/lib/pricing.js';
 import { CHARS_PER_TOKEN } from '../bin/lib/generator.js';
 import { costRows } from './lib/cost-ledger.js';
-import { messageStream, sse } from './lib/messages-stream.js';
+import { messageStream, messageStreamBefore, sse } from './lib/messages-stream.js';
 import { withNetworkEnv } from './lib/net-harness.js';
 
 const ENV_KEYS = [
@@ -202,15 +202,17 @@ test('an answer that does not start within the deadline is a timeout, and the re
 
 /**
  * Run `fn` against a local server on 127.0.0.1 that answers every request
- * with `events` and then goes quiet (MockAgent cannot stall a body halfway).
- * `fn` gets the server's base URL; the requests go to it directly.
+ * with `events` and then goes quiet, or, with `ending: 'reset'`, hangs up
+ * once they are sent (MockAgent cannot stall or cut a body halfway). `fn`
+ * gets the server's base URL; the requests go to it directly.
  */
-async function quietServer<T>(events: string, fn: (base: string) => Promise<T>): Promise<T> {
+async function quietServer<T>(events: string, fn: (base: string) => Promise<T>, ending: 'quiet' | 'reset' = 'quiet'): Promise<T> {
   const server = createServer((req, res) => {
     req.resume();
     req.on('end', () => {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.write(events);
+      // The hang-up comes after the head and the events are on the wire.
+      res.write(events, () => { if (ending === 'reset') setTimeout(() => req.socket.destroy(), 50); });
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -225,9 +227,12 @@ async function quietServer<T>(events: string, fn: (base: string) => Promise<T>):
   }
 }
 
+// The start of an answer (message_start, which reports the input), and one that is cut off while the model is thinking.
+const STARTED = messageStreamBefore({ blocks: [], stopReason: 'end_turn', inputTokens: 1200 }, 'message_delta');
+const THINKING = messageStreamBefore({ blocks: [{ type: 'thinking', thinking: '' }], stopReason: 'end_turn', inputTokens: 20_000 }, 'content_block_stop');
+
 test('a stream that goes quiet partway is a timeout, and the tokens it reported are charged', async () => {
-  // The start of an answer, and then nothing.
-  await quietServer(messageStream({ blocks: [], stopReason: 'end_turn', inputTokens: 1200 }).split('event: message_delta')[0]!, async (base) => {
+  await quietServer(STARTED, async (base) => {
     _setGeneratorForTest(anthropicGenerator({ apiKey: KEY, baseUrl: base, timeoutMs: 200 }));
     await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
       assert.ok(e instanceof ProviderError, `got ${String(e)}`);
@@ -360,8 +365,8 @@ test('an error event mid-stream is a ProviderError, and the tokens used so far a
 test('a stream that fails partway is charged the output it streamed, and its error says it stopped partway', async () => {
   const text = 'word '.repeat(1400); // 7,000 characters
   const thinking = 'step '.repeat(700); // 3,500 characters
-  const partial = messageStream({ blocks: [{ type: 'thinking', thinking }, { type: 'text', text }], stopReason: 'end_turn', inputTokens: 2000 })
-    .split('event: message_delta')[0]! + sse([{ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }]);
+  const partial = messageStreamBefore({ blocks: [{ type: 'thinking', thinking }, { type: 'text', text }], stopReason: 'end_turn', inputTokens: 2000 }, 'message_delta')
+    + sse([{ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }]);
   const seen = answerMessages({ body: partial });
   await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
     assert.ok(e instanceof ProviderError, `got ${String(e)}`);
@@ -379,7 +384,7 @@ test('a stream that fails partway is charged the output it streamed, and its err
 
 test('a stream that goes quiet after part of its answer is charged the output it streamed', async () => {
   const text = 'word '.repeat(700); // 3,500 characters
-  await quietServer(messageStream({ blocks: [{ type: 'text', text }], stopReason: 'end_turn', inputTokens: 1200 }).split('event: message_delta')[0]!, async (base) => {
+  await quietServer(messageStreamBefore({ blocks: [{ type: 'text', text }], stopReason: 'end_turn', inputTokens: 1200 }, 'message_delta'), async (base) => {
     // One deadline covers the connection and the response head as well as the
     // quiet gap, so it is long enough for a slow runner to get the head in
     // time; the server then stays silent for good.
@@ -402,7 +407,7 @@ test('a stream that goes quiet after part of its answer is charged the output it
 // be charged nothing.
 test('a stream whose body ends partway, with no message_stop, is charged the output it streamed', async () => {
   const text = 'word '.repeat(700); // 3,500 characters
-  answerMessages({ body: messageStream({ blocks: [{ type: 'text', text }], stopReason: 'end_turn', inputTokens: 1200 }).split('event: content_block_stop')[0]! });
+  answerMessages({ body: messageStreamBefore({ blocks: [{ type: 'text', text }], stopReason: 'end_turn', inputTokens: 1200 }, 'content_block_stop') });
   await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
     assert.ok(e instanceof GenerationError, `got ${String(e)}`);
     assert.match(e.message, /stream ended without producing a Message/, e.message);
@@ -410,7 +415,136 @@ test('a stream whose body ends partway, with no message_stop, is charged the out
   });
   const rows = costRows(root);
   assert.equal(rows.length, 1, 'the partial answer is on the ledger');
+  assert.equal(rows[0]!['inputTokens'], 1200, 'the input message_start reported is charged too');
   assert.ok(Number(rows[0]!['outputTokens']) >= Math.ceil(text.length / CHARS_PER_TOKEN), `output charged: ${JSON.stringify(rows[0])}`);
+});
+
+// Where a stream that failed after its head is charged: what message_start and
+// message_delta reported is kept even when the SDK has dropped its snapshot, a
+// stream that never got as far as a message_start is charged its estimate, and
+// one that fails while the model is thinking is charged at least what the step
+// is expected to output, because thinking is billed and is not streamed.
+
+test('a stream whose body ends right after message_start is charged its input, and says it stopped partway', async () => {
+  answerMessages({ body: STARTED });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
+    assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+    assert.match(e.message, /partway/, e.message);
+    assert.match(e.message, /stream ended without producing a Message/, 'the SDK\'s words are kept as the detail');
+    assert.equal(e.mayHaveBilled, true);
+    return true;
+  });
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['inputTokens'], 1200);
+});
+
+test('a stream that reported its output and lost only message_stop is charged what it reported, thinking or not', async () => {
+  const body = messageStreamBefore({
+    blocks: [{ type: 'thinking', thinking: '' }, { type: 'text', text: 'Coherence persists.' }],
+    stopReason: 'end_turn', inputTokens: 20_000, outputTokens: 500,
+  }, 'message_stop');
+  answerMessages({ body });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => e instanceof ProviderError && /partway/.test(e.message));
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['inputTokens'], 20_000);
+  assert.equal(rows[0]!['outputTokens'], 500, 'the total message_delta reported, not the step\'s expected output');
+  assert.equal(rows[0]!['estimated'], undefined, 'nothing about it is estimated');
+});
+
+// The API starts every message with `content: []`, so a thinking block opens only with a content_block_start
+// event, and that is what puts the step's expected output under a failed stream. A server that does not follow
+// that and hands a block over inside message_start has not opened one, and what it reported is what is charged.
+test('a thinking block that message_start already carries does not put the step\'s expected output under a failed stream', async () => {
+  const body = sse([{
+    type: 'message_start',
+    message: {
+      id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-opus-5-5',
+      content: [{ type: 'thinking', thinking: '', signature: '' }], stop_reason: null, stop_sequence: null,
+      usage: { input_tokens: 1000, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    },
+  }]);
+  answerMessages({ body });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => e instanceof ProviderError && /partway/.test(e.message));
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['inputTokens'], 1000);
+  assert.equal(rows[0]!['outputTokens'], 1, 'the output message_start reported, not the step\'s expected output');
+  assert.equal(rows[0]!['estimated'], undefined);
+});
+
+test('an answer whose head arrives and whose body is empty is charged its estimate', async () => {
+  answerMessages({ body: '' });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
+    assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+    assert.match(e.message, /partway/, e.message);
+    assert.equal(e.mayHaveBilled, true);
+    return true;
+  });
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['estimated'], true);
+  assert.equal(rows[0]!['outputTokens'], 10_000, 'the write role\'s expected output');
+});
+
+for (const ending of ['quiet', 'reset'] as const) {
+  test(`a stream that ${ending === 'quiet' ? 'goes quiet' : 'is cut off'} while the model is thinking is charged at least the step's expected output`, async () => {
+    await quietServer(THINKING, async (base) => {
+      _setGeneratorForTest(anthropicGenerator({ apiKey: KEY, baseUrl: base, timeoutMs: 2000 }));
+      await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
+        assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+        assert.equal(e.mayHaveBilled, true);
+        return true;
+      });
+      const rows = costRows(root);
+      assert.equal(rows.length, 1, JSON.stringify(rows));
+      assert.equal(rows[0]!['inputTokens'], 20_000);
+      assert.equal(rows[0]!['outputTokens'], 10_000, 'thinking streams no text, so the write role\'s expected output is charged');
+      assert.equal(rows[0]!['estimated'], true);
+    }, ending);
+  });
+}
+
+test('a stream with no thinking that goes quiet is charged what it streamed, not the step\'s expected output', async () => {
+  const text = 'word '.repeat(700); // 3,500 characters
+  await quietServer(messageStreamBefore({ blocks: [{ type: 'text', text }], stopReason: 'end_turn', inputTokens: 1200 }, 'content_block_stop'), async (base) => {
+    _setGeneratorForTest(anthropicGenerator({ apiKey: KEY, baseUrl: base, timeoutMs: 2000 }));
+    await assert.rejects(complete({ ...ASK, role: 'write' }), ProviderError);
+    const rows = costRows(root);
+    assert.equal(rows.length, 1, JSON.stringify(rows));
+    assert.equal(rows[0]!['outputTokens'], Math.ceil(text.length / CHARS_PER_TOKEN), 'a text stream\'s deltas are an accurate count');
+    assert.equal(rows[0]!['estimated'], undefined);
+  });
+});
+
+// An error event is the API saying it stopped. Before message_start, an
+// overloaded_error says it was too busy to begin, as a 529 does; any other
+// type may have come after the model worked on the request.
+test('an overloaded_error before message_start is not charged, and says so', async () => {
+  answerMessages({ body: sse([{ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }]) });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
+    assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+    assert.equal(e.kind, 'overloaded');
+    assert.equal(e.mayHaveBilled, false);
+    assert.doesNotMatch(e.message, /counted in/, 'it claims no row');
+    assert.match(e.message, /nothing is charged/);
+    return true;
+  });
+  assert.deepEqual(costRows(root), []);
+});
+
+test('an api_error before message_start is charged its estimate, and says so', async () => {
+  answerMessages({ body: sse([{ type: 'error', error: { type: 'api_error', message: 'Internal server error' } }]) });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
+    assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+    assert.equal(e.mayHaveBilled, true);
+    assert.match(e.message, /estimated cost is counted in \.paper\/COSTS\.jsonl/);
+    return true;
+  });
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['estimated'], true);
 });
 
 // A server that only claims to speak the Messages API (one reached through a
@@ -536,6 +670,78 @@ test('an OpenAI-compatible server at a configured base URL (a local model) is us
   assert.equal(res.text, 'Local answer.');
   assert.equal(seen[0]!.body['model'], 'llama3.3');
   assert.equal(res.costUsd, 0);
+});
+
+// A server that answers 200 with no token counts was priced at 0 tokens, so a
+// 14,400-character answer cost $0 and the cap never saw it.
+const ANSWER_CHARS = 14_400;
+for (const [what, usage] of [['no usage block', undefined], ['a usage block with no completion count', { prompt_tokens: 100 }]] as const) {
+  test(`an OpenAI-compatible answer with ${what} is charged what the call is estimated to have used`, async () => {
+    process.env['OPENAI_API_KEY'] = 'sk-openai-test';
+    await writeRuntime({ openai: { name: 'openai', apiKeyEnv: 'OPENAI_API_KEY', defaultModel: 'gpt-4o', pricePerMtok: { input: 2, output: 10 } } });
+    const content = 'x'.repeat(ANSWER_CHARS);
+    answerChat('https://api.openai.com', '/v1/chat/completions', 200, {
+      id: 'c', object: 'chat.completion', model: 'gpt-4o',
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
+      ...(usage ? { usage } : {}),
+    });
+    const res = await complete({ ...ASK, role: 'plan' });
+    assert.equal(res.text, content, 'the answer is returned as it came');
+    const rows = costRows(root);
+    assert.equal(rows.length, 1, JSON.stringify(rows));
+    const prompt = ASK.system.length + ASK.messages[0]!.content.length;
+    assert.equal(rows[0]!['estimated'], true);
+    assert.equal(rows[0]!['outputTokens'], Math.ceil(ANSWER_CHARS / CHARS_PER_TOKEN));
+    assert.equal(rows[0]!['inputTokens'], Math.ceil(prompt / CHARS_PER_TOKEN));
+    assert.ok(Number(rows[0]!['costUsd']) > 0, 'a priced model is not free');
+    assert.equal(res.costUsd, rows[0]!['costUsd']);
+    assert.equal(res.outputTokens, rows[0]!['outputTokens']);
+  });
+}
+
+test('an OpenAI-compatible local model with a price of 0 costs nothing when its answer has no usage block', async () => {
+  process.env['OPENAI_API_KEY'] = 'ollama';
+  await writeRuntime({ local: { name: 'openai', apiKeyEnv: 'OPENAI_API_KEY', defaultModel: 'llama3.3', baseUrl: 'http://127.0.0.1:11434/v1', pricePerMtok: { input: 0, output: 0 } } });
+  answerChat('http://127.0.0.1:11434', '/v1/chat/completions', 200, {
+    id: 'c', object: 'chat.completion', model: 'llama3.3',
+    choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'x'.repeat(ANSWER_CHARS) } }],
+  });
+  const res = await complete({ ...ASK, role: 'plan' });
+  assert.equal(res.costUsd, 0);
+  assert.deepEqual(costRows(root).map((r) => [r['estimated'], r['costUsd']]), [[true, 0]]);
+});
+
+/** The estimate a call with `ANSWER_CHARS` characters of answer is charged: input from the prompt, output from the answer. */
+function assertChargedItsEstimate(res: { text: string; costUsd?: number; outputTokens: number }): void {
+  assert.equal(res.text, 'x'.repeat(ANSWER_CHARS), 'the answer is returned as it came');
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['estimated'], true);
+  assert.equal(rows[0]!['outputTokens'], Math.ceil(ANSWER_CHARS / CHARS_PER_TOKEN));
+  assert.equal(rows[0]!['inputTokens'], Math.ceil((ASK.system.length + ASK.messages[0]!.content.length) / CHARS_PER_TOKEN));
+  assert.ok(Number(rows[0]!['costUsd']) > 0, 'a priced model is not free');
+  assert.equal(res.costUsd, rows[0]!['costUsd']);
+  assert.equal(res.outputTokens, rows[0]!['outputTokens']);
+}
+
+// The rule is complete()'s, not one provider's: an answer that carries no token
+// counts is charged an estimate, so the cost cap sees it whichever generator
+// gave it. A gateway in front of the Anthropic API can leave `usage` out of the
+// message it streams, and that answer was free.
+test('an Anthropic answer whose message has no usage object is charged what the call is estimated to have used', async () => {
+  answerMessages({ body: sse([
+    { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: 'end_turn', stop_sequence: null } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'x'.repeat(ANSWER_CHARS) } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_stop' },
+  ]) });
+  assertChargedItsEstimate(await complete({ ...ASK, role: 'plan' }));
+});
+
+test('an answer from any generator that reports no token counts is charged what the call is estimated to have used', async () => {
+  _setGeneratorForTest({ generate: async () => ({ text: 'x'.repeat(ANSWER_CHARS), model: 'claude-opus-5-5', stop: 'complete', stopReason: 'end_turn', usage: [] }) });
+  assertChargedItsEstimate(await complete({ ...ASK, role: 'plan' }));
 });
 
 test('an OpenAI-compatible answer that does not start within the deadline is a timeout, and the request is sent once', async () => {

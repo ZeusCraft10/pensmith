@@ -23,9 +23,13 @@
 //      generators/openai.ts for OpenAI-compatible servers, both through
 //      bin/lib/http.ts;
 //   7. the tokens the provider reports are priced and written to
-//      .paper/COSTS.jsonl, also when the call failed after using some; a
-//      call that may have been billed with nothing reported (the connection
-//      broke, or no answer came in time) is written at its estimate;
+//      .paper/COSTS.jsonl, also when the call failed after using some (a
+//      stream that failed while the model was thinking is written with at
+//      least the step's expected output, as thinking is billed and not
+//      streamed); a call that may have been billed with nothing reported (the
+//      connection broke, no answer came in time, or a server answered with a
+//      5xx), or an answer that carries no token counts, is written at its
+//      estimate;
 //   8. only then is the answer checked: cut off at the token limit
 //      (TruncatedError), declined (RefusalError), empty, or not the JSON a
 //      schema asked for are typed errors, so nothing truncated or refused is
@@ -43,12 +47,13 @@ import { callCost, resolveCall, resolveProviderId, type ResolvedCall } from './l
 import { mirrorPrompt } from './session-log.js';
 import { insideClaudeCode, refuseInsideClaudeCode, refuseModelStepInTerminal } from './host.js';
 import {
-  CHARS_PER_TOKEN,
+  estimateTokens,
   GenerationError,
   InsideClaudeCodeError,
   ProviderError,
   RefusalError,
   TruncatedError,
+  withOutputFloor,
   type Effort,
   type Generator,
   type LlmRole,
@@ -319,7 +324,7 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
   const chars = opts.system.length + opts.messages.reduce((n, m) => n + m.content.length, 0);
   const expected: UsageRow = {
     model: call.model,
-    inputTokens: Math.ceil(chars / CHARS_PER_TOKEN),
+    inputTokens: estimateTokens(chars),
     outputTokens: call.expectedOutputTokens,
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
@@ -344,13 +349,21 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
         ...(opts.jsonSchema ? { jsonSchema: opts.jsonSchema } : {}),
       });
     } catch (err) {
-      const used = err instanceof GenerationError ? err.usage : [];
-      if (used.length > 0) await recordCost(call, used, scope, scopeId, opts.paperRoot);
-      // Sent, maybe billed, nothing reported: the cap still has to see it.
-      else if (err instanceof GenerationError && err.mayHaveBilled) await recordCost(call, [expected], scope, scopeId, opts.paperRoot, true);
+      const failed = err instanceof GenerationError ? err : null;
+      if (failed && failed.usage.length > 0) {
+        // What a stream reported before it failed; if the model was thinking, at least what the step is expected to output.
+        const rows = failed.outputUncounted ? withOutputFloor(failed.usage, call.expectedOutputTokens) : failed.usage;
+        await recordCost(call, rows, scope, scopeId, opts.paperRoot, failed.outputUncounted);
+      } else if (failed?.mayHaveBilled) {
+        // Sent, maybe billed, nothing reported: the cap still has to see it.
+        await recordCost(call, [expected], scope, scopeId, opts.paperRoot, true);
+      }
       throw withOutputLimitHint(err, call.role, call.maxTokens);
     }
-    return { result, costUsd: await recordCost(call, result.usage, scope, scopeId, opts.paperRoot) };
+    // An answer with no token counts used something: charge what the call is estimated to have used.
+    const counted = result.usage.length > 0;
+    if (!counted) result = { ...result, usage: [{ ...expected, model: result.model, outputTokens: estimateTokens(result.text.length) }] };
+    return { result, costUsd: await recordCost(call, result.usage, scope, scopeId, opts.paperRoot, !counted) };
   }, limit);
 
   if (result.stop === 'truncated') throw new TruncatedError(result.model, call.maxTokens);

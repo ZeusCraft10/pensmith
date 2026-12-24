@@ -58,6 +58,9 @@ export interface UsageRow {
  */
 export const CHARS_PER_TOKEN = 3.5;
 
+/** What `chars` characters come to in tokens, by CHARS_PER_TOKEN. */
+export const estimateTokens = (chars: number): number => Math.ceil(chars / CHARS_PER_TOKEN);
+
 /** How the answer ended: in full, at the token limit, declined, or some other way. */
 export type StopKind = 'complete' | 'truncated' | 'refused' | 'incomplete';
 
@@ -70,6 +73,7 @@ export interface GenerateResult {
   /** The provider's own name for how it stopped (stop_reason, finish_reason). */
   stopReason: string | null;
   refusal?: { category: string | null; explanation: string | null };
+  /** The tokens the provider reported; empty when its answer carried no counts, so complete() charges an estimate. */
   usage: UsageRow[];
 }
 
@@ -96,6 +100,12 @@ export class GenerationError extends Error {
    * call is charged its estimate, so the cost cap still sees it.
    */
   readonly mayHaveBilled: boolean;
+  /**
+   * `usage` is short of what the call used: the stream failed while the model
+   * was thinking, which a stream does not send, before it reported its output
+   * total. complete() raises the output to what the step is expected to use.
+   */
+  outputUncounted = false;
   constructor(code: string, message: string, exitCode = 1, options?: { cause?: unknown; mayHaveBilled?: boolean }) {
     super(message, options);
     this.name = 'GenerationError';
@@ -170,15 +180,24 @@ export class ProviderError extends GenerationError {
 }
 
 /**
+ * What an error says of an answer that began and stopped partway: nothing was
+ * saved, the request is not sent again, and complete() charges what the stream
+ * reported or, failing that, its estimate.
+ */
+export const NOT_SENT_AGAIN_CHARGED =
+  'nothing was saved. The request was not sent again, because it may still be billed; ' +
+  'what it used so far, or failing that its estimated cost, is counted in .paper/COSTS.jsonl. Run the step again.';
+
+/**
  * The error for a model that missed its deadline: the answer did not start
- * ('head'), after a request that may have reached the provider and is
- * therefore not sent again, or the answer stopped arriving partway ('idle').
+ * ('head'), or it stopped arriving partway ('idle'). Either way the request
+ * may have reached the provider, so it is not sent again and complete() charges
+ * what was reported, or its estimate where nothing was.
  */
 export function timeoutError(missed: 'head' | 'idle', model: string, timeoutMs: number, cause: unknown): ProviderError {
   const seconds = timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} s` : `${timeoutMs} ms`;
   if (missed === 'idle') {
-    return new ProviderError('timeout', null, `${model} stopped sending for ${seconds} partway through its answer; nothing was saved, ` +
-      'and what it used so far is counted in .paper/COSTS.jsonl. Run the step again.', { cause });
+    return unansweredError('timeout', `${model} stopped sending for ${seconds} partway through its answer; ${NOT_SENT_AGAIN_CHARGED}`, cause);
   }
   return unansweredError(
     'timeout',
@@ -190,17 +209,52 @@ export function timeoutError(missed: 'head' | 'idle', model: string, timeoutMs: 
 
 /**
  * The error for a request that may have reached the provider and got no
- * answer it could use: it is not sent again, and complete() charges its
- * estimate. `status` is the HTTP status a gateway answered with, if any.
+ * answer it could use: it is not sent again, and complete() charges what the
+ * call reported using or, where it reported nothing, its estimate. `status` is
+ * the HTTP status a gateway answered with, if any.
  */
 export function unansweredError(kind: ProviderErrorKind, message: string, cause?: unknown, status: number | null = null): ProviderError {
   return new ProviderError(kind, status, message, { ...(cause === undefined ? {} : { cause }), mayHaveBilled: true });
+}
+
+/**
+ * The error for a server's 5xx answer that mayFollowWork (every one but 529).
+ * The server may have sent it after working on the request, as a gateway does
+ * for the server behind it, so the request is not sent again and complete()
+ * charges its estimate.
+ */
+export function serverStatusError(status: number, host: string, detail: string, cause?: unknown): ProviderError {
+  return unansweredError('server', `${host} answered HTTP ${status}, which can come after the model worked on the request, so it may still be billed; ` +
+    `it was not sent again, and its estimated cost is counted in .paper/COSTS.jsonl: ${detail}`, cause, status);
+}
+
+/**
+ * What a failure says, on one line: the OpenSSL text that a TLS failure
+ * carries has a process-specific prefix, a source location and a newline.
+ */
+export function failureText(message: string): string {
+  return message
+    .replace(/^[0-9A-F]{8,}:error:[0-9A-F]+:/i, '')
+    .replace(/:\.\.\/deps\/openssl\/[^\s:]*:\d+:?/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /** The error for a connection to `where` that broke after the request was sent (`detail` says how). */
 export function brokenConnectionError(where: string, detail: string, cause: unknown): ProviderError {
   return unansweredError('connection', `the connection to ${where} broke after the request was sent (${detail}). It was not sent again, ` +
     'because it may have reached the model and may still be billed; its estimated cost is counted in .paper/COSTS.jsonl. Run the step again.', cause);
+}
+
+/**
+ * `rows` with the last row's output raised to `tokens`, where it is less: the
+ * floor for a stream that failed while the model was thinking (see
+ * GenerationError.outputUncounted).
+ */
+export function withOutputFloor(rows: readonly UsageRow[], tokens: number): UsageRow[] {
+  if (rows.length === 0) return [];
+  const last = rows[rows.length - 1]!;
+  return [...rows.slice(0, -1), { ...last, outputTokens: Math.max(last.outputTokens, tokens) }];
 }
 
 /**
@@ -211,8 +265,7 @@ export function brokenConnectionError(where: string, detail: string, cause: unkn
  */
 export function withStreamedOutput(rows: readonly UsageRow[], streamedChars: number, model: string): UsageRow[] {
   if (streamedChars <= 0) return [...rows];
-  const streamed = Math.ceil(streamedChars / CHARS_PER_TOKEN);
+  const streamed = estimateTokens(streamedChars);
   if (rows.length === 0) return [{ model, inputTokens: 0, outputTokens: streamed, cacheReadTokens: 0, cacheWriteTokens: 0 }];
-  const last = rows[rows.length - 1]!;
-  return [...rows.slice(0, -1), { ...last, outputTokens: Math.max(last.outputTokens, streamed) }];
+  return withOutputFloor(rows, streamed);
 }

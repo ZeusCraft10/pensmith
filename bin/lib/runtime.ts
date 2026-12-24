@@ -66,11 +66,14 @@
 //     the global lock is released before the paper lock is acquired.
 //
 // Forward-incompat contract (T-01-COMPAT-01 mitigation):
-//   - ForwardIncompatError from loadAndMigrate propagates UNCHANGED — runtime
-//     config is AUTHORITATIVE persistence (vs. checkpoint's append-only
-//     audit-log carve-out from D-39). A newer-on-disk runtime.json from a
-//     future pensmith version, opened by older code, MUST refuse-forward so
-//     we don't silently drop fields.
+//   - ForwardIncompatError from loadAndMigrate is a refusal, never the
+//     defaults — runtime config is AUTHORITATIVE persistence (vs.
+//     checkpoint's append-only audit-log carve-out from D-39). A
+//     newer-on-disk runtime.json from a future pensmith version, opened by
+//     older code, MUST refuse-forward so we don't silently drop fields. It
+//     leaves readOne as a RuntimeConfigError (exit 2, one line, the loader's
+//     error as its cause) so that a step prints it as a refusal, where the
+//     raw error ended in a stack trace.
 //
 // Imports limited to: node:fs, node:path, and the W2/W3/W7/W9 chokepoint
 // modules. No third-party deps. No env var reads outside getProviderApiKey
@@ -79,15 +82,17 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { atomicWriteFile } from './atomic-write.js';
+import { atomicWriteFile, readFileGuarded } from './atomic-write.js';
+import { EXIT_REFUSED } from './exit-codes.js';
 import { withLock } from './lock.js';
-import { loadAndMigrate } from './migrations/loader.js';
+import { ForwardIncompatError, loadAndMigrate, SchemaValidationError } from './migrations/loader.js';
 import {
   Schema as RuntimeConfigSchema,
   CURRENT_RUNTIME_CONFIG_VERSION,
   type RuntimeConfig,
 } from './schemas/runtime-config.js';
 import { pensmithDataDir } from './paths.js';
+import { printableLine, quotedText } from './printable.js';
 import { openSessionLog, type SessionLogger } from './session-log.js';
 
 // ---------------------------------------------------------------------------
@@ -102,6 +107,74 @@ export class MissingApiKeyError extends Error {
     super(message);
     this.name = 'MissingApiKeyError';
   }
+}
+
+/**
+ * A runtime.json that exists but cannot be read: it is not JSON, it is JSON
+ * that is not a runtime configuration (a baseUrl with no scheme), or a newer
+ * pensmith wrote it. Every step that asks the model needs it, so each is
+ * refused (exit 2) until the file is fixed; the defaults are for a file that
+ * is not there, not for one that is wrong. The message is one line that names
+ * the file and where the mistake is, and holds none of the file's text: a key
+ * pasted where an env var's name goes is not printed back.
+ */
+export class RuntimeConfigError extends Error {
+  readonly exitCode = EXIT_REFUSED;
+  /** What is wrong, with the file's path: the message without the way on. */
+  readonly problem: string;
+  /** The way on, for a file that is wrong. */
+  static readonly REMEDY = 'Fix the file, or delete it to use the defaults';
+  /** The way on, for a file a newer pensmith wrote: its settings are not wrong, and deleting the file would drop them. */
+  static readonly REMEDY_NEWER = 'Upgrade pensmith, or restore a runtime.json this version can read';
+  /** The way on, without the closing full stop. */
+  readonly remedy: string;
+  constructor(file: string, what: string, options?: { cause?: unknown; remedy?: string }) {
+    const problem = printableLine(`${file} ${what}`, 600);
+    const remedy = options?.remedy ?? RuntimeConfigError.REMEDY;
+    super(`${problem}. ${remedy}, and run the step again.`, options);
+    this.name = 'RuntimeConfigError';
+    this.problem = problem;
+    this.remedy = remedy;
+  }
+}
+
+/** The 1-based line and column of the character at `position` of `text`. */
+function lineAndColumn(text: string, position: number): { line: number; column: number } {
+  const before = text.slice(0, position);
+  const lastBreak = before.lastIndexOf('\n');
+  return { line: before.split('\n').length, column: position - lastBreak };
+}
+
+/**
+ * What JSON.parse said was wrong with `text`, in words that hold none of it.
+ * V8's own message may quote a piece of the file ("Unexpected token ',',
+ * "{…" is not valid JSON"), and a key pasted where an env var's name goes is
+ * in that piece, so the reason is rebuilt: the token alone, or the message
+ * before its position. The line and column come from the position V8 gives, or
+ * the end of the text for a file that stops short; for a message with neither
+ * they are left out rather than guessed.
+ */
+function jsonProblem(text: string, err: SyntaxError): string {
+  const message = err.message;
+  const at = /^(.*?)(?: in JSON)? at position (\d+)(?: \(line \d+ column \d+\))?$/s.exec(message);
+  const token = /^Unexpected token '(.*?)',? /s.exec(message);
+  const atEnd = /end of JSON input/.test(message);
+  const reason = at ? at[1]! : token ? `Unexpected token ${quotedText(token[1])}` : atEnd ? 'The file ends before the JSON does' : 'Not JSON';
+  const position = at ? Number(at[2]) : atEnd ? text.length : null;
+  if (position === null) return `is not valid JSON (${reason})`;
+  const { line, column } = lineAndColumn(text, position);
+  return `is not valid JSON (line ${line} column ${column}: ${reason})`;
+}
+
+/** Where a runtime.json is not a runtime configuration, from zod's issues: each path and what is wrong at it, without the value found there. */
+function schemaProblem(err: SchemaValidationError): string {
+  const issues = err.zodIssue.map((i) => {
+    // zod's message for an enum quotes the value it was given, which may be a key.
+    const message = i.code === 'invalid_enum_value' ? i.message.replace(/, received .*$/s, '') : i.message;
+    return `${i.path.length > 0 ? i.path.join('.') : 'the file'}: ${message}`;
+  });
+  const shown = issues.slice(0, 3).join('; ');
+  return `is not a valid runtime configuration (${shown}${issues.length > 3 ? `; and ${issues.length - 3} more` : ''})`;
 }
 
 /**
@@ -199,9 +272,10 @@ function defaults(): RuntimeConfig {
 
 /**
  * Try to load a single runtime.json file via W7 loadAndMigrate. Returns
- * null on ENOENT (file absent), the parsed config on success. All other
- * errors (JSON parse, schema validation, ForwardIncompatError, permission)
- * bubble up unchanged.
+ * null on ENOENT (file absent), the parsed config on success. A file that is
+ * not JSON, or is JSON that is not a runtime configuration, is a
+ * RuntimeConfigError, and so is a file a newer pensmith wrote. All other
+ * errors (permission) bubble up unchanged.
  *
  * `writeBack: true` so a future v1->v2 migration persists the upgraded
  * shape on disk. Today the migration registry is empty (we're at v1) so
@@ -238,6 +312,19 @@ async function readOne(file: string): Promise<RuntimeConfig | null> {
     const err = e as NodeJS.ErrnoException & { cause?: NodeJS.ErrnoException };
     if (err?.code === 'ENOENT' || err?.cause?.code === 'ENOENT') {
       return null;
+    }
+    if (e instanceof SyntaxError) {
+      // The loader parsed the text and did not keep it; it is read again to say where the mistake is.
+      const text = await readFileGuarded(file, 'utf8').catch(() => null);
+      throw new RuntimeConfigError(file, text === null ? 'is not valid JSON' : jsonProblem(text, e), { cause: e });
+    }
+    if (e instanceof SchemaValidationError) throw new RuntimeConfigError(file, schemaProblem(e), { cause: e });
+    if (e instanceof ForwardIncompatError) {
+      throw new RuntimeConfigError(
+        file,
+        `was written by a newer pensmith (version ${e.diskVersion}; this one reads version ${e.codeVersion})`,
+        { cause: e, remedy: RuntimeConfigError.REMEDY_NEWER },
+      );
     }
     throw e;
   }
@@ -292,9 +379,9 @@ function mergeOverlay(
  * translated to defaults instead of NotFoundError (cf. state.ts which throws
  * StateNotFoundError for the same condition).
  *
- * ForwardIncompatError propagates UNCHANGED (T-01-COMPAT-01 mitigation):
- * a newer-on-disk runtime.json from a future pensmith version, opened by
- * older code, MUST refuse-forward so we don't silently drop fields.
+ * A newer-on-disk runtime.json from a future pensmith version, opened by
+ * older code, MUST refuse-forward so we don't silently drop fields
+ * (T-01-COMPAT-01 mitigation): it is a RuntimeConfigError, never the defaults.
  *
  * Emits exactly one event-kind log record per call (event:'runtime.load',
  * scope, schemaVersion). NEVER logs api-key values.

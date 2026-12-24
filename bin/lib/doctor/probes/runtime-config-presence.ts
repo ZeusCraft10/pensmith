@@ -9,7 +9,8 @@
 //   - The resolved API key value NEVER appears in any probe output, log line,
 //     error message, or detail string.
 // Severity: WARN if no provider has its env-var set (and says which steps then
-// stop), PASS if at least one does.
+// stop), PASS if at least one does, FAIL if runtime.json cannot be read (it
+// names the file and where the mistake is, from the loader's own refusal).
 // D-19 read-only: no filesystem writes.
 //
 // Acceptable env-check pattern (the ONLY one the lint permits):
@@ -20,7 +21,8 @@
 // bin/lib/capabilities.ts, which applies the pattern internally.
 
 import type { Probe, ProbeResult } from '../probes.js';
-import { loadProviderCapabilities } from '../../capabilities.js';
+import { loadProviderCapabilities, type ProviderCapability } from '../../capabilities.js';
+import { RuntimeConfigError } from '../../runtime.js';
 
 export const runtimeConfigPresenceProbe: Probe = {
   id: 'runtime-config-presence',
@@ -30,12 +32,24 @@ export const runtimeConfigPresenceProbe: Probe = {
     // create a second composition site for runtime config + process.env[...].
     // The helper returns CapabilityFacts.providers' shape, a readonly array
     // of { name, api_key_env, present }, and nothing else: the ecosystem
-    // facts loadCapabilityFacts() adds are doctor probes of their own.
-    const capabilities = await loadProviderCapabilities();
+    // facts loadCapabilityFacts() adds are doctor probes of their own. A
+    // runtime.json it cannot read is a row of its own, not a crashed probe.
+    let capabilities: readonly ProviderCapability[];
+    try {
+      capabilities = await loadProviderCapabilities();
+    } catch (e) {
+      if (!(e instanceof RuntimeConfigError)) throw e;
+      return {
+        id: 'runtime-config-presence',
+        severity: 'FAIL',
+        summary: 'runtime.json cannot be read',
+        detail: e.problem,
+        fix: `${e.remedy}.`,
+      };
+    }
     // Re-key from snake_case (the capability-fact shape) to the doctor's
-    // historical detail shape { name, apiKeyEnv, present }. 02-07's
-    // extractCliFacts JSON.parses this detail string into an object array
-    // and reads p.present per element — no regex parsing.
+    // historical detail shape { name, apiKeyEnv, present }: a JSON array of
+    // objects, so a reader needs no regex parsing.
     const providers = capabilities.map((p) => ({
       name: p.name,
       apiKeyEnv: p.api_key_env,
