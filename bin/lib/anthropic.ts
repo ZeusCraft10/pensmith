@@ -44,7 +44,7 @@ import { callCost, resolveCall, resolveProviderId, type ResolvedCall } from './l
 import { mirrorPrompt } from './session-log.js';
 import { insideClaudeCode, refuseInsideClaudeCode, refuseModelStepInTerminal } from './host.js';
 import {
-  CHARS_PER_TOKEN,
+  estimateTokens,
   GenerationError,
   InsideClaudeCodeError,
   ProviderError,
@@ -320,7 +320,7 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
   const chars = opts.system.length + opts.messages.reduce((n, m) => n + m.content.length, 0);
   const expected: UsageRow = {
     model: call.model,
-    inputTokens: Math.ceil(chars / CHARS_PER_TOKEN),
+    inputTokens: estimateTokens(chars),
     outputTokens: call.expectedOutputTokens,
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
@@ -331,7 +331,7 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
   // running beside it are held at their output limit, which each may use all of.
   const limit = callCost(call, { ...expected, outputTokens: call.maxTokens });
   // The hold ends once the call's cost is in the ledger, where the next check sees it.
-  const { result, usage, costUsd } = await withinCostCap(callCost(call, expected), opts.paperRoot, async () => {
+  const { result, costUsd } = await withinCostCap(callCost(call, expected), opts.paperRoot, async () => {
     // --show-prompts: what is about to leave the machine, shown before it is sent.
     mirrorPrompt(call.role, call.model, opts.system, opts.messages);
     let result;
@@ -352,9 +352,9 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
       throw withOutputLimitHint(err, call.role, call.maxTokens);
     }
     // An answer with no token counts used something: charge what the call is estimated to have used.
-    const counted = result.usageReported !== false;
-    const usage = counted ? result.usage : [{ ...expected, model: result.model, outputTokens: Math.ceil(result.text.length / CHARS_PER_TOKEN) }];
-    return { result, usage, costUsd: await recordCost(call, usage, scope, scopeId, opts.paperRoot, !counted) };
+    const counted = result.usage.length > 0;
+    if (!counted) result = { ...result, usage: [{ ...expected, model: result.model, outputTokens: estimateTokens(result.text.length) }] };
+    return { result, costUsd: await recordCost(call, result.usage, scope, scopeId, opts.paperRoot, !counted) };
   }, limit);
 
   if (result.stop === 'truncated') throw new TruncatedError(result.model, call.maxTokens);
@@ -378,8 +378,8 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
 
   return {
     text: result.text,
-    inputTokens: usage.reduce((n, r) => n + r.inputTokens + r.cacheReadTokens + r.cacheWriteTokens, 0),
-    outputTokens: usage.reduce((n, r) => n + r.outputTokens, 0),
+    inputTokens: result.usage.reduce((n, r) => n + r.inputTokens + r.cacheReadTokens + r.cacheWriteTokens, 0),
+    outputTokens: result.usage.reduce((n, r) => n + r.outputTokens, 0),
     model: result.model,
     costUsd,
     ...(opts.jsonSchema ? { json } : {}),

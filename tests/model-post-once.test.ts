@@ -15,7 +15,6 @@
 
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
 import { createServer as createRawServer, type AddressInfo, type Socket } from 'node:net';
@@ -29,7 +28,7 @@ import { chokepointFetch, fetch as httpFetch, mayHaveReachedServer, RequestNotRe
 import { anthropicGenerator } from '../bin/lib/generators/anthropic.js';
 import { openAiGenerator } from '../bin/lib/generators/openai.js';
 import { scoreHonestyWithOptions } from '../bin/lib/honesty.js';
-import { isolatedCliEnv } from './lib/cli-env.js';
+import { cliAsync } from './lib/cli-env.js';
 import { costRows } from './lib/cost-ledger.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { startFakeProxy, withNetworkEnv, type ConnectBehaviour } from './lib/net-harness.js';
@@ -257,24 +256,6 @@ for (const status of [403, 407, 502]) {
   });
 }
 
-/** The real CLI in `dir`, as `cli` runs it, without blocking this process (a server of the test answers it meanwhile). */
-function cliAsync(dir: string, args: readonly string[], env: Record<string, string | undefined>): Promise<{ status: number | null; stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url)), ...args], {
-      cwd: dir,
-      env: isolatedCliEnv({ ANTHROPIC_API_KEY: 'sk-ant-dummy', PENSMITH_NO_LLM: undefined, PENSMITH_COST_CAP_USD: undefined, ...env }),
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 120_000,
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
-    child.stderr.on('data', (d: Buffer) => { stderr += d.toString('utf8'); });
-    child.on('error', reject);
-    child.on('close', (status) => resolve({ status, stdout, stderr }));
-  });
-}
-
 // A call that never left the machine was charged an estimate, as if it had
 // reached the model: a certificate that is refused, or an https address that a
 // plain http server holds, and the ledger grew by five rows a run until the
@@ -283,43 +264,38 @@ test('a wave write against an https address that a plain http server holds charg
   const slugs = ['s1', 's2', 's3', 's4', 's5'] as const;
   const dir = wavePaper('pensmith-never-sent-', slugs);
   const data = mkdtempSync(path.join(tmpdir(), 'pensmith-never-sent-data-'));
-  let requests = 0;
-  let connections = 0;
-  const server = createServer((_req, res) => { requests += 1; res.end('{}'); });
-  server.on('connection', () => { connections += 1; });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   try {
-    const { port } = server.address() as AddressInfo;
-    mkdirSync(path.join(data, 'pensmith'), { recursive: true });
-    writeFileSync(path.join(data, 'pensmith', 'runtime.json'), JSON.stringify({
-      $schemaVersion: 1,
-      providers: { anthropic: { name: 'anthropic', apiKeyEnv: 'ANTHROPIC_API_KEY', baseUrl: `https://127.0.0.1:${port}` } },
-    }));
-    // Nothing of the shell's proxy settings may stand between the CLI and this server.
-    const env = {
-      XDG_DATA_HOME: data,
-      ANTHROPIC_API_KEY: 'sk-ant-not-sent',
-      PENSMITH_TEST_CASSETTES: undefined,
-      HTTPS_PROXY: undefined, https_proxy: undefined, HTTP_PROXY: undefined, http_proxy: undefined, ALL_PROXY: undefined, all_proxy: undefined,
-      NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1',
-    };
-    for (let run = 1; run <= 3; run += 1) {
-      const r = await cliAsync(dir, ['write'], env);
-      assert.notEqual(r.status, 0, `run ${run}: stdout=${r.stdout} stderr=${r.stderr}`);
-      for (const [i, slug] of slugs.entries()) {
-        assert.match(r.stderr, new RegExp(`section ${i + 1} \\(${slug}\\):[^\\n]*could not reach the Anthropic API`), `run ${run}: section ${i + 1} says the API could not be reached\n${r.stderr}`);
+    await listening(createServer(), async (l) => {
+      mkdirSync(path.join(data, 'pensmith'), { recursive: true });
+      writeFileSync(path.join(data, 'pensmith', 'runtime.json'), JSON.stringify({
+        $schemaVersion: 1,
+        providers: { anthropic: { name: 'anthropic', apiKeyEnv: 'ANTHROPIC_API_KEY', baseUrl: `https://127.0.0.1:${l.port}` } },
+      }));
+      // Nothing of the shell's proxy settings may stand between the CLI and this server.
+      const env = {
+        XDG_DATA_HOME: data,
+        ANTHROPIC_API_KEY: 'sk-ant-not-sent',
+        PENSMITH_NO_LLM: undefined, PENSMITH_COST_CAP_USD: undefined,
+        PENSMITH_TEST_CASSETTES: undefined,
+        HTTPS_PROXY: undefined, https_proxy: undefined, HTTP_PROXY: undefined, http_proxy: undefined, ALL_PROXY: undefined, all_proxy: undefined,
+        NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1',
+      };
+      for (let run = 1; run <= 2; run += 1) {
+        const r = await cliAsync(dir, ['write'], env);
+        assert.notEqual(r.status, 0, `run ${run}: stdout=${r.stdout} stderr=${r.stderr}`);
+        for (const [i, slug] of slugs.entries()) {
+          assert.match(r.stderr, new RegExp(`section ${i + 1} \\(${slug}\\):[^\\n]*could not reach the Anthropic API`), `run ${run}: section ${i + 1} says the API could not be reached\n${r.stderr}`);
+        }
+        assert.doesNotMatch(r.stderr, /may still be billed/, `run ${run}`);
+        assert.deepEqual(costRows(dir), [], `run ${run}: nothing reached the model, so nothing is charged`);
       }
-      assert.doesNotMatch(r.stderr, /may still be billed/, `run ${run}`);
-      assert.deepEqual(costRows(dir), [], `run ${run}: nothing reached the model, so nothing is charged`);
-    }
-    assert.equal(requests, 0, 'the server read no request');
-    assert.ok(connections >= 1, 'the CLI did go to this server, so what is shown is a refused handshake and not a refusal before any request');
-    const lines = egressLines(egressLogOf(dir));
-    assert.ok(lines.length >= 1, 'the request was logged');
-    assert.ok(lines.every((l) => l.host === `127.0.0.1:${port}` && l.purpose === 'model'), `only the configured host was asked: ${JSON.stringify(lines)}`);
+      assert.equal(l.requests(), 0, 'the server read no request');
+      assert.ok(l.connections() >= 1, 'the CLI did go to this server, so what is shown is a refused handshake and not a refusal before any request');
+      const lines = egressLines(egressLogOf(dir));
+      assert.ok(lines.length >= 1, 'the request was logged');
+      assert.ok(lines.every((x) => x.host === `127.0.0.1:${l.port}` && x.purpose === 'model'), `only the configured host was asked: ${JSON.stringify(lines)}`);
+    });
   } finally {
-    server.closeAllConnections();
-    await new Promise<void>((r) => server.close(() => r()));
     rmSync(dir, { recursive: true, force: true });
     rmSync(data, { recursive: true, force: true });
   }

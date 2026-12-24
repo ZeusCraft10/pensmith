@@ -12,7 +12,7 @@
 // max_completion_tokens, which OpenAI's reasoning models require (they refuse
 // max_tokens), and finish_reason says whether the answer is whole.
 
-import { fetch as httpFetch, mayHaveReachedServer, missedDeadline } from '../http.js';
+import { fetch as httpFetch, mayFollowWork, mayHaveReachedServer, missedDeadline } from '../http.js';
 import {
   brokenConnectionError,
   failureText,
@@ -59,9 +59,9 @@ function statusError(status: number, body: string, host: string): ProviderError 
   if (status === 403) return new ProviderError('permission', status, `${host} refused the request (HTTP 403): ${detail}`);
   if (status === 404) return new ProviderError('not_found', status, `${host} does not know this model or path (HTTP 404): ${detail}`);
   if (status === 429) return new ProviderError('rate_limited', status, `${host} kept rate limiting after retries (HTTP 429): ${detail}`);
+  if (mayFollowWork(status)) return serverStatusError(status, host, detail);
   // 529 says the server was too busy to start: no work was done, and the request is still not sent again.
   if (status === 529) return new ProviderError('server', status, `${host} is overloaded (HTTP 529); the request was not sent again: ${detail}`);
-  if (status >= 500) return serverStatusError(status, host, detail);
   return new ProviderError('bad_request', status, `${host} refused the request (HTTP ${status}): ${detail}`);
 }
 
@@ -129,21 +129,20 @@ export function openAiGenerator(opts: OpenAiGeneratorOptions): Generator {
       const choice = parsed.choices?.[0];
       const model = typeof parsed.model === 'string' && parsed.model ? parsed.model : req.model;
       const stop = choice?.message?.refusal ? 'refused' : stopKind(choice?.finish_reason);
-      // A server that answers with no token counts is not a free one: without
-      // them complete() charges what the call is estimated to have used.
+      // A server that answers with no token counts is not a free one: with
+      // none, complete() charges what the call is estimated to have used.
       const input = parsed.usage?.prompt_tokens;
       const output = parsed.usage?.completion_tokens;
       const usage = typeof input === 'number' && typeof output === 'number'
         ? [{ model, inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0 }]
-        : null;
+        : [];
       return {
         text: typeof choice?.message?.content === 'string' ? choice.message.content : '',
         model,
         stop,
         stopReason: choice?.finish_reason ?? null,
         ...(stop === 'refused' ? { refusal: { category: choice?.finish_reason ?? null, explanation: choice?.message?.refusal ?? null } } : {}),
-        usage: usage ?? [],
-        ...(usage ? {} : { usageReported: false as const }),
+        usage,
       };
     },
   };

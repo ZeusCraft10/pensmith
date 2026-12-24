@@ -58,6 +58,9 @@ export interface UsageRow {
  */
 export const CHARS_PER_TOKEN = 3.5;
 
+/** What `chars` characters come to in tokens, by CHARS_PER_TOKEN. */
+export const estimateTokens = (chars: number): number => Math.ceil(chars / CHARS_PER_TOKEN);
+
 /** How the answer ended: in full, at the token limit, declined, or some other way. */
 export type StopKind = 'complete' | 'truncated' | 'refused' | 'incomplete';
 
@@ -70,13 +73,8 @@ export interface GenerateResult {
   /** The provider's own name for how it stopped (stop_reason, finish_reason). */
   stopReason: string | null;
   refusal?: { category: string | null; explanation: string | null };
+  /** The tokens the provider reported; empty when its answer carried no counts, so complete() charges an estimate. */
   usage: UsageRow[];
-  /**
-   * False when the provider's answer carried no token counts, so `usage` is
-   * empty and the call is charged what pensmith estimates it used. Absent
-   * means the counts are the provider's.
-   */
-  usageReported?: false;
 }
 
 export interface Generator {
@@ -204,10 +202,10 @@ export function unansweredError(kind: ProviderErrorKind, message: string, cause?
 }
 
 /**
- * The error for a server's 5xx answer (every one but 529, which says the
- * server was too busy to start). The server may have sent it after working on
- * the request, as a gateway does for the server behind it, so the request is
- * not sent again and complete() charges its estimate.
+ * The error for a server's 5xx answer that mayFollowWork (every one but 529).
+ * The server may have sent it after working on the request, as a gateway does
+ * for the server behind it, so the request is not sent again and complete()
+ * charges its estimate.
  */
 export function serverStatusError(status: number, host: string, detail: string, cause?: unknown): ProviderError {
   return unansweredError('server', `${host} answered HTTP ${status}, which can come after the model worked on the request, so it may still be billed; ` +
@@ -240,7 +238,7 @@ export function brokenConnectionError(where: string, detail: string, cause: unkn
  */
 export function withStreamedOutput(rows: readonly UsageRow[], streamedChars: number, model: string): UsageRow[] {
   if (streamedChars <= 0) return [...rows];
-  const streamed = Math.ceil(streamedChars / CHARS_PER_TOKEN);
+  const streamed = estimateTokens(streamedChars);
   if (rows.length === 0) return [{ model, inputTokens: 0, outputTokens: streamed, cacheReadTokens: 0, cacheWriteTokens: 0 }];
   const last = rows[rows.length - 1]!;
   return [...rows.slice(0, -1), { ...last, outputTokens: Math.max(last.outputTokens, streamed) }];

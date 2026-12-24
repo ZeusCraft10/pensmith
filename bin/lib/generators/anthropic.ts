@@ -28,7 +28,7 @@
 // Anthropic recommends for it.
 
 import Anthropic from '@anthropic-ai/sdk';
-import { causeChain, chokepointFetch, mayHaveReachedServer, missedDeadline } from '../http.js';
+import { causeChain, chokepointFetch, mayFollowWork, mayHaveReachedServer, missedDeadline } from '../http.js';
 import {
   EFFORTS,
   GenerationError,
@@ -243,8 +243,8 @@ function providerError(err: unknown, model: string, timeoutMs: number): Generati
         `Run the step again${overloaded ? ' in a few minutes' : ''}.`, { cause: err });
     }
     // The status decides: only a 529 is the API too busy to start. Any other 5xx may have come after the model worked, whatever its body says.
-    if (status === 529 || (overloaded && status < 500)) return new ProviderError('overloaded', status, `the Anthropic API is overloaded and kept refusing after retries (HTTP ${status}). Try again in a few minutes.`, { cause: err });
-    if (status >= 500) return serverStatusError(status, 'the Anthropic API', detail, err);
+    if (mayFollowWork(status)) return serverStatusError(status, 'the Anthropic API', detail, err);
+    if (status === 529 || overloaded) return new ProviderError('overloaded', status, `the Anthropic API is overloaded and kept refusing after retries (HTTP ${status}). Try again in a few minutes.`, { cause: err });
     return new ProviderError('bad_request', status, `the Anthropic API refused the request${status ? ` (HTTP ${status})` : ''}: ${detail}`, { cause: err });
   }
   return new GenerationError('LLM_FAILED', `the Anthropic request failed: ${err instanceof Error ? err.message : String(err)}`, 1, { cause: err });
