@@ -639,6 +639,12 @@ for (const [label, env] of LEGS) {
       assert.equal(v.status, 2, `${name}: ${v.out}`);
       assert.ok(v.record.quotes.some((q) => q.citekey === 'islands' && q.verdict === 'NOT_FOUND'), `${name}: ${JSON.stringify(rows(v))}`);
     });
+    // The reason names the mark, and moving it as it says clears the verdict.
+    const marked = verifySection(`# Introduction\n\nThey write "${ISLANDS_SAYS}[^1]" [@islands].\n\n  [^1]: Emphasis added.\n`, BIB, env);
+    assert.equal(marked.status, 2, marked.out);
+    assert.match(marked.record.quotes[0]!.reason, /the footnote mark \[\^1\] was read as words of the quotation: put it after the quotation's citation/);
+    const moved = verifySection(`# Introduction\n\nThey write "${ISLANDS_SAYS}" [@islands].[^1]\n\n  [^1]: Emphasis added.\n`, BIB, env);
+    assert.equal(moved.status, 0, moved.out);
   });
 
   test(`verify ${label}: a made-up quotation that opens with a footnote mark is read, whatever its quotation marks`, tool, async () => {

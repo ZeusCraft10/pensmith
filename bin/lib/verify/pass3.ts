@@ -164,8 +164,13 @@ export async function runPass3(
       continue;
     }
     const match = matchQuote(q.text, got.source);
+    // A footnote's mark is left out of the words only where its note surely is one (findQuotes).
+    const mark = match.found ? null : /\[\^[^\]\s]+\]/.exec(q.text);
     if (got.doubt === undefined) {
-      push(match.found ? 'OK' : 'NOT_FOUND', `quote ${match.reason}, checked against the ${got.via} ${got.url}`);
+      push(match.found ? 'OK' : 'NOT_FOUND', `quote ${match.reason}, checked against the ${got.via} ${got.url}` + (mark
+        ? ` — the footnote mark ${mark[0]} was read as words of the quotation: put it after the quotation's citation, ` +
+          'or write its note at the margin after a blank line, with no raw HTML, TeX command, or unclosed table, fence or rule line above it'
+        : ''));
     } else if (match.found) {
       push('PDF_UNAVAILABLE', `quote ${match.reason}, but in the ${got.via} ${got.url}, which pensmith could not confirm is the ` +
         `cited work (${got.doubt}) — check the quotation against the cited work yourself`);
