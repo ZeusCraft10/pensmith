@@ -285,6 +285,19 @@ test('a later new puts the intake\'s style into a config.toml that holds none', 
   assert.match(configToml(dir), /citation_style\s*=\s*"apa"/);
 });
 
+test('a later new over a config.toml that does not parse keeps the paper\'s answers, leaves the file as it is and says so', () => {
+  // The export refuses a file it cannot read (the style is the user's, and the intake's answer is no stand-in for it); the intake only
+  // decides whether to write its style into the file, and a file it cannot edit is left as it is, with a warning, as it was.
+  const dir = finished();
+  const broken = '[project]\ncitation_style = "chicago-author-date"\ntitle = "Coastal wetlands\n';
+  writeFileSync(join(dir, '.paper', 'config.toml'), broken);
+  const r = runCli(['new'], dir);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(configToml(dir), broken, 'the file is left as the user wrote it');
+  assert.match(r.stderr, /left as it is because it does not parse/);
+  assert.equal(intakeJson(dir)['citation_style'], 'apa', 'the intake keeps its own answer');
+});
+
 test('new --force writes the style the user answers over a hand-set one', () => {
   const dir = finishedWithHandSetStyle();
   const r = runCli(['new', '--force', '--answers', JSON.stringify({ assignment: 'HIST 210 other assignment on 1848.', ...A2 })], dir);

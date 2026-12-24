@@ -474,6 +474,26 @@ test('the CLI refuses a paid step over a config.toml it cannot parse with exit 2
   }
 });
 
+test('the intake asks the clarifier nothing over a config.toml it cannot parse: the step is refused before any request, so no setting is read as off from it', () => {
+  // `pii_redaction = true` sits in the file, which does not parse, so the intake's own reader sees no setting; the cap's strict read
+  // refuses the clarifier's call before the assignment is sent anywhere.
+  const dir = mkdtempSync(path.join(tmpdir(), 'pensmith-cost-cap-intake-'));
+  mkdirSync(path.join(dir, '.paper'), { recursive: true });
+  writeFileSync(path.join(dir, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms. Questions to jane.doe@example.edu.\n');
+  writeFileSync(path.join(dir, '.paper', 'config.toml'), '[project]\npii_redaction = true\ntitle = "Coastal wetlands\n');
+  try {
+    const r = cli(dir, ['new'], { PENSMITH_TEST_CASSETTES: '1' });
+    assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
+    assert.match(r.stderr, /REFUSED — \.paper\/config\.toml is not valid TOML \(line 3, column \d+/);
+    assert.match(r.stderr, /cost cap is unknown and nothing was sent/);
+    assert.doesNotMatch(r.stderr, /\n\s+at /, 'no stack trace');
+    assert.ok(!existsSync(path.join(dir, '.paper', 'INTAKE.json')), 'no intake was saved');
+    assert.ok(!existsSync(path.join(dir, '.paper', 'EGRESS.log')) || !/anthropic|openai/i.test(readFileSync(path.join(dir, '.paper', 'EGRESS.log'), 'utf8')), 'no request went to a model provider');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the CLI refuses a paid step over a cap that is not a number, in config.toml or PENSMITH_COST_CAP_USD, with exit 2 and the value', async () => {
   const dir = await plannablePaper('pensmith-cost-cap-value-');
   try {
