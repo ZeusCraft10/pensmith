@@ -114,6 +114,7 @@ test('cassette index: a responseFile that names a path outside the folder is ref
   assert.throws(() => _replayFromRootForTest(root, 'GET', `${SCOPE}/paper.pdf`), /invalid responseFile/);
 });
 
+// GET only: the index key leaves a POST's body out, so recordings of one POST URL that differ by body (the OpenRouter ones) count as one request here.
 test('cassette index: no GET request of the committed cassettes is recorded twice with different answers', () => {
   assert.deepEqual(ambiguousCassetteKeys().filter((key) => key.startsWith('get ')), []);
 });
