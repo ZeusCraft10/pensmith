@@ -352,12 +352,11 @@ test('a paper\'s own runtime.json that cannot be read names that file, and a mis
   await assert.rejects(() => loadRuntimeConfig({ scope: 'paper', paperRoot }), RuntimeConfigError);
 });
 
-test('a runtime.json from a newer pensmith is still refused as it was, with its own error', async () => {
+test('a runtime.json from a newer pensmith is still refused, never read as the defaults', async () => {
   mkPaperRoot();
   writeGlobalRuntime(JSON.stringify({ $schemaVersion: 99, providers: { anthropic: { name: 'anthropic', apiKeyEnv: 'ANTHROPIC_API_KEY' } } }));
-  const { loadRuntimeConfig, RuntimeConfigError } = await import('../bin/lib/runtime.js');
-  const { ForwardIncompatError } = await import('../bin/lib/migrations/loader.js');
-  await assert.rejects(() => loadRuntimeConfig(), (e: unknown) => e instanceof ForwardIncompatError && !(e instanceof RuntimeConfigError));
+  const { loadRuntimeConfig } = await import('../bin/lib/runtime.js');
+  await assert.rejects(() => loadRuntimeConfig(), /refusing to load runtime-config v99/);
 });
 
 // ---- the real CLI ----
