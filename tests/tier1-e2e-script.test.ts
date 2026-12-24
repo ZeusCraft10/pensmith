@@ -510,6 +510,63 @@ test('an action printed by a call that holds the engine beside another command i
   assert.match(reads(`cat gate.json # ${realEngine()} next`), /the main session used Read on the work folders/);
 });
 
+test('a `next --json` the session wrapped (a redirect, a pipe, a `cd` in front) and that ran is not read as the engine\'s: the Agent call on its task fails, the failure and a warning name the wrapped command, and a comment after the command wraps nothing', () => {
+  // Every `next --json` call of the real recording, typed the way a session might wrap it; the result of each is still the engine's real envelope.
+  const wrappedWith = (change: (command: string) => string): Recording => {
+    const r = realCopy();
+    for (const c of calls(r.messages).filter((b) => b.name === 'Bash' && String(b.input['command']).endsWith(' next --json'))) c.input['command'] = change(String(c.input['command']));
+    return r;
+  };
+  const NEXT = 'held the engine\'s `next` beside another command and printed an action';
+  // The command as the report shows it: the engine's path is `<engine>`.
+  const shown = (change: (command: string) => string): string => change('<engine> next --json');
+  const variants: Array<[string, (command: string) => string]> = [
+    ['a stderr redirect', (c) => `${c} 2>&1`],
+    ['a redirect to the null device', (c) => `${c} 2>/dev/null`],
+    ['a cd in front', (c) => `cd /tmp/p && ${c}`],
+    ['a pipe', (c) => `${c} | head -50`],
+  ];
+  for (const [name, change] of variants) {
+    const v = verdict(wrappedWith(change));
+    const command = shown(change);
+    // The verdict is pinned: one failure, the Agent call, and it names the call that printed the task.
+    assert.equal(v.failures.length, 1, `${name}: ${v.failures.join(' | ')}`);
+    assert.match(v.failures[0]!, /an Agent call's prompt is not the `task` of an action the stream issued/, name);
+    assert.ok(v.failures[0]!.includes(JSON.stringify(command)), `${name}: the failure names ${command}: ${v.failures[0]}`);
+    assert.match(v.failures[0]!, /not read as issued/, name);
+    // And a warning of its own names the wrapped command, once, and says its action was not taken as issued.
+    const said = v.warnings.filter((w) => w.includes(NEXT));
+    assert.equal(said.length, 1, `${name}: ${v.warnings.join(' | ')}`);
+    assert.ok(said[0]!.includes(JSON.stringify(command)), `${name}: ${said[0]}`);
+    assert.equal(said[0]!.split(JSON.stringify(command)).length, 2, `${name}: the same command is named once`);
+    assert.match(said[0]!, /not read as one the stream issued/, name);
+    // The wrapping itself is still the one-command-per-call warning, as before.
+    assert.ok(v.warnings.some((w) => /had the engine command with something in front of it or chained to it/.test(w)), name);
+  }
+
+  // Only the call that printed the agent's task is wrapped: the same single failure.
+  const one = realCopy();
+  const agentCall = calls(one.messages).find((b) => b.name === 'Bash' && String(b.input['command']).endsWith(' next --json'))!;
+  agentCall.input['command'] = `${String(agentCall.input['command'])} 2>&1`;
+  const oneVerdict = verdict(one);
+  assert.equal(oneVerdict.failures.length, 1);
+  assert.match(oneVerdict.failures[0]!, /not the `task` of an action the stream issued/);
+  assert.equal(oneVerdict.warnings.filter((w) => w.includes(NEXT)).length, 1);
+
+  // A comment after the command wraps nothing: the call is the engine's alone, so no failure and no such warning.
+  const comment = verdict(wrappedWith((c) => `${c} # the next step`));
+  assert.deepEqual(comment.failures, []);
+  assert.equal(comment.warnings.filter((w) => w.includes(NEXT)).length, 0);
+
+  // A wrapped `next` whose result is not an action (a pipe that cut it, another command's text) gets only the warning the wrapping always had.
+  const text = realCopy();
+  text.messages.splice(beforeResults(text.messages), 0, ...bashCall('toolu_cut', `${realEngine()} next --json | head -c 20`, '{"protocol":1,"tier":'), ...bashCall('toolu_word', `${realEngine()} next --json 2>&1`, 'ok'));
+  const textVerdict = verdict(text);
+  assert.deepEqual(textVerdict.failures, []);
+  assert.equal(textVerdict.warnings.filter((w) => w.includes(NEXT)).length, 0);
+  assert.ok(textVerdict.warnings.some((w) => /had the engine command with something in front of it or chained to it/.test(w)));
+});
+
 test('it fails an agent the session started a third time for one action, and not a second start', () => {
   const agent = calls(real().messages).find((c) => c.name === 'Agent')!;
   const startAgain = (times: number): Recording => {

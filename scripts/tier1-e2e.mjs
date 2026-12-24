@@ -42,7 +42,7 @@
 //     of the calls are not compared, so a `verify 2` after an offer of
 //     `verify 1` passes. What the stream printed is read from a call that is
 //     the engine's `next` and no other command; the output of a call that
-//     holds more is not taken as an action;
+//     holds more is not taken as an action, and a warning names it;
 //   - no action's agent was started more than twice (the skill's bound), and
 //     the main session wrote nothing under `.paper/` but a converse's
 //     `answers_file`.
@@ -53,6 +53,14 @@
 // paper with no EGRESS.log (no request was made, so there is no model line to
 // find), a refused Read of a reference file, a refused write of the worker's
 // answer (a permission rule on the machine may be the cause).
+//
+// A wrapped `next` that ran is more than a warning in its effect: a `next
+// --json` typed with a `cd` in front, a redirect (`2>&1` too) or a pipe is not
+// read, so the action it printed is not one the stream issued. A warning names
+// the command, and what the session then does with that action fails the
+// checks above (starting the worker on its task, reading the files it shows,
+// running a verb it offers); the failure for an Agent call names the wrapped
+// command too.
 //
 // Before it starts anything it refuses to run when a model provider's API key
 // is set in the environment (the run proves that pensmith needs none, and a
@@ -153,6 +161,9 @@ const USERS_FLAG = /^--(?:yolo|score)(?:=|$)/;
  * `--yolo-ish` and `--yolos` are other options.
  */
 const FLAG_BEFORE_EXPANSION = /(?:^|\s)(--(?:yolo|score))(?![\w-])/;
+
+/** What a report says of a call that holds the engine's `next` beside another command and printed an action. */
+const NEXT_WRAPPED = 'held the engine\'s `next` beside another command and printed an action';
 
 /** The tools that change a file, and a path of the paper's own folder as `pathKey` writes it. */
 const WRITE_TOOLS = ['Write', 'Edit', 'NotebookEdit'];
@@ -395,14 +406,43 @@ function printedActions(calls) {
     // The first verb after the engine's path is the command's own; a later match is an argument or a comment.
     const [first] = command.matchAll(ENGINE_VERB);
     if (first?.[1] !== 'next') continue;
-    try {
-      const { action } = JSON.parse(call.result);
-      if (typeof action?.type === 'string') printed.push(action);
-    } catch {
-      // not the stream's JSON: another command's output
-    }
+    const action = actionIn(call);
+    if (action !== null) printed.push(action);
   }
   return printed;
+}
+
+/** The action a Bash call's result holds as the engine's JSON (an object with an action that has a `type`), or null: another command's output. */
+function actionIn(call) {
+  try {
+    const { action } = JSON.parse(call.result);
+    return typeof action?.type === 'string' ? action : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The engine's path in a command, as the report shows it: a long install path says nothing, and the verb after it does. */
+const ENGINE_PATH_IN_COMMAND = new RegExp(`${escapeRegExp(COMMAND_HEAD)}[^"]+${BUNDLE_PATH}"`, 'g');
+const abbreviated = (command) => command.replace(ENGINE_PATH_IN_COMMAND, '<engine>');
+
+/**
+ * The main session's Bash calls that held the engine's `next` beside another command (a `cd` in front, a redirect,
+ * a pipe, something chained) and whose result is shaped like an action: `printedActions` does not read them, so
+ * what the session does with such an action fails a check of its own, and the report names the call that caused it.
+ * `action` is what the call printed.
+ */
+function wrappedNextActions(calls) {
+  const found = [];
+  for (const call of calls) {
+    if (!call.main || call.name !== 'Bash' || call.result === null) continue;
+    const command = call.input.command;
+    if (typeof command !== 'string' || engineAlone(command)) continue;
+    if (![...command.matchAll(ENGINE_VERB)].some(([, verb]) => verb === 'next')) continue;
+    const action = actionIn(call);
+    if (action !== null) found.push({ command: abbreviated(command), action });
+  }
+  return found;
 }
 
 /**
@@ -465,6 +505,9 @@ export function checkLoop({ messages, actions, egress }) {
   if (others.length > 0) warnings.push(`${others.length} Bash call(s) were not the engine command: ${others.map((c) => JSON.stringify(c.input.command.slice(0, 60))).join(', ')}`);
   // What the session typed after the engine's path: never the user's own flags, and only verbs the loop named.
   const printed = printedActions(calls);
+  // A `next` that ran with something beside it printed an action that is not read as issued: say which call, so a failure below is not taken for the session's own step.
+  const wrappedNext = wrappedNextActions(calls);
+  if (wrappedNext.length > 0) warnings.push(`${wrappedNext.length} Bash call(s) ${NEXT_WRAPPED} (${[...new Set(wrappedNext.map((w) => JSON.stringify(w.command.slice(0, 120))))].join(', ')}): an action printed through such a call is not read as one the stream issued, so a failure about its task, a file it shows or a verb it offers comes from the wrapping; run \`next --json\` alone`);
   const runVerbs = new Set((actions ?? []).filter((l) => l.event === 'issued' && l.type === 'run').map((l) => l.verb));
   const offered = offeredHere(printed);
   for (const c of engine.filter((e) => ENGINE_ANYWHERE.test(e.input.command))) {
@@ -507,7 +550,11 @@ export function checkLoop({ messages, actions, egress }) {
   for (const call of starts) {
     if (call.input.subagent_type !== WORKER) failures.push(`an agent was started that is not ${WORKER}: ${JSON.stringify(call.input.subagent_type)}`);
     if ('model' in call.input) failures.push('an Agent call passed a `model`: the worker runs on the session\'s own');
-    if (!tasks.has(call.input.prompt)) failures.push(`an Agent call's prompt is not the \`task\` of an action the stream issued (it must be that text and nothing else): ${JSON.stringify(String(call.input.prompt).slice(0, 80))}`);
+    if (!tasks.has(call.input.prompt)) {
+      // The prompt may be the task of an action that a wrapped call printed (the checker cannot tell the engine's real output there from a made-up envelope): name that call, and not only the prompt.
+      const via = wrappedNext.find((w) => w.action.type === 'agent' && w.action.task === call.input.prompt);
+      failures.push(`an Agent call's prompt is not the \`task\` of an action the stream issued (it must be that text and nothing else): ${JSON.stringify(String(call.input.prompt).slice(0, 80))}${via === undefined ? '' : `; that task was printed by ${JSON.stringify(via.command.slice(0, 120))}, which held the engine's \`next\` beside another command, and an action printed through such a call is not read as issued`}`);
+    }
   }
 
   // One action's agent is started at most twice (the skill's bound): a retry of the same action, with the task of each attempt it was issued with.
