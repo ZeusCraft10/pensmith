@@ -79,15 +79,16 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { atomicWriteFile } from './atomic-write.js';
+import { atomicWriteFile, readFileGuarded } from './atomic-write.js';
 import { withLock } from './lock.js';
-import { loadAndMigrate } from './migrations/loader.js';
+import { loadAndMigrate, SchemaValidationError } from './migrations/loader.js';
 import {
   Schema as RuntimeConfigSchema,
   CURRENT_RUNTIME_CONFIG_VERSION,
   type RuntimeConfig,
 } from './schemas/runtime-config.js';
 import { pensmithDataDir } from './paths.js';
+import { printableLine, quotedText } from './printable.js';
 import { openSessionLog, type SessionLogger } from './session-log.js';
 
 // ---------------------------------------------------------------------------
@@ -102,6 +103,67 @@ export class MissingApiKeyError extends Error {
     super(message);
     this.name = 'MissingApiKeyError';
   }
+}
+
+/**
+ * A runtime.json that exists but cannot be read: it is not JSON, or it is JSON
+ * that is not a runtime configuration (a baseUrl with no scheme). Every step
+ * that asks the model needs it, so each is refused (exit 2) until the file is
+ * fixed; the defaults are for a file that is not there, not for one that is
+ * wrong. The message is one line that names the file and where the mistake is,
+ * and holds none of the file's text: a key pasted where an env var's name goes
+ * is not printed back.
+ */
+export class RuntimeConfigError extends Error {
+  readonly exitCode = 2;
+  /** What is wrong, with the file's path: the message without the way on. */
+  readonly problem: string;
+  /** The way on. */
+  static readonly REMEDY = 'Fix the file, or delete it to use the defaults';
+  constructor(file: string, what: string, options?: { cause?: unknown }) {
+    const problem = printableLine(`${file} ${what}`, 600);
+    super(`${problem}. ${RuntimeConfigError.REMEDY}, and run the step again.`, options);
+    this.name = 'RuntimeConfigError';
+    this.problem = problem;
+  }
+}
+
+/** The 1-based line and column of the character at `position` of `text`. */
+function lineAndColumn(text: string, position: number): { line: number; column: number } {
+  const before = text.slice(0, position);
+  const lastBreak = before.lastIndexOf('\n');
+  return { line: before.split('\n').length, column: position - lastBreak };
+}
+
+/**
+ * What JSON.parse said was wrong with `text`, in words that hold none of it.
+ * V8's own message may quote a piece of the file ("Unexpected token ',',
+ * "{…" is not valid JSON"), and a key pasted where an env var's name goes is
+ * in that piece, so the reason is rebuilt: the token alone, or the message
+ * before its position. The line and column come from the position V8 gives, or
+ * the end of the text for a file that stops short; for a message with neither
+ * they are left out rather than guessed.
+ */
+function jsonProblem(text: string, err: SyntaxError): string {
+  const message = err.message;
+  const at = /^(.*?)(?: in JSON)? at position (\d+)(?: \(line \d+ column \d+\))?$/s.exec(message);
+  const token = /^Unexpected token '(.*?)',? /s.exec(message);
+  const reason = at ? at[1]! : token ? `Unexpected token ${quotedText(token[1])}` : /end of JSON input/.test(message) ? 'The file ends before the JSON does' : 'Not JSON';
+  const position = at ? Number(at[2]) : /end of JSON input/.test(message) ? text.length : null;
+  if (position === null) return `is not valid JSON (${reason})`;
+  const { line, column } = lineAndColumn(text, position);
+  return `is not valid JSON (line ${line} column ${column}: ${reason})`;
+}
+
+/** Where a runtime.json is not a runtime configuration, from zod's issues: each path and what is wrong at it, without the value found there. */
+function schemaProblem(err: SchemaValidationError): string {
+  const issues = err.zodIssue.map((i) => {
+    // zod's message for an enum quotes the value it was given, which may be a key.
+    const message = i.code === 'invalid_enum_value' ? i.message.replace(/, received .*$/s, '') : i.message;
+    return `${i.path.length > 0 ? i.path.join('.') : 'the file'}: ${message}`;
+  });
+  const shown = issues.slice(0, 3).join('; ');
+  return `is not a valid runtime configuration (${shown}${issues.length > 3 ? `; and ${issues.length - 3} more` : ''})`;
 }
 
 /**
@@ -199,8 +261,9 @@ function defaults(): RuntimeConfig {
 
 /**
  * Try to load a single runtime.json file via W7 loadAndMigrate. Returns
- * null on ENOENT (file absent), the parsed config on success. All other
- * errors (JSON parse, schema validation, ForwardIncompatError, permission)
+ * null on ENOENT (file absent), the parsed config on success. A file that is
+ * not JSON, or is JSON that is not a runtime configuration, is a
+ * RuntimeConfigError. All other errors (ForwardIncompatError, permission)
  * bubble up unchanged.
  *
  * `writeBack: true` so a future v1->v2 migration persists the upgraded
@@ -239,6 +302,12 @@ async function readOne(file: string): Promise<RuntimeConfig | null> {
     if (err?.code === 'ENOENT' || err?.cause?.code === 'ENOENT') {
       return null;
     }
+    if (e instanceof SyntaxError) {
+      // The loader parsed the text and did not keep it; it is read again to say where the mistake is.
+      const text = await readFileGuarded(file, 'utf8').catch(() => null);
+      throw new RuntimeConfigError(file, text === null ? 'is not valid JSON' : jsonProblem(text, e), { cause: e });
+    }
+    if (e instanceof SchemaValidationError) throw new RuntimeConfigError(file, schemaProblem(e), { cause: e });
     throw e;
   }
 }

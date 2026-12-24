@@ -10,6 +10,7 @@ import { DryRunWriteError, PaperLinkError } from './atomic-write.js';
 import { RelativeProgramPathError } from './ecosystem-presence.js';
 import { ApprovalLogError } from './approvals.js';
 import { ProjectConfigError } from './project-config.js';
+import { RuntimeConfigError } from './runtime.js';
 
 /**
  * `e` as a line and an exit code, when it is a model call refused over the
@@ -19,11 +20,11 @@ import { ProjectConfigError } from './project-config.js';
  * through a relative entry, or an approval not applied because its line in
  * APPROVALS.log could not be written, or a write a dry run refused (a step
  * that tried to write in one), or a setting the paper's choice rests on
- * (its citation style) in a config.toml that cannot be read; null for
- * anything else.
+ * (its citation style) in a config.toml that cannot be read, or a
+ * runtime.json that cannot be read; null for anything else.
  */
 export function describeFailure(e: unknown): { text: string; exitCode: number } | null {
-  if (!(e instanceof GenerationError || isCostCapRefusal(e) || e instanceof PaperLinkError || e instanceof RelativeProgramPathError || e instanceof ApprovalLogError || e instanceof DryRunWriteError || e instanceof ProjectConfigError)) return null;
+  if (!(e instanceof GenerationError || isCostCapRefusal(e) || e instanceof PaperLinkError || e instanceof RelativeProgramPathError || e instanceof ApprovalLogError || e instanceof DryRunWriteError || e instanceof ProjectConfigError || e instanceof RuntimeConfigError)) return null;
   return { text: `${e.exitCode === EXIT_REFUSED ? 'REFUSED' : 'ERROR'} — ${e.message}`, exitCode: e.exitCode };
 }
 
