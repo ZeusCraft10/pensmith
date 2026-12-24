@@ -538,6 +538,45 @@ test('an OpenAI-compatible server at a configured base URL (a local model) is us
   assert.equal(res.costUsd, 0);
 });
 
+// A server that answers 200 with no token counts was priced at 0 tokens, so a
+// 14,400-character answer cost $0 and the cap never saw it.
+const ANSWER_CHARS = 14_400;
+for (const [what, usage] of [['no usage block', undefined], ['a usage block with no completion count', { prompt_tokens: 100 }]] as const) {
+  test(`an OpenAI-compatible answer with ${what} is charged what the call is estimated to have used`, async () => {
+    process.env['OPENAI_API_KEY'] = 'sk-openai-test';
+    await writeRuntime({ openai: { name: 'openai', apiKeyEnv: 'OPENAI_API_KEY', defaultModel: 'gpt-4o', pricePerMtok: { input: 2, output: 10 } } });
+    const content = 'x'.repeat(ANSWER_CHARS);
+    answerChat('https://api.openai.com', '/v1/chat/completions', 200, {
+      id: 'c', object: 'chat.completion', model: 'gpt-4o',
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
+      ...(usage ? { usage } : {}),
+    });
+    const res = await complete({ ...ASK, role: 'plan' });
+    assert.equal(res.text, content, 'the answer is returned as it came');
+    const rows = costRows(root);
+    assert.equal(rows.length, 1, JSON.stringify(rows));
+    const prompt = ASK.system.length + ASK.messages[0]!.content.length;
+    assert.equal(rows[0]!['estimated'], true);
+    assert.equal(rows[0]!['outputTokens'], Math.ceil(ANSWER_CHARS / CHARS_PER_TOKEN));
+    assert.equal(rows[0]!['inputTokens'], Math.ceil(prompt / CHARS_PER_TOKEN));
+    assert.ok(Number(rows[0]!['costUsd']) > 0, 'a priced model is not free');
+    assert.equal(res.costUsd, rows[0]!['costUsd']);
+    assert.equal(res.outputTokens, rows[0]!['outputTokens']);
+  });
+}
+
+test('an OpenAI-compatible local model with a price of 0 costs nothing when its answer has no usage block', async () => {
+  process.env['OPENAI_API_KEY'] = 'ollama';
+  await writeRuntime({ local: { name: 'openai', apiKeyEnv: 'OPENAI_API_KEY', defaultModel: 'llama3.3', baseUrl: 'http://127.0.0.1:11434/v1', pricePerMtok: { input: 0, output: 0 } } });
+  answerChat('http://127.0.0.1:11434', '/v1/chat/completions', 200, {
+    id: 'c', object: 'chat.completion', model: 'llama3.3',
+    choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'x'.repeat(ANSWER_CHARS) } }],
+  });
+  const res = await complete({ ...ASK, role: 'plan' });
+  assert.equal(res.costUsd, 0);
+  assert.deepEqual(costRows(root).map((r) => [r['estimated'], r['costUsd']]), [[true, 0]]);
+});
+
 test('an OpenAI-compatible answer that does not start within the deadline is a timeout, and the request is sent once', async () => {
   // It used to be a ProviderError of kind connection ("could not reach"),
   // which hid that the model was asked and did not answer in time.

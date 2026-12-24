@@ -25,7 +25,8 @@
 //   7. the tokens the provider reports are priced and written to
 //      .paper/COSTS.jsonl, also when the call failed after using some; a
 //      call that may have been billed with nothing reported (the connection
-//      broke, or no answer came in time) is written at its estimate;
+//      broke, no answer came in time, or a server answered with a 5xx), or an
+//      answer that carries no token counts, is written at its estimate;
 //   8. only then is the answer checked: cut off at the token limit
 //      (TruncatedError), declined (RefusalError), empty, or not the JSON a
 //      schema asked for are typed errors, so nothing truncated or refused is
@@ -330,7 +331,7 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
   // running beside it are held at their output limit, which each may use all of.
   const limit = callCost(call, { ...expected, outputTokens: call.maxTokens });
   // The hold ends once the call's cost is in the ledger, where the next check sees it.
-  const { result, costUsd } = await withinCostCap(callCost(call, expected), opts.paperRoot, async () => {
+  const { result, usage, costUsd } = await withinCostCap(callCost(call, expected), opts.paperRoot, async () => {
     // --show-prompts: what is about to leave the machine, shown before it is sent.
     mirrorPrompt(call.role, call.model, opts.system, opts.messages);
     let result;
@@ -350,7 +351,10 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
       else if (err instanceof GenerationError && err.mayHaveBilled) await recordCost(call, [expected], scope, scopeId, opts.paperRoot, true);
       throw withOutputLimitHint(err, call.role, call.maxTokens);
     }
-    return { result, costUsd: await recordCost(call, result.usage, scope, scopeId, opts.paperRoot) };
+    // An answer with no token counts used something: charge what the call is estimated to have used.
+    const counted = result.usageReported !== false;
+    const usage = counted ? result.usage : [{ ...expected, model: result.model, outputTokens: Math.ceil(result.text.length / CHARS_PER_TOKEN) }];
+    return { result, usage, costUsd: await recordCost(call, usage, scope, scopeId, opts.paperRoot, !counted) };
   }, limit);
 
   if (result.stop === 'truncated') throw new TruncatedError(result.model, call.maxTokens);
@@ -374,8 +378,8 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
 
   return {
     text: result.text,
-    inputTokens: result.usage.reduce((n, r) => n + r.inputTokens + r.cacheReadTokens + r.cacheWriteTokens, 0),
-    outputTokens: result.usage.reduce((n, r) => n + r.outputTokens, 0),
+    inputTokens: usage.reduce((n, r) => n + r.inputTokens + r.cacheReadTokens + r.cacheWriteTokens, 0),
+    outputTokens: usage.reduce((n, r) => n + r.outputTokens, 0),
     model: result.model,
     costUsd,
     ...(opts.jsonSchema ? { json } : {}),

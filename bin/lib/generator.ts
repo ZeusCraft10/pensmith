@@ -71,6 +71,12 @@ export interface GenerateResult {
   stopReason: string | null;
   refusal?: { category: string | null; explanation: string | null };
   usage: UsageRow[];
+  /**
+   * False when the provider's answer carried no token counts, so `usage` is
+   * empty and the call is charged what pensmith estimates it used. Absent
+   * means the counts are the provider's.
+   */
+  usageReported?: false;
 }
 
 export interface Generator {

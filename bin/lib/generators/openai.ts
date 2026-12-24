@@ -6,7 +6,9 @@
 // again only after a 429 or a failure that proves it never reached the
 // server, never after a 5xx, a broken connection or a missed deadline. A 5xx
 // other than 529 is charged at the estimate, as the server may have sent it
-// after the model worked on the request. The output limit is sent as
+// after the model worked on the request, and so is an answer with no token
+// counts (complete() prices what it estimates the call used). The output
+// limit is sent as
 // max_completion_tokens, which OpenAI's reasoning models require (they refuse
 // max_tokens), and finish_reason says whether the answer is whole.
 
@@ -127,19 +129,21 @@ export function openAiGenerator(opts: OpenAiGeneratorOptions): Generator {
       const choice = parsed.choices?.[0];
       const model = typeof parsed.model === 'string' && parsed.model ? parsed.model : req.model;
       const stop = choice?.message?.refusal ? 'refused' : stopKind(choice?.finish_reason);
+      // A server that answers with no token counts is not a free one: without
+      // them complete() charges what the call is estimated to have used.
+      const input = parsed.usage?.prompt_tokens;
+      const output = parsed.usage?.completion_tokens;
+      const usage = typeof input === 'number' && typeof output === 'number'
+        ? [{ model, inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0 }]
+        : null;
       return {
         text: typeof choice?.message?.content === 'string' ? choice.message.content : '',
         model,
         stop,
         stopReason: choice?.finish_reason ?? null,
         ...(stop === 'refused' ? { refusal: { category: choice?.finish_reason ?? null, explanation: choice?.message?.refusal ?? null } } : {}),
-        usage: [{
-          model,
-          inputTokens: parsed.usage?.prompt_tokens ?? 0,
-          outputTokens: parsed.usage?.completion_tokens ?? 0,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
-        }],
+        usage: usage ?? [],
+        ...(usage ? {} : { usageReported: false as const }),
       };
     },
   };
