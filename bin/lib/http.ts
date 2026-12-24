@@ -278,18 +278,15 @@ export class ResponseTooLargeError extends Error {
 }
 
 /**
- * A request that failed was asked for again, and is not sent again: it may
- * already have reached the server, unanswered, or a server answered it with a
- * 5xx, or sending it again cannot change how it failed. An API SDK retries a
- * failed fetch on its own; for a POST that could start a second billed
- * generation, so the retry is refused instead. Its cause is how the first
- * attempt failed, and says whether the request may have been billed
- * (mayHaveReachedServer).
+ * A request that may already have reached the server, unanswered, was asked
+ * for again. An API SDK retries a failed fetch on its own; for a POST that
+ * could start a second billed generation, so the retry is refused instead.
+ * Its cause is how the first attempt failed.
  */
 export class RequestNotResentError extends Error {
   readonly code = 'PENSMITH_HTTP_NOT_RESENT';
   constructor(url: string, first: unknown) {
-    super(`http: not sending the request to ${new URL(url).host} again after it failed`, { cause: first });
+    super(`http: not sending the request to ${new URL(url).host} again; the first attempt may have reached it`, { cause: first });
     this.name = 'RequestNotResentError';
   }
 }
@@ -302,9 +299,11 @@ export class RequestNotResentError extends Error {
  */
 export class ServerAnsweredError extends Error {
   readonly code = 'PENSMITH_HTTP_SERVER_ANSWERED';
+  readonly status: number;
   constructor(url: string, status: number) {
     super(`http: ${new URL(url).host} answered HTTP ${status}; the request may have been worked on, so it is not sent again`);
     this.name = 'ServerAnsweredError';
+    this.status = status;
   }
 }
 
@@ -401,7 +400,9 @@ function provablyNotSent(err: unknown): boolean {
 export function mayHaveReachedServer(err: unknown): boolean {
   return causeChain(err).some((e) => {
     if (e instanceof RequestNotResentError) return !provablyNotSent(e.cause);
-    return (e instanceof HttpDeadlineError && e.mayHaveReachedServer) || hasCode(e, SENT_THEN_BROKEN_CODES);
+    return e instanceof ServerAnsweredError
+      || (e instanceof HttpDeadlineError && e.mayHaveReachedServer)
+      || hasCode(e, SENT_THEN_BROKEN_CODES);
   });
 }
 
@@ -1729,15 +1730,16 @@ function cappedStream(body: Dispatcher.ResponseData['body'], url: string, limit:
  * SDK obeys before its status rules), so an SDK retry cannot start a second
  * billed generation. A 529 says the server was too busy to start, so it keeps
  * the SDK's retry. A failure that sending again cannot change (the proxy
- * refused the tunnel, the server's certificate was refused) is not asked for
- * again either, though the request never left: the refusal of the second ask
- * names that failure as its cause, and mayHaveReachedServer judges it as it
- * would the first. Make one per logical request, so that these rules cover
- * exactly that request's retries.
+ * refused the tunnel, the server's certificate was refused) is given back
+ * unchanged to a second ask of the same server, which is not made. Make one
+ * per logical request, so that these rules cover exactly that request's
+ * retries.
  */
 export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | URL | Request, init?: RequestInit) => Promise<Response> {
-  // How the request failed or was answered, once a POST of it is not to be sent again.
+  // How the request failed or was answered when the server may have worked on it, once a POST of it is not to be sent again.
   let unanswered: { failure: unknown } | null = null;
+  // A failure that asking the same server again cannot change, kept for its origin.
+  let refused: { origin: string; failure: unknown } | null = null;
   return async (input, init = {}) => {
     if (typeof input !== 'string' && !(input instanceof URL)) {
       throw new TypeError('chokepointFetch: pass the URL and a RequestInit, not a Request');
@@ -1752,6 +1754,10 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
     if (unanswered && !IDEMPOTENT_METHODS.has(method)) {
       await recordEgress(asked, 'refused');
       throw new RequestNotResentError(url, unanswered.failure);
+    }
+    if (refused && refused.origin === new URL(url).origin) {
+      await recordEgress(asked, 'refused');
+      throw refused.failure;
     }
 
     if (isCassetteMode()) {
@@ -1776,7 +1782,8 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
         ...(init.signal ? { signal: init.signal } : {}),
       });
     } catch (e) {
-      if (mustNotResend(e, method) || hasCode(e, RESEND_CANNOT_HELP_CODES)) unanswered = { failure: e };
+      if (mustNotResend(e, method)) unanswered = { failure: e };
+      else if (hasCode(e, RESEND_CANNOT_HELP_CODES)) refused = { origin: new URL(url).origin, failure: e };
       throw e;
     }
     const { statusCode, headers: rh, body: resBody } = head;

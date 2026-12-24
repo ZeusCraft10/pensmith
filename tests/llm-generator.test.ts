@@ -577,6 +577,39 @@ test('an OpenAI-compatible local model with a price of 0 costs nothing when its 
   assert.deepEqual(costRows(root).map((r) => [r['estimated'], r['costUsd']]), [[true, 0]]);
 });
 
+/** The estimate a call with `ANSWER_CHARS` characters of answer is charged: input from the prompt, output from the answer. */
+function assertChargedItsEstimate(res: { text: string; costUsd?: number; outputTokens: number }): void {
+  assert.equal(res.text, 'x'.repeat(ANSWER_CHARS), 'the answer is returned as it came');
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['estimated'], true);
+  assert.equal(rows[0]!['outputTokens'], Math.ceil(ANSWER_CHARS / CHARS_PER_TOKEN));
+  assert.equal(rows[0]!['inputTokens'], Math.ceil((ASK.system.length + ASK.messages[0]!.content.length) / CHARS_PER_TOKEN));
+  assert.ok(Number(rows[0]!['costUsd']) > 0, 'a priced model is not free');
+  assert.equal(res.costUsd, rows[0]!['costUsd']);
+  assert.equal(res.outputTokens, rows[0]!['outputTokens']);
+}
+
+// The rule is complete()'s, not one provider's: an answer that carries no token
+// counts is charged an estimate, so the cost cap sees it whichever generator
+// gave it. A gateway in front of the Anthropic API can leave `usage` out of the
+// message it streams, and that answer was free.
+test('an Anthropic answer whose message has no usage object is charged what the call is estimated to have used', async () => {
+  answerMessages({ body: sse([
+    { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: 'end_turn', stop_sequence: null } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'x'.repeat(ANSWER_CHARS) } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_stop' },
+  ]) });
+  assertChargedItsEstimate(await complete({ ...ASK, role: 'plan' }));
+});
+
+test('an answer from any generator that reports no token counts is charged what the call is estimated to have used', async () => {
+  _setGeneratorForTest({ generate: async () => ({ text: 'x'.repeat(ANSWER_CHARS), model: 'claude-opus-5-5', stop: 'complete', stopReason: 'end_turn', usage: [] }) });
+  assertChargedItsEstimate(await complete({ ...ASK, role: 'plan' }));
+});
+
 test('an OpenAI-compatible answer that does not start within the deadline is a timeout, and the request is sent once', async () => {
   // It used to be a ProviderError of kind connection ("could not reach"),
   // which hid that the model was asked and did not answer in time.

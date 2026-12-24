@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MockAgent, setGlobalDispatcher, getGlobalDispatcher, type Dispatcher } from 'undici';
 import { complete, _setGeneratorForTest, ProviderError } from '../bin/lib/anthropic.js';
-import { chokepointFetch, fetch as httpFetch, mayHaveReachedServer, RequestNotResentError } from '../bin/lib/http.js';
+import { chokepointFetch, fetch as httpFetch, mayHaveReachedServer, RequestNotResentError, ServerAnsweredError } from '../bin/lib/http.js';
 import { anthropicGenerator } from '../bin/lib/generators/anthropic.js';
 import { openAiGenerator } from '../bin/lib/generators/openai.js';
 import { scoreHonestyWithOptions } from '../bin/lib/honesty.js';
@@ -256,6 +256,36 @@ for (const status of [403, 407, 502]) {
   });
 }
 
+// A failure that asking the same server again cannot change is not asked for
+// again: the second ask is answered with that failure itself, for any method,
+// without a connection. It is the failure of a request that never left, so it
+// is not wrapped as one that may have reached the server.
+test('a server whose certificate was refused is not asked again: the second ask of its address, by any method, gets the same failure', async () => {
+  const tls = (name: string): Buffer => readFileSync(fileURLToPath(new URL(`./fixtures/tls/${name}`, import.meta.url)));
+  await listening(createTlsServer({ key: tls('key.pem'), cert: tls('cert.pem') }), async (l) => {
+    const sdkFetch = chokepointFetch({ source: 'generic', purpose: 'model', timeoutMs: 5_000, maxBodyBytes: 1024, untrusted: false });
+    const url = `https://127.0.0.1:${l.port}/v1/messages`;
+    const ask = (method: string): Promise<unknown> => sdkFetch(url, { method, ...(method === 'POST' ? { body: '{}' } : {}) }).then(() => null, (e: unknown) => e);
+    const first = await ask('POST');
+    assert.match(String((first as { code?: unknown } | null)?.code), /SELF_SIGNED/, String(first));
+    const connected = l.connections();
+    assert.ok(connected >= 1, 'the first ask reached the server at the TCP level');
+    for (const method of ['POST', 'GET', 'HEAD']) {
+      const again = await ask(method);
+      assert.equal(again, first, `${method}: the failure is handed back unchanged, not wrapped as a request that may have been sent`);
+      assert.ok(!(again instanceof RequestNotResentError), method);
+    }
+    assert.equal(l.connections(), connected, 'no further connection was made');
+    assert.equal(l.requests(), 0, 'no request was read');
+    // The failure is the address's: another server is asked as usual.
+    await listening(createServer(), async (other) => {
+      const res = await sdkFetch(`http://127.0.0.1:${other.port}/v1/messages`, { method: 'POST', body: '{}' });
+      assert.equal(res.status, 200);
+      assert.equal(other.requests(), 1);
+    });
+  });
+});
+
 // A call that never left the machine was charged an estimate, as if it had
 // reached the model: a certificate that is refused, or an https address that a
 // plain http server holds, and the ledger grew by five rows a run until the
@@ -280,7 +310,7 @@ test('a wave write against an https address that a plain http server holds charg
         HTTPS_PROXY: undefined, https_proxy: undefined, HTTP_PROXY: undefined, http_proxy: undefined, ALL_PROXY: undefined, all_proxy: undefined,
         NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1',
       };
-      for (let run = 1; run <= 2; run += 1) {
+      for (let run = 1; run <= 3; run += 1) {
         const r = await cliAsync(dir, ['write'], env);
         assert.notEqual(r.status, 0, `run ${run}: stdout=${r.stdout} stderr=${r.stderr}`);
         for (const [i, slug] of slugs.entries()) {
@@ -367,6 +397,11 @@ test('a POST answered with a 5xx is marked not to be retried, and a second ask o
       const again = await f(`${base}/503`, { method: 'POST', body: '{}' }).then(() => null, (e: unknown) => e);
       assert.ok(again instanceof RequestNotResentError, `got ${String(again)}`);
       assert.equal(mayHaveReachedServer(again), true, 'the server answered it, so it may be billed');
+      // What the refusal names is the server's answer, which is itself a request that reached it.
+      const answered = again.cause;
+      assert.ok(answered instanceof ServerAnsweredError, `got ${String(answered)}`);
+      assert.equal(answered.status, 503);
+      assert.equal(mayHaveReachedServer(answered), true, 'the answer says so without what wraps it');
     });
   } finally {
     server.closeAllConnections();
