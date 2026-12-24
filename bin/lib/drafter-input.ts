@@ -288,8 +288,7 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
     problems.push(`line ${b.line} opens a YAML metadata block (--- … ---), which the export would read as document metadata; leave it out, and use --- only as a rule with blank lines around it`);
   }
   for (const f of findFailedFences(d.draft)) {
-    problems.push(`line ${f.line} is no code fence the export reads, "${f.typed.slice(0, QUOTED)}", so the lines under it are read as text; ` +
-      `write ${f.write} there, with nothing after it`);
+    problems.push(`line ${f.line}'s ${f.typed.slice(0, QUOTED)} is not a code fence Pandoc reads, so the lines under it are no code block; write ${f.write} there, with nothing after it`);
   }
   for (const c of findRefsContainers(d.draft)) {
     problems.push(`line ${c.line} opens a div with the id refs (or the class csl-bib-body), which the export would fill with the reference list; leave it out, and write no reference list: one is added from the sources cited`);

@@ -121,6 +121,14 @@ test('compile: a smoother that adds a citation of its own is rejected', async ()
   assert.match(readFileSync(join(root, '.paper', 'COMPILE-REPORT.md'), 'utf8'), /rejected/);
 });
 
+test('compile: a smoother that opens a paragraph with a key as an example list writes one is rejected', async () => {
+  // Alone, the paragraph would read as a list whose label is no citation.
+  const root = seedPaper('Coherence lasts [@smith2020, p. 5].\n', 'The effect is robust [@doe2021].\n');
+  await runCompile({ paperRoot: root, onWarn: () => {}, smoothBoundary: async (input) => `(@kim2017) ${input.tail}\n\n${input.head}` });
+  assert.doesNotMatch(readFileSync(join(root, '.paper', 'DRAFT.md'), 'utf8'), /@kim2017/);
+  assert.match(readFileSync(join(root, '.paper', 'COMPILE-REPORT.md'), 'utf8'), /rejected/);
+});
+
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
 

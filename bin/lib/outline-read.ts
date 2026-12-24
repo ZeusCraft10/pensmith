@@ -17,7 +17,7 @@ import { existsSync } from 'node:fs';
 import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomic-write.js';
 import path from 'node:path';
 import { z } from 'zod';
-import { findCitations, findRawCitations, findUnparseableCitations, isReferenceHeading } from './citation-grammar.js';
+import { citationsInFragment, findRawCitations, findUnparseableCitations, isReferenceHeading } from './citation-grammar.js';
 import { parseOutline, type ParsedOutline, type ParsedOutlineSection } from './outline-parse.js';
 import { paperDir, paperOutlineFile, SLUG_MAX, SLUG_RE } from './paths.js';
 import { isPlaceholderText } from './placeholder.js';
@@ -102,7 +102,7 @@ function structureProblems(sections: readonly CheckedSection[]): string[] {
 
 /** Why `text` cannot be a heading: it holds a citation, which no heading's check ever verifies. */
 export function citationIn(text: string): string | null {
-  const cites = findCitations(text);
+  const cites = citationsInFragment(text);
   if (cites.length > 0) return `holds the citation ${cites[0]!.raw}`;
   const raw = findRawCitations(text, cites)[0];
   if (raw) return `reads as a citation (${raw.kind}: ${raw.raw})`;

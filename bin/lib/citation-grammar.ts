@@ -2478,6 +2478,15 @@ export function findCitations(md: string): Citation[] {
   return citationsIn(md, exampleLabelsAt);
 }
 
+/**
+ * Every citation in `text`, words that are no draft of their own (a title, a
+ * paragraph taken out of one, a quotation's words): findCitations, but no
+ * example list opens in them, so a key at their start is a citation.
+ */
+export function citationsInFragment(text: string): Citation[] {
+  return citationsIn(text, () => new Set());
+}
+
 /** findCitations, but for the narrative keys whose `@` stands where `except` says. */
 function citationsIn(md: string, except: (md: string, keys: ReturnType<typeof keysAt>) => ReadonlySet<number>): Citation[] {
   const skip = structureOf(md).notProse;
@@ -5016,11 +5025,10 @@ function quoteText(inner: string): string {
   // Last first, on the text already edited, and not through replaceCitations:
   // a braced narrative key can wrap a cluster (`@{foo [@bar] baz}`), and
   // walking overlapping citations forward puts part of one back. A text with
-  // no `@` cites nothing, and the structure memo keeps the draft's. The words
-  // are no draft of their own, so no example list opens in them.
+  // no `@` cites nothing, and the structure memo keeps the draft's.
   let text = inner;
   const saved = lastStructure;
-  const cites = inner.includes('@') ? citationsIn(inner, () => new Set()) : [];
+  const cites = inner.includes('@') ? citationsInFragment(inner) : [];
   lastStructure = saved;
   for (const c of cites.reverse()) text = text.slice(0, c.start) + text.slice(c.end);
   // The marks are removed once the dashes are read, so that one joins no two hyphens beside it.

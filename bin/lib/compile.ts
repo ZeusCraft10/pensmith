@@ -58,9 +58,9 @@ import { runConsistencyScan, type SectionSpan } from './consistency-scan.js';
 import { computeCitationDensity } from './citation-density.js';
 import { readIntake } from './intake-record.js';
 import {
+  citationsInFragment,
   citedKeys,
   exportCitations,
-  findCitations,
   findRawCitations,
   headingsOf,
   replaceCitations,
@@ -303,7 +303,7 @@ function restorePlaceholders(text: string, restore: Map<string, string>): string
 
 /** The citations and citation-like text of `text`, as a sorted list to compare. */
 function citationFingerprint(text: string): string[] {
-  const cites = findCitations(text);
+  const cites = citationsInFragment(text);
   return [...cites.map((c) => c.raw), ...findRawCitations(text, cites).map((r) => r.raw)].sort();
 }
 
