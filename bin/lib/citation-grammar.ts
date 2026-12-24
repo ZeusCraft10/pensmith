@@ -1494,13 +1494,11 @@ function bracketsPair(text: string): boolean {
 /**
  * Whether line `i` may open something Pandoc reads on past a blank line: raw
  * HTML or a comment, a TeX command, a table or a metadata block, or a line
- * break escaped before a blank line. A carriage return inside a line may too:
- * Pandoc drops it, so the line it reads is another.
+ * break escaped before a blank line.
  */
 function mayRunOn(ls: readonly MdLine[], i: number): boolean {
   const { text } = ls[i]!;
   const next = ls[i + 1]?.text;
-  if (text.includes('\r')) return true;
   if (next !== undefined && (BLANK_TEXT.test(next) ? /\\[ \t]*$/.test(text) : DASHES_END.test(text) && !text.includes('|') && !STARTS_WITH_WORD.test(text))) return true;
   if (text.includes('<')) {
     const rest = text.replace(WHOLE_MARKUP, '\uFFFF');
@@ -1519,7 +1517,7 @@ function failedFenceEnd(ls: readonly MdLine[], i: number): { line: number; end: 
   const fence = /^(`{3,})(.*)$/.exec(ls[i]!.text);
   if (!fence || FENCE_INFO.test(fence[2]!)) return null;
   const run = new RegExp(String.raw`(?<!\x60)\x60{${fence[1]!.length}}(?!\x60)`);
-  for (let j = i, from = fence[1]!.length; j < ls.length && !BLANK_TEXT.test(ls[j]!.text) && !ls[j]!.text.includes('\r'); j += 1, from = 0) {
+  for (let j = i, from = fence[1]!.length; j < ls.length && !BLANK_TEXT.test(ls[j]!.text); j += 1, from = 0) {
     const rest = ls[j]!.text.slice(from);
     const close = run.exec(rest);
     if (!close) continue;
@@ -1535,7 +1533,9 @@ function failedFenceEnd(ls: readonly MdLine[], i: number): { line: number; end: 
  * tabs only), an ATX heading of plain words that is itself sure, or, for an
  * example's marker or a note's definition, a sure line of the same kind (a
  * tight list, whose items' lines surely end). The line holds no `|`, and what
- * is under it does not make it a heading, a table's header or a term.
+ * is under it does not make it a heading, a table's header or a term. Nothing
+ * is sure in a draft with a carriage return that ends no line: Pandoc drops
+ * it, so the lines it reads are others.
  */
 function sureBlocks(ls: readonly MdLine[]): SureBlocks {
   const examples = new Set<string>();
@@ -1543,10 +1543,10 @@ function sureBlocks(ls: readonly MdLine[]): SureBlocks {
   const notes = new Set<string>();
   const failedFences: Range[] = [];
   const code: Range[] = [];
-  let limit = Infinity;
+  let limit = ls.some(({ text }) => text.includes('\r')) ? 0 : Infinity;
   let opens = true; // a block opens on the line, whatever it is
   let above = ''; // the kind of the sure marker or definition right above the line
-  for (let i = 0; i < ls.length; i += 1) {
+  for (let i = 0; i < ls.length && limit > 0; i += 1) {
     const { start, text } = ls[i]!;
     if (BLANK_TEXT.test(text)) { opens = true; above = ''; continue; }
     let below = i + 1;
@@ -1557,7 +1557,7 @@ function sureBlocks(ls: readonly MdLine[]): SureBlocks {
       const failed = opens && alone ? failedFenceEnd(ls, i) : null;
       const closer = failed || !opens || indentWidth(text) > 0 ? -1 : fenceCloser(ls, i, ls.length - 1);
       const last = failed?.line ?? closer;
-      if (last < 0 || (!failed && indentWidth(ls[last]!.text) > 0) || ls.slice(i, last + 1).some((l) => l.text.includes('\r'))) { limit = start; break; }
+      if (last < 0 || (!failed && indentWidth(ls[last]!.text) > 0)) { limit = start; break; }
       code.push([start, failed?.end ?? ls[last]!.end]);
       if (failed) failedFences.push([start, failed.end]);
       i = last;
@@ -1617,6 +1617,8 @@ interface Structure {
   blockCode: Range[];
   /** The setext headings in the reading that follows Pandoc's rules: before the code and table filters of headingsOf. */
   headings: Heading[];
+  /** The code blocks of the readings in which a raw format's fence opens one (RAW_FORMAT_READINGS). */
+  rawFormatCode: Range[];
   /** Where a block surely opens (sureBlocks). */
   sure: SureBlocks;
 }
@@ -1981,7 +1983,9 @@ function structureOf(md: string): Structure {
   // Unlike the rest, an address is kept when any reading finds it.
   const links = [first!, ...rest, ...rawFormats].flatMap((r) => r.links).filter(([a]) => !inSorted(code, a));
   const blockCode = mergeRanges([first!, ...rest].flatMap((r) => r.blockCode));
-  const s: Structure = { code, math, tables, notProse: mergeRanges([...code, ...markup, ...math]), links, pandocNotProse, blockCode, headings: first!.headings, sure };
+  const rawFormatCode = mergeRanges(rawFormats.flatMap((r) => r.blockCode));
+  const notProse = mergeRanges([...code, ...markup, ...math]);
+  const s: Structure = { code, math, tables, notProse, links, pandocNotProse, blockCode, headings: first!.headings, rawFormatCode, sure };
   lastStructure = { md, s };
   return s;
 }
@@ -2425,9 +2429,11 @@ function keysAt(md: string, skip: readonly Range[]): Array<{ start: number; end:
 
 // A bracket that surely closes where its `]` stands: a footnote's mark, or
 // plain words, a citation's among them, that hold nothing a `]` could be part
-// of (code, math, a tag, quotation marks, emphasis, other brackets).
+// of (code, math, a tag, quotation marks, emphasis, other brackets). With a
+// key right after the `]` it may go on: Pandoc takes `[see]@a, p. 2]` for a
+// citation whose prefix is `see`.
 const PLAIN_IN_BRACKETS = String.raw`(?:[^\[\]\\\x60$<>"'“”‘’*_^~{}|]|(?<=[\p{L}\p{N}])['’_](?=[\p{L}\p{N}]))*`;
-const CLOSED_BRACKETS = new RegExp(String.raw`(?<!\\)\[(?:\^${PLAIN_NOTE_LABEL}|${PLAIN_IN_BRACKETS})\]`, 'gu');
+const CLOSED_BRACKETS = new RegExp(String.raw`(?<!\\)\[(?:\^${PLAIN_NOTE_LABEL}|${PLAIN_IN_BRACKETS})\](?!-?@)`, 'gu');
 
 /** What of a paragraph can make a key or a footnote's mark in it uncertain (paragraphsOf). */
 interface Paragraph {
@@ -2457,7 +2463,7 @@ function paragraphsOf(md: string): (at: number) => Paragraph {
       const closed = [...text.matchAll(CLOSED_BRACKETS)].map((m): Range => [from + m.index, from + m.index + m[0].length]);
       let open = text.indexOf('[');
       while (open !== -1 && (escapedAt(text, open) || inSorted(closed, from + open))) open = text.indexOf('[', open + 1);
-      const table = text.includes('|') || text.split('\n').some((line) => DASHES_END.test(line) && !STARTS_WITH_WORD.test(line));
+      const table = text.includes('|') || text.split(/\r?\n/).some((line) => DASHES_END.test(line) && !STARTS_WITH_WORD.test(line));
       const other = text.search(/[\x60$<{\t]| {4}/);
       p = { from, to, table, closed, open: open === -1 ? Infinity : from + open, other: other === -1 ? Infinity : from + other };
       known.set(i, p);
@@ -4469,7 +4475,7 @@ export function findRawCitations(
   opts: RawCitationOptions = {},
   quotedMarkers?: string[],
 ): RawCitation[] {
-  const { code, math, notProse, tables } = structureOf(md);
+  const { code, math, notProse, tables, rawFormatCode } = structureOf(md);
   const spans = cites.map(keySpans);
   const taken: Range[] = [...code, ...spans.flat()];
   // An address a character reference or an escape spells differently from
@@ -4496,15 +4502,23 @@ export function findRawCitations(
     if (parts === undefined) formulaParts.set(k, parts = mathOutsideText(md, [math[k]!], unconverted));
     return inSorted(parts, i);
   };
+  // Where the source's own markers are: in a quotation, but for a block quote
+  // that may be none. One that opens in a raw format's block, where a reader
+  // that takes the format has no quotation, is followed to that block's end only.
   let quoted: Range[] | null = null;
+  const quotations = (): Range[] => findQuotes(md, cites)
+    .filter((q) => q.kind === 'inline' || mayOpenBlockQuote(md, q.start, code))
+    .map(({ start, end }): Range => {
+      const k = sortedIndex(rawFormatCode, start);
+      return [start, k < 0 ? end : Math.min(end, rawFormatCode[k]![1])];
+    });
   const typedRows = readTypedCitations(md, {
     taken,
     inFormula,
     numericInMath: (i) => inSorted(math, i),
     volumeInMath: (start) => inSorted(math, start),
     inTable: (i) => inRanges(tables, i),
-    inQuotation: (i) => inRanges(quoted ??= findQuotes(md, cites)
-      .filter((q) => q.kind === 'inline' || mayOpenBlockQuote(md, q.start, code)).map((q): Range => [q.start, q.end]), i),
+    inQuotation: (i) => inRanges(quoted ??= quotations(), i),
     inCitation: (i) => cites.some((c) => i >= c.start && i < c.end),
     // A citation's own text, and a bracket that is no cluster around a
     // narrative citation, read between their keys.
@@ -5313,6 +5327,17 @@ export function findQuotes(md: string, cites: readonly Citation[] = findCitation
   const out: Quote[] = [];
   for (const q of [...first, ...quotesIn(md, cites, pandocNotProse, mathEnds, tables, breaks, first)]) {
     if (!seen.has(quoteId(q))) { seen.add(quoteId(q)); out.push(q); }
+  }
+  // A bracket left open at a blank line is text (citationsIn), and the
+  // citation it was typed for stands in a later paragraph. A quotation with no
+  // other source is checked against that one, as if the bracket held it.
+  const leftOpen = [...bracketGroups(md, notProse)].flatMap(({ start, end, inner }): Citation[] => {
+    const held = inner.search(BLANK_LINE) === -1 ? undefined : cites.find((c) => c.start > start && c.end < end);
+    return held ? [{ ...held, start, end }] : [];
+  });
+  if (leftOpen.length > 0) {
+    const credited = new Map(quotesIn(md, leftOpen, notProse, mathEnds, tables, breaks).map((q) => [quoteId(q), q.citation?.items]));
+    for (const q of out) q.citation ??= cites.find((c) => c.items === credited.get(quoteId(q))) ?? null;
   }
   return out.sort((a, b) => a.start - b.start);
 }
