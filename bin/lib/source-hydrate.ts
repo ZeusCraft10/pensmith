@@ -340,12 +340,15 @@ const printedTitlesOf = new WeakMap<readonly string[], Map<string, PrintedTitle>
  * it (wordsAfter), with nothing above it showing that another work heads the
  * PDF, or its byline is printed right above it. A work with no personal
  * author has no byline, so its title must be the block's first title line,
- * with only page furniture above it.
+ * with only page furniture above it. A supplement's or a peer review file's
+ * label under the title (labelBelow) shows the PDF is not the work's own, as
+ * one above it does: the page reprints the work's title and byline.
  */
 function titleHeadsPdf(c: NamedWork & { title: string }, block: readonly string[], opening: readonly string[]): boolean {
   const { spans, glued } = printedTitle(c.title, block);
   const hasAuthors = (c.names ?? []).some((n) => n.family);
   return spans.some(([first, last]) => {
+    if (labelBelow(opening, block, last) !== undefined) return false;
     if (!hasAuthors) return titleLike(block[first]!) && block.slice(0, first).every(furniture);
     if (shareNamed(c, wordsAfter(c, block, opening, last, glued)) > 0) return headsAlone(c, block, first, last);
     return bylineAbove(c, block, first, opening[last + 1]);
@@ -359,6 +362,29 @@ function titleHeadsPdf(c: NamedWork & { title: string }, block: readonly string[
  */
 function headsAlone(c: NamedWork, block: readonly string[], first: number, last: number): boolean {
   return !anotherWorkAbove(c, block, first) && !titleGoesOn(c, block, last);
+}
+
+/**
+ * The label of a supplement or a peer review file printed under a title that
+ * is printed as whole lines of the title block `block`, the last of them line
+ * `last` of `opening` (labelUnderTitle). A whole title leaves nothing after it
+ * on its last line, so only the lines under it are read.
+ */
+function labelBelow(opening: readonly string[], block: readonly string[], last: number): { label: string; sameLine: boolean } | undefined {
+  return labelUnderTitle(opening, last, frontMatter(opening, block.length), Number.POSITIVE_INFINITY);
+}
+
+/**
+ * Why a PDF that prints `title` is not the work's own, when it prints a
+ * supplement's or a peer review file's label under the title (labelBelow):
+ * what Pass 3 says of the same opening. Undefined where it prints none.
+ */
+function labelledTitle(title: string, block: readonly string[], opening: readonly string[]): string | undefined {
+  for (const [, last] of printedTitle(title, block).spans) {
+    const under = labelBelow(opening, block, last);
+    if (under !== undefined) return underReason(under);
+  }
+  return undefined;
 }
 
 /**
@@ -1331,10 +1357,13 @@ function shareNamed(c: NamedWork, inText: ReadonlySet<string>): number {
  * `titlePrinted`: the found work's title is printed in the opening (its
  * letters run together occur there), though not as the PDF's own; when its
  * letters occur nowhere in the opening, the identifier names another work.
+ * `labelled`: the PDF prints a supplement's or a peer review file's label under
+ * that title (labelledTitle), whatever else it shows.
  */
-function whyNot(shown: string, r: Hydration, titlePrinted: boolean): string {
+function whyNot(shown: string, r: Hydration, titlePrinted: boolean, labelled?: string): string {
   if (r.kind === 'none') return r.reason;
   if (r.kind === 'mismatch') return `the registry answered ${shown} with the record of ${printableLine(r.returned)}`;
+  if (labelled !== undefined) return `${shown} names "${printableLine(r.candidate.title)}", but the PDF is not that work: ${printableLine(labelled)}`;
   return titlePrinted
     ? `${shown} names "${printableLine(r.candidate.title)}", whose title the PDF prints but not as its own, with its byline`
     : `${shown} names another work, "${printableLine(r.candidate.title)}"`;
@@ -2169,9 +2198,13 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
   const printedText = opening.map(letters).join('');
   const prints = (title: string): boolean => letters(title) !== '' && printedText.includes(letters(title));
   const notes: string[] = [];
+  // The reasons a supplement's or a peer review file's label has given, so that no route says it twice.
+  const said = new Set<string>();
   const takes = (r: Hydration, shown: string): r is Hydration & { kind: 'found' } => {
     if (r.kind === 'found' && titleHeadsPdf(r.candidate, block, opening)) return true;
-    notes.push(whyNot(shown, r, r.kind === 'found' && prints(r.candidate.title)));
+    const labelled = r.kind === 'found' ? labelledTitle(r.candidate.title, block, opening) : undefined;
+    if (labelled !== undefined) said.add(labelled);
+    notes.push(whyNot(shown, r, r.kind === 'found' && prints(r.candidate.title), labelled));
     return false;
   };
   for (const p of printed) {
@@ -2189,10 +2222,9 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
   }
   // A PDF that prints no identifier has none to add the work by. A search that finds no work, or could not be made, is no reason to think the work
   // does not exist: its .bib entry carries an identifier of its own. Works that were found alike are named by their DOIs, and are added by one.
-  const others = notes.length ? `, and ${notes.join('; ')}` : '';
   const refused = (why: string, tail: string): Hydration => ({
     kind: 'none',
-    reason: `${why}${others}${printed.length > 0 ? ADD_BY_ID : tail}`,
+    reason: `${why}${notes.length ? `, and ${notes.join('; ')}` : ''}${printed.length > 0 ? ADD_BY_ID : tail}`,
   });
   const titles = searchTitles(block);
   if (titles.length === 0) return refused('no title line could be read from the PDF', ADD_BY_BIB);
@@ -2208,7 +2240,14 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
       if (!(err instanceof SearchUnavailableError)) throw err;
       return refused(`${printableLine(err.message)} for the title "${shownTitle}", so nothing says which work the PDF is`, TRY_AGAIN_OR_BY_BIB);
     }
-    const [best, next] = rankedHits(hits, block, opening, openingNames, titles.slice(0, n));
+    const labelled: Array<{ title: string; why: string }> = [];
+    const [best, next] = rankedHits(hits, block, opening, openingNames, titles.slice(0, n), labelled);
+    // A hit whose title the PDF prints under a supplement's label is no work the PDF is, and the reason says so where nothing else is found.
+    for (const l of labelled) {
+      if (said.has(l.why)) continue;
+      said.add(l.why);
+      notes.push(`a Crossref title search found "${printableLine(l.title)}", but the PDF is not that work: ${printableLine(l.why)}`);
+    }
     if (best && next && rankHits(best, next) === 0) {
       return refused(
         `Crossref has several works titled "${shownTitle}" whose authors the PDF names alike ` +
@@ -2233,6 +2272,7 @@ function rankedHits(
   opening: readonly string[],
   openingNames: ReadonlySet<string>,
   earlier: readonly SearchedTitle[],
+  labelled: Array<{ title: string; why: string }>,
 ): RankedHit[] {
   const ranked: RankedHit[] = [];
   for (const hit of hits) {
@@ -2244,11 +2284,17 @@ function rankedHits(
     // A title that goes on in the line under it is a longer title, not the hit's (titleGoesOn), but for a byline printed right above it.
     const heads = spans.filter(
       ([first, last]) =>
+        labelBelow(opening, block, last) === undefined &&
         !block.slice(0, first).some(notTheWorkHeading) &&
         !searchedAbove(hit, block, earlier, first) &&
         (headsAlone(hit, block, first, last) || (earlier.length === 0 && bylineAbove(hit, block, first, opening[last + 1]))),
     );
-    if (heads.length === 0) continue;
+    if (heads.length === 0) {
+      // A title printed under a supplement's label is a hit the PDF is not, which the refusal says.
+      const why = labelledTitle(hit.title, block, opening);
+      if (why !== undefined) labelled.push({ title: hit.title, why });
+      continue;
+    }
     // The whole opening may name an author, but only a byline next to the
     // title is read with an affiliation letter set against a name.
     const inText = new Set(openingNames);

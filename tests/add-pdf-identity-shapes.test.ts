@@ -257,3 +257,102 @@ test('the e-mail address under a byline that runs on is never sent to Crossref',
   assert.match(r.out, /"Jane Roe, John Doe,"/, r.out);
   assert.equal(crossrefRequests(r.root).length, 1, JSON.stringify(crossrefRequests(r.root)));
 });
+
+// A supplement or a peer review file prints the work's title and byline, so a
+// DOI or an arXiv ID printed on it names the work, and the PDF is not the
+// work's text: its label under the title says so (Pass 3 passes it over for the
+// same reason). `add` refuses it, with the label in the reason.
+const WHAT = /under its title is a (?:supplement's or an appendix's|peer review file's) heading/;
+
+/** `lines` with `label` set in them before line `at`. */
+const withLabel = (lines: readonly string[], at: number, label: string): string[] => [...lines.slice(0, at), label, ...lines.slice(at)];
+
+/** The index of the first line of `lines` that starts with `start`. */
+const lineStarting = (lines: readonly string[], start: string): number => {
+  const at = lines.findIndex((l) => l.startsWith(start));
+  assert.notEqual(at, -1, `no line starts with ${start}`);
+  return at;
+};
+
+function assertRefusedFor(r: ReturnType<typeof addPdf>, label: string, what: string): void {
+  assert.equal(r.status, 2, `${what}: ${r.out}`);
+  assert.equal(r.entries.length, 0, `${what}: ${r.out}`);
+  assert.doesNotMatch(r.out, /\badded /, `${what}: ${r.out}`);
+  assert.match(r.out, new RegExp(`"${label}" under its title is a`), `${what}: ${r.out}`);
+  assert.match(r.out, WHAT, `${what}: ${r.out}`);
+}
+
+test('add refuses an arXiv paper\'s PDF that prints a supplement\'s or a peer review file\'s label under its byline, or between its title and byline', () => {
+  const adam = opening('synthetic-arxiv-adam').lines;
+  const abstract = lineStarting(adam, 'ABSTRACT');
+  for (const label of ['Supplementary Material', 'Peer Review File']) {
+    assertRefusedFor(addPdf(withLabel(adam, abstract, label)), label, `${label} under the byline`);
+    assertRefusedFor(addPdf(withLabel(adam, lineStarting(adam, 'Diederik'), label)), label, `${label} between the title and the byline`);
+  }
+});
+
+test('add refuses a PDF that prints a label before the abstract of an article whose byline runs over more than 30 lines', () => {
+  const acp = opening('acp-19-3515-2019').lines.filter((l) => l.trim() !== '');
+  const abstract = lineStarting(acp, 'Abstract');
+  assert.ok(abstract > 30, 'the abstract starts past the first 30 lines of the opening');
+  for (const label of ['Peer Review File', 'PeerReviewFile']) {
+    assertRefusedFor(addPdf(withLabel(acp, abstract, label)), label, label);
+  }
+});
+
+test('add refuses a run-together PDF that prints a label under its byline, spaced or run together', () => {
+  const plos = opening('synthetic-plos-glued-doi').lines;
+  const abstract = lineStarting(plos, 'Abstract');
+  for (const label of ['Supplementary Material', 'SupplementaryMaterial', 'OnlineAppendix', 'ResponsetoReviewers']) {
+    assertRefusedFor(addPdf(withLabel(plos, abstract, label)), label, label);
+  }
+});
+
+// Above the title a label is already read as the heading of a page that is no
+// work's own, and a label run together is read the same.
+test('add refuses a run-together PDF that prints a supplement\'s label, run together or not, above its title', () => {
+  const plos = opening('synthetic-plos-glued-doi').lines;
+  for (const label of ['Supplementary Information', 'SupplementaryInformation', 'PeerReviewFile', 'OnlineAppendix']) {
+    const r = addPdf(withLabel(plos, 1, label));
+    assert.equal(r.status, 2, `${label}: ${r.out}`);
+    assert.equal(r.entries.length, 0, `${label}: ${r.out}`);
+    assert.match(r.out, /whose title the PDF prints but not as its own/, `${label}: ${r.out}`);
+  }
+});
+
+// Where the PDF's own DOI and its title search both name the work, neither
+// route takes a supplement for it: the DOI is printed under the label, and
+// Crossref's title search finds the same work.
+test('add refuses a supplement whether a printed DOI or a title search finds the work', () => {
+  const head = ['Graph signals on sensor networks', 'Jane Roe, John Doe'];
+  const rest = ['Abstract', 'We study graph signals on sensor networks.'];
+  for (const label of ['Supplementary Material', 'Peer Review File', 'SupplementaryMaterial', 'Online Appendix']) {
+    for (const [route, extra] of [['a title search', []], ['a printed DOI', ['See also https://doi.org/10.0000/pensmith-two-line-short']]] as const) {
+      assertRefusedFor(addPdf([...head, label, ...rest, ...extra]), label, `${label}, ${route}, under the byline`);
+      assertRefusedFor(addPdf([head[0]!, label, head[1]!, ...rest, ...extra]), label, `${label}, ${route}, between the title and the byline`);
+    }
+  }
+  // The same page with no label is the work.
+  const control = addPdf([...head, ...rest]);
+  assert.equal(control.status, 0, control.out);
+  assert.equal(control.entries[0]!.DOI, '10.0000/pensmith-two-line-short');
+});
+
+// What a first page prints under its title that is no label of a supplement:
+// a footnote that its supplement is online, an abstract that starts under the
+// title with no label of its own, a contents entry.
+test('add still takes the PDF whose first page mentions its supplement without being one', () => {
+  const head = ['Graph signals on sensor networks', 'Jane Roe, John Doe'];
+  const cases: Array<[string, string[]]> = [
+    ['a footnote that its supplement is online', [...head, 'Supplementary Information The online version contains supplementary material.', 'Abstract', 'We study graph signals on sensor networks.']],
+    ['the same, run together', [...head, 'SupplementaryInformation', 'Theonlineversioncontainssupplementarymaterial.', 'Abstract', 'We study graph signals on sensor networks.']],
+    ['an abstract under the title with no label', [...head, 'Supporting information for the model comes from three sources and is given in the appendix of this paper.', 'We study graph signals on sensor networks.']],
+    ['a contents entry', [...head, 'Appendix A: Proofs', 'Abstract', 'We study graph signals on sensor networks.']],
+    ['an ACS marker before its label', [...head, '*S Supporting Information', 'Abstract', 'We study graph signals on sensor networks.']],
+  ];
+  for (const [what, lines] of cases) {
+    const r = addPdf(lines);
+    assert.equal(r.status, 0, `${what}: ${r.out}`);
+    assert.equal(r.entries[0]!.DOI, '10.0000/pensmith-two-line-short', what);
+  }
+});
