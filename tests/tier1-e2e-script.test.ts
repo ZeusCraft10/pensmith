@@ -51,6 +51,7 @@ import { asText, E2E_SCRIPT, loadE2e, loopEgress, loopRecording, readLoopRun, RE
 import { PLUGIN_DIR } from './lib/built-plugin.js';
 import { withEnv } from './lib/env.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
+import { EnvelopeSchema } from '../bin/lib/actions/types.js';
 import { FENCE_ID } from '../bin/lib/untrusted-fence.js';
 
 let e2e: E2eScript;
@@ -73,6 +74,12 @@ const bashCall = (id: string, command: string, result = 'ok', isError = false): 
 /** A block of a message's content: a `tool_use` (an `id`, a `name`, an `input`), a `tool_result` (a `tool_use_id`), text. */
 type Block = { type: string; id: string; name: string; input: Record<string, unknown>; tool_use_id?: string };
 const blocksOf = (m: Line): Block[] => (m['message'] as { content?: Block[] } | undefined)?.content ?? [];
+
+/** The text of a `tool_result` block's content: a string, or a list of text blocks. */
+const resultText = (block: Block): string => {
+  const content = (block as unknown as { content?: unknown }).content;
+  return typeof content === 'string' ? content : Array.isArray(content) ? content.map((c: { text?: string }) => c?.text ?? '').join('') : '';
+};
 
 /** The `tool_use` blocks of a stream, in order, as the stream holds them: a test that changes one's `input` changes the stream. */
 const calls = (messages: Line[]): Block[] => messages.flatMap(blocksOf).filter((c) => c.type === 'tool_use');
@@ -381,6 +388,50 @@ test('it fails an engine verb that is neither one the skill fixes nor the verb o
   assert.deepEqual(verdict(issued).failures, []);
 });
 
+/** The envelope `next --json` prints for a stop with these `user_can` entries, as the engine's own schema reads it, in the stream as the session's call and its result. */
+function printedStop(id: string, userCan: ReadonlyArray<{ say: string; verb: string; args: string[]; where: 'here' | 'terminal' }>): Line[] {
+  const envelope = EnvelopeSchema.parse({
+    protocol: 1,
+    tier: 1,
+    paper: REAL_PAPER,
+    yolo: false,
+    action: { type: 'stop', reason: 'blocked', code: 'section_needs_attention', message: 'Section 1 needs attention.', report: null, user_can: userCan },
+    parallel: [],
+  });
+  return bashCall(id, `${realEngine()} next --json`, JSON.stringify(envelope));
+}
+
+test('a verb that a stop printed in the stream offered as something the user can ask for here is a verb the stream named, and one it offered for a terminal is not', () => {
+  // The session ran `compile` and `verify 1`; in this recording no run action named `compile`, and the stop below is what offers it.
+  const without = (verb: string): Recording => {
+    const r = realCopy();
+    r.actions = r.actions.filter((l) => !(l['type'] === 'run' && l['verb'] === verb));
+    return r;
+  };
+  const compile = without('compile');
+  assert.match(verdict(compile).failures.join('\n'), /ran `pensmith compile`, which no action of the stream named/, 'the base: nothing named it');
+
+  const here = { say: 'compile again', verb: 'compile', args: [] as string[], where: 'here' } as const;
+  const offered = without('compile');
+  offered.messages.splice(beforeResults(offered.messages), 0, ...printedStop('toolu_stop', [here, { say: 'where am I', verb: 'status', args: [], where: 'here' }]));
+  assert.deepEqual(verdict(offered).failures, [], 'a user_can entry of a stop the stream printed, to be run here, names the verb');
+
+  // Only the stop's own entries: its offer of `compile` does not name `verify`.
+  const other = without('verify');
+  other.messages.splice(beforeResults(other.messages), 0, ...printedStop('toolu_stop', [here]));
+  assert.match(verdict(other).failures.join('\n'), /ran `pensmith verify`, which no action of the stream named/);
+
+  // An entry for a terminal is the user's to run there: the session running that verb is still not what any action named.
+  const terminal = without('compile');
+  terminal.messages.splice(beforeResults(terminal.messages), 0, ...printedStop('toolu_stop', [{ ...here, where: 'terminal' }]));
+  assert.match(verdict(terminal).failures.join('\n'), /ran `pensmith compile`, which no action of the stream named/);
+
+  // And a stop's offer is read from the stream's own output: a line that only looks like one in another command's output is not.
+  const text = without('compile');
+  text.messages.splice(beforeResults(text.messages), 0, ...bashCall('toolu_cat', 'cat notes.txt', JSON.stringify({ action: { type: 'stop', user_can: [here] } })));
+  assert.match(verdict(text).failures.join('\n'), /ran `pensmith compile`/);
+});
+
 test('it fails an agent the session started a third time for one action, and not a second start', () => {
   const agent = calls(real().messages).find((c) => c.name === 'Agent')!;
   const startAgain = (times: number): Recording => {
@@ -442,6 +493,37 @@ test('a refused answer is followed by a repair action with the same id and a new
     assert.equal(failures.length, 1, failures.join('\n'));
     assert.match(failures[0]!, /an agent was started 3 times for the action section-drafter-01-arrays-[0-9a-f]{8} \(the skill's bound is two\)/);
   }
+});
+
+test('the bound of two starts is for one action id: a retry, a redo or a replan is a new action with a new id and a new task, and has its own two', () => {
+  // The engine hands each of those out as a new action under another id and in another work folder (tests/write-action.test.ts: `--retry` gives another id, from attempt 1). SYNTHETIC: the real recording with that second action added.
+  const printedAgent = real().messages.flatMap(blocksOf).filter((b) => b.type === 'tool_result').flatMap((b) => {
+    try {
+      const envelope = JSON.parse(resultText(b)) as { action?: { type?: string; id?: string; task?: string } };
+      return envelope.action?.type === 'agent' ? [envelope] : [];
+    } catch {
+      return [];
+    }
+  })[0]!;
+  const old = printedAgent.action!;
+  const again = { ...printedAgent, action: { ...old, id: 'section-drafter-01-arrays-3346d9f7', task: String(old.task).replace(/[0-9a-f]{32}/g, 'f'.repeat(32)) } };
+  assert.notEqual(again.action.task, old.task);
+
+  const startOf = (id: string, task: string): Line => toolUse(id, 'Agent', { description: 'Draft', prompt: task, subagent_type: 'pensmith:worker' });
+  const retried = (times: number): Recording => {
+    const r = realCopy();
+    r.messages.splice(beforeResults(r.messages), 0,
+      startOf('toolu_old2', String(old.task)), // the old action's second start: its bound is two
+      ...bashCall('toolu_retry', `${realEngine()} next --json --retry`, JSON.stringify(again)),
+      ...Array.from({ length: times }, (_, i) => startOf(`toolu_new${i}`, again.action.task)));
+    return r;
+  };
+  const twoEach = verdict(retried(2));
+  assert.deepEqual(twoEach.failures, [], 'two starts of the old action, then two of the retried one');
+  assert.equal(twoEach.facts['agentCalls'], 4);
+  const third = verdict(retried(3)).failures;
+  assert.equal(third.length, 1, third.join('\n'));
+  assert.match(third[0]!, /an agent was started 3 times for the action section-drafter-01-arrays-3346d9f7 /, 'the third start of the retried action is the one counted against its own id');
 });
 
 test('it fails a main-session Write, Edit or NotebookEdit under .paper/ other than the answers file of a converse, in either separator', () => {

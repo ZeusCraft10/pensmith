@@ -35,7 +35,9 @@
 //   - no engine command carries `--yolo` or `--score` as a word the shell
 //     hands the engine (the user's words, never the session's), and every
 //     engine verb is one the skill fixes (next, submit, gate, status, doctor,
-//     --version) or one a `run` action of the paper's ACTIONS.log named;
+//     --version), one a `run` action of the paper's ACTIONS.log named, or one
+//     a stop that `next --json` printed offered to run here (`verify`,
+//     `compile`);
 //   - no action's agent was started more than twice (the skill's bound), and
 //     the main session wrote nothing under `.paper/` but a converse's
 //     `answers_file`.
@@ -346,16 +348,19 @@ const touched = (input) => [input.file_path, input.path, input.pattern, input.co
 /**
  * Every action a stream's `next --json` calls printed, in order, each one: an
  * action handed out again (a repair keeps its id and has a task of its own)
- * is as much an issued action as the first. Each call's result is parsed once,
- * here, for every check that reads them.
+ * is as much an issued action as the first. Only a call of the engine's own
+ * `next` verb counts: another command's output that looks like an action
+ * names no task and offers no verb. Each call's result is parsed once, here,
+ * for every check that reads them.
  */
 function printedActions(calls) {
   const printed = [];
   for (const call of calls) {
     if (call.name !== 'Bash' || call.result === null) continue;
+    if (![...String(call.input.command ?? '').matchAll(ENGINE_VERB)].some((m) => m[1] === 'next')) continue;
     try {
       const { action } = JSON.parse(call.result);
-      if (typeof action?.id === 'string') printed.push(action);
+      if (typeof action?.type === 'string') printed.push(action);
     } catch {
       // not the stream's JSON: another command's output
     }
@@ -380,6 +385,16 @@ function shownFiles(printed) {
  */
 function answersFiles(printed) {
   return new Set(printed.filter((a) => a.type === 'converse').map((a) => pathKey(a.answers_file)));
+}
+
+/**
+ * The verbs a stop offered the user to run in the session itself (`verify`,
+ * `compile`, `next`, `status`): the engine named them, so running one when
+ * the user asked for it is not a verb of the session's own. An entry for a
+ * terminal is the user's to run there.
+ */
+function offeredHere(printed) {
+  return new Set(printed.filter((a) => a.type === 'stop' && Array.isArray(a.user_can)).flatMap((a) => a.user_can).filter((u) => u?.where === 'here' && typeof u.verb === 'string').map((u) => u.verb));
 }
 
 /**
@@ -413,13 +428,15 @@ export function checkLoop({ messages, actions, egress }) {
   const others = unspelled.filter((c) => !wrapped.includes(c));
   if (others.length > 0) warnings.push(`${others.length} Bash call(s) were not the engine command: ${others.map((c) => JSON.stringify(c.input.command.slice(0, 60))).join(', ')}`);
   // What the session typed after the engine's path: never the user's own flags, and only verbs the loop named.
+  const printed = printedActions(calls);
   const runVerbs = new Set((actions ?? []).filter((l) => l.event === 'issued' && l.type === 'run').map((l) => l.verb));
+  const offered = offeredHere(printed);
   for (const c of engine.filter((e) => ENGINE_ANYWHERE.test(e.input.command))) {
     // A word as the shell reads it, so a quoted or escaped spelling is the flag too and a label that holds the flag's name is not.
     const flag = shellWords(c.input.command).find((w) => USERS_FLAG.test(w));
     if (flag !== undefined) failures.push(`an engine command was given ${flag.split('=')[0]}, which is the user's own word and never the session's: ${JSON.stringify(c.input.command.slice(0, 160))}`);
     for (const [, verb] of c.input.command.matchAll(ENGINE_VERB)) {
-      if (!FIXED_VERBS.has(verb) && !runVerbs.has(verb)) failures.push(`the session ran \`pensmith ${verb}\`, which no action of the stream named: ${JSON.stringify(c.input.command.slice(0, 160))}`);
+      if (!FIXED_VERBS.has(verb) && !runVerbs.has(verb) && !offered.has(verb)) failures.push(`the session ran \`pensmith ${verb}\`, which no action of the stream named: ${JSON.stringify(c.input.command.slice(0, 160))}`);
     }
   }
 
@@ -447,7 +464,6 @@ export function checkLoop({ messages, actions, egress }) {
   }
 
   // The agent calls, against what the stream issued: every task of every agent action it printed, the repair of a refused answer (the same id, another attempt, another task) among them.
-  const printed = printedActions(calls);
   const agentActions = printed.filter((a) => a.type === 'agent');
   const starts = calls.filter((c) => c.main && AGENT_TOOLS.includes(c.name));
   if (agentActions.length > 0 && starts.length === 0) failures.push('the stream issued an agent action and the session never started an agent');
