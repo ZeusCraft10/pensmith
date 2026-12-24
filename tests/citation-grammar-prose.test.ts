@@ -60,7 +60,11 @@ test('code: an unclosed fence is text, and an opening fence needs a valid info s
   assert.deepEqual(keys('```R``` is a language [@a] and more ```x [@b]```.\n'), ['a']);
   assert.deepEqual(keys('```R```\nfoo [@a]\n```\n\nafter [@b]\n'), ['a', 'b']);
   assert.deepEqual(keys('~~~ R`x\nfoo [@a]\n~~~\n'), ['a'], 'no backtick in the info string, even after tildes');
-  assert.deepEqual(keys('```{r, echo=FALSE}\nfoo [@a]\n```\n'), ['a'], 'not a fence: one inline code span to Pandoc, across lines, so prose here');
+  // Not a fence, and one inline code span to Pandoc, across lines. It is code
+  // where it surely opens a block and closes in it, and prose elsewhere.
+  assert.deepEqual(keys('```{r, echo=FALSE}\nfoo [@a]\n```\n'), []);
+  assert.deepEqual(keys('Some text.\n```{r, echo=FALSE}\nfoo [@a]\n```\n'), ['a']);
+  assert.deepEqual(keys('```{r, echo=FALSE}\nfoo\n\nbar [@a]\n```\n'), ['a']);
   for (const open of ['```', '``` python', '```python {.x}', '```{.python}', '``` {.python .num}', '~~~R~~~', '```{=latex}', '```\tpython']) {
     const close = open.startsWith('~') ? '~~~' : '```';
     assert.deepEqual(keys(`${open}\nfoo [@a]\n${close}\n`), [], open);

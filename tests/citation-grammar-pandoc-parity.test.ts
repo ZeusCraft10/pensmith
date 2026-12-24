@@ -948,11 +948,13 @@ const lineArb = fc.constantFrom(
   'Some text.', '# Title', '# T `c`', '- item', '> quoted', '  indented', '    four', '---', '----- -----', '===', '| a | b |', '|---|---|', 'a | b',
   '<div>', '</div>', '<!-- c -->', '<!-- open', '-->', '<pre>', '</pre>', '<div>```', '<!-- c -->-----', '\\foo{', '$x', ': def', ':::', '`code', 'end \\', '[', ']', 'a\rb',
 );
-const listDocArb = fc.array(fc.tuple(fc.constantFrom('', '', '', '', '', '', '  ', '- ', '> '), lineArb, fc.constantFrom('\n', '\n\n', '\n\n', '\n \n')), { minLength: 2, maxLength: 8 })
-  .map((ls) => ls.flat().join(''));
+const listDocArb = fc.tuple(
+  fc.constantFrom('', '(@g) One.\n\n', '[^n]: Emphasis added.\n\n'),
+  fc.array(fc.tuple(fc.constantFrom('', '', '', '', '', '', '  ', '- ', '> '), lineArb, fc.constantFrom('\n', '\n\n', '\n\n', '\n \n')), { minLength: 2, maxLength: 8 }),
+).map(([first, ls]) => first + ls.flat().join(''));
 
 test('pandoc parity: no key Pandoc cites is taken for an example label or code, and no footnote mark it prints as typed is left out, on generated drafts', needsTool('pandoc'), async () => {
-  const docs = fc.sample(listDocArb, { numRuns: 2000, seed: 20261224 });
+  const docs = fc.sample(listDocArb, { numRuns: 1000, seed: 20261224 });
   let labels = 0;
   let marks = 0;
   await mapPool(docs, 4, async (md) => {

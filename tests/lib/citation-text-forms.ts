@@ -86,6 +86,10 @@ export const KEYS_THAT_ONLY_LOOK_DEFINED: readonly Form[] = [
   ["a pipe table's header", `(@g) The | cat\n---|---\na | b\n\n${REFERS}`],
   ['a definition list whose later term it is', `Term\n:   text\n\n(@g) The cat\n:   sat.\n\n${REFERS}`],
   ["a paragraph's line", `Text\n(@g) The cat sat.\n\n${REFERS}`],
+  ["a note's line", `[^1]: A note.\n(@g) The cat sat.\n\n${REFERS}`],
+  ['a line in code', `x \`a\n# T\n(@g) y\` z\n\n${REFERS}`],
+  ['a line below a fence whose closer is indented too far', `${FENCE}\nx\n    ${FENCE}\n\n(@g) The cat sat.\n\n${FENCE}\n\n${REFERS}`],
+  ['a line below a fence that opens in code', `x \`a\n${FENCE}\nb\` c\n${FENCE}\n\n(@g) The cat sat.\n\n${FENCE}\n\n${REFERS}`],
   ['a line under a no-break space', `\u00a0\n(@g) The cat sat.\n\n${REFERS}`],
   ['a line under a form feed', `\f\n(@g) The cat sat.\n\n${REFERS}`],
   ['a line after a no-break space', `\u00a0(@g) The cat sat.\n\n${REFERS}`],
@@ -222,6 +226,8 @@ export const NOTE_MARKS_PRINTED: readonly Form[] = [
   ["a mark in a note's text", `A note.[^a]\n\n[^a]: ${MARKED}\n\n${NOTE}\n`],
   ["a mark in a note's second paragraph", `A note.[^a]\n\n[^a]: Text.\n\n    ${MARKED}\n\n${NOTE}\n`],
   ['an escaped mark', `${MARKED.replace('[^not]', '\\[^not]')}\n\n${NOTE}\n`],
+  ['a mark in code', `${MARKED.replace('[^not]', '`[^not]`')}\n\n${NOTE}\n`],
+  ['a mark in a formula', `${MARKED.replace('[^not]', ' $x[^not]$')}\n\n${NOTE}\n`],
 ];
 
 /** Drafts whose mark Pandoc reads as a note's and the grammar cannot be sure of, so the quotation is read with the mark in it, which blocks. */
@@ -231,6 +237,10 @@ export const NOTE_MARKS_KEPT: readonly Form[] = [
   ['a definition in a list item', `${MARKED}\n\n- An item.\n\n  ${NOTE}\n`],
   ['an empty definition', `${MARKED}\n\n[^not]:\n    Emphasis added.\n`],
   ['a mark inside a word', `${MARKED.replace('by[^not]', 'b[^not]y')}\n\n${NOTE}\n`],
+  ['a mark in a superscript', `${MARKED.replace('[^not]', '^[^not]^')}\n\n${NOTE}\n`],
+  ['a mark in brackets', `${MARKED.replace('[^not]', '[[^not]]')}\n\n${NOTE}\n`],
+  ['a mark with a bracket after it', `${MARKED.replace('[^not]', '[^not](a)')}\n\n${NOTE}\n`],
+  ["a mark in a table's cell", `| a |\n|---|\n| ${MARKED} |\n\n${NOTE}\n`],
   ['a mark in an inline note', `A note.^[${MARKED}]\n\n${NOTE}\n`],
   ['a mark below a tag that does not end on its line', `x <y and more\n\n${MARKED}\n\n${NOTE}\n`],
 ];
