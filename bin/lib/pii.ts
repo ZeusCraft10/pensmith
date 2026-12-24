@@ -262,15 +262,19 @@ const NAME_INITIAL_ONLY = /^\p{Lu}\.$/u;
 // years (student 2023 2024, passport 2019-2020). A hash or an identifier longer
 // than 12 characters is not an ID number. Labelled only: an unlabelled number
 // is not recognised.
-// The label `ID` is read only in capitals: written `id` it is the name of an
-// engine identifier (run id abc12345, section id 12345678), which the session
-// log writes in prose and which is not a person's number. `student`,
-// `passport`, `NHS` and the words after them are read in any case, and
-// `student` may be followed by `id` in any case (student id 12345678).
-// JavaScript has no case-insensitive group, so a word is written as classes.
+// The label is read in any case: `ID`, `Id` and `id` (a header line on a pasted
+// assignment sheet reads `Id: 20231234`), `student`, `passport` and `NHS`, and
+// `student` may be followed by `id` (student id 12345678). Written `Id` or `id`
+// it is not a label after run, section, action or session: those are the
+// engine's own identifiers (run id abc12345, action id a1b2c3d4e5f6), which the
+// session log writes in prose and which are not a person's number. `ID` in
+// capitals is always a label. JavaScript has no case-insensitive group, so a
+// word is written as classes.
 const anyCase = (word: string): string =>
   [...word].map((c) => (c.toLowerCase() === c.toUpperCase() ? c : `[${c.toUpperCase()}${c.toLowerCase()}]`)).join('');
-const ID_LABEL = String.raw`(?:${anyCase('student')}(?:[ ][Ii][Dd])?|ID|${anyCase('passport')}|${anyCase('nhs')})`;
+const ID_ENGINE_NOUN = String.raw`(?:${['run', 'section', 'action', 'session'].map(anyCase).join('|')})`;
+const ID_LABEL =
+  String.raw`(?:${anyCase('student')}(?:[ ][Ii][Dd])?|ID|(?<!(?<![\p{L}\p{N}_])${ID_ENGINE_NOUN}[ ])[Ii]d|${anyCase('passport')}|${anyCase('nhs')})`;
 const ID_WORD = String.raw`(?:[ ](?:${anyCase('number')}|${anyCase('no')}\.?|${anyCase('num')}\.?))?`;
 const ID_YEAR = String.raw`(?:19|20)\d{2}`;
 const RE_ID_LABELLED = new RegExp(

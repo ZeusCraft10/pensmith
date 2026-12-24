@@ -259,6 +259,8 @@ test('classifyPii: runs of a single pattern\'s own pieces finish inside the time
     ['an exit prefix and dashes', '0044-'.repeat(2_000)],
     ['numbers joined by dashes', '020-7946-0958-'.repeat(700)],
     ['stray groups before numbers', '0412 020 7946 0958 '.repeat(500)],
+    ['a lower-case label and an engine noun', 'run id '.repeat(1_400)],
+    ['a bare lower-case label', 'id '.repeat(3_300)],
   ];
   for (const [what, text] of runs) {
     const ms = timed(text);

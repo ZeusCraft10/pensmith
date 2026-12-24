@@ -88,3 +88,19 @@ test('every phone number PRIVACY.md gives as an example is read whole', () => {
     assert.deepEqual(found.map((m) => [m.kind, m.raw]), [['PHONE', example]], example);
   }
 });
+
+test('PRIVACY.md says which spellings of the ID label are read, and what is left alone', () => {
+  const text = flat(read('PRIVACY.md'));
+  const at = text.indexOf('Labelled ID numbers:');
+  assert.ok(at >= 0, 'PRIVACY.md describes labelled ID numbers');
+  const bullet = text.slice(at, text.indexOf('Personal names:', at));
+  for (const label of ['ID', 'Id', 'id']) {
+    assert.ok(bullet.includes(`\`${label}\``), `PRIVACY.md names the label ${label}: ${bullet}`);
+    assert.deepEqual(classifyPii(`${label}: 20231234`).map((m) => [m.kind, m.raw]), [['ID', '20231234']], label);
+  }
+  // The engine's own identifiers are left alone, as the bullet says.
+  for (const noun of ['run', 'section', 'action', 'session']) {
+    assert.ok(bullet.includes(`\`${noun}\``), `PRIVACY.md names ${noun}: ${bullet}`);
+    assert.deepEqual(classifyPii(`the ${noun} id abc12345 failed`), [], noun);
+  }
+});

@@ -130,6 +130,11 @@ const _POSITIVES_RAW = [
   { input: 'Library card ID #A00123456 issued.', kind: 'ID', raw: 'A00123456' },
   { input: 'Her student id 12345678 is on the form.', kind: 'ID', raw: '12345678' },
   { input: 'Student ID 2023 4567 is on the form.', kind: 'ID', raw: '2023 4567' },
+  // The label is read in any case: a header line on a pasted assignment sheet is written `Id: 20231234`.
+  { input: 'id: 12345678 is on the form.', kind: 'ID', raw: '12345678' },
+  { input: 'Id 12345678 is on the form.', kind: 'ID', raw: '12345678' },
+  { input: 'Header line Id: 20231234 in the sheet.', kind: 'ID', raw: '20231234' },
+  { input: 'My id 20231234 is on the form.', kind: 'ID', raw: '20231234' },
   // DATE: a day, a month name and a four-digit year.
   { input: 'Born on 12 March 2004 in Leeds.', kind: 'DATE', raw: '12 March 2004' },
   { input: 'Due 3rd of May 2025 at noon.', kind: 'DATE', raw: '3rd of May 2025' },
@@ -180,9 +185,12 @@ export const NEGATIVES: NegativeCase[] = [
   // Words that look like a label (id, student, passport), and numbers that are years.
   { input: 'The student 2023 2024 cohort was larger.', reason: 'two years after student are not an ID number' },
   { input: 'The passport 2019-2020 scheme closed.', reason: 'a range of years after passport is not an ID number' },
-  { input: 'Run id abc12345 failed twice.', reason: 'id in lower case is an engine identifier, not an ID number' },
-  { input: 'The action id a1b2c3d4e5f6 was logged.', reason: 'id in lower case is an engine identifier, not an ID number' },
-  { input: 'The section id 12345678 was logged.', reason: 'id in lower case is an engine identifier, not an ID number' },
+  { input: 'Run id abc12345 failed twice.', reason: 'id after run, section or action is an engine identifier, not an ID number' },
+  { input: 'The action id a1b2c3d4e5f6 was logged.', reason: 'id after run, section or action is an engine identifier, not an ID number' },
+  { input: 'The section id 12345678 was logged.', reason: 'id after run, section or action is an engine identifier, not an ID number' },
+  { input: 'The section Id 12345678 was logged.', reason: 'id after section is an engine identifier, not an ID number' },
+  { input: 'The session id 20231234 was logged.', reason: 'id after session is an engine identifier, not an ID number' },
+  { input: 'The run Id abc12345 failed twice.', reason: 'id after run is an engine identifier, not an ID number' },
 
   // Words in capitals that are verdicts or the headings of an assignment.
   { input: 'FABRICATED MIS-CITED sources stop the export.', reason: 'two verdict words in capitals are not a name' },
