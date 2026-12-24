@@ -172,11 +172,79 @@ const DEFINITION_LINES: ReadonlyArray<readonly [string, string, boolean]> = [
   // The export reads a draft with raw TeX off, so a command is text, and a `[^a]:` line under it is read as under text.
   ['under a TeX command', 'A.[^a]\n\n\\vspace{1cm}\n[^a]: x [@k].\n', false],
   ['under a TeX command, in front of a quoted definition', 'A.[^a]\n\n\\newpage\n> [^a]: x [@k].\n', false],
+  // An empty list marker whose text stands on the line under it: the definition runs on from that text.
+  ['under a bullet whose text is indented on the next line', 'A.[^a]\n\n-\n    text\n[^a]: x [@k].\n', false],
+  ['under a numbered marker whose text is indented on the next line', 'A.[^a]\n\n1.\n    text\n[^a]: x [@k].\n', false],
+  ['under a lettered marker whose text is indented on the next line', 'A.[^a]\n\n(a)\n    text\n[^a]: x [@k].\n', false],
+  ['under a bullet whose text a tab indents on the next line', 'A.[^a]\n\n-\n\ttext\n[^a]: x [@k].\n', false],
+  ['under an indented bullet text that runs over two lines', 'A.[^a]\n\n-\n    text\nmore\n[^a]: x [@k].\n', false],
+  ['under an indented bullet text, with another definition under it', 'A.[^a]\n\n-\n    text\n[^b]: y\n[^a]: x [@k].\n', false],
+  // An ordinal marker over a line of equals signs is a heading.
+  ['under a number over equals signs', 'A.[^a]\n\n1.\n===\n[^a]: x [@k].\n', true],
+  ['under a number and parenthesis over equals signs', 'A.[^a]\n\n1)\n===\n[^a]: x [@k].\n', true],
+  ['under a bracketed letter over equals signs', 'A.[^a]\n\n(a)\n===\n[^a]: x [@k].\n', true],
+  ['under a capital letter over equals signs', 'A.[^a]\n\nA.\n===\n[^a]: x [@k].\n', true],
+  ['under a roman numeral over equals signs', 'A.[^a]\n\ni.\n===\n[^a]: x [@k].\n', true],
+  ['under a hash marker over equals signs', 'A.[^a]\n\n#.\n===\n[^a]: x [@k].\n', true],
+  ['under a bullet over equals signs', 'A.[^a]\n\n-\n===\n[^a]: x [@k].\n', false],
+  // A div's fence that stands in from the margin.
+  ['under a div whose closing fence is indented', 'A.[^a]\n\n::: note\nx\n  :::\n[^a]: x [@k].\n', false],
+  ['under a div whose opening fence is indented', 'A.[^a]\n\n ::: note\nx\n:::\n[^a]: x [@k].\n', false],
+  // A tag under a bare label is no address of the label.
+  ['under a label and a line that opens with a tag', 'A.[^a]\n\n[j]:\n<b>x</b>\n[^a]: x [@k].\n', false],
+  ['under a label and a line that opens with an ins tag', 'A.[^a]\n\n[j]:\n<ins>x</ins>\n[^a]: x [@k].\n', false],
+  ['under a label and its address on the next line', 'A.[^a]\n\n[j]:\nhttp://x.org\n[^a]: x [@k].\n', true],
+  ['under a label and a bracketed address on the next line', 'A.[^a]\n\n[j]:\n<http://x.org>\n[^a]: x [@k].\n', true],
+  ['under a label and a word on the next line', 'A.[^a]\n\n[j]:\nsome\n[^a]: x [@k].\n', true],
+  // A multiline table that lines of dashes hold open takes these layouts into a cell.
+  ['in a table that a line of dashes and a tab opens, under a number over equals signs',
+    'A.[^a]\n\n-----\t\ncell\n\nplain\n\n1.\n===\n[^a]: x [@k].\n\n-----\n', false],
+  ['under a bullet\'s text, after a line of dashes and a tab', 'A.[^a]\n\n-----\t\ncell\n\n# H\n\n-\n    text\n[^a]: x [@k].\n', true],
+  ['in a table that lines of dashes hold in a draft with carriage returns',
+    'A.[^a]\r\n\r\n-----\r\ncell\r\n\r\nplain\r\n\r\n1.\r\n===\r\n[^a]: x [@k].\r\n\r\n-----\r\n', false],
+  // List items around an empty marker.
+  ['under a marker after an indented number and its text', 'A.[^a]\n\n   2.\n  text\n    *\n[^a]: x [@k].\n', false],
+  ['under an indented marker after a numbered item', 'A.[^a]\n\n   -\n2. b\n    -\n[^a]: x [@k].\n', false],
+  ['under two numbers and two markers', 'A.[^a]\n\n1.\n2. b\n   2.\n    -\n[^a]: x [@k].\n', false],
+  ['under an indented marker after bullets', 'A.[^a]\n\n1.\n- b\n- b\n   -\n[^a]: x [@k].\n', false],
+  ['under markers after a quoted line', 'A.[^a]\n\n-\n> q\n  1.\n  -\n[^a]: x [@k].\n', false],
+  ['under indented code after a bullet', 'A.[^a]\n\n-\n2. b\n-\n    code\n[^a]: x [@k].\n', true],
+  ['under text after a marker under an item\'s text', 'A.[^a]\n\n-\n  text\n    *\n    text\n[^a]: x [@k].\n', false],
+  ['under two markers after an item\'s text', 'A.[^a]\n\n-\n  text\n  1.\n  -\n[^a]: x [@k].\n', false],
+  ['under a number after a nested item\'s text', 'A.[^a]\n\n1.\n  -\n  text\n1.\n[^a]: x [@k].\n', false],
+  ['under a plus after a nested item\'s text', 'A.[^a]\n\n1.\n  -\n  text\n  +\n[^a]: x [@k].\n', false],
+  ['under a second number over equals signs, past a blank line', 'A.[^a]\n\n1. a\n\n2.\n===\n[^a]: x [@k].\n', false],
+  ['under a third number over equals signs', 'A.[^a]\n\n1. a\n2. b\n\n3.\n===\n[^a]: x [@k].\n', false],
+  ['under a number over equals signs after an item with indented text', 'A.[^a]\n\n1.\n    text\n\n2.\n===\n[^a]: x [@k].\n', false],
+  ['under a number over equals signs right after a number', 'A.[^a]\n\n1.\n1.\n===\n[^a]: x [@k].\n', false],
+  ['under a number over equals signs a blank line after a number', 'A.[^a]\n\n1.\n\n1.\n===\n[^a]: x [@k].\n', false],
+  ['under a roman numeral over equals signs right after one', 'A.[^a]\n\ni.\ni.\n===\n[^a]: x [@k].\n', false],
+];
+
+// Drafts noteBodies is known to read otherwise than Pandoc: each states Pandoc's reading. A form the reader
+// learns moves to the table above.
+const READ_OTHERWISE: ReadonlyArray<readonly [string, string, boolean]> = [
 ];
 
 for (const [where, md, isNote] of DEFINITION_LINES) {
   test(`noteBodies: a definition ${where} is ${isNote ? 'a note' : 'a line of the paragraph above it'}`, () => {
     assert.equal(noteBodies(md).some((n) => n.label === 'a'), isNote, md);
+  });
+}
+
+// Under a listed layout an indented definition of the same label makes the `[^a]:` line that label's mark, so
+// the label keeps its note.
+const DEFINED_AFTER: ReadonlyArray<readonly [string, string]> = [
+  ['a bullet\'s text', 'A.[^a]\n\n-\n    text\n[^a]: x [@k].\n\n    [^a]: real\n'],
+  ['a number\'s text, a tab in', 'A.[^a]\n\n1.\n    text\n[^a]: x [@k].\n\n\t[^a]: real\n'],
+];
+
+for (const [where, md] of DEFINED_AFTER) {
+  test(`noteBodies: a label defined again, indented, after ${where} keeps its note`, () => {
+    assert.ok(noteBodies(md).some((n) => n.label === 'a'), md);
+  });
+  test(`Pandoc prints the indented definition after ${where} as that label's note`, needsTool('pandoc'), () => {
+    assert.match(JSON.stringify(pandocAst(md.replace('[@k]', 'k'))), /"t":"Note".*"c":"real"/, md);
   });
 }
 
@@ -191,5 +259,13 @@ for (const [where, md] of DEFINITION_LINES) {
   test(`noteBodies reads a definition ${where} as Pandoc does`, needsTool('pandoc'), () => {
     const notes = (JSON.stringify(pandocAst(md.replace('[@k]', 'k').replace('[@j]', 'j'))).match(/"t":"Note"/g) ?? []).length;
     assert.equal(notes, noteBodies(md).filter((n) => n.at >= 0).length, md);
+  });
+}
+
+for (const [where, md, isNote] of READ_OTHERWISE) {
+  test(`noteBodies reads a definition ${where} otherwise than Pandoc`, needsTool('pandoc'), () => {
+    const notes = (JSON.stringify(pandocAst(md.replace('[@k]', 'k'))).match(/"t":"Note"/g) ?? []).length;
+    assert.equal(notes > 0, isNote, md);
+    assert.equal(noteBodies(md).some((n) => n.label === 'a'), !isNote, md);
   });
 }
