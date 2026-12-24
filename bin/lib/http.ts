@@ -266,7 +266,11 @@ export class HttpDeadlineError extends Error {
   }
 }
 
-/** A response body grew past the size the request allowed. */
+/**
+ * A response was refused for its size: its head declared more than the request
+ * allowed, or its body grew past it. The server answered, so a request that
+ * is billed (a model's) may have been worked on (see mayHaveReachedServer).
+ */
 export class ResponseTooLargeError extends Error {
   readonly code = 'PENSMITH_HTTP_TOO_LARGE';
   readonly limitBytes: number;
@@ -389,18 +393,22 @@ function provablyNotSent(err: unknown): boolean {
 
 /**
  * Whether the request `err` ended may have reached the server with no answer
- * back: the connection broke or the deadline passed after it was sent, a
- * server answered with a 5xx it may have sent after working on the request,
+ * back that could be used: the connection broke or the deadline passed after
+ * it was sent, a server answered with a 5xx it may have sent after working on
+ * the request, or answered with more than was allowed (ResponseTooLargeError),
  * or a retry of such a request was refused. A provider may bill such a
- * request. A retry that was refused (RequestNotResentError) proves nothing by
- * itself: it says what stopped the first try, and that failure is judged as
- * any other, so a request that never left is not charged, and one that may
- * have left, whatever the failure, still is.
+ * request. Only callers whose request is billed ask: a registry lookup or a
+ * PDF refused for its size is not charged. A retry that was refused
+ * (RequestNotResentError) proves nothing by itself: it says what stopped the
+ * first try, and that failure is judged as any other, so a request that never
+ * left is not charged, and one that may have left, whatever the failure,
+ * still is.
  */
 export function mayHaveReachedServer(err: unknown): boolean {
   return causeChain(err).some((e) => {
     if (e instanceof RequestNotResentError) return !provablyNotSent(e.cause);
     return e instanceof ServerAnsweredError
+      || e instanceof ResponseTooLargeError
       || (e instanceof HttpDeadlineError && e.mayHaveReachedServer)
       || hasCode(e, SENT_THEN_BROKEN_CODES);
   });
@@ -1725,7 +1733,8 @@ function cappedStream(body: Dispatcher.ResponseData['body'], url: string, limit:
  * applies to a POST: once a request may have reached the server and got no
  * answer (its deadline passed, or the connection broke after it was sent), or
  * a server answered it with a 5xx (the SDK would send it again, and the server
- * may have worked on it), this fetch refuses to send it again
+ * may have worked on it) or with a head that declares more than the size limit,
+ * this fetch refuses to send it again
  * (RequestNotResentError, and `x-should-retry: false` on the answer, which the
  * SDK obeys before its status rules), so an SDK retry cannot start a second
  * billed generation. A 529 says the server was too busy to start, so it keeps
@@ -1799,7 +1808,13 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
       discardBody(resBody);
       return new Response(null, { status: statusCode, headers: responseHead });
     }
-    assertDeclaredLength(rh, resBody, url, opts.maxBodyBytes);
+    try {
+      assertDeclaredLength(rh, resBody, url, opts.maxBodyBytes);
+    } catch (e) {
+      // The server answered, so a POST of it may have been worked on: it is not sent again.
+      if (mustNotResend(e, method)) unanswered = { failure: e };
+      throw e;
+    }
     return new Response(cappedStream(resBody, url, opts.maxBodyBytes), {
       status: statusCode,
       headers: responseHead,

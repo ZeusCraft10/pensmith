@@ -15,6 +15,7 @@
 
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
 import { createServer as createRawServer, type AddressInfo, type Socket } from 'node:net';
@@ -24,7 +25,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MockAgent, setGlobalDispatcher, getGlobalDispatcher, type Dispatcher } from 'undici';
 import { complete, _setGeneratorForTest, ProviderError } from '../bin/lib/anthropic.js';
-import { chokepointFetch, fetch as httpFetch, mayHaveReachedServer, RequestNotResentError, ServerAnsweredError } from '../bin/lib/http.js';
+import { chokepointFetch, fetch as httpFetch, mayHaveReachedServer, RequestNotResentError, ResponseTooLargeError, ServerAnsweredError } from '../bin/lib/http.js';
 import { anthropicGenerator } from '../bin/lib/generators/anthropic.js';
 import { openAiGenerator } from '../bin/lib/generators/openai.js';
 import { scoreHonestyWithOptions } from '../bin/lib/honesty.js';
@@ -63,13 +64,29 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-type Failure = 'reset' | 'stall-after-head' | 'close-after-head' | 500 | 502 | 503 | 504 | 520 | 524;
+type Failure = 'reset' | 'stall-after-head' | 'close-after-head' | 'declared-too-large' | 'body-past-the-cap' | 500 | 502 | 503 | 504 | 520 | 524;
+
+/** One mebibyte of server-sent-event comment lines, which a stream reader skips. */
+const COMMENT_MIB = Buffer.from(`: ${'x'.repeat(1021)}\n`.repeat(1024));
+
+/** Send `res` more than the 32 MiB a model answer may have, in chunks and with no length declared. */
+async function sendPastTheCap(res: ServerResponse): Promise<void> {
+  res.on('error', () => { /* the client hangs up on a body it refuses */ });
+  const closed = new Promise<void>((r) => res.once('close', r));
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  for (let sent = 0; sent < 34 && !res.destroyed; sent += 1) {
+    if (!res.write(COMMENT_MIB)) await Promise.race([once(res, 'drain'), closed]);
+  }
+  if (!res.destroyed) res.end();
+}
 
 /**
  * A local server that reads each request's whole body and then fails as
  * `failure` says, counting the requests: it hangs up, answers with that
- * status, or sends the head of a 200 answer and then stalls or hangs up
- * (the head is on the wire first). `fn` gets its base URL.
+ * status, sends the head of a 200 answer and then stalls or hangs up (the
+ * head is on the wire first), or sends a 200 answer that is larger than a
+ * model answer may be, by the length its head declares or by the body that
+ * follows it. `fn` gets its base URL.
  */
 async function failingServer<T>(failure: Failure, fn: (base: string, hits: () => number) => Promise<T>, errorType = 'api_error'): Promise<T> {
   let hits = 0;
@@ -79,6 +96,15 @@ async function failingServer<T>(failure: Failure, fn: (base: string, hits: () =>
       hits += 1;
       if (failure === 'reset') {
         req.socket.destroy();
+        return;
+      }
+      if (failure === 'declared-too-large') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'content-length': '99999999999' });
+        res.flushHeaders();
+        return;
+      }
+      if (failure === 'body-past-the-cap') {
+        void sendPastTheCap(res);
         return;
       }
       if (failure === 'stall-after-head' || failure === 'close-after-head') {
@@ -257,6 +283,112 @@ test('an Anthropic connection that closes after its head, with no event, is sent
   const rows = costRows(root);
   assert.equal(rows.length, 1, JSON.stringify(rows));
   assert.equal(rows[0]!['estimated'], true);
+});
+
+// A server that read the request and answered 200, whose answer pensmith then
+// refuses for its size, may have worked on the request and billed it: the
+// refusal says nothing of what it used. It is not sent again, whether the head
+// declares a length past the cap or a body with none grows past it, and the
+// call is charged its estimate. (The Anthropic SDK sent such a request three
+// times, and nothing was charged for any of them.)
+const GENERATORS = {
+  Anthropic: (base: string) => anthropicGenerator({ apiKey: 'sk-ant-test', baseUrl: base }),
+  'OpenAI-compatible': (base: string) => openAiGenerator({ apiKey: 'sk-openai-test', baseUrl: `${base}/v1` }),
+} as const;
+
+for (const [name, generator] of Object.entries(GENERATORS)) {
+  for (const failure of ['declared-too-large', 'body-past-the-cap'] as const) {
+    const what = failure === 'declared-too-large' ? 'whose head declares more than a model answer may have' : 'whose body grows past what a model answer may have';
+    test(`an ${name} answer ${what} is sent once, and charged its estimate`, async () => {
+      await failingServer(failure, async (base, hits) => {
+        _setGeneratorForTest(generator(base));
+        await assert.rejects(complete(ASK), (e: unknown) => {
+          assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+          assert.match(e.message, /larger than 33554432 bytes/, 'it says why the answer was refused');
+          assert.match(e.message, /not sent again/, e.message);
+          assert.match(e.message, /may still be billed/, e.message);
+          assert.match(e.message, /counted in \.paper\/COSTS\.jsonl/);
+          assert.doesNotMatch(e.message, /could not reach/, 'the server was reached');
+          assert.equal(e.mayHaveBilled, true);
+          return true;
+        });
+        assert.equal(hits(), 1, 'one billed generation was asked for');
+      });
+      const rows = costRows(root);
+      assert.equal(rows.length, 1, JSON.stringify(rows));
+      assert.equal(rows[0]!['estimated'], true);
+      assert.equal(rows[0]!['outputTokens'], 10_000, 'the write role\'s expected output');
+    });
+  }
+}
+
+test('a POST whose answer is refused for the length its head declares is marked as one that may be billed, and a second ask of it is refused', async () => {
+  let hits = 0;
+  const server = createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      hits += 1;
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': '5000' });
+      res.flushHeaders();
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    await withNetworkEnv({ NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }, async () => {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/messages`;
+      const f = chokepointFetch({ source: 'generic', purpose: 'model', timeoutMs: 5_000, maxBodyBytes: 100, untrusted: false });
+      const first = await f(url, { method: 'POST', body: '{}' }).then(() => null, (e: unknown) => e);
+      assert.ok(first instanceof ResponseTooLargeError, `got ${String(first)}`);
+      assert.equal(mayHaveReachedServer(first), true, 'the server answered it, so it may be billed');
+      const again = await f(url, { method: 'POST', body: '{}' }).then(() => null, (e: unknown) => e);
+      assert.ok(again instanceof RequestNotResentError, `got ${String(again)}`);
+      assert.equal(again.cause, first);
+      assert.equal(mayHaveReachedServer(again), true);
+      assert.equal(hits, 1, 'the second ask never left');
+    });
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+// Only a model's request is billed. A registry's answer or a PDF that is
+// refused for its size is a failed lookup: it is sent no differently, and
+// nothing is charged.
+test('a GET whose answer is refused for its size is a failed lookup: asked as before, refused with the same error, and charged nothing', async () => {
+  let hits = 0;
+  const server = createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      hits += 1;
+      res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': '5000' });
+      res.flushHeaders();
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    await withNetworkEnv({ NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }, async () => {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/paper.pdf`;
+      // The SDK's fetch: a GET may be asked again, so the second ask reaches the server.
+      const f = chokepointFetch({ source: 'generic', timeoutMs: 5_000, maxBodyBytes: 100, untrusted: false });
+      for (const ask of [1, 2]) {
+        const e = await f(url).then(() => null, (err: unknown) => err);
+        assert.ok(e instanceof ResponseTooLargeError, `ask ${ask}: got ${String(e)}`);
+        assert.equal(e.limitBytes, 100);
+      }
+      assert.equal(hits, 2, 'a GET is not refused as one that may be billed');
+      // fetch(): one attempt, the same error, and no cost row.
+      hits = 0;
+      const e = await httpFetch(url, { source: 'generic', noCache: true, untrusted: false, maxBodyBytes: 100 }).then(() => null, (err: unknown) => err);
+      assert.ok(e instanceof ResponseTooLargeError, `got ${String(e)}`);
+      assert.equal(e.limitBytes, 100);
+      assert.equal(hits, 1, 'a size refusal is not retried');
+    });
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+  assert.deepEqual(costRows(root), [], 'a lookup is not a model call');
 });
 
 // A request that never left the machine is not billed. The SDK's failure for
@@ -566,3 +698,31 @@ for (const failure of ['reset', 500] as const) {
     }
   });
 }
+
+// The score is a billed POST too: an answer to it that is refused for its size
+// is one the service may have worked on, so the cap is charged its estimate.
+test('the GPTZero POST of the paper is charged its estimate when its answer is refused for its size, and sent once', async () => {
+  const prev: Dispatcher = getGlobalDispatcher();
+  const agent = new MockAgent();
+  agent.disableNetConnect();
+  setGlobalDispatcher(agent);
+  process.env['GPTZERO_API_KEY'] = 'gptzero-dummy-key';
+  let hits = 0;
+  agent.get('https://api.gptzero.me').intercept({ path: () => true, method: 'POST' }).reply(() => {
+    hits += 1;
+    return { statusCode: 200, data: '{}', responseOptions: { headers: { 'content-type': 'application/json', 'content-length': '999999999' } } };
+  }).persist();
+  try {
+    const score = await scoreHonestyWithOptions('Some paper text to score.', { consentGranted: true, disclosed: true, paperRoot: root });
+    assert.equal(score, null);
+    assert.equal(hits, 1);
+    const rows = costRows(root);
+    assert.equal(rows.length, 1, JSON.stringify(rows));
+    assert.equal(rows[0]!['scopeId'], 'honesty-gptzero');
+    assert.equal(rows[0]!['costUsd'], 0.02);
+    assert.equal(rows[0]!['estimated'], true);
+  } finally {
+    setGlobalDispatcher(prev);
+    await agent.close();
+  }
+});
