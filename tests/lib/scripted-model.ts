@@ -72,9 +72,16 @@ export function worksShown(req: RequestText): Map<string, string> {
   return out;
 }
 
-/** The answer every test gives the advisory passes: supported, and not an orphan claim. */
+/**
+ * The answer every test gives the advisory passes: supported, and not an orphan
+ * claim. A test that needs the claim-support judge to say another verdict
+ * names it in PENSMITH_TEST_CLAIM_VERDICT.
+ */
 function advisoryAnswer(step: Step): unknown {
-  if (step === 'claim-support') return { verdict: 'SUPPORTED', rationale: 'The cited work states this.', evidence: '' };
+  if (step === 'claim-support') {
+    const verdict = process.env['PENSMITH_TEST_CLAIM_VERDICT'] ?? 'SUPPORTED';
+    return { verdict, rationale: verdict === 'SUPPORTED' ? 'The cited work states this.' : 'The cited work does not say this.', evidence: '' };
+  }
   if (step === 'orphan-label') return { label: 'definition' };
   return undefined;
 }

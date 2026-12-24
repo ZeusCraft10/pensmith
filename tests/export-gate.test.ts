@@ -271,3 +271,51 @@ test('export-gate HIGH-3: NON-yolo on-disk gate integration — gate fires from 
     assert.equal(result.exported, false, 'declined non-yolo gate must yield exported:false');
   },
 );
+
+test('export-gate: the terminal confirmation prints the warnings before it asks, apart from the advisory issues',
+  async () => {
+    const mod = await import(doneModUrl.href) as {
+      runDoneGate: (input: GateInput & { warnings?: string[] }) => Promise<GateResult>;
+    };
+    const warning = 'section 1 (intro) has 1 quotation that could not be checked against the source text';
+    /** What the gate prints before it calls the approver. */
+    const printedBeforeAsking = async (input: Partial<GateInput> & { warnings: string[] }): Promise<string> => {
+      const lines: string[] = [];
+      const origWrite = process.stdout.write.bind(process.stdout);
+      (process.stdout as unknown as { write: (s: string) => boolean }).write = (s: string) => {
+        lines.push(s);
+        return true;
+      };
+      let seen = '';
+      try {
+        await mod.runDoneGate({
+          pass2Results: [],
+          pass4Results: [],
+          plagiarismResults: [],
+          yolo: false,
+          ...input,
+          approve: async () => { seen = lines.join(''); return false; },
+        });
+      } finally {
+        (process.stdout as unknown as { write: typeof origWrite }).write = origWrite;
+      }
+      return seen;
+    };
+
+    // With nothing else to report the question is still not a clean one: the warning is on the screen, and is not called advisory.
+    const alone = await printedBeforeAsking({ warnings: [warning] });
+    assert.ok(alone.includes(warning), `the warning is printed before the question: ${JSON.stringify(alone)}`);
+    assert.doesNotMatch(alone, /advisory only/);
+    assert.match(alone, /not checked|warning/i);
+
+    // Beside advisory issues the warnings come first, and "advisory only" is said of the issues alone.
+    const both = await printedBeforeAsking({ warnings: [warning], pass2Results: [UNSUPPORTED] });
+    assert.ok(both.includes(warning) && both.includes('smith2020'), both);
+    assert.ok(both.indexOf(warning) < both.indexOf('smith2020'), 'the warnings are before the advisory list');
+    assert.ok(both.indexOf('advisory only') > both.indexOf('smith2020'), '"advisory only" closes the advisory list');
+    assert.ok(!both.slice(0, both.indexOf('smith2020')).includes('advisory only'));
+
+    // No warning, nothing printed, as before.
+    assert.equal(await printedBeforeAsking({ warnings: [] }), '');
+  },
+);

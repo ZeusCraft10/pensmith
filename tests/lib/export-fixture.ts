@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,6 +36,36 @@ export interface PaperSpec {
   ris?: string;
   intake?: string;
   configToml?: string;
+}
+
+/**
+ * A folder of its own that holds a copy of the paper `build` makes, which is
+ * made once for each `key` in `cache` (a test file's own map): building one
+ * runs commands, copying it does not, and a test may change what it is given
+ * since nothing in a paper's files names the folder it is in. A build that
+ * failed fails the call that asked for it and is not kept, so the next call
+ * builds again.
+ */
+export async function copyOfBuiltOnce(
+  cache: Map<string, Promise<string>>,
+  key: string,
+  build: () => Promise<string>,
+): Promise<string> {
+  let template = cache.get(key);
+  if (template === undefined) {
+    template = build();
+    cache.set(key, template);
+  }
+  let source: string;
+  try {
+    source = await template;
+  } catch (error) {
+    if (cache.get(key) === template) cache.delete(key);
+    throw error;
+  }
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-export-'));
+  cpSync(source, root, { recursive: true });
+  return root;
 }
 
 /**

@@ -12,8 +12,9 @@ import { fileURLToPath } from 'node:url';
 import { HOST_ENV_VARS } from '../../bin/lib/host.js';
 import { builtPluginFile, PLUGIN_DIR } from './built-plugin.js';
 
-const PENSMITH_TS = fileURLToPath(new URL('../../bin/pensmith.ts', import.meta.url));
-const TSX = import.meta.resolve('tsx');
+/** The CLI's entry point, and the loader (a `node --import` module) that runs its TypeScript. */
+export const PENSMITH_TS = fileURLToPath(new URL('../../bin/pensmith.ts', import.meta.url));
+export const TSX = import.meta.resolve('tsx');
 
 /**
  * Environment for a spawned CLI: a copy of this process's without the

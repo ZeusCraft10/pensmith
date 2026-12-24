@@ -29,7 +29,7 @@ import { ackQuestion, gptzeroConsentQuestion, QUESTION_CAPS, SHOW_FIRST_LINE, wr
 import { PaperLinkError } from '../bin/lib/atomic-write.js';
 import { gateAppliesNow } from '../bin/lib/gate-binding.js';
 import { GateRecordSchema, type GateRecord } from '../bin/lib/gates.js';
-import { actionId, actionRecordFile, actionScopeKey, actionWorkDir, paperActionsLog, parseActionId, pensmithDataDir, SLUG_MAX } from '../bin/lib/paths.js';
+import { actionId, actionRecordFile, actionScopeKey, actionWorkDir, paperActionsLog, parseActionId, SLUG_MAX } from '../bin/lib/paths.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
 import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
@@ -38,6 +38,9 @@ import { UX02_VERBS } from '../bin/lib/verbs.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
 import { actionLines, fileHashes, gitIgnored } from './lib/files.js';
 import { asGate } from './lib/next-action.js';
+import { keptGateFile, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
+import { sessionWithHooks } from './lib/hooks-session.js';
+import { pandocNotices, quotePaper, UNCHECKED_QUOTE_WARNING } from './lib/quote-paper.js';
 import { corpusEntries } from './lib/verify-cli.js';
 import {
   A2020, ATTENTION_STAGES, candidatesWaiting, compiled, emptyFolder, exported, exportWaiting, JOURNEY, OUTLINE_HEAD, outlineWaiting, paper, PLANTED,
@@ -973,6 +976,78 @@ test('the words of a decision that only a terminal can take send the user to a t
   assert.doesNotMatch(stop.message, /hook|new session|turn .* on/i, `the session has no hooks to turn on to answer it: ${stop.message}`);
 });
 
+test('the export gate\'s first description counts the warnings, and the text shown before it names them', async () => {
+  // A quotation no source text could check passes with a warning: the question the user answers must say so, in a terminal and under hooks.
+  const root = await quotePaper();
+  const warned = (env: Env): { first: string; shown: string } => {
+    const gate = asGate(issue(root, [], env).action);
+    assert.equal(gate.id, 'export');
+    assertWithinCaps(gate.ask, 'export with warnings');
+    return { first: gate.ask.options[0]!.description, shown: readFileSync(gate.show[0]!, 'utf8') };
+  };
+  const done = (env: Record<string, string> = {}): void => {
+    const r = runCli(['done', '--format', 'md', '--no-score'], root, env);
+    assert.equal(r.status, 3, `${r.stdout}\n${r.stderr}`);
+  };
+
+  done();
+  for (const env of [{}, sessionWithHooks().env]) {
+    const { first, shown } = warned(env);
+    // The quotation, and without Pandoc the notice that the full check did not run.
+    assert.match(first, new RegExp(`Passed with warnings: ${1 + pandocNotices().length}\\b`));
+    assert.match(first, /1 quotation not checked/);
+    assert.ok(shown.startsWith(`${SHOW_FIRST_LINE}\n`), 'the fixed first line');
+    assert.match(shown, UNCHECKED_QUOTE_WARNING, 'the sentence is in the text shown');
+    assert.ok(shown.indexOf(SHOW_FIRST_LINE) < shown.search(UNCHECKED_QUOTE_WARNING));
+  }
+
+  // Without Pandoc the full check did not run: a second warning, and a question of its own.
+  done({ PATH: pathWithoutPandoc() });
+  const { first, shown } = warned({});
+  assert.match(first, /Passed with warnings: 2\b/);
+  assert.match(shown, /Pandoc is not installed/);
+  assert.match(shown, UNCHECKED_QUOTE_WARNING);
+});
+
+test('the export gate says that warnings stand when the kept record\'s list of them cannot be read, and a quotation not checked is never left unsaid', async () => {
+  // Only a hand-edited or damaged record gets here: `done` keeps the list and the count together. The question must not read as having none.
+  const root = await quotePaper();
+  const done = runCli(['done', '--format', 'md', '--no-score'], root);
+  assert.equal(done.status, 3, `${done.stdout}\n${done.stderr}`);
+  const file = keptGateFile(root);
+  const kept = JSON.parse(readFileSync(file, 'utf8')) as { shown: { extra: Record<string, unknown> } };
+  const first = (): string => {
+    const gate = asGate(issue(root, [], sessionWithHooks().env).action);
+    assert.equal(gate.id, 'export');
+    assertWithinCaps(gate.ask, 'export with warnings');
+    return gate.ask.options[0]!.description;
+  };
+  const damage = (warnings: unknown): void => {
+    const extra = { ...kept.shown.extra };
+    if (warnings === undefined) delete extra['warnings']; else extra['warnings'] = warnings;
+    writeFileSync(file, `${JSON.stringify({ ...kept, shown: { ...kept.shown, extra } }, null, 2)}\n`);
+  };
+  // The sentences are not a list of strings.
+  damage('section 1 has a quotation that could not be checked');
+  assert.match(first(), /Passed with warnings: not counted \(1 quotation not checked\)\./);
+  damage([7, null]);
+  assert.match(first(), /Passed with warnings: not counted \(1 quotation not checked\)\./);
+  // Unreadable, and no quotation counted: still not said to be none.
+  const noCount = { ...kept.shown.extra['issues'] as Record<string, unknown> };
+  delete noCount['quotations_not_checked'];
+  kept.shown.extra['issues'] = noCount;
+  damage({ not: 'a list' });
+  assert.match(first(), /Passed with warnings: not counted\./);
+  // The list is gone but the count stands.
+  kept.shown.extra['issues'] = { ...noCount, quotations_not_checked: 1 };
+  damage(undefined);
+  assert.match(first(), /Passed with warnings: not counted \(1 quotation not checked\)\./);
+  // A record an earlier build kept, with neither, has nothing to say.
+  kept.shown.extra['issues'] = noCount;
+  damage(undefined);
+  assert.doesNotMatch(first(), /Passed with warnings/);
+});
+
 /** `action` as a run of `verb` with `args`, whatever its reason. */
 function assertRun(action: Action, verb: string, args: readonly string[]): void {
   assert.equal(action.type, 'run', JSON.stringify(action));
@@ -1063,20 +1138,17 @@ test('an export confirmed and then refused by done because a section changed is 
 
 test('a gate handed out while pensmith\'s hooks keep a record of the session is marked so, and the mark is never taken back', async () => {
   const { root } = await outlineWaiting();
-  const data = mkdtempSync(join(tmpdir(), 'pensmith-data-'));
-  const session = 'a1b2c3d4-0000-4000-8000-123456789abc';
-  const env = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: session, HOME: data, XDG_DATA_HOME: data, LOCALAPPDATA: data };
-  // Where the engine looks for the record, worked out as it does for the environment the command runs in.
-  const sessions = join(pensmithDataDir(process.platform, { HOME: data, XDG_DATA_HOME: data, LOCALAPPDATA: data }), 'sessions');
-  mkdirSync(sessions, { recursive: true });
-  writeFileSync(join(sessions, `${session}.json`), '{"hooks":true}\n');
+  const { env: hooksEnv, session, record } = sessionWithHooks();
+  // The commands of this test have always run without a USERPROFILE of their own (the shell's stays).
+  const env = { ...hooksEnv };
+  delete env['USERPROFILE'];
 
   const gate = asGate(issue(root, [], env).action);
   assert.equal(gate.capture, 'hook');
   assert.deepEqual(gateRecord(root, 'outline').issued_to, { session_id: session, hooks: true });
 
   // The record is gone (deleted, or a session without the hooks): the gate was issued under hooks, and stays so.
-  rmSync(join(sessions, `${session}.json`));
+  rmSync(record);
   const again = asGate(issue(root, [], env).action);
   assert.equal(again.capture, 'hook');
   assert.equal(gateRecord(root, 'outline').issued_to?.hooks, true);

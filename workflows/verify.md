@@ -129,15 +129,16 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      the work's authors, a citation that names them, or "the article" or "the paper" ("the article
      entitled") and then its title, "Supplement to: <citation>"), or prints a supplement's, an
      appendix's or a peer review file's label alone on its line between the title and the abstract
-     (or the first line of running text, where there is no abstract label), or after the title on
-     its line after a colon or a dash ("Supplementary Material", "Online Appendix", "Supporting
-     Information", "Peer Review File", "Response to Reviewers"; a bare "Appendix", "Supplement" or
-     "Supporting data" under the title is no label; the same labels with their words run together,
-     "SupplementaryInformation", count above or under the title when the line is one word, and the
-     abstract's label may stand past the first 30 lines of the opening; a line with white space
-     or a mark between its words is read as it is spaced), is passed over and the next link is
-     tried. A first page's footnote that its supplement is online ("... can be found online"), whole or
-     broken after "to", a footnote's bold label (a marker alone on the line above it, or a line
+     (or the first line of running text, where there is no abstract label or it comes after the
+     first 30 lines of the opening), or after the title on its line after a colon or a dash
+     ("Supplementary Material", "Online Appendix", "Supporting Information", "Peer Review File",
+     "Response to Reviewers"; a bare "Appendix", "Supplement" or "Supporting data" under the title
+     is no label; the same labels with their words run together, "SupplementaryInformation",
+     count above, under or after the title when it is one word, and the abstract's label may stand
+     past the first 30 lines of the opening; a line with white space or a mark between its words
+     is read as it is spaced), is passed over and the next link is tried. A first page's footnote
+     that its supplement is online ("... can be found online"), whole or broken after "to", a
+     footnote's bold label (a marker alone on the line above it, or a line
      after it that goes on with "accompanies", "this article", a link or a DOI), and a contents
      entry whose page number follows it under a contents heading are no such heading. One that
      prints the title but not clearly as its own is kept, and read only when no link is confirmed.

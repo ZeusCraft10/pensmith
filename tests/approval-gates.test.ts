@@ -23,6 +23,7 @@ import { initState } from '../bin/lib/state.js';
 import { computeDraftHash } from '../bin/lib/draft-hash.js';
 import { EXPORT_CONFIRM_QUESTION } from '../bin/cli/done.js';
 import { writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
+import { approvalLines } from './lib/approvals-log.js';
 import { isolatedCliEnv } from './lib/cli-env.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
@@ -912,13 +913,6 @@ function cliAtPrompt(root: string, args: string[]): { status: number | null; std
     timeout: 60_000,
   });
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
-}
-
-/** The lines of the paper's APPROVALS.log. */
-function approvalLines(root: string): Array<Record<string, unknown>> {
-  const file = join(root, '.paper', 'APPROVALS.log');
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8').split('\n').filter((l) => l !== '').map((l) => JSON.parse(l) as Record<string, unknown>);
 }
 
 /** A paper with a proposed outline kept for the user's approval, and the decision's ref. */

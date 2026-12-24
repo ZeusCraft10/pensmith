@@ -175,7 +175,7 @@ export function parseVerdictRows(verificationMd: string): string[] {
 }
 
 /** `count` quotations, in words. */
-const quotations = (count: number): string => (count === 1 ? '1 quotation' : `${count} quotations`);
+export const quotations = (count: number): string => (count === 1 ? '1 quotation' : `${count} quotations`);
 
 /**
  * The warning for `count` quotations with no citation in `where`, shared by

@@ -21,6 +21,7 @@ import { collectGateIssues } from '../bin/cli/done.js';
 import { extractDistinctivePhrases, renderPlagiarismSection, runPlagiarism } from '../bin/lib/plagiarism.js';
 import { withEnv } from './lib/env.js';
 import { compiledPaper, keptGateFile, pendingDecision, runCli } from './lib/export-fixture.js';
+import { pandocNotices } from './lib/quote-paper.js';
 import { FAITHFUL_SENTENCE, VISIBLE_ISLANDS_BIB, verifySection } from './lib/verify-cli.js';
 
 const BLOCKED_202 = 'Estuary sediment budgets shift sharply after barrage construction begins.';
@@ -311,7 +312,13 @@ test('a draft of prose and a quotation searches the prose, and has no new wordin
 test('a draft of paragraphs too short to search, with no quotation, reads as it did before', async () => {
   const kept = await keptExport('Short one. Tiny two.\n');
   assert.deepEqual(kept.audit['plagiarismResults'], []);
-  assert.equal(kept.pending['summary'], 'Export .paper/DRAFT.md as md? No advisory issues were found.');
+  // With Pandoc nothing is warned of and the line is the plain one. Without it the question also says that the full check did not run.
+  assert.equal(
+    kept.pending['summary'],
+    pandocNotices().length === 0
+      ? 'Export .paper/DRAFT.md as md? No advisory issues were found.'
+      : 'Export .paper/DRAFT.md as md? The advisory checks raised no issues. Read the warnings before you answer.',
+  );
   assert.equal(issuesOf(kept)['plagiarism_quotations_only'], false);
   assert.equal(issuesOf(kept)['plagiarism_not_checked'], 0);
 });

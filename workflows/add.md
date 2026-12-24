@@ -45,7 +45,8 @@ asymmetry precedent, keeping one workflow body per verb).
   held is not added again; a new work whose key is taken gets the next free
   one). `.paper/CITATIONS.bib` and `.ris` are written from it in the same
   update, with every other entry kept as it was.
-- `.paper/sources/<key>.txt` — a PDF's text, kept for the quotation check.
+- `.paper/sources/<key>.txt` — a PDF's text, kept beside the work (no step reads
+  it yet: Pass 3 reads the open-access PDF a registry lists, not this file).
 - On remap: each targeted section `PLAN.md` gains the citekey in
   `assigned_sources[]` (via `updateFrontmatter` inside `withLock` +
   `atomicWriteFile`). `status` and `verified_against_draft_hash` are byte-
@@ -81,10 +82,16 @@ asymmetry precedent, keeping one workflow body per verb).
      address, a sidebar's field or a line under the title's byline) whose
      hit's whole title heads the PDF the same way and an author the opening
      names; two hits named alike are refused. A PDF whose identity is in
-     doubt, or a notice about a work (an erratum, a correction, a comment, a
-     book review, a withdrawal), is refused (exit 2): add it by its DOI
-     instead, `pensmith add <doi>`, or, when the PDF prints no DOI or arXiv
-     ID, from a `.bib` entry, `pensmith add refs.bib`.
+     doubt, a notice about a work (an erratum, a correction, a comment, a
+     book review, a withdrawal), or a supplement, an appendix or a peer
+     review file that reprints the work's title (a label such as
+     "Supplementary Material" or "Peer Review File", its words run together
+     or not, on a line of its own between the title and the abstract, above
+     the title, or after the title on its line) is refused (exit 2). The
+     reason names the label only where it stands on a line of its own between
+     the title and the abstract. Add the work by its DOI instead,
+     `pensmith add <doi>`, or, when the PDF prints no DOI or arXiv ID, from a
+     `.bib` entry, `pensmith add refs.bib`.
    - **URL** → `httpFetch` (the http.ts chokepoint, with its SSRF guard) →
      PDF bytes go the PDF path; an HTML page's citation `<meta>` DOI goes the
      DOI path.

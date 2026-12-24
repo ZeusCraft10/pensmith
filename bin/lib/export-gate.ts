@@ -48,6 +48,8 @@ export interface ExportBlock {
   reasons: string[];
   /** What passes but must not look clean (quotations with no citation or no source text, acknowledged retractions, expressions of concern). */
   warnings: string[];
+  /** How many quotations could not be checked against their source text: a count of its own, since it is not read back out of a warning's words. */
+  uncheckedQuotes: number;
 }
 
 /** A section the manifest lists: its DRAFT.md bytes and recorded verdicts, or why they could not be read. */
@@ -98,7 +100,8 @@ async function readBib(paperRoot: string, bibText?: string): Promise<Bib | { err
 export async function runExportBlockingGate(paperRoot: string, compiled?: Buffer, bibText?: string): Promise<ExportBlock> {
   const reasons: string[] = [];
   const warnings: string[] = [];
-  const blocked = (): ExportBlock => ({ blocked: reasons.length > 0, reasons, warnings });
+  let uncheckedQuotes = 0;
+  const blocked = (): ExportBlock => ({ blocked: reasons.length > 0, reasons, warnings, uncheckedQuotes });
 
   const draftPath = join(paperDir(paperRoot), 'DRAFT.md');
   const bytes = compiled ?? readFileOrNullSync(draftPath);
@@ -156,6 +159,7 @@ export async function runExportBlockingGate(paperRoot: string, compiled?: Buffer
     const gate = verificationGate(record.record, where);
     reasons.push(...gate.reasons);
     warnings.push(...gate.warnings);
+    uncheckedQuotes += gate.uncheckedQuotes;
   }
 
   const bib = await readBib(paperRoot, bibText);
@@ -229,7 +233,7 @@ export async function recheckExportText(
 ): Promise<ExportBlock & { pandoc?: CrossCheck['status']; reading?: PandocReading }> {
   const label = opts.label ?? 'the exported text';
   const bib = await readBib(paperRoot, opts.bibText);
-  if ('error' in bib) return { blocked: true, reasons: [bib.error], warnings: [] };
+  if ('error' in bib) return { blocked: true, reasons: [bib.error], warnings: [], uncheckedQuotes: 0 };
   const manifest = readCompileManifest(paperRoot);
   const sections = manifest.ok ? manifest.manifest.sections : [];
   const acknowledgements = paperAcknowledgements(paperRoot, sections);
@@ -247,5 +251,5 @@ export async function recheckExportText(
   if (unchecked.length > 0) {
     warnings.push(`${uncheckedQuoteWarning(label, unchecked.length)}: ${unchecked.map((r) => `[@${r.citekey}] "${r.quoteSnippet}"`).join('; ')}`);
   }
-  return { blocked: reasons.length > 0, reasons, warnings, pandoc: checked.pandoc, reading: checked.reading };
+  return { blocked: reasons.length > 0, reasons, warnings, uncheckedQuotes: unchecked.length, pandoc: checked.pandoc, reading: checked.reading };
 }

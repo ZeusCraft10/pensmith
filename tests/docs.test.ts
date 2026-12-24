@@ -601,6 +601,25 @@ test('the skill says what the user can ask for, what it never does, and what --y
   assert.match(skillBetween('## Honesty'), /not judged inside Claude Code in this alpha/, 'claim support is not claimed in Tier 1');
 });
 
+test('the skill and the documents say that the export question names what passed without being checked', () => {
+  // A quotation whose source has no readable text is compiled with a warning and exported after a yes: the question the user answers has to say so.
+  const exit0 = skillBetween('**Exit 0**', '**Exit 1**');
+  assert.match(exit0, /could not be checked against the source text/, 'the skill passes on a quotation nothing could check');
+  assert.match(exit0, /Pandoc/, 'and the notice that Pandoc is not installed');
+  const exit3 = skillBetween('**Exit 3**', '## Flags');
+  assert.match(exit3, /`warnings`[^.]*before (you )?ask/, 'the skill shows the export question\'s warnings before it asks');
+  assert.match(exit3, /never (call|say)[^.]*(clean|no issues)[^.]*(warnings|counts)/i, 'and never calls the paper clean while one stands');
+
+  // The plugin's own promise about quotations keeps to what the verifier does.
+  const sentences = read('plugin/README.md').split(/(?<=\.)\s+/);
+  const promise = sentences.filter((t) => /cannot be compiled or exported/.test(t));
+  assert.equal(promise.length, 1, 'one sentence of the plugin README says what cannot be compiled or exported');
+  assert.match(promise[0]!, /no readable text/, 'a quote whose source has no readable text is not among those it promises to block');
+  assert.match(promise[0]!, /(warning|reported)[^.]*export (question|confirmation)|export (question|confirmation)[^.]*(warning|names it)/, 'it says the export question names it');
+
+  assert.match(readme, /a quote whose source text can no longer be read, is reported in the export confirmation too/, 'the README says the export confirmation reports it');
+});
+
 test('PRIVACY.md describes each log a paper keeps', () => {
   for (const name of ['EGRESS.log', 'ACTIONS.log', 'SESSION.log', 'APPROVALS.log']) {
     assert.ok(privacy.includes(`.paper/${name}`), `PRIVACY.md must describe .paper/${name}`);

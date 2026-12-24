@@ -19,6 +19,7 @@ import { askNumbered } from '../bin/lib/prompts/numbered.js';
 import { PromptAbortedError } from '../bin/lib/prompts.js';
 import { EXPORT_CONFIRM_QUESTION } from '../bin/cli/done.js';
 import { computeDraftHash } from '../bin/lib/draft-hash.js';
+import { FAKE_TERMINAL_STDERR } from './lib/fake-terminal.js';
 import { writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
@@ -90,12 +91,6 @@ async function cleanCompiledPaper(): Promise<string> {
   return root;
 }
 
-// Makes the CLI see a terminal on stdin and stderr while its stdin is a pipe
-// the test writes the answer into. With PENSMITH_PROMPT_MODE=numbered, done
-// then asks the export question on stderr and reads the answer from stdin,
-// exactly as it does for a person at a terminal.
-const FAKE_TERMINAL = 'data:text/javascript,process.stdin.isTTY=true;process.stderr.isTTY=true;';
-
 function runDone(
   root: string,
   input: string | undefined,
@@ -109,7 +104,7 @@ function runDone(
   delete env['GPTZERO_API_KEY'];
   env['PENSMITH_NO_LLM'] = '1';
   env['PENSMITH_OFFLINE'] = '1';
-  const preload = opts.terminal === true ? ['--import', FAKE_TERMINAL] : [];
+  const preload = opts.terminal === true ? ['--import', FAKE_TERMINAL_STDERR] : [];
   if (opts.terminal === true) env['PENSMITH_PROMPT_MODE'] = 'numbered';
   const r = spawnSync(process.execPath, [...preload, '--import', TSX_LOADER, PENSMITH_TS, 'done', '--format', 'md'], {
     cwd: root,
