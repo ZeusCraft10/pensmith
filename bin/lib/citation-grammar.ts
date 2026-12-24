@@ -2015,9 +2015,10 @@ export function noteBodies(md: string): NoteBody[] {
   const out: NoteBody[] = [];
   // The offsets of the labels that open a definition, which refer to nothing.
   const defined = new Set<number>();
-  const divs = divFences(lines, skip);
+  // A div needs its fence's colons and a comment that runs over lines its `<!--`.
+  const divs = md.includes(':::') ? divFences(lines, skip) : new Map<number, number>();
   const closers = new Set(divs.values());
-  const commentEnd = commentEnds(lines);
+  const commentEnd = md.includes('<!--') ? commentEnds(lines) : [];
   // What the lines above the one read leave open.
   let above = CLOSED;
   for (let i = 0; i < lines.length; i += 1) {
