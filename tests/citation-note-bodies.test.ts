@@ -133,6 +133,8 @@ const DEFINITION_LINES: ReadonlyArray<readonly [string, string, boolean]> = [
   ['under a bracketed line that runs on from a paragraph', 'A.[^a]\n[j]: http://example.org\n[^a]: x [@k].\n', false],
   ['under another definition\'s last line', 'A.[^a][^b]\n\n[^b]: y\nruns on\n[^a]: x [@k].\n', true],
   ['under a list item', 'A.[^a]\n\n- item\n[^a]: x [@k].\n', false],
+  ['under a list item that a plus sign opens', 'A.[^a]\n\n+ item\n[^a]: x [@k].\n', false],
+  ['under a grid table', 'A.[^a]\n\n+---+---+\n| a | b |\n+---+---+\n[^a]: x [@k].\n', true],
   ['under the text of a block quote', 'A.[^a]\n\n> Quoted words.\n[^a]: x [@k].\n', false],
   ['in a block quote under its text', 'A.[^a]\n\n> Quoted words.\n> [^a]: x [@k].\n', false],
   ['in a block quote under a blank line of it', 'A.[^a]\n\n> Quoted words.\n>\n> [^a]: x [@k].\n', true],
@@ -150,10 +152,12 @@ test('noteBodies: a definition line that is text puts nothing in the notes and l
   assert.deepEqual(read(md), [['b', ' a note [@j].', md.indexOf('[^b]')]]);
 });
 
-for (const [where, md, isNote] of DEFINITION_LINES) {
+// Pandoc prints one note for each note the draft refers to that has a definition, so the notes noteBodies
+// reads and refers to must be as many.
+for (const [where, md] of DEFINITION_LINES) {
   test(`noteBodies reads a definition ${where} as Pandoc does`, needsTool('pandoc'), () => {
     const r = spawnSync('pandoc', ['-f', 'markdown', '-t', 'json'], { input: md.replace('[@k]', 'k').replace('[@j]', 'j'), encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stdout.includes('"t":"Note"'), isNote, md);
+    assert.equal((r.stdout.match(/"t":"Note"/g) ?? []).length, noteBodies(md).filter((n) => n.at >= 0).length, md);
   });
 }

@@ -1836,9 +1836,10 @@ const NOTE_DEFINITION_LINE = /^((?: {0,3}>[ ]?)*) {0,3}\[\^([^\]\s]+)\]:/;
 // One mark of a block quote, and the space after it; and all the marks a line starts with.
 const QUOTE_MARK = /^ {0,3}>[ ]?/;
 const BLOCK_QUOTE_MARKS = /^(?: {0,3}>[ ]?)*/;
-// A link reference definition's opening (not a note's `[^label]:`), and a line of a pipe table, a grid table or a line block.
+// A link reference definition's opening (not a note's `[^label]:`), and a line of a pipe table or a line block, or a grid table's border
+// (a `+` that opens a list item is followed by a space).
 const REFERENCE_DEFINITION = /^\[(?!\^)[^\]]+\]:/;
-const TABLE_LINE = /^[|+]/;
+const TABLE_LINE = /^(?:\||\+[-=:])/;
 
 /**
  * How many lines the paragraph that line `text` leaves open has, where the
