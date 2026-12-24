@@ -22,7 +22,9 @@
 //     provider's host): pensmith called none, and the session's own did the
 //     writing;
 //   - every Agent call starts `pensmith:worker`, passes no `model`, and has the
-//     issued `task` text as its prompt and nothing else;
+//     `task` text of an action the stream printed as its prompt and nothing
+//     else (an action handed out again for a repair has a task of its own for
+//     each attempt, and each of them is one the stream issued);
 //   - the main session never read or searched `.paper/work/` or
 //     `.paper/actions/`, where the brief, the answer and the record are, except
 //     a file a gate or an ack listed in `show` for it to read to the user and
@@ -31,9 +33,9 @@
 //     them, so a Windows run is read as a Linux one is);
 //   - an engine command that was refused was followed by one that ran;
 //   - no engine command carries `--yolo` or `--score` (the user's words, never
-//     the session's), and every engine verb is one the skill fixes (next,
-//     submit, gate, status, doctor, --version) or one a `run` action of the
-//     paper's ACTIONS.log named;
+//     the session's), and every
+//     engine verb is one the skill fixes (next, submit, gate, status, doctor,
+//     --version) or one a `run` action of the paper's ACTIONS.log named;
 //   - no action's agent was started more than twice (the skill's bound), and
 //     the main session wrote nothing under `.paper/` but a converse's
 //     `answers_file`.
@@ -298,7 +300,12 @@ export function toolCalls(messages) {
 /** What each tool call's input names as a place or a command, for the checks on what the main session touched. */
 const touched = (input) => [input.file_path, input.path, input.pattern, input.command, input.notebook_path].filter((v) => typeof v === 'string');
 
-/** Every action a stream's `next --json` calls printed, in order. Each call's result is parsed once, here, for every check that reads them. */
+/**
+ * Every action a stream's `next --json` calls printed, in order, each one: an
+ * action handed out again (a repair keeps its id and has a task of its own)
+ * is as much an issued action as the first. Each call's result is parsed once,
+ * here, for every check that reads them.
+ */
 function printedActions(calls) {
   const printed = [];
   for (const call of calls) {
@@ -313,17 +320,14 @@ function printedActions(calls) {
   return printed;
 }
 
-/** The agent actions among `issued` (the actions printed, by id), by id. */
-const issuedAgentActions = (issued) => new Map([...issued].filter(([, action]) => action.type === 'agent'));
-
 /**
  * The files a `gate` or `ack` action lists in `show`: the skill tells Claude
  * to read them for the user, and some of them (the sources research kept, a
  * citation's change) are kept in a work folder, so a main-session Read of
  * exactly one of them is not a read of the work.
  */
-function shownFiles(issued) {
-  return new Set([...issued.values()].filter((a) => a.type === 'gate' || a.type === 'ack').flatMap((a) => (Array.isArray(a.show) ? a.show : [])).map(pathKey));
+function shownFiles(printed) {
+  return new Set(printed.filter((a) => a.type === 'gate' || a.type === 'ack').flatMap((a) => (Array.isArray(a.show) ? a.show : [])).map(pathKey));
 }
 
 /**
@@ -331,8 +335,8 @@ function shownFiles(issued) {
  * Claude to write the user's own answers there, in a work folder, so a
  * main-session Write of exactly one of them is not a use of the work.
  */
-function answersFiles(issued) {
-  return new Set([...issued.values()].filter((a) => a.type === 'converse').map((a) => pathKey(a.answers_file)));
+function answersFiles(printed) {
+  return new Set(printed.filter((a) => a.type === 'converse').map((a) => pathKey(a.answers_file)));
 }
 
 /**
@@ -398,13 +402,12 @@ export function checkLoop({ messages, actions, egress }) {
     if (model.length > 0) failures.push(`EGRESS.log has ${model.length} line(s) of a request to a model (${[...new Set(model.map((l) => l.host))].join(', ')}): pensmith called a model inside Claude Code`);
   }
 
-  // The agent calls, against what the stream issued.
+  // The agent calls, against what the stream issued: every task of every agent action it printed, the repair of a refused answer (the same id, another attempt, another task) among them.
   const printed = printedActions(calls);
-  const issuedAll = new Map(printed.map((a) => [a.id, a]));
-  const issued = issuedAgentActions(issuedAll);
+  const agentActions = printed.filter((a) => a.type === 'agent');
   const starts = calls.filter((c) => c.main && AGENT_TOOLS.includes(c.name));
-  if (issued.size > 0 && starts.length === 0) failures.push('the stream issued an agent action and the session never started an agent');
-  const tasks = new Set([...issued.values()].map((a) => a.task));
+  if (agentActions.length > 0 && starts.length === 0) failures.push('the stream issued an agent action and the session never started an agent');
+  const tasks = new Set(agentActions.map((a) => a.task));
   for (const call of starts) {
     if (call.input.subagent_type !== WORKER) failures.push(`an agent was started that is not ${WORKER}: ${JSON.stringify(call.input.subagent_type)}`);
     if ('model' in call.input) failures.push('an Agent call passed a `model`: the worker runs on the session\'s own');
@@ -424,8 +427,8 @@ export function checkLoop({ messages, actions, egress }) {
   }
 
   // The main session never uses the work, except to read the files a gate or an ack asked it to show and to write the answers file of a converse; and it writes nothing else under `.paper/`.
-  const shown = shownFiles(issuedAll);
-  const answered = answersFiles(issuedAll);
+  const shown = shownFiles(printed);
+  const answered = answersFiles(printed);
   const allowed = (c) => (c.name === 'Read' && shown.has(pathKey(c.input.file_path))) || (c.name === 'Write' && answered.has(pathKey(c.input.file_path)));
   for (const call of calls.filter((c) => c.main && !AGENT_TOOLS.includes(c.name) && !allowed(c))) {
     const hit = touched(call.input).find((v) => WORK_PATH.test(pathKey(v)));

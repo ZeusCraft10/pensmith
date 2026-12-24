@@ -356,6 +356,55 @@ test('it fails an agent the session started a third time for one action, and not
   assert.equal(third.facts['agentCalls'], 3);
 });
 
+// ---- a repair: the same action id handed out again, with a task of its own ----
+
+let repairedRun: LoopRecording | undefined;
+/** The simulated recording in which the worker's first answer was refused: a copy the test may damage. */
+const repairedCopy = async (): Promise<Recording> => {
+  repairedRun ??= await loopRecording({ refusedFirst: true });
+  return structuredClone({ messages: repairedRun.messages, actions: repairedRun.actions, egress: repairedRun.egress });
+};
+
+test('a refused answer is followed by a repair action with the same id and a new task: each started Agent call that has one of the issued tasks passes, and one that has none still fails', async () => {
+  const r = await repairedCopy();
+  // The engine's own trace shows the shape: one action, handed out twice (attempts 1 and 2), and its answer taken at the second.
+  const trace = r.actions.map((l) => [l['event'], l['type'], l['attempt'] ?? null]);
+  assert.deepEqual(trace.slice(0, 4), [['issued', 'agent', 1], ['refused', 'agent', 1], ['issued', 'agent', 2], ['accepted', 'agent', 2]]);
+  const ids = new Set(r.actions.filter((l) => l['type'] === 'agent').map((l) => l['id']));
+  assert.equal(ids.size, 1, 'the repair keeps the id');
+  // The two Agent calls carry the two tasks, each exactly as the engine printed it, and the tasks differ.
+  const agents = calls(r.messages).filter((c) => c.name === 'Agent');
+  assert.equal(agents.length, 2);
+  const [first, second] = agents.map((c) => String(c.input['prompt']));
+  assert.notEqual(first, second, 'the repair\'s task is a new text (its own answer file)');
+  assert.match(first!, /OUTPUT\.json/);
+  assert.match(second!, /OUTPUT-2\.json/);
+
+  const v = verdict(r);
+  assert.deepEqual(v.failures, []);
+  assert.deepEqual(v.warnings, []);
+  assert.equal(v.facts['agentCalls'], 2);
+
+  // A call that has neither task fails, whichever of the two it is.
+  for (const [at, which] of [[0, 'first'], [1, 'second']] as const) {
+    const more = await repairedCopy();
+    const call = calls(more.messages).filter((c) => c.name === 'Agent')[at]!;
+    call.input['prompt'] = `${String(call.input['prompt'])}\nAlso, here is what the brief says.`;
+    const failures = verdict(more).failures;
+    assert.equal(failures.length, 1, `${which}: ${failures.join('\n')}`);
+    assert.match(failures[0]!, /not the `task` of an action the stream issued/);
+  }
+
+  // The bound is still two starts for the one action: a third start, with either of its tasks, fails.
+  for (const prompt of [first!, second!]) {
+    const third = await repairedCopy();
+    third.messages.splice(beforeResults(third.messages), 0, toolUse('toolu_third', 'Agent', { prompt, subagent_type: 'pensmith:worker' }));
+    const failures = verdict(third).failures;
+    assert.equal(failures.length, 1, failures.join('\n'));
+    assert.match(failures[0]!, /an agent was started 3 times for the action section-drafter-01-arrays-[0-9a-f]{8} \(the skill's bound is two\)/);
+  }
+});
+
 test('it fails a main-session Write, Edit or NotebookEdit under .paper/ other than the answers file of a converse, in either separator', () => {
   const under = `${REAL_PAPER}/.paper/sections/01-arrays/DRAFT.md`;
   for (const [name, input] of [

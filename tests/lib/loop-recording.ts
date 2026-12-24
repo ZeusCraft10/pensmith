@@ -13,8 +13,9 @@
 //     PAPER half is real: ACTIONS.log and EGRESS.log are what the engine wrote
 //     when tests/lib/tier1-sim.ts played the skill against the bundle the
 //     plugin ships (the drafter issued, the worker's answer taken in through
-//     the plugin's own guard, `verify` run), so a change to the engine's log
-//     lines shows in it. Its STREAM half is SYNTHETIC: written here from the
+//     the plugin's own guard, `verify` run; or, with `refusedFirst`, the first
+//     answer refused and the action handed out again for a repair), so a
+//     change to the engine's log lines shows in it. Its STREAM half is SYNTHETIC: written here from the
 //     steps the simulator took, in the shape the recorded streams of Claude
 //     Code 2.1.341 have (docs/plans/phase-2-inputs/): an Agent call that WAITS
 //     for the worker (the real run's agent went to the background), the
@@ -118,15 +119,21 @@ export function syntheticStream(played: Tier1Run, root: string, command: string)
   return messages;
 }
 
+/** An answer the engine refuses (`gaps` is not a list), so that the action is handed out again for a repair. */
+const NOT_A_DRAFT = { draft: 'Array programming underlies scientific Python [@numpy-braced].', gaps: 'none' };
+
 /**
  * Play the skill over a planned paper (the drafter, then `verify`) and write
  * the recording: the paper's logs are the engine's, the stream is synthetic.
+ * With `refusedFirst` the worker's first answer is one the engine refuses, so
+ * the stream holds a repair: the same action id again, attempt 2, with a task
+ * of its own.
  */
-export async function loopRecording(): Promise<LoopRecording> {
+export async function loopRecording({ refusedFirst = false }: { refusedFirst?: boolean } = {}): Promise<LoopRecording> {
   const root = await newPaper();
   let asked = 0;
   const played = playTier1(root, {
-    model: (prompt) => draftAnswer(requestOf(prompt), asked++, ONE_DRAFT),
+    model: (prompt) => (refusedFirst && asked++ === 0 ? NOT_A_DRAFT : draftAnswer(requestOf(prompt), 0, ONE_DRAFT)),
     until: (r) => statusOf(r, 1, 'arrays') === 'verified',
   });
   const { engineCommandFor } = await loadE2e();
