@@ -19,9 +19,8 @@ import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { opening, openingNames, SOIL_PAGE } from './lib/pdf-openings.js';
 import { LABEL_HEADING } from './lib/pdf-labels.js';
 import { textPdf } from './lib/pdf-fixture.js';
-import { extractPdfText } from '../bin/lib/pdf-text.js';
 import { escapeRe } from '../bin/lib/citation-grammar.js';
-import { hydrateFromText, pdfIdentity, type Hydration } from '../bin/lib/source-hydrate.js';
+import { pdfIdentity } from '../bin/lib/source-hydrate.js';
 
 interface LibraryEntry {
   DOI?: string;
@@ -285,10 +284,9 @@ test('no first page in the opening fixtures reads as a supplement, for Pass 3 or
 // work's text: its label under the title says so (Pass 3 passes it over for the
 // same reason). `add` refuses it, with the label in the reason.
 //
-// Each route to the work (an arXiv ID, a printed DOI, a title search) is run once
-// through the command, which also shows that nothing is kept. The other spacings,
-// labels and places of the label change only the text that `add` reads, so they
-// are run through what `add` does with it: the PDF's text and the work it names.
+// Every variant is run through the real command, not through what it reads: a
+// refusal must also exit 2, keep no library entry and nothing under
+// .paper/sources, and a PDF that is taken must exit 0 with the work stored.
 
 /** `lines` with `label` set in them before line `at`. */
 const withLabel = (lines: readonly string[], at: number, label: string): string[] => [...lines.slice(0, at), label, ...lines.slice(at)];
@@ -299,16 +297,6 @@ const lineStarting = (lines: readonly string[], start: string): number => {
   assert.notEqual(at, -1, `no line starts with ${start}`);
   return at;
 };
-
-/** What `add` makes of the PDF of `lines`, without a command: the work it names for its text (hydrateFromText), as the command reads it. */
-const hydrationOf = async (lines: readonly string[]): Promise<Hydration> => hydrateFromText(await extractPdfText(textPdf(lines)));
-
-/** The reason `add` gives for the PDF of `lines`: it is no work's. */
-async function refusalOf(lines: readonly string[], what: string): Promise<string> {
-  const r = await hydrationOf(lines);
-  assert.equal(r.kind, 'none', `${what}: ${JSON.stringify(r)}`);
-  return r.kind === 'none' ? r.reason : '';
-}
 
 const underItsTitle = (label: string): RegExp => new RegExp(`"${escapeRe(label)}" under its title is a ${LABEL_HEADING}`);
 
@@ -323,70 +311,56 @@ function assertRefusedFor(r: ReturnType<typeof addPdf>, label: string, what: str
   assert.match(r.out, underItsTitle(label), `${what}: ${r.out}`);
 }
 
-/** The PDF of `lines` is refused for the label, as the command refuses it. */
-async function assertHydrationRefusedFor(lines: readonly string[], label: string, what: string): Promise<void> {
-  assert.match(await refusalOf(lines, what), underItsTitle(label), what);
-}
-
-test('add refuses an arXiv paper\'s PDF that prints a supplement\'s or a peer review file\'s label under its byline, or between its title and byline', async () => {
+test('add refuses an arXiv paper\'s PDF that prints a supplement\'s or a peer review file\'s label under its byline, or between its title and byline', () => {
   const adam = opening('synthetic-arxiv-adam').lines;
   const abstract = lineStarting(adam, 'ABSTRACT');
   const byline = lineStarting(adam, 'Diederik');
-  assertRefusedFor(addPdf(withLabel(adam, abstract, 'Supplementary Material')), 'Supplementary Material', 'the command');
   for (const label of ['Supplementary Material', 'Peer Review File']) {
-    await assertHydrationRefusedFor(withLabel(adam, abstract, label), label, `${label} under the byline`);
-    await assertHydrationRefusedFor(withLabel(adam, byline, label), label, `${label} between the title and the byline`);
+    assertRefusedFor(addPdf(withLabel(adam, abstract, label)), label, `${label} under the byline`);
+    assertRefusedFor(addPdf(withLabel(adam, byline, label)), label, `${label} between the title and the byline`);
   }
 });
 
-test('add refuses a PDF that prints a label before the abstract of an article whose byline runs over more than 30 lines', async () => {
+test('add refuses a PDF that prints a label before the abstract of an article whose byline runs over more than 30 lines', () => {
   const acp = opening('acp-19-3515-2019').lines.filter((l) => l.trim() !== '');
   const abstract = lineStarting(acp, 'Abstract');
   assert.ok(abstract > 30, 'the abstract starts past the first 30 lines of the opening');
-  assertRefusedFor(addPdf(withLabel(acp, abstract, 'Peer Review File')), 'Peer Review File', 'the command');
   for (const label of ['Peer Review File', 'PeerReviewFile']) {
-    await assertHydrationRefusedFor(withLabel(acp, abstract, label), label, label);
+    assertRefusedFor(addPdf(withLabel(acp, abstract, label)), label, label);
   }
 });
 
-test('add refuses a run-together PDF that prints a label under its byline, spaced or run together', async () => {
+test('add refuses a run-together PDF that prints a label under its byline, spaced or run together', () => {
   const plos = opening('synthetic-plos-glued-doi').lines;
   // Right under the authors' names, and under their affiliations, before the abstract.
   const places = [lineStarting(plos, '1Departmentof'), lineStarting(plos, 'Abstract')];
-  assertRefusedFor(addPdf(withLabel(plos, places[0]!, 'Supplementary Material')), 'Supplementary Material', 'the command');
   for (const label of ['Supplementary Material', 'SupplementaryMaterial', 'OnlineAppendix', 'ResponsetoReviewers']) {
-    for (const at of places) await assertHydrationRefusedFor(withLabel(plos, at, label), label, `${label} before line ${at}`);
+    for (const at of places) assertRefusedFor(addPdf(withLabel(plos, at, label)), label, `${label} before line ${at}`);
   }
 });
 
 // Above the title a label is already read as the heading of a page that is no
 // work's own, and a label run together is read the same.
-test('add refuses a run-together PDF that prints a supplement\'s label, run together or not, above its title', async () => {
+test('add refuses a run-together PDF that prints a supplement\'s label, run together or not, above its title', () => {
   const plos = opening('synthetic-plos-glued-doi').lines;
-  const notAsItsOwn = /whose title the PDF prints but not as its own/;
-  const r = addPdf(withLabel(plos, 1, 'Supplementary Information'));
-  assert.equal(r.status, 2, r.out);
-  assert.equal(r.entries.length, 0, r.out);
-  assert.match(r.out, notAsItsOwn, r.out);
   for (const label of ['Supplementary Information', 'SupplementaryInformation', 'PeerReviewFile', 'OnlineAppendix']) {
-    assert.match(await refusalOf(withLabel(plos, 1, label), label), notAsItsOwn, label);
+    const r = addPdf(withLabel(plos, 1, label));
+    assert.equal(r.status, 2, `${label}: ${r.out}`);
+    assert.equal(r.entries.length, 0, `${label}: ${r.out}`);
+    assert.match(r.out, /whose title the PDF prints but not as its own/, `${label}: ${r.out}`);
   }
 });
 
 // Where the PDF's own DOI and its title search both name the work, neither
 // route takes a supplement for it: the DOI is printed under the label, and
 // Crossref's title search finds the same work.
-test('add refuses a supplement whether a printed DOI or a title search finds the work', async () => {
+test('add refuses a supplement whether a printed DOI or a title search finds the work', () => {
   const head = ['Graph signals on sensor networks', 'Jane Roe, John Doe'];
   const rest = ['Abstract', 'We study graph signals on sensor networks.'];
-  const doi = ['See also https://doi.org/10.0000/pensmith-two-line-short'];
-  // Each route once through the command: the title search, with the label under the byline, and the printed DOI, with it between the title and the byline.
-  assertRefusedFor(addPdf([...head, 'Supplementary Material', ...rest]), 'Supplementary Material', 'the command, a title search');
-  assertRefusedFor(addPdf([head[0]!, 'Peer Review File', head[1]!, ...rest, ...doi]), 'Peer Review File', 'the command, a printed DOI');
   for (const label of ['Supplementary Material', 'Peer Review File', 'SupplementaryMaterial', 'Online Appendix']) {
-    for (const [route, extra] of [['a title search', []], ['a printed DOI', doi]] as const) {
-      await assertHydrationRefusedFor([...head, label, ...rest, ...extra], label, `${label}, ${route}, under the byline`);
-      await assertHydrationRefusedFor([head[0]!, label, head[1]!, ...rest, ...extra], label, `${label}, ${route}, between the title and the byline`);
+    for (const [route, extra] of [['a title search', []], ['a printed DOI', ['See also https://doi.org/10.0000/pensmith-two-line-short']]] as const) {
+      assertRefusedFor(addPdf([...head, label, ...rest, ...extra]), label, `${label}, ${route}, under the byline`);
+      assertRefusedFor(addPdf([head[0]!, label, head[1]!, ...rest, ...extra]), label, `${label}, ${route}, between the title and the byline`);
     }
   }
   // The same page with no label is the work.
@@ -398,7 +372,7 @@ test('add refuses a supplement whether a printed DOI or a title search finds the
 // What a first page prints under its title that is no label of a supplement:
 // a footnote that its supplement is online, an abstract that starts under the
 // title with no label of its own, a contents entry.
-test('add still takes the PDF whose first page mentions its supplement without being one', async () => {
+test('add still takes the PDF whose first page mentions its supplement without being one', () => {
   const head = ['Graph signals on sensor networks', 'Jane Roe, John Doe'];
   const cases: Array<[string, string[]]> = [
     ['a footnote that its supplement is online', [...head, 'Supplementary Information The online version contains supplementary material.', 'Abstract', 'We study graph signals on sensor networks.']],
@@ -412,13 +386,9 @@ test('add still takes the PDF whose first page mentions its supplement without b
     ['a contents entry with a dot leader', [...head, 'Supplementary Tables . . . .', 'Abstract', 'We study graph signals on sensor networks.']],
     ['a label with a mark between its words', [...head, 'Supporting-Information', 'Abstract', 'We study graph signals on sensor networks.']],
   ];
-  // One through the command, which keeps the work.
-  const r = addPdf(cases[0]![1]);
-  assert.equal(r.status, 0, `${cases[0]![0]}: ${r.out}`);
-  assert.equal(r.entries[0]!.DOI, '10.0000/pensmith-two-line-short', cases[0]![0]);
   for (const [what, lines] of cases) {
-    const found = await hydrationOf(lines);
-    assert.equal(found.kind, 'found', `${what}: ${JSON.stringify(found)}`);
-    assert.equal(found.kind === 'found' ? found.candidate.doi : undefined, '10.0000/pensmith-two-line-short', what);
+    const r = addPdf(lines);
+    assert.equal(r.status, 0, `${what}: ${r.out}`);
+    assert.equal(r.entries[0]!.DOI, '10.0000/pensmith-two-line-short', what);
   }
 });
