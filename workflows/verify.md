@@ -133,9 +133,10 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      its line after a colon or a dash ("Supplementary Material", "Online Appendix", "Supporting
      Information", "Peer Review File", "Response to Reviewers"; a bare "Appendix", "Supplement" or
      "Supporting data" under the title is no label; the same labels with their words run together,
-     "SupplementaryInformation", count above or under the title, and the abstract's label may
-     stand past the first 30 lines of the opening), is passed over and the next link is tried. A
-     first page's footnote that its supplement is online ("... can be found online"), whole or
+     "SupplementaryInformation", count above or under the title when the line is one word, and the
+     abstract's label may stand past the first 30 lines of the opening; a line with white space
+     or a mark between its words is read as it is spaced), is passed over and the next link is
+     tried. A first page's footnote that its supplement is online ("... can be found online"), whole or
      broken after "to", a footnote's bold label (a marker alone on the line above it, or a line
      after it that goes on with "accompanies", "this article", a link or a DOI), and a contents
      entry whose page number follows it under a contents heading are no such heading. One that
