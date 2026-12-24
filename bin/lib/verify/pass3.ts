@@ -72,9 +72,15 @@ export async function printedWorkOf(entry: CitedEntry, fields?: Readonly<Record<
   return { title, ...(alsoTitle !== undefined ? { alsoTitle } : {}), names: authors };
 }
 
+// The entry as citation-js reads it. Pass 3 hands workIdentifiers only the DOI,
+// URL and type, not the CSL ISBN Pass 1 reads too: an entry whose ISBN only
+// citation-js saw (a bare number, or one a crossref hands down) keeps the arXiv
+// ID its text prints, so its quotations are still checked against that PDF and
+// a changed one is NOT_FOUND, not an unchecked quotation to acknowledge.
 interface BibLike extends CitedEntry {
   DOI?: string;
   URL?: string;
+  type?: string;
 }
 
 /**
@@ -129,7 +135,7 @@ export async function runPass3(
       continue;
     }
     const entry = bibByCitekey.get(q.citekey);
-    const ids = entry ? workIdentifiers({ DOI: entry.DOI, URL: entry.URL }, fieldsByCitekey.get(q.citekey) ?? {}) : [];
+    const ids = entry ? workIdentifiers({ DOI: entry.DOI, URL: entry.URL, type: entry.type }, fieldsByCitekey.get(q.citekey) ?? {}) : [];
     const doiId = ids.find((w) => w.kind === 'doi');
     const arxivId = ids.find((w) => w.kind === 'arxiv');
     const doi = doiId?.value ?? null;

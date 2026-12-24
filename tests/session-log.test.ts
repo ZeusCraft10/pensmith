@@ -152,6 +152,42 @@ test('redaction integration: email PII-redacted in string fields; auth header ke
   assert.notEqual(headers.authorization, 'Bearer sk-leak', 'auth secret must not survive');
 });
 
+test('redaction integration: the session log recognises the same kinds as --pii-redact, and leaves verdict words alone', async () => {
+  const tmp = mkTmp();
+  setEnvForTmp(tmp);
+  const log = openSessionLog({ scope: 'global', cwd: tmp });
+  log.event({
+    note: 'tutor José García on +44 20 7946 0958, student number 900123456, born 12 March 2004',
+    verdict: 'the source is MIS-CITED or NOT FOUND',
+  });
+  await log.close();
+
+  const [line] = readLines(await logFilePath());
+  assert.ok(line, 'expected at least one line');
+  const note = String(line.note);
+  for (const value of ['José García', '+44 20 7946 0958', '900123456', '12 March 2004']) {
+    assert.ok(!note.includes(value), `${value} must not survive in: ${note}`);
+  }
+  for (const tag of ['[REDACTED:NAME]', '[REDACTED:PHONE]', '[REDACTED:ID]', '[REDACTED:DATE]']) {
+    assert.ok(note.includes(tag), `expected ${tag} in: ${note}`);
+  }
+  assert.equal(line.verdict, 'the source is MIS-CITED or NOT FOUND');
+});
+
+test('redaction integration: two verdict words written in capitals one after the other are not read as a name', async () => {
+  const tmp = mkTmp();
+  setEnvForTmp(tmp);
+  const log = openSessionLog({ scope: 'global', cwd: tmp });
+  const verdicts = 'FABRICATED MIS-CITED and RETRACTED UNRESOLVED and QUOTE NOT FOUND for the sources';
+  log.event({ verdict: verdicts, note: 'tutor JANE SMITH asked' });
+  await log.close();
+
+  const [line] = readLines(await logFilePath());
+  assert.ok(line, 'expected at least one line');
+  assert.equal(line.verdict, verdicts);
+  assert.equal(line.note, 'tutor [REDACTED:NAME] asked', 'a name in capitals is still redacted');
+});
+
 test('D-51 rotation: writing past maxBytes rotates current -> .1; depth capped at maxBackups', async () => {
   const tmp = mkTmp();
   setEnvForTmp(tmp);

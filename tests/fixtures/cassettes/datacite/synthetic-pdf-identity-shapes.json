@@ -1,0 +1,70 @@
+[
+  {
+    "scope": "https://api.datacite.org",
+    "method": "GET",
+    "path": "/dois/10.0000/pensmith.pone.0262768january21,20221",
+    "status": 404,
+    "response": {
+      "errors": [
+        {
+          "status": "404",
+          "title": "The resource you are looking for doesn't exist."
+        }
+      ]
+    },
+    "responseHeaders": {
+      "content-type": "application/json; charset=utf-8"
+    }
+  },
+  {
+    "scope": "https://api.datacite.org",
+    "method": "GET",
+    "path": "/dois/10.0000/pensmith.pone.0262768october18,20171",
+    "status": 404,
+    "response": {
+      "errors": [
+        {
+          "status": "404",
+          "title": "The resource you are looking for doesn't exist."
+        }
+      ]
+    },
+    "responseHeaders": {
+      "content-type": "application/json; charset=utf-8"
+    }
+  },
+  {
+    "scope": "https://api.datacite.org",
+    "method": "GET",
+    "path": "/dois/10.0000/pensmith-su12010001www.mdpi.com/journal/sustainability",
+    "status": 404,
+    "response": {
+      "errors": [
+        {
+          "status": "404",
+          "title": "The resource you are looking for doesn't exist."
+        }
+      ]
+    },
+    "responseHeaders": {
+      "content-type": "application/json; charset=utf-8"
+    }
+  },
+  {
+    "scope": "https://api.datacite.org",
+    "method": "GET",
+    "path": "/dois/10.1109/mcse.2011.37www.example.org/journal/cise",
+    "status": 404,
+    "response": {
+      "errors": [
+        {
+          "status": "404",
+          "title": "The resource you are looking for doesn't exist."
+        }
+      ]
+    },
+    "responseHeaders": {
+      "content-type": "application/json; charset=utf-8"
+    }
+  }
+]

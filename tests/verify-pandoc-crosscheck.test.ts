@@ -30,6 +30,7 @@ import {
   ESCAPED_DOI_IN_MISREAD_BLOCK, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_LAZY_NOTE, TYPED_IN_MISREAD_BLOCK,
   typedRows, type TypedCitations, type TypedInMisreadBlock,
 } from './lib/math-lines.js';
+import { CITATION_COUNTS, PLACES_DRAFT, PROSE_LISTS_DRAFT, SOURCES_ROWS, SOURCES_THEN_FINDINGS, STATISTICS_DRAFT } from './lib/typed-reference-forms.js';
 import { compareReadings, lineList, readWithPandoc, type PandocMath, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
 import { findCitations, findQuotes, findRawCitations, linkDestinations, OBJECT_MARK, rawCitationsInProse, type PrintedProse } from '../bin/lib/citation-grammar.js';
 import { parseBibForPass1, runPass1, type Pass1Options, type Pass1Result } from '../bin/lib/verify/pass1.js';
@@ -740,6 +741,20 @@ test("Pass 1 takes a numeric marker Pandoc prints out of its own quotations for 
   assert.deepEqual(await typedIn(`They wrote « as [3] shows » [@k].\n\n${hidden('«[3]»')}`), ['[3]']);
   assert.deepEqual(await typedIn(`They wrote "as [3] shows" [@k].\n\n${hidden('«[3]»')}`), ['[3]']);
   assert.deepEqual(await typedIn(`They wrote « as [3] shows » [@k] and „as [3] shows“ [@k].\n\n${hidden('[3]')}`), ['[3]']);
+});
+
+test('cross-check: through the real verify, prose lists, statistics and counts of citations are no reference list, and a bold "Sources" blocks only its own entries', needsTool('pandoc'), () => {
+  // Pandoc prints the bold heading as the plain word, and a list item with
+  // its marker: its prose must end the heading's scope where the draft does.
+  for (const draft of [PROSE_LISTS_DRAFT(KEY), STATISTICS_DRAFT(KEY), CITATION_COUNTS(KEY), PLACES_DRAFT(KEY)]) {
+    const v = verifySection(draft, BIB);
+    assert.deepEqual(rawKeys(v), [], `${draft}\n${v.out}`);
+    assert.equal(v.status, 0, v.out);
+    assert.equal(v.record.status, 'verified');
+  }
+  const v = verifySection(SOURCES_THEN_FINDINGS(KEY), BIB);
+  assert.deepEqual(rawKeys(v), SOURCES_ROWS, JSON.stringify(v.record.citations));
+  assert.equal(v.status, 2, v.out);
 });
 
 test("cross-check: through the real verify, a year after a citation, after a note's mark or in a table's next cell is no citation typed as text", needsTool('pandoc'), () => {

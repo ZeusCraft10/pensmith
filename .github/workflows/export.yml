@@ -54,6 +54,7 @@ jobs:
           node scripts/run-tests.mjs
           tests/export-pandoc-trace.test.ts
           tests/export-citation-render.test.ts
+          tests/citation-note-bodies.test.ts
           tests/export-failures.test.ts
           tests/export-trace-scan.test.ts
           tests/export-bibliography.test.ts
@@ -70,3 +71,4 @@ jobs:
           tests/export-sandbox.test.ts
           tests/tex-math-names.test.ts
           tests/journey.test.ts
+          tests/typed-reference-false-blocks.test.ts

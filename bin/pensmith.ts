@@ -72,6 +72,7 @@ import {
 } from './lib/verbs.js';
 import { commandOptions, readFlags, type CommandOptions, type FlagProblem, type FlagsRead } from './lib/cli-flags.js';
 import type { DryRunStep } from './lib/dry-run.js';
+import type { ArgumentChecks } from './lib/section-slug.js';
 import { setMirrorPromptsToStderr } from './lib/session-log.js';
 import { setEgressVerb } from './lib/egress-log.js';
 import { projectEstimate } from './lib/estimator.js';
@@ -120,6 +121,17 @@ const ASKS_MODEL: Partial<Record<Ux02Verb, () => Promise<(args: Record<string, u
   outline: () => import('./cli/outline.js').then((m) => m.asksModel),
   plan: () => import('./cli/plan.js').then((m) => m.asksModel),
   write: async () => () => true,
+};
+
+/**
+ * The words a verb refuses as typed (a section number that is none, an option
+ * it does not take, a slug the outline does not have), which the real command
+ * and its dry run both ask of the same functions. A verb not listed has none.
+ */
+const ARGUMENT_CHECKS: Partial<Record<Ux02Verb, () => Promise<ArgumentChecks>>> = {
+  plan: () => import('./cli/plan.js').then((m) => m.argumentChecks),
+  write: () => import('./cli/write.js').then((m) => m.argumentChecks),
+  verify: () => import('./cli/verify.js').then((m) => m.argumentChecks),
 };
 
 export const REAL_VERB_LOADERS: Partial<Record<Ux02Verb, () => Promise<AnyCommandDef>>> = {
@@ -596,16 +608,25 @@ export function nextStepLine(prefix: string, decision: RouterDecision): string {
  * bare `pensmith`, `next`, `resume` and a section verb typed without its
  * number, the next step as the action stream resolves it: the one
  * `next --json` would hand out. Never runs a verb. Returns the exit code.
+ * `typedWords` are the words typed after the command word, without the
+ * `--dry-run` that made the run a dry one.
  */
-async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: readonly string[]): Promise<number> {
+async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: readonly string[], typedWords: readonly string[]): Promise<number> {
   // Loaded here, not at startup: only a dry run needs it.
-  const { describeNext, describeStep, refusedHere, renderDryRun, DRY_RUN_TRAILER } = await import('./lib/dry-run.js');
+  const { describeNext, describeStep, refusedAtArguments, refusedHere, renderDryRun, DRY_RUN_TRAILER } = await import('./lib/dry-run.js');
   const paperRoot = projectRoot();
   const tier = insideClaudeCode() ? 1 : 2;
   const bareSectionVerb = verb !== null && isSectionVerbWithoutNumber(verb, positionals);
 
   if (verb !== null && verb !== 'next' && verb !== 'resume' && !bareSectionVerb) {
     const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef(verb)) as Record<string, unknown>;
+    // The verb's own refusals of the words typed come before anything else it does, a model's refusal included.
+    const checks = await ARGUMENT_CHECKS[verb]?.();
+    const refusedAtFirst = checks?.refusals(args, paperRoot) ?? null;
+    if (refusedAtFirst !== null) {
+      process.stdout.write(refusedAtArguments(verb, typedWords, refusedAtFirst));
+      return EXIT_OK;
+    }
     const step = describeStep({ verb, args }, paperRoot, tier);
     // Inside Claude Code a step that would ask a model is refused before it reads or writes anything. The verb says whether it would.
     const asks = ASKS_MODEL[verb];
@@ -613,6 +634,7 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: rea
       process.stdout.write(`${refusedHere(step.command)}${DRY_RUN_TRAILER}\n`);
       return EXIT_OK;
     }
+    await checks?.reads?.(args, paperRoot);
     process.stdout.write(renderDryRun(`pensmith --dry-run: would run \`${step.command}\`.`, step));
     return EXIT_OK;
   }
@@ -639,7 +661,10 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: rea
     process.stdout.write(`${next.lead}\n${DRY_RUN_TRAILER}\n`);
     return EXIT_OK;
   }
-  const args = parseArgs(next.step.args, await verbArgsDef(stepVerb)) as Record<string, unknown>;
+  const def = await verbArgsDef(stepVerb);
+  const args = parseArgs(next.step.args, def) as Record<string, unknown>;
+  // A bare `pensmith --yolo` runs the step with --yolo, as the run hands it on (dispatchVerb).
+  if (hasFlag(argv, 'yolo') && 'yolo' in def) args['yolo'] = true;
   process.stdout.write(renderDryRun(next.lead, describeStep({ verb: stepVerb, args }, paperRoot, tier)));
   return EXIT_OK;
 }
@@ -840,6 +865,9 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   const wordAt = commandWordIndex(argv);
   // The words typed as the command's arguments (none for a bare `pensmith`, which refuses any).
   let positionals: readonly string[] = [];
+  // The words typed after the command word, the global flags among them, but not the `--dry-run` that made a run a
+  // dry one: a word spelled `--dry-run` further on is an option's value (`--slug --dry-run`), and is part of what was typed.
+  let typedWords: readonly string[] = [];
   if (wordAt !== -1) {
     const word = argv[wordAt] ?? '';
     // A plumbing command takes a path of its own: nothing below is for it.
@@ -855,6 +883,7 @@ async function dispatchArgv(argv: string[]): Promise<void> {
     if (read === null) return;
     if (await refuseDroppedOptions(verb, read)) return;
     positionals = read.positionals;
+    typedWords = [...globalsOn(read.globals).filter((flag) => flag !== '--dry-run'), ...read.words];
     // An alias is rewritten to its verb so it takes exactly the verb's arguments.
     argv = [verb, ...globalsOn(read.globals), ...read.words];
   } else {
@@ -967,7 +996,7 @@ async function dispatchArgv(argv: string[]): Promise<void> {
 
   // --dry-run: say what would run and stop before any verb runs.
   if (isDryRun()) {
-    process.exitCode = await runDryRun(argv, verb, positionals);
+    process.exitCode = await runDryRun(argv, verb, positionals, typedWords);
     return;
   }
 

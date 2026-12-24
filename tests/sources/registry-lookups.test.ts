@@ -25,12 +25,14 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { isbn13 } from '../../bin/lib/doi.js';
 import { _resetBucketsForTest } from '../../bin/lib/http.js';
 import { lookupDoi as crossrefLookup } from '../../bin/lib/sources/crossref.js';
 import { lookupDoi as doiOrgLookup } from '../../bin/lib/sources/doi-content.js';
 import { lookupIsbn } from '../../bin/lib/sources/openlibrary.js';
 import { fetchById as arxivFetchById, lookupArxiv, search as arxivSearch } from '../../bin/lib/sources/arxiv.js';
 import { fetchById as pubmedFetchById, lookupPmid } from '../../bin/lib/sources/pubmed.js';
+import type { WorkRecord } from '../../bin/lib/sources/work-record.js';
 import { pass1Verdict } from '../lib/bib-fixture.js';
 import { arxivAnswers, ATOM_HEADERS, JSON_HEADERS, pubmedAnswers, useMockRegistries } from '../lib/mock-registries.js';
 
@@ -135,6 +137,89 @@ test('Open Library: a book it does not list is not_found, but not authoritativel
     .intercept({ path: (p) => p.startsWith('/api/books?') && p.includes('9780306406157'), method: 'GET' })
     .reply(200, '{}', { headers: { 'content-type': 'application/json' } });
   assert.deepEqual(await lookupIsbn('9780306406157'), { kind: 'not_found', registry: 'Open Library', authoritative: false });
+});
+
+// A valid ISBN-13 for each call (a check digit is needed to get past the
+// reader of the entry), so no two books of one test share a request's answer.
+let isbnCounter = 0;
+const freshIsbn = (): string => isbn13(`${String(++isbnCounter).padStart(9, '0')}0`);
+
+/** Open Library's answer for a new ISBN, and the ISBN. */
+function openLibraryBook(book: Record<string, unknown>): string {
+  const isbn = freshIsbn();
+  agent().get('https://openlibrary.org')
+    .intercept({ path: (p) => p.startsWith('/api/books?') && p.includes(isbn), method: 'GET' })
+    .reply(200, JSON.stringify({ [`ISBN:${isbn}`]: { authors: [{ name: 'Jane Doe' }], publish_date: '2008', ...book } }), { headers: { 'content-type': 'application/json' } });
+  return isbn;
+}
+
+/** The record Open Library gives for a book it holds under a new ISBN. */
+async function lookupBook(book: Record<string, unknown>): Promise<WorkRecord> {
+  const r = await lookupIsbn(openLibraryBook(book));
+  assert.equal(r.kind, 'found');
+  return (r as { record: WorkRecord }).record;
+}
+
+test('Open Library: its record is a catalogue\'s, and a title with a series after it also reads without it', async () => {
+  const record = await lookupBook({
+    title: 'Pattern Recognition and Machine Learning (Information Science and Statistics)',
+    authors: [{ name: 'Christopher M. Bishop' }],
+    publish_date: 'January 5, 2008',
+  });
+  assert.equal(record.catalogue, true);
+  assert.equal(record.title, 'Pattern Recognition and Machine Learning (Information Science and Statistics)');
+  assert.deepEqual(record.altTitles, ['Pattern Recognition and Machine Learning']);
+  assert.deepEqual(record.years, [2008]);
+});
+
+test('Open Library: a series after the title is cut, and a parenthesis that names a volume, part, book or edition is not one', async () => {
+  const altTitles = async (title: string): Promise<string[] | undefined> => (await lookupBook({ title })).altTitles;
+  // A series, whatever its words: the title without it is a reading.
+  assert.deepEqual(await altTitles('Algebra (Springer Texts in Statistics)'), ['Algebra']);
+  assert.deepEqual(await altTitles('Algebra (Dover Books on Mathematics)'), ['Algebra']);
+  assert.deepEqual(await altTitles('Algebra (Oxford Handbooks)'), ['Algebra']);
+  // A volume, part, book or edition tells one book from another with the same main title, so the title keeps it.
+  for (const marker of [
+    'Volume 3', 'Vol. 3', 'Vols. 1-3', 'Volumes 1 and 2', 'Volume III', 'Volume Three', 'v. 2',
+    'Part 2', 'Part B', 'Parts I and II', 'Pt. 1', 'Book 2', 'Book Two', 'Books I-III', 'Bk. 1',
+    '4th Edition', 'Fourth Edition', '2nd ed.', 'Revised Edition', 'Band 2', 'Tome II', 'Teil 1', 'Second Series', '3',
+    'Lecture Notes in Computer Science, 7320', 'Studies in Mathematics, Vol. 14',
+  ]) {
+    assert.equal(await altTitles(`Handbook of Econometrics (${marker})`), undefined, marker);
+  }
+  // A title with no series after it, or nothing but one, gets no second reading.
+  assert.equal(await altTitles('Introduction to Algorithms'), undefined);
+  assert.equal(await altTitles('(Untitled)'), undefined);
+  // The series is cut from the main title, and the subtitle keeps its place.
+  assert.deepEqual((await lookupBook({ title: 'Learning from Data (Springer Texts)', subtitle: 'A Short Course' })).altTitles, ['Learning from Data: A Short Course']);
+});
+
+// Each case is a book Open Library holds and an entry that cites it with the ISBN.
+async function bookVerdict(book: Record<string, unknown>, entryTitle: string): Promise<Awaited<ReturnType<typeof pass1Verdict>>> {
+  const isbn = openLibraryBook(book);
+  return pass1Verdict(`@book{doe2008,\n  title = {${entryTitle}},\n  author = {Doe, Jane},\n  year = {2008},\n  isbn = {${isbn}}\n}\n`);
+}
+
+test('Pass 1: a book Open Library prints with its volume or edition in the title is not the book of another volume or edition', async () => {
+  const cases: Array<[Record<string, unknown>, string, string]> = [
+    [{ title: 'Handbook of Econometrics (Volume 3)' }, 'Handbook of Econometrics: Volume 2', 'MIS-CITED'],
+    [{ title: 'Handbook of Econometrics (Volume 3)' }, 'Handbook of Econometrics: Volume 3', 'OK'],
+    [{ title: 'Introduction to Algorithms (4th Edition)' }, 'Introduction to Algorithms: Third Edition', 'MIS-CITED'],
+    [{ title: 'Introduction to Algorithms (4th Edition)' }, 'Introduction to Algorithms, 4th Edition', 'OK'],
+    [{ title: 'Harry Potter and the Chamber of Secrets (Book 2)' }, 'Harry Potter and the Chamber of Secrets: Book 3', 'MIS-CITED'],
+    [{ title: 'Harry Potter and the Chamber of Secrets (Book 2)' }, 'Harry Potter and the Chamber of Secrets: Book 2', 'OK'],
+    // The volume is in the subtitle Open Library keeps apart.
+    [{ title: 'Handbook of Econometrics', subtitle: 'Volume 3' }, 'Handbook of Econometrics: Volume 2', 'MIS-CITED'],
+    [{ title: 'Handbook of Econometrics', subtitle: 'Volume 3' }, 'Handbook of Econometrics: Volume 3', 'OK'],
+    [{ title: 'Introduction to Algorithms', subtitle: 'Fourth Edition' }, 'Introduction to Algorithms: Third Edition', 'MIS-CITED'],
+    // A series name and a subtitle of the cataloguer's own wording still do not hold a correct book back.
+    [{ title: 'Pattern Recognition (Information Science and Statistics)' }, 'Pattern Recognition', 'OK'],
+    [{ title: 'Statistical Rethinking', subtitle: 'A Bayesian Course with R Examples' }, 'Statistical Rethinking: A Bayesian Course with Examples in R and Stan', 'OK'],
+  ];
+  for (const [book, title, verdict] of cases) {
+    const r = await bookVerdict(book, title);
+    assert.equal(r.verdict, verdict, `${JSON.stringify(book)} cited as "${title}": ${r.reason}`);
+  }
 });
 
 test('Pass 1: a valid ISBN Open Library does not list is UNRESOLVED, not FABRICATED', async () => {

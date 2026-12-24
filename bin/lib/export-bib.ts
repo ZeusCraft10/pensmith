@@ -10,6 +10,7 @@
 // notes and abstracts never leave the project.
 
 import { formatBibtex, formatRis, parseBib, parseBibFieldsByCitekey } from './citations.js';
+import { joinLiteralLists } from './library-item.js';
 
 export type CslEntry = Record<string, unknown> & { id: string };
 
@@ -37,12 +38,23 @@ export async function readIdentifierFields(bibText: string): Promise<Map<string,
   return out;
 }
 
-/** Parse a BibTeX file's text; an empty file has no entries. */
+/**
+ * Parse a BibTeX file's text; an empty file has no entries.
+ *
+ * citation-js reads a `publisher` (or `institution`, `school`, `organization`)
+ * and an `address` as lists split at " and ", so Crossref's own
+ * `publisher = {Coastal Press and Sons}` came back as two publishers: the
+ * export wrote "Coastal Press" and the reference list printed none, since
+ * citeproc is handed a list for a variable it reads as text. Each is made one
+ * text again (joinLiteralLists, as `add` stores it), here and not in parseBib:
+ * Pass 1 hashes the entries parseBib returns (bibEntryHashes), and reads no
+ * publisher, so the verifier's records stay as they were.
+ */
 export async function readBibEntries(bibText: string): Promise<CslEntry[]> {
   if (bibText.trim().length === 0) return [];
   const entries = await parseBib(bibText);
   return entries
-    .map((e) => ({ ...e, id: String(e['id'] ?? '') }))
+    .map((e) => ({ ...joinLiteralLists(e), id: String(e['id'] ?? '') }))
     .filter((e) => e.id.length > 0);
 }
 

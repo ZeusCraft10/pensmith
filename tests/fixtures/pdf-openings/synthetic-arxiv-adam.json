@@ -1,0 +1,27 @@
+{
+  "work": {
+    "title": "Adam: A Method for Stochastic Optimization",
+    "families": [
+      "Kingma",
+      "Ba"
+    ],
+    "arxiv": "1412.6980"
+  },
+  "source": "synthetic",
+  "cites": "D. P. Kingma and J. Ba, arXiv:1412.6980",
+  "licence": "none (synthetic)",
+  "synthetic": true,
+  "note": "synthetic: written for the tests from the shape of the real first page; no text of any paper is copied",
+  "lines": [
+    "Published as a conference paper at ICLR 2015",
+    "ADAM: A METHOD FORSTOCHASTICOPTIMIZATION",
+    "Diederik P. Kingma*",
+    "University of Amsterdam, OpenAI",
+    "Jimmy Lei Ba*",
+    "University of Toronto",
+    "ABSTRACT",
+    "We study a first-order method for stochastic objectives whose steps adapt to",
+    "running estimates of the gradient and of its square. This is a stand-in written for a test.",
+    "arXiv:1412.6980v9  [cs.LG]  30 Jan 2017"
+  ]
+}

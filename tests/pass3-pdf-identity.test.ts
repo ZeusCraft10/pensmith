@@ -36,11 +36,11 @@ import { printedWorkOf, runPass3, type Pass3Result } from '../bin/lib/verify/pas
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
 import { _resetWarnedForTest } from '../bin/lib/http.js';
 import { escapeRe } from '../bin/lib/citation-grammar.js';
-import { pdfIdentity } from '../bin/lib/source-hydrate.js';
+import { pdfIdentity, type PdfIdentity } from '../bin/lib/source-hydrate.js';
 import { listOaPdfs, showPass3, useMockRegistries, withPublicDns } from './lib/mock-registries.js';
 import { opening } from './lib/pdf-openings.js';
 import { textPdf } from './lib/pdf-fixture.js';
-import { verifySection } from './lib/verify-cli.js';
+import { VISIBLE_ISLANDS_CSL, verifySection } from './lib/verify-cli.js';
 
 const mockAgent = useMockRegistries('pensmith-pass3-identity-');
 
@@ -221,6 +221,291 @@ for (const head of [
     assert.match(results[0]!.reason, /supp\.pdf: not the cited work: .*a supplement's or an appendix's heading/);
   });
 }
+
+// A supplement or a peer review file can also set its label under the
+// article's title and byline, where nothing above the title shows it is not
+// the article. The label is a line of its own, between the title and the
+// abstract, or what the title's own line goes on with after a colon or a dash.
+const ISLANDS_TITLE = VISIBLE_ISLANDS_CSL.title;
+const ISLANDS_BYLINE = 'Sophie Leuchtner, Carlos M. Nicolás, Andrew Suk';
+const ISLANDS_WORK = { title: ISLANDS_TITLE, names: VISIBLE_ISLANDS_CSL.author };
+/** What a PDF whose opening is `lines` shows about the visible-islands work. */
+const islands = (...lines: string[]): PdfIdentity => pdfIdentity(lines.join('\n'), ISLANDS_WORK);
+/** The same, for an opening that prints the work's title and byline and then `lines`. */
+const underIslands = (...lines: string[]): PdfIdentity => islands(ISLANDS_TITLE, ISLANDS_BYLINE, ...lines);
+const expectKind = (identity: PdfIdentity, kind: PdfIdentity['kind'], what?: string): void =>
+  assert.equal(identity.kind, kind, `${what === undefined ? '' : `${what}: `}${JSON.stringify(identity)}`);
+// Only a line that is nothing but the label counts under the title, where a
+// footnote, a contents list or an abstract can start with the same words.
+const UNDER_LABELS = [
+  'Supplementary Material', 'Online Appendix', 'Supporting Information', 'Peer Review File', 'Response to Reviewers',
+  'Supplementary Information', 'Online Supplement', 'SUPPLEMENTARY MATERIALS', 'Peer Review Information', 'Reviewer comments', 'Peer review file.',
+];
+
+for (const label of UNDER_LABELS) {
+  test(`pass 3: "${label}" under the article's title and byline shows the PDF is no article`, () => {
+    const identity = underIslands(label, 'Abstract', 'A first sentence of the text follows.');
+    expectKind(identity, 'refuted');
+    assert.match((identity as { why: string }).why, new RegExp(`not the cited work: "${escapeRe(label)}" under its title is a (?:supplement's or an appendix's|peer review file's) heading`));
+  });
+}
+
+test('pass 3: a label set between the title and the byline, or after affiliations, shows the PDF is no article too', () => {
+  const where: Array<[string, string[]]> = [
+    ['between the title and the byline', [ISLANDS_TITLE, 'Supplementary Material', ISLANDS_BYLINE, 'Abstract', 'Text follows.']],
+    ['after the affiliations', [
+      ISLANDS_TITLE, ISLANDS_BYLINE, 'Department of Mathematics, University of Somewhere, Somewhere, 75236, Sweden', 'Received: 29 January 2019',
+      'Online Appendix', 'Abstract', 'Text follows.',
+    ]],
+    ['in a supplement that has no abstract', [ISLANDS_TITLE, ISLANDS_BYLINE, 'Peer Review File', 'Reviewer #1 (Remarks to the Author): The authors study visible islands.']],
+  ];
+  for (const [what, lines] of where) {
+    const identity = islands(...lines);
+    expectKind(identity, 'refuted', what);
+    assert.match((identity as { why: string }).why, /under its title is a/, what);
+  }
+});
+
+for (const [sep, label] of [[': ', 'Supplementary Material'], [' – ', 'Online Appendix'], [' - ', 'Supporting Information'], [': ', 'Peer Review File'], [' — ', 'Response to Reviewers']] as const) {
+  test(`pass 3: a title line that goes on with "${sep.trim()} ${label}" shows the PDF is no article`, () => {
+    const identity = islands(`${ISLANDS_TITLE}${sep}${label}`, ISLANDS_BYLINE, 'Abstract', 'A first sentence of the text follows.');
+    expectKind(identity, 'refuted');
+    assert.match((identity as { why: string }).why, /not the cited work: it prints its title followed by ".*", a (?:supplement's or an appendix's|peer review file's) heading/);
+  });
+}
+
+// A line that prints the title and then a label is not the work's own title
+// line, and the title printed again below it is not confirmed as the work's
+// either: the page may be another work's.
+test('pass 3: a title line that goes on with a label, over the title printed again, is not confirmed as the work', () => {
+  const longer = 'A note on visible islands in the plane and their relation to lattice points';
+  for (const line of [`${ISLANDS_TITLE}: Supplementary Material`, `${ISLANDS_TITLE} - Peer Review File`, `${longer}: Online Appendix`]) {
+    const identity = islands(line, ISLANDS_TITLE, ISLANDS_BYLINE, 'Abstract', 'Text follows.');
+    assert.notEqual(identity.kind, 'confirmed', `${line}: ${JSON.stringify(identity)}`);
+  }
+});
+
+test('pass 3: a peer review file\'s heading above the work\'s title is a heading too', () => {
+  const identity = islands('Peer Review File', ISLANDS_TITLE, ISLANDS_BYLINE, 'Abstract', 'Text follows.');
+  expectKind(identity, 'refuted');
+  assert.match((identity as { why: string }).why, /"Peer Review File" above its title is a peer review file's heading/);
+});
+
+// "Response to Reviewers" opens a notice (NOTICE) as well as labelling a peer
+// review file: above the title it is called a notice's heading, as it was
+// before the heading kinds were read from one function; under the title it is
+// a peer review file's (UNDER_LABELS). The verdict is the same either way.
+test('pass 3: "Response to Reviewers" above the work\'s title is a notice\'s heading, and refuses the PDF', () => {
+  for (const line of ['Response to Reviewers', 'Response to Reviewers:', 'Response to Reviewer']) {
+    const identity = islands(line, ISLANDS_TITLE, ISLANDS_BYLINE, 'Abstract', 'Text follows.');
+    expectKind(identity, 'refuted', line);
+    assert.match((identity as { why: string }).why, new RegExp(`not the cited work: "${escapeRe(line)}" above its title is a notice's heading`), line);
+  }
+});
+
+// What a title's line goes on with inside angle brackets is no letters to the
+// reading of titles (the `<i>` of a registry's title is dropped), but a label
+// there is still read as one after a colon or a dash on the title's line.
+test('pass 3: a peer review file\'s label inside angle brackets after the title\'s own line shows the PDF is no article', () => {
+  for (const tail of ['<- Peer Review File>', '<: Peer Review File>']) {
+    const identity = islands(`${ISLANDS_TITLE} ${tail}`, ISLANDS_BYLINE, 'Abstract', 'Text follows.');
+    expectKind(identity, 'refuted', tail);
+    assert.match((identity as { why: string }).why, /not the cited work: it prints its title followed by ".*Peer Review File.*", a peer review file's heading/, tail);
+  }
+});
+
+// A heading that ends its line in "to" is one under the title too, unless the
+// line only breaks a footnote ("Supplementary data to" / "this article can be
+// found online at ...").
+test('pass 3: "Online Appendix to" under the title is a heading, and a footnote broken after "to" is not', () => {
+  expectKind(underIslands('Online Appendix to', 'Table S1: Sample coverage'), 'refuted');
+  for (const rest of ['this article can be found online at https://doi.org/10.1016/j.example.2020.1', 'this article is available online.']) {
+    expectKind(underIslands('Supplementary data to', rest, 'Abstract', 'Text follows.'), 'confirmed', rest);
+  }
+});
+
+// What stays an article: a first page's footnote that its supplement is
+// online, a sentence of the abstract that speaks of supporting information
+// (with the abstract's label, or none), and a notice's word as an article-type
+// label under the title, which NOTICE reads above the title only.
+test('pass 3: a first page\'s footnote about its supplement, under the byline, does not make an article a supplement', () => {
+  const SPRINGER = 'Supplementary Information The online version contains supplementary material available at https://doi.org/10.1007/s00000-021-00000-0.';
+  const cases: Array<[string, string[]]> = [
+    ['one line', [SPRINGER, 'Abstract', 'Text follows.']],
+    ['two lines', ['Supplementary Information The online version contains', 'supplementary material available at https://doi.org/10.1007/s00000-021-00000-0.', 'Abstract', 'Text follows.']],
+    ['Elsevier\'s', ['Supplementary data to this article can be found online at https://doi.org/10.1016/j.example.2020.1.', 'Abstract', 'Text follows.']],
+    ['a first page\'s own words', ['Electronic supplementary material: The online version of this article contains supplementary material.', 'Abstract', 'Text follows.']],
+    // The footnote's bold label can end a line of its own, with the footnote's words on the next.
+    ['Springer\'s broken after its label', ['Supplementary Information', 'The online version contains supplementary material available at https://doi.org/10.1007/s00000-021-00000-0.', 'Abstract', 'Text follows.']],
+    ['Elsevier\'s broken after "data"', ['Supplementary data', 'to this article can be found online at https://doi.org/10.1016/j.example.2020.1.', 'Abstract', 'Text follows.']],
+  ];
+  for (const [what, under] of cases) {
+    expectKind(underIslands(...under), 'confirmed', what);
+  }
+});
+
+// The same words start lines of a first page that is no supplement's, with no
+// label for the abstract, so every line under the byline is in the title block.
+test('pass 3: footnotes, notes and a contents list that start like a supplement\'s label do not make an article a supplement', () => {
+  const under: Array<[string, string[]]> = [
+    ['a footnote broken before its footnote words', ['Supporting information for this article is', 'available on the WWW under https://doi.org/10.1002/example']],
+    ['a footnote broken at "can"', ['Supplementary material for this article can', 'be found online.']],
+    ['RSC\'s footnote', ['† Electronic supplementary information (ESI) available: Additional figures and tables. See DOI: https://doi.org/10.1039/d0xx00000x']],
+    ['ACS\'s marker', ['*S Supporting Information', 'Received: 12 May 2020']],
+    ['ACS\'s marker with a dotless i', ['*sı Supporting Information', 'Received: 12 May 2020']],
+    ['a contents list', ['Contents', '1 Introduction . . . . 3', 'Appendix . . . . 41', 'Appendix A: Proofs', 'Supplementary Material 45']],
+    ['a peer review note', ['Peer review information: Nature Communications thanks Jane Roe for their contribution to the peer review of this work.']],
+    ['a peer review history', ['Peer Review History: PLOS recognizes the benefits of transparency in the peer review process.']],
+  ];
+  for (const [what, lines] of under) {
+    expectKind(underIslands(...lines), 'confirmed', what);
+  }
+});
+
+test('pass 3: an abstract that speaks of supporting information does not make an article a supplement', () => {
+  const sentence = 'Supporting information for the model comes from three sources and is given in the appendix of this paper.';
+  expectKind(underIslands('Abstract', sentence), 'confirmed');
+  // With no label for the abstract, its lines are in the title block: a line that is running text is no heading.
+  expectKind(underIslands(sentence, 'We study visible islands in the plane.'), 'confirmed');
+  expectKind(underIslands('Abstract', 'We read the supporting information and the online appendix.'), 'confirmed');
+});
+
+test('pass 3: a notice\'s word under the title, as an article-type label, does not make an article a notice', () => {
+  for (const label of ['Correction', 'Comment']) {
+    expectKind(underIslands(label, 'Abstract', 'Text follows.'), 'confirmed', label);
+  }
+});
+
+// A label counts under the title only when it starts its line with a letter:
+// ACS prints a marker glyph and "Supporting Information" between an article's
+// affiliations and its abstract, and a PDF extractor sets the glyph before the
+// words, on a line of its own, or split into two lines.
+test('pass 3: a marker glyph before "Supporting Information", on its line or the line above, shows no supplement', () => {
+  const cases: Array<[string, string[]]> = [
+    ['a circled S', ['ⓢ Supporting Information']],
+    ['an asterisk', ['* Supporting Information']],
+    ['a square', ['■ Supporting Information']],
+    ['a bullet', ['● Supporting Information']],
+    ['a dagger before electronic supplementary information', ['† Electronic supplementary information']],
+    ['the marker on a line of its own', ['*', 'Supporting Information']],
+    ['the marker split into two lines', ['*', 'S', 'Supporting Information']],
+    ['the marker as a letter and a glyph', ['*S', 'Supporting Information']],
+  ];
+  for (const [what, lines] of cases) {
+    expectKind(underIslands(...lines, 'ABSTRACT: We study visible islands in the plane.'), 'confirmed', what);
+  }
+});
+
+// A first page's footnote can break after its bold label in more places than
+// the line right after it: its words can straddle the break, or be others than
+// "is available" and "can be found" ("accompanies this paper"), or the footnote
+// can go on with the page's address.
+test('pass 3: a footnote broken after its label, whatever words it goes on with, does not make an article a supplement', () => {
+  const cases: Array<[string, string[]]> = [
+    ['the footnote\'s words straddle the break', ['Electronic supplementary material', 'The online', 'version of this article contains supplementary material.']],
+    ['"accompanies"', ['Supporting Information', 'Additional Supporting Information accompanies this paper at the publisher website.']],
+    ['"this paper" first', ['Supplementary Information', 'This paper has supplementary files hosted by the publisher.']],
+    ['"this article" first', ['Supplementary Information', 'This article has a supplement hosted by the publisher.']],
+    ['the address on the next line', ['Supplementary Information', 'https://doi.org/10.1007/s00000-021-00000-0']],
+    ['a DOI on the next line', ['Supplementary Information', 'DOI: 10.1007/s00000-021-00000-0']],
+  ];
+  for (const [what, under] of cases) {
+    expectKind(underIslands(...under, 'Abstract', 'Text follows.'), 'confirmed', what);
+  }
+});
+
+// With no label for the abstract, the lines under the byline run into the
+// article's text, which a label is not read in: a contents list's entry, a
+// section's heading or a supplement's label after the text has started.
+test('pass 3: with no abstract label, a label after the article\'s text has started is no label', () => {
+  const text = Array.from({ length: 18 }, (_, i) => `The argument of this section develops the case of ${i + 1} visible islands in the plane.`);
+  for (const label of ['Online Appendix', 'Supplementary Material', 'Peer Review File', 'Supporting Information']) {
+    expectKind(underIslands(...text, label), 'confirmed', label);
+  }
+  // A contents list that puts the page numbers on lines of their own.
+  for (const heading of ['Contents', 'Table of Contents']) {
+    expectKind(underIslands(heading, 'Introduction', '3', 'Online Appendix', '41'), 'confirmed', heading);
+  }
+  // The label is still read where the text has not started, or an abstract's label ends the front matter.
+  expectKind(underIslands('Online Appendix', ...text), 'refuted');
+  const keywords = 'Keywords: visible islands, lattice points, convex sets and the combinatorics of the plane';
+  expectKind(underIslands(keywords, 'Online Appendix', 'Abstract', 'Text follows.'), 'refuted');
+});
+
+// What follows a label is read only up to the abstract's label: the abstract's
+// own sentences ("... is available at", "... can be found in") are no footnote.
+test('pass 3: the abstract that follows a label is not read as the footnote that breaks after it', () => {
+  const sentence = 'We show that such islands are available at every scale and can be found in the plane.';
+  expectKind(underIslands('Supplementary Material', 'Abstract', sentence), 'refuted');
+  expectKind(underIslands('Online Appendix', 'Received: 1 May 2020', 'Abstract', sentence), 'refuted');
+  // Inside a block that no abstract's label ends, the lines after a label are the page's own.
+  expectKind(underIslands('Supplementary Information', 'The online version contains supplementary material.'), 'confirmed');
+});
+
+// A page number after a label is a contents entry's only where a contents
+// heading stands above it: a supplement's cover page, or the numbers a byline
+// sets on lines of their own for its affiliations, are no contents list.
+test('pass 3: a label followed by a number, with no contents heading above it, is a supplement\'s label', () => {
+  const cases: Array<[string, string[]]> = [
+    ['a cover page', [ISLANDS_TITLE, ISLANDS_BYLINE, 'Supplementary Material', '1', 'Table S1: Sample coverage']],
+    ['between a byline and its affiliations', [ISLANDS_TITLE, ISLANDS_BYLINE, '2', 'Online Appendix', '1', 'Department of Mathematics, University of Somewhere, Somewhere, 75236, Sweden', 'Abstract', 'Text follows.']],
+  ];
+  for (const [what, lines] of cases) {
+    expectKind(islands(...lines), 'refuted', what);
+  }
+});
+
+// "Appendix", "Supplement" and "Supporting data" alone head a section, a
+// contents entry or a journal's banner as often as a supplement.
+test('pass 3: one generic word under the title, or after its colon, is no label, and a banner broken after "to" is not a heading', () => {
+  for (const label of ['Appendix', 'Appendices', 'Supplement', 'Supplementary', 'Supporting data', 'Supporting text']) {
+    expectKind(underIslands(label, 'Abstract', 'Text follows.'), 'confirmed', label);
+  }
+  for (const label of ['Appendix', 'Supplement', 'Supplementary']) {
+    const identity = islands(`${ISLANDS_TITLE} - ${label}`, ISLANDS_BYLINE, 'Abstract', 'Text follows.');
+    assert.notEqual(identity.kind, 'refuted', `${label}: ${JSON.stringify(identity)}`);
+  }
+  for (const banner of ['Food Policy', 'Volume 106']) {
+    expectKind(underIslands('Supplement to', banner, 'Abstract', 'Text follows.'), 'confirmed', banner);
+  }
+});
+
+// Whatever the title's line goes on with before the label, a colon or a dash
+// later in the line counts: a part number or a subtitle can come between.
+test('pass 3: a title line that goes on with a part and then a label is a label under the title', () => {
+  const identity = islands(`${ISLANDS_TITLE} - Part II: Supplementary Material`, ISLANDS_BYLINE, 'Abstract', 'Text follows.');
+  expectKind(identity, 'refuted');
+  assert.match((identity as { why: string }).why, /it prints its title followed by "Supplementary Material"/);
+});
+
+// Through Pass 3: the cited work's real quotation is found in the article
+// whichever copy OpenAlex lists first, and a supplement is not read as it. The
+// supplement-first order is also run on the visible-islands work in
+// pass3-pdf-fetch.test.ts; here it is the review's own probe (Aragón 2022,
+// the review's probe), whose BibTeX author is TeX-escaped and whose title ends in "?".
+const ARAGON_QUOTE = 'yields pick up size-dependent market distortions and decreasing returns to scale';
+const aragonSupplement = (label: string): Buffer =>
+  textPdf([ARAGON_TITLE, ARAGON_BYLINE, label, 'Table S1: Sample coverage', 'Notes: counts of households per county.']);
+const ARAGON_ARTICLE = textPdf([ARAGON_TITLE, ARAGON_BYLINE, 'Abstract', `We find that ${ARAGON_QUOTE}.`]);
+
+for (const label of ['Supplementary Material', 'Online Appendix', 'Supporting Information', 'Peer Review File']) {
+  test(`pass 3: a supplement with "${label}" under its title, listed before the article, is passed over for the article`, async () => {
+    const results = await pass3(ARAGON_DRAFT, ARAGON_BIB, { '/supp.pdf': aragonSupplement(label), '/article.pdf': ARAGON_ARTICLE });
+    assert.deepEqual(results.map((r) => r.verdict), ['OK'], showPass3(results));
+    assert.match(results[0]!.reason, /article\.pdf/);
+  });
+}
+
+test('pass 3: the article listed before its supplement is read, as before', async () => {
+  const results = await pass3(ARAGON_DRAFT, ARAGON_BIB, { '/article.pdf': ARAGON_ARTICLE, '/supp.pdf': aragonSupplement('Online Appendix') });
+  assert.deepEqual(results.map((r) => r.verdict), ['OK'], showPass3(results));
+});
+
+test('pass 3: a supplement with its label under its title, and no article to read, leaves the quotation unverifiable, not NOT_FOUND', async () => {
+  const results = await pass3(ARAGON_DRAFT, ARAGON_BIB, { '/supp.pdf': aragonSupplement('Supplementary Material') });
+  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+  assert.match(results[0]!.reason, /supp\.pdf: not the cited work: "Supplementary Material" under its title is a supplement's or an appendix's heading/);
+});
 
 // Each case is a test of its own: the mock registries answer a path with its
 // first reply for the whole of a test.
@@ -658,6 +943,47 @@ test('pass 3: a title in title case or capitals that names the work\'s authors, 
       const identity = pdfIdentity(text, DOE_ROE_WORK);
       assert.equal(identity.kind, 'uncertain', [title, ...cite].join(' / '));
     }
+  }
+});
+
+// A journal's citation line, the place and dates of a conference, "RESEARCH
+// ARTICLE" and "Open access, freely available online" are page furniture when
+// they are the whole line: the work's own PDF prints them above its title, and
+// nothing in them is another work's. A line that holds the same words within a
+// longer title is a title, whatever it starts with.
+const FURNITURE_LINES = [
+  'Atmos. Chem. Phys., 20, 1–13, 2020',
+  'Minneapolis, Minnesota, June 2 - June 7, 2019.',
+  'RESEARCH ARTICLE',
+  'RESEARCHARTICLE',
+  'Open access, freely available online',
+];
+// A work with no personal author has no byline to name: its title must be the first line that can be one.
+const CORPORATE_WORK = { title: TIME_CELLS, names: [] };
+
+test('pass 3: a line of page furniture of a journal or a conference above a work\'s title and byline is not another work\'s', () => {
+  for (const line of FURNITURE_LINES) {
+    assert.equal(pdfIdentity([line, TIME_CELLS, 'Jane Doe and Kim Roe', 'Abstract We study time.'].join('\n'), DOE_ROE_WORK).kind, 'confirmed', line);
+    assert.equal(pdfIdentity([line, TIME_CELLS, 'Abstract We study time.'].join('\n'), CORPORATE_WORK).kind, 'confirmed', line);
+  }
+});
+
+test('pass 3: a PDF of another work under such a line, or with that work\'s title above it, is still not the work', () => {
+  for (const line of FURNITURE_LINES) {
+    const other = ['Why rhythm is not attention', 'John Smith'];
+    assert.notEqual(pdfIdentity([line, ...other, 'Abstract We study time.'].join('\n'), DOE_ROE_WORK).kind, 'confirmed', line);
+    assert.notEqual(pdfIdentity([...other, line, TIME_CELLS, 'Jane Doe and Kim Roe', 'Abstract We study time.'].join('\n'), DOE_ROE_WORK).kind, 'confirmed', line);
+    assert.notEqual(pdfIdentity([...other, line, TIME_CELLS, 'Abstract We study time.'].join('\n'), CORPORATE_WORK).kind, 'confirmed', line);
+  }
+});
+
+test('pass 3: a line that holds such words only within a title is another work\'s title above the work\'s', () => {
+  for (const above of [
+    'Open access, freely available online data and their users',
+    'Chem. Phys., 20, 1–13, 2020 and what came after',
+    'Minneapolis, Minnesota, June 2 - June 7, 2019 and the Trouble with Footers',
+  ]) {
+    assert.equal(pdfIdentity([above, TIME_CELLS, 'Abstract We study time.'].join('\n'), CORPORATE_WORK).kind, 'uncertain', above);
   }
 });
 

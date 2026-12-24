@@ -80,6 +80,7 @@ import '@citation-js/plugin-ris';
 import '@citation-js/plugin-csl';
 import type { Citation, CiteItem } from './citation-grammar.js';
 import { escapeLatexText, withoutTags } from './csl-html.js';
+import { CSL_NAME_VARIABLES } from './schemas/library.js';
 
 // The core reads a string that looks like a URL by fetching it. pensmith
 // never hands it one, and its requests go through http.ts only.
@@ -398,15 +399,50 @@ export function formatBibtex(
 const RIS_ID = (i: number): string => `\uE010${i}\uE011`;
 const RIS_ID_LINE = /^ID {2}- \uE010(\d+)\uE011$/gm;
 
+const APOSTROPHE_END = /['\u2019\u02BC]$/;
+
+/** Whether `text` is not empty. */
+const present = (text: unknown): text is string => typeof text === 'string' && text.trim() !== '';
+
 /**
- * `entry` as RIS is written from it: with `id` when given, and its titles
- * without markup tags. RIS has no markup, so a title's tags (`<i>Planck</i>`)
- * would be printed as text in a reference manager.
+ * `name` with its particles written into the family and the given name, where
+ * RIS has room for them: the non-dropping "von" before "Luxburg", and the
+ * dropping "van" after "Ludwig". citation-js's RIS writer prints only `family`
+ * and `given`, so a name that keeps its particle apart prints without it. A
+ * particle the family already begins with ("van der" and "van der Walt", which
+ * Crossref gives as one family) is not written twice. Anything that is not a
+ * name object is returned as it is.
+ */
+function nameWithParticles(name: unknown): unknown {
+  if (typeof name !== 'object' || name === null || Array.isArray(name)) return name;
+  const { 'non-dropping-particle': before, 'dropping-particle': after, ...rest } = name as Record<string, unknown>;
+  const family = rest['family'];
+  if (present(before) && present(family)) {
+    const lead = before.trim();
+    const joint = APOSTROPHE_END.test(lead) ? '' : ' ';
+    const has = family.length > lead.length && family.slice(0, lead.length).toLowerCase() === lead.toLowerCase()
+      && (joint === '' || /\s/.test(family.charAt(lead.length)));
+    if (!has) rest['family'] = `${lead}${joint}${family}`;
+  }
+  if (present(after)) rest['given'] = [rest['given'], after.trim()].filter(present).join(' ');
+  return rest;
+}
+
+/**
+ * `entry` as RIS is written from it: with `id` when given, its titles without
+ * markup tags, and the particles of its names written into them. RIS has no
+ * markup, so a title's tags (`<i>Planck</i>`) would be printed as text in a
+ * reference manager. The names are new objects: the caller's entries are not
+ * changed.
  */
 function risItem(entry: object, id: string | undefined): object {
   const item: Record<string, unknown> = { ...entry };
   for (const field of TITLE_CSL_FIELDS) {
     if (typeof item[field] === 'string') item[field] = withoutTags(item[field]);
+  }
+  for (const field of CSL_NAME_VARIABLES) {
+    const names = item[field];
+    if (Array.isArray(names)) item[field] = names.map(nameWithParticles);
   }
   if (id !== undefined) item['id'] = id;
   return item;

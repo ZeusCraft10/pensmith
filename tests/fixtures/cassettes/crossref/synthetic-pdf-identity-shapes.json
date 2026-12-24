@@ -1,0 +1,844 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith.pone.0262768",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith.pone.0262768",
+        "type": "journal-article",
+        "title": [
+          "Sleep duration and screen time among children in a small town during a school year"
+        ],
+        "author": [
+          {
+            "given": "Anna",
+            "family": "Lindqvist",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Ben",
+            "family": "Okafor",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "given": "Carla",
+            "family": "Mendes",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Fixtures"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2022
+            ]
+          ]
+        },
+        "volume": "17",
+        "issue": "1",
+        "page": "e0262768"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1371/journal.pmed.0020124",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.1371/journal.pmed.0020124",
+        "type": "journal-article",
+        "title": [
+          "Why Most Published Research Findings Are False"
+        ],
+        "author": [
+          {
+            "given": "John P. A.",
+            "family": "Ioannidis",
+            "sequence": "first",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "PLoS Medicine"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2005,
+              8,
+              30
+            ]
+          ]
+        },
+        "volume": "2",
+        "issue": "8",
+        "page": "e124"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-su12010001",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-su12010001",
+        "type": "journal-article",
+        "title": [
+          "Walking and Public Transport Use in Medium-Sized Cities"
+        ],
+        "author": [
+          {
+            "given": "Elena",
+            "family": "Varga",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Tomas",
+            "family": "Brandt",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "given": "Priya",
+            "family": "Nair",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Fixtures"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020
+            ]
+          ]
+        },
+        "volume": "12",
+        "issue": "1",
+        "page": "1"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-acp-20-1-2020",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-acp-20-1-2020",
+        "type": "journal-article",
+        "title": [
+          "Roadside nanocluster emission exceeds H <sub>2</sub> SO <sub>4</sub> -driven photochemical particle formation in a city"
+        ],
+        "author": [
+          {
+            "given": "Mira",
+            "family": "Haddad",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Jonas",
+            "family": "Eklund",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "given": "Lucia",
+            "family": "Ferreira",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "given": "Daniel",
+            "family": "Osei",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Fixtures"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020,
+              1,
+              2
+            ]
+          ]
+        },
+        "volume": "20",
+        "page": "1-13"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith.pone.0262768january21,20221",
+    "status": 404,
+    "response": "Resource not found.",
+    "responseHeaders": {
+      "content-type": "text/plain"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith.pone.0262768october18,20171",
+    "status": 404,
+    "response": "Resource not found.",
+    "responseHeaders": {
+      "content-type": "text/plain"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-su12010001www.mdpi.com/journal/sustainability",
+    "status": 404,
+    "response": "Resource not found.",
+    "responseHeaders": {
+      "content-type": "text/plain"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1109/mcse.2011.37www.example.org/journal/cise",
+    "status": 404,
+    "response": "Resource not found.",
+    "responseHeaders": {
+      "content-type": "text/plain"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=BERT%3A%20Pre-training%20of%20Deep%20Bidirectional%20Transformers%20for%20Language%20Understanding&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 1,
+        "items": [
+          {
+            "DOI": "10.18653/v1/N19-1423",
+            "type": "proceedings-article",
+            "title": [
+              "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"
+            ],
+            "author": [
+              {
+                "given": "Jacob",
+                "family": "Devlin",
+                "sequence": "first",
+                "affiliation": []
+              },
+              {
+                "given": "Ming-Wei",
+                "family": "Chang",
+                "sequence": "additional",
+                "affiliation": []
+              },
+              {
+                "given": "Kenton",
+                "family": "Lee",
+                "sequence": "additional",
+                "affiliation": []
+              },
+              {
+                "given": "Kristina",
+                "family": "Toutanova",
+                "sequence": "additional",
+                "affiliation": []
+              }
+            ],
+            "container-title": [
+              "Proceedings of the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies, Volume 1 (Long and Short Papers)"
+            ],
+            "publisher": "Association for Computational Linguistics",
+            "issued": {
+              "date-parts": [
+                [
+                  2019
+                ]
+              ]
+            },
+            "page": "4171-4186"
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Jacob%20Devlin%2C%20Ming-Wei%20Chang%2C%20Kenton%20Lee%2C%20Kristina%20Toutanova&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Some%20Remarks%20on%20Array%20Computing%20in%20Python&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Remarks%20on%20van%20der%20Walt%20and%20Colbert&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Dropout%3A%20A%20Simple%20Way%20to%20Prevent%20Neural%20Networks%20from%20Overfitting&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 1,
+        "items": [
+          {
+            "DOI": "10.0000/pensmith-dropout-unrelated",
+            "type": "journal-article",
+            "title": [
+              "Dropout schedules for sparse regression, a synthetic note"
+            ],
+            "author": [
+              {
+                "given": "Ana",
+                "family": "Ruiz",
+                "sequence": "first",
+                "affiliation": []
+              }
+            ],
+            "container-title": [
+              "Journal of Test Fixtures"
+            ],
+            "issued": {
+              "date-parts": [
+                [
+                  2018
+                ]
+              ]
+            },
+            "volume": "3",
+            "page": "1-9"
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-twin-2020",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-twin-2020",
+        "type": "journal-article",
+        "title": [
+          "Graph signals on sensor networks: a survey for 2020"
+        ],
+        "author": [
+          {
+            "given": "Wei",
+            "family": "Cheng",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Ana",
+            "family": "Ruiz",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Fixtures"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020
+            ]
+          ]
+        },
+        "volume": "4",
+        "page": "1-30"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Graph%20signals%20on%20sensor%20networks%3A%20a%20survey%20for%202019&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 1,
+        "items": [
+          {
+            "DOI": "10.0000/pensmith-twin-2020",
+            "type": "journal-article",
+            "title": [
+              "Graph signals on sensor networks: a survey for 2020"
+            ],
+            "author": [
+              {
+                "given": "Wei",
+                "family": "Cheng",
+                "sequence": "first",
+                "affiliation": []
+              },
+              {
+                "given": "Ana",
+                "family": "Ruiz",
+                "sequence": "additional",
+                "affiliation": []
+              }
+            ],
+            "container-title": [
+              "Journal of Test Fixtures"
+            ],
+            "issued": {
+              "date-parts": [
+                [
+                  2020
+                ]
+              ]
+            },
+            "volume": "4",
+            "page": "1-30"
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.5194/acp-19-3515-2019",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.5194/acp-19-3515-2019",
+        "type": "journal-article",
+        "title": [
+          "The CAMS reanalysis of atmospheric composition"
+        ],
+        "author": [
+          {
+            "family": "Inness",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "family": "Ades",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Agustí-Panareda",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Barré",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Benedictow",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Blechschmidt",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Dominguez",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Engelen",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Eskes",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Flemming",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Huijnen",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Jones",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Kipling",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Massart",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Parrington",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Peuch",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Razinger",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Remy",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Schulz",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Suttie",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Atmospheric Chemistry and Physics"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2019
+            ]
+          ]
+        },
+        "volume": "19",
+        "page": "3515-3556"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.5194/se-10-1685-2019",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.5194/se-10-1685-2019",
+        "type": "journal-article",
+        "title": [
+          "Subsurface characterization of a quick-clay vulnerable area using near-surface geophysics and hydrological modelling"
+        ],
+        "author": [
+          {
+            "family": "Salas-Romero",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "family": "Malehmir",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Snowball",
+            "sequence": "additional",
+            "affiliation": []
+          },
+          {
+            "family": "Dessirier",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Solid Earth"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2019
+            ]
+          ]
+        },
+        "volume": "10",
+        "page": "1685-1705"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=This%20note%20sums%20up%20the%20paper%20below%20for%20the%20reading%20group.&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=notes%20on%20the%20paper%20below%2C%20written%20for%20a%20reading%20group&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=A%20reading-group%20summary%20of%20the%20paper%20below.&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Stefan%20van%20der%20Walt%2C%20S.%20Chris%20Colbert%20and%20Gael%20Varoquaux&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Why%20University%20Rankings%20Fail%20to%20Measure%20Teaching&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 1,
+        "items": [
+          {
+            "DOI": "10.0000/pensmith-university-rankings",
+            "type": "journal-article",
+            "title": [
+              "Why University Rankings Fail to Measure Teaching"
+            ],
+            "author": [
+              {
+                "given": "Jane",
+                "family": "Roe",
+                "sequence": "first",
+                "affiliation": []
+              }
+            ],
+            "container-title": [
+              "Journal of Test Fixtures"
+            ],
+            "issued": {
+              "date-parts": [
+                [
+                  2018
+                ]
+              ]
+            },
+            "volume": "4",
+            "page": "11-19"
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=Jane%20Roe&rows=5",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work-list",
+      "message-version": "1.0.0",
+      "message": {
+        "total-results": 0,
+        "items": []
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

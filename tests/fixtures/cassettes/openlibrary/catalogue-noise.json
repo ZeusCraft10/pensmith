@@ -1,0 +1,269 @@
+[
+  {
+    "scope": "https://openlibrary.org",
+    "method": "GET",
+    "path": "/api/books?bibkeys=ISBN:9780387310732&format=json&jscmd=data",
+    "status": 200,
+    "response": {
+      "ISBN:9780387310732": {
+        "url": "http://openlibrary.org/books/OL7445337M/Pattern_Recognition_and_Machine_Learning_(Information_Science_and_Statistics)",
+        "key": "/books/OL7445337M",
+        "title": "Pattern Recognition and Machine Learning (Information Science and Statistics)",
+        "authors": [
+          {
+            "url": "http://openlibrary.org/authors/OL452813A/Christopher_M._Bishop",
+            "name": "Christopher M. Bishop"
+          }
+        ],
+        "number_of_pages": 738,
+        "identifiers": {
+          "librarything": [
+            "1782851"
+          ],
+          "goodreads": [
+            "55881"
+          ],
+          "isbn_10": [
+            "0387310738"
+          ],
+          "isbn_13": [
+            "9780387310732"
+          ],
+          "lccn": [
+            "2006922522"
+          ],
+          "oclc": [
+            "71008143"
+          ],
+          "openlibrary": [
+            "OL7445337M"
+          ]
+        },
+        "classifications": {
+          "lc_classifications": [
+            "Q327 .B52 2006",
+            "QA75.5-76.95"
+          ]
+        },
+        "publishers": [
+          {
+            "name": "Springer"
+          }
+        ],
+        "publish_date": "January 5, 2008",
+        "subjects": [
+          {
+            "name": "Pattern perception",
+            "url": "https://openlibrary.org/subjects/pattern_perception"
+          },
+          {
+            "name": "Machine learning",
+            "url": "https://openlibrary.org/subjects/machine_learning"
+          },
+          {
+            "name": "Образование",
+            "url": "https://openlibrary.org/subjects/образование"
+          },
+          {
+            "name": "Education",
+            "url": "https://openlibrary.org/subjects/education"
+          },
+          {
+            "name": "Pattern recognition systems",
+            "url": "https://openlibrary.org/subjects/pattern_recognition_systems"
+          },
+          {
+            "name": "Reconnaissance des formes (Informatique)",
+            "url": "https://openlibrary.org/subjects/reconnaissance_des_formes_(informatique)"
+          },
+          {
+            "name": "Manuels d'enseignement supérieur",
+            "url": "https://openlibrary.org/subjects/manuels_d'enseignement_supérieur"
+          },
+          {
+            "name": "Apprentissage automatique",
+            "url": "https://openlibrary.org/subjects/apprentissage_automatique"
+          },
+          {
+            "name": "Problèmes et exercices",
+            "url": "https://openlibrary.org/subjects/problèmes_et_exercices"
+          },
+          {
+            "name": "Statistique mathématique",
+            "url": "https://openlibrary.org/subjects/statistique_mathématique"
+          },
+          {
+            "name": "Manuels d'enseignement superieur",
+            "url": "https://openlibrary.org/subjects/manuels_d'enseignement_superieur"
+          },
+          {
+            "name": "Problemes et exercices",
+            "url": "https://openlibrary.org/subjects/problemes_et_exercices"
+          },
+          {
+            "name": "Statistique mathematique",
+            "url": "https://openlibrary.org/subjects/statistique_mathematique"
+          },
+          {
+            "name": "Patroonherkenning",
+            "url": "https://openlibrary.org/subjects/patroonherkenning"
+          },
+          {
+            "name": "Machine-learning",
+            "url": "https://openlibrary.org/subjects/machine-learning"
+          },
+          {
+            "name": "Redes neurais",
+            "url": "https://openlibrary.org/subjects/redes_neurais"
+          },
+          {
+            "name": "Reconhecimento de padroes",
+            "url": "https://openlibrary.org/subjects/reconhecimento_de_padroes"
+          },
+          {
+            "name": "Aprendizado computacional",
+            "url": "https://openlibrary.org/subjects/aprendizado_computacional"
+          },
+          {
+            "name": "Automated Pattern Recognition",
+            "url": "https://openlibrary.org/subjects/automated_pattern_recognition"
+          },
+          {
+            "name": "Pattern recognition, automated",
+            "url": "https://openlibrary.org/subjects/pattern_recognition,_automated"
+          },
+          {
+            "name": "Q327 .b52 2006",
+            "url": "https://openlibrary.org/subjects/q327_.b52_2006"
+          },
+          {
+            "name": "006.4",
+            "url": "https://openlibrary.org/subjects/006.4"
+          },
+          {
+            "name": "Artificial intelligence",
+            "url": "https://openlibrary.org/subjects/artificial_intelligence"
+          }
+        ],
+        "cover": {
+          "small": "https://covers.openlibrary.org/b/id/245089-S.jpg",
+          "medium": "https://covers.openlibrary.org/b/id/245089-M.jpg",
+          "large": "https://covers.openlibrary.org/b/id/245089-L.jpg"
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://openlibrary.org",
+    "method": "GET",
+    "path": "/api/books?bibkeys=ISBN:9781482253443&format=json&jscmd=data",
+    "status": 200,
+    "response": {
+      "ISBN:9781482253443": {
+        "url": "http://openlibrary.org/books/OL28584486M/Statistical_Rethinking",
+        "key": "/books/OL28584486M",
+        "title": "Statistical Rethinking",
+        "subtitle": "A Bayesian Course with R Examples",
+        "authors": [
+          {
+            "url": "http://openlibrary.org/authors/OL3268989A/Richard_McElreath",
+            "name": "Richard McElreath"
+          }
+        ],
+        "number_of_pages": 487,
+        "identifiers": {
+          "isbn_13": [
+            "9781482253443"
+          ],
+          "lccn": [
+            "2015032008"
+          ],
+          "oclc": [
+            "920672225"
+          ],
+          "openlibrary": [
+            "OL28584486M"
+          ]
+        },
+        "classifications": {
+          "lc_classifications": [
+            "QA279.5.M3975",
+            "QA279.5 .M3975",
+            "QA279.5 .M3975 2016"
+          ]
+        },
+        "publishers": [
+          {
+            "name": "CRC Press LLC"
+          }
+        ],
+        "publish_date": "2015",
+        "subjects": [
+          {
+            "name": "Bayesian statistical decision theory",
+            "url": "https://openlibrary.org/subjects/bayesian_statistical_decision_theory"
+          },
+          {
+            "name": "R (Computer program language)",
+            "url": "https://openlibrary.org/subjects/r_(computer_program_language)"
+          },
+          {
+            "name": "Programming languages (electronic computers)",
+            "url": "https://openlibrary.org/subjects/programming_languages_(electronic_computers)"
+          },
+          {
+            "name": "MATHEMATICS",
+            "url": "https://openlibrary.org/subjects/mathematics"
+          },
+          {
+            "name": "Probability & Statistics",
+            "url": "https://openlibrary.org/subjects/probability_&_statistics"
+          },
+          {
+            "name": "General",
+            "url": "https://openlibrary.org/subjects/general"
+          },
+          {
+            "name": "r",
+            "url": "https://openlibrary.org/subjects/r"
+          },
+          {
+            "name": "Statistisches Modell",
+            "url": "https://openlibrary.org/subjects/statistisches_modell"
+          },
+          {
+            "name": "Bayes-Entscheidungstheorie",
+            "url": "https://openlibrary.org/subjects/bayes-entscheidungstheorie"
+          },
+          {
+            "name": "Software",
+            "url": "https://openlibrary.org/subjects/software"
+          },
+          {
+            "name": "Mathematical Computing",
+            "url": "https://openlibrary.org/subjects/mathematical_computing"
+          },
+          {
+            "name": "Statistical Data Interpretation",
+            "url": "https://openlibrary.org/subjects/statistical_data_interpretation"
+          },
+          {
+            "name": "Bayes Theorem",
+            "url": "https://openlibrary.org/subjects/bayes_theorem"
+          }
+        ],
+        "cover": {
+          "small": "https://covers.openlibrary.org/b/id/15127874-S.jpg",
+          "medium": "https://covers.openlibrary.org/b/id/15127874-M.jpg",
+          "large": "https://covers.openlibrary.org/b/id/15127874-L.jpg"
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

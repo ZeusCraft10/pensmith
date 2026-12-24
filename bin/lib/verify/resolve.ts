@@ -21,7 +21,7 @@
 //   - otherwise, some registry gave no answer (timeout, 429, 5xx) → unavailable
 //     (UNRESOLVED: blocking, and worth retrying).
 
-import { arxivFromLink, doiFromLink, isbnsIn, looksLikeIsbn, normalizeArxiv, normalizeDoi, normalizeIsbn, normalizePmid } from '../doi.js';
+import { arxivFromLink, arxivIdsIn, doiFromLink, isbnsIn, looksLikeIsbn, normalizeArxiv, normalizeDoi, normalizeIsbn, normalizePmid } from '../doi.js';
 import { lookupDoi as crossrefLookup } from '../sources/crossref.js';
 import { lookupDoi as dataciteLookup } from '../sources/datacite.js';
 import { lookupDoi as doiOrgLookup } from '../sources/doi-content.js';
@@ -42,6 +42,12 @@ export interface WorkId {
   value: string | null;
   /** How a verdict names it: "DOI 10.1038/x", "arXiv:1706.03762". */
   shown: string;
+  /**
+   * The fields of the entry that print the ID as text, set only for an arXiv
+   * ID read from `journal`, `note` or `howpublished` and not from a field
+   * made for it, so a verdict can say which field to correct.
+   */
+  printedIn?: string[];
 }
 
 export type IdResolution =
@@ -81,6 +87,12 @@ function arxivQueryId(raw: string): string | null {
   return n === null ? null : n.replace(/^arxiv:/, '');
 }
 
+/** The arXiv `WorkId` for `raw`, as the entry typed it; `printedIn` names the text fields it was read from, when it was. */
+function arxivWorkId(raw: string, printedIn?: string[]): WorkId {
+  const value = arxivQueryId(raw);
+  return { kind: 'arxiv', raw, value, shown: `arXiv:${value ?? raw}`, ...(printedIn ? { printedIn } : {}) };
+}
+
 /**
  * The ISBN an entry for a part of a book gives (an @incollection, @inbook or
  * @inproceedings chapter or paper): its book's, which names the volume and not
@@ -96,12 +108,35 @@ function isbnField(csl: Record<string, unknown>, fields: Record<string, string>)
   return str(csl['ISBN']) || str(fields['isbn']);
 }
 
+// The fields in which an entry may print its arXiv ID as text. Google
+// Scholar's BibTeX puts it in `journal` ("arXiv preprint arXiv:1412.6980") and
+// has no `eprint`; other tools use `note` or `howpublished`.
+const ARXIV_TEXT_FIELDS = ['journal', 'note', 'howpublished'] as const;
+
+/**
+ * The arXiv ID an entry's `journal`, `note` and `howpublished` fields print,
+ * and the fields that print it, or null unless they name exactly one ID. A
+ * field that prints two ("arXiv:A and arXiv:B"), or fields that print
+ * different IDs, do not say which work is the entry's: nothing is looked up
+ * then, rather than the wrong work.
+ */
+function arxivPrintedInText(fields: Record<string, string>): { id: string; fields: string[] } | null {
+  const printedBy = new Map<string, string[]>();
+  for (const name of ARXIV_TEXT_FIELDS) {
+    for (const id of arxivIdsIn(str(fields[name]))) printedBy.set(id, [...(printedBy.get(id) ?? []), name]);
+  }
+  const [only] = [...printedBy];
+  return printedBy.size === 1 && only ? { id: only[0], fields: only[1] } : null;
+}
+
 /**
  * The identifiers of a bibliography entry, most reliable first: DOI, arXiv ID,
  * PMID, ISBN. `csl` is the entry as citation-js reads it; `fields` holds its
  * raw BibTeX fields, because citation-js drops `eprint` and `pmid`. A
  * chapter's ISBN is not among them (containerIsbn): Open Library's record of
- * the book is not one to compare the chapter with.
+ * the book is not one to compare the chapter with. An entry that has none of
+ * these but prints one arXiv ID in its `journal`, `note` or `howpublished`
+ * (Google Scholar's arXiv entries) is looked up by that ID.
  */
 export function workIdentifiers(csl: Record<string, unknown>, fields: Record<string, string> = {}): WorkId[] {
   const ids: WorkId[] = [];
@@ -120,10 +155,7 @@ export function workIdentifiers(csl: Record<string, unknown>, fields: Record<str
     eprintType === '' && arxivQueryId(eprint) !== null ? eprint : '',
     arxivFromLink(url),
   ].find((s) => s !== '');
-  if (arxivRaw) {
-    const value = arxivQueryId(arxivRaw);
-    ids.push({ kind: 'arxiv', raw: arxivRaw, value, shown: `arXiv:${value ?? arxivRaw}` });
-  }
+  if (arxivRaw) ids.push(arxivWorkId(arxivRaw));
 
   const pmidRaw = str(fields['pmid']) || (eprintType === 'pubmed' ? eprint : '');
   if (pmidRaw) {
@@ -136,6 +168,16 @@ export function workIdentifiers(csl: Record<string, unknown>, fields: Record<str
   const isbnRaw = isbnNamesContainer(csl['type']) ? [] : isbnsIn(isbnField(csl, fields));
   const isbn = isbnRaw.find((s) => normalizeIsbn(s) !== null) ?? isbnRaw.find(looksLikeIsbn) ?? isbnRaw[0];
   if (isbn) ids.push({ kind: 'isbn', raw: isbn, value: normalizeIsbn(isbn), shown: `ISBN ${isbn}` });
+
+  // The last resort: an entry with no identifier of its own that a registry can
+  // be asked about, whose text says which preprint it is. One that has any
+  // other keeps it first and is looked up by it alone, so what its note says in
+  // passing neither replaces the registry it is checked with nor moves the
+  // work an acknowledgement binds.
+  if (ids.length === 0) {
+    const printed = arxivPrintedInText(fields);
+    if (printed) ids.push(arxivWorkId(printed.id, printed.fields));
+  }
 
   return ids;
 }

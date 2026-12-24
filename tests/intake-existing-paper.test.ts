@@ -107,19 +107,43 @@ test('rerunning new with what the paper already has, or with only a new thesis, 
 
 test('--pii-redact reports what it redacted by kind and count, never the values', () => {
   const dir = tmp();
-  writeFileSync(join(dir, 'assignment.txt'), 'Student: Jane Doe, jane.doe@example.edu, phone 555-123-4567.\nWrite a 1500-word essay on deep learning.\n');
+  writeFileSync(
+    join(dir, 'assignment.txt'),
+    'Student: Jane Doe, jane.doe@example.edu, phone 555-123-4567.\n' +
+      'Seminar tutor: José García, on +44 20 7946 0958.\n' +
+      'Write a 1500-word essay on deep learning.\n',
+  );
+  const values = ['jane.doe@example.edu', '555-123-4567', 'Jane Doe', 'José García', '+44 20 7946 0958', '7946 0958'];
+  /** Every file pensmith keeps in .paper/ except the raw copy, which is the one place the values may stay. */
+  const keptFiles = (): string[] => readdirSync(join(dir, '.paper')).filter((name) => name !== 'INTAKE.raw.local');
+  const assertNoneKept = (when: string): void => {
+    for (const name of keptFiles()) {
+      const text = readFileSync(join(dir, '.paper', name), 'utf8');
+      for (const value of values) assert.ok(!text.includes(value), `${when}: .paper/${name} holds ${value}`);
+    }
+  };
+
   const first = runCli(['new', '--pii-redact'], dir);
   assert.equal(first.status, 3, first.stdout + first.stderr);
-  const second = runCli(['new', '--answers', JSON.stringify(A1)], dir);
+  // The questions kept for the answering run, and the assignment, are what the model is later shown.
+  assert.ok(keptFiles().includes('INTAKE.pending.json') && keptFiles().includes('PROJECT.md'), keptFiles().join(', '));
+  assertNoneKept('after the first run');
+
+  const answers = { ...A1, audience: 'seminar led by José García (+44 20 7946 0958)' };
+  const second = runCli(['new', '--answers', JSON.stringify(answers)], dir);
   assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.ok(keptFiles().includes('INTAKE.json') && keptFiles().includes('PROJECT.md'), keptFiles().join(', '));
+  assertNoneKept('after the answers');
+  assert.equal(intakeJson(dir)['audience'], 'seminar led by [REDACTED:NAME] ([REDACTED:PHONE])');
+
   for (const out of [first.stdout + first.stderr, second.stdout + second.stderr]) {
-    assert.doesNotMatch(out, /jane\.doe@example\.edu/);
-    assert.doesNotMatch(out, /555-123-4567/);
+    for (const value of values) assert.ok(!out.includes(value), `the run printed ${value}`);
   }
   assert.match(first.stdout, /redacted/i);
-  assert.match(first.stdout, /EMAIL/);
+  for (const kind of ['EMAIL', 'PHONE', 'NAME']) assert.match(first.stdout, new RegExp(kind));
   assert.match(first.stdout, /INTAKE\.raw\.local/);
-  assert.match(readFileSync(join(dir, '.paper', 'INTAKE.raw.local'), 'utf8'), /jane\.doe@example\.edu/, 'the raw text stays local');
+  const raw = readFileSync(join(dir, '.paper', 'INTAKE.raw.local'), 'utf8');
+  for (const value of ['jane.doe@example.edu', 'José García', '+44 20 7946 0958']) assert.ok(raw.includes(value), `the raw text stays local: ${value}`);
 });
 
 test('an image-only assignment.pdf is named as having no readable text, not as missing', () => {

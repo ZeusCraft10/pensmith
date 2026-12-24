@@ -52,7 +52,7 @@ import { blockingVerdictLines, citationWarnings, oneLine, recordOnlyRetractionWa
 import { readAcknowledgements } from '../lib/verify/acknowledgements.js';
 import { parseFrontmatter } from '../lib/frontmatter.js';
 import { assignedSourcesFrom, updatePlanFrontmatter } from '../lib/plan-status.js';
-import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
+import { outlineReadOnce, parseSectionNumber, printRefusal, resolveSectionSlug, sectionNumberOrWhy, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { isPlaceholderText } from '../lib/placeholder.js';
 import { sectionVerb } from '../lib/router.js';
@@ -67,6 +67,18 @@ function assignedSourcesOf(planPath: string): string[] {
     return [];
   }
 }
+
+/** What the record of a refused `verify` names: the number, or else the slug (the outline has no such section, or names it otherwise). */
+const refusedStatus = (args: Record<string, unknown>): 'invalid-input' | 'not-in-outline' =>
+  parseSectionNumber(args['n']) === null ? 'invalid-input' : 'not-in-outline';
+
+/** What `verify` refuses in the words it was typed with: the section number, then the slug. */
+export const argumentChecks: ArgumentChecks = {
+  refusals: (args, root, outline) => {
+    const num = sectionNumberOrWhy('verify', args['n']);
+    return num.n === null ? num.why : sectionSlugProblem('verify', root, num.n, args['slug'], outline?.());
+  },
+};
 
 export const verifyCommand = defineCommand({
   meta: {
@@ -91,12 +103,14 @@ export const verifyCommand = defineCommand({
     },
   },
   async run({ args }) {
-    const n = sectionNumberArg('verify', args.n);
-    if (n === null) return { ok: false, status: 'invalid-input' };
-    // The slug is the outline's for section n, and a --slug must match it
-    // (it names the folder only when there is no outline).
-    const slug = sectionSlugArg('verify', projectRoot(), n, args.slug);
-    if (slug === null) return { ok: false, status: 'not-in-outline' };
+    // The number, and the slug (the outline's for section n, which a --slug must match: it names the folder only
+    // when there is no outline), are refused here by the checks the dry run reports (argumentChecks).
+    // The outline is read once: the list the slug was checked against is the list the section is verified from.
+    const root = projectRoot();
+    const outlineOf = outlineReadOnce(root);
+    if (printRefusal(argumentChecks.refusals(args, root, outlineOf))) return { ok: false, status: refusedStatus(args) };
+    const n = parseSectionNumber(args.n)!;
+    const slug = resolveSectionSlug(root, n, args.slug, outlineOf())!; // the check above found it in this list
     const draftPath = sectionDraft(n, slug);
     const verifPath = sectionVerification(n, slug);
     const recordPath = sectionVerificationRecord(n, slug);

@@ -67,6 +67,14 @@ export interface WorkRecord {
   /** Every year the work is dated by: issued, print, online, preprint versions. */
   years: number[];
   /**
+   * Set when the record is a library catalogue's entry for a book (Open
+   * Library), which prints the edition its cataloguer held: a series after
+   * the title, a subtitle of its own wording and the date of a later
+   * printing. Pass 1 holds such a record to a looser rule than a registry of
+   * works, which prints a work's title and year as published.
+   */
+  catalogue?: boolean;
+  /**
    * Set when the record stands for every version of a work (a DataCite
    * concept DOI for software or data), whose `years` are its latest
    * version's. An entry may give the year of any version, and the record does
@@ -126,6 +134,32 @@ export function titleWithSubtitle(title: string, subtitle: string | null | undef
   // A title's words hold no space, so a suffix that starts after a space is a whole-word one.
   if (!sub || !words || ` ${titleWords(title).join(' ')}`.endsWith(` ${words}`)) return title;
   return `${title}: ${sub}`;
+}
+
+// Words that say which volume, part, book or edition of a work a title is
+// ("Volume 3", "Part B", "Book Two", "4th ed.", "Band 2"), and the numbers that
+// follow them. "Book" is the singular only: a series called "Dover Books on
+// Mathematics" is not a volume.
+const VOLUME_WORDS: ReadonlySet<string> = new Set([
+  'v', 'vol', 'vols', 'volume', 'volumes', 'part', 'parts', 'pt', 'pts', 'book', 'bk', 'edition', 'editions', 'edn', 'ed', 'eds',
+  'band', 'bd', 'tome', 'tomes', 'tomo', 'teil',
+  'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
+  'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth',
+]);
+// A roman numeral of capitals, standing alone ("III", "IX"); the lowercase ones
+// that follow a word above ("vol. iii") are found through that word.
+const ROMAN_NUMERAL = /(?<![\p{L}\p{N}])(?=[IVXLCDM])M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})(?![\p{L}\p{N}])/u;
+
+/**
+ * Whether `text` may say which volume, part, book or edition of a work it is:
+ * it holds a digit, a roman numeral, an ordinal or number word, or a word such
+ * as "volume", "part", "book" or "edition". What tells two books with one main
+ * title apart is that, so a reader that drops a series name or lets two
+ * subtitles differ must not drop this. It errs toward yes: a "yes" about a
+ * series called "Part of the Oxford Series" only keeps a rule from loosening.
+ */
+export function namesVolumeOrEdition(text: string): boolean {
+  return titleWords(text).some((w) => VOLUME_WORDS.has(w) || /\p{N}/u.test(w)) || ROMAN_NUMERAL.test(decodeEntities(text));
 }
 
 /** The work's whole title: the main title and, when the registry keeps one apart, its subtitle. */

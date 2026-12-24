@@ -36,7 +36,8 @@ interface RoleDefaults {
  * classifying a source or a claim needs little of either. The limits are
  * generous (Anthropic answers stream, so a long one does not time out) and
  * are lowered to a model's own limit where it is smaller (MODEL_OUTPUT_LIMITS).
- * The estimate, not the limit, is what the cost cap is checked against.
+ * The estimate is what the cost cap checks a call at when no other call of the
+ * paper is running; the calls running beside it are held at their limit.
  */
 const ROLE_DEFAULTS: Readonly<Record<LlmRole, RoleDefaults>> = {
   intake: { effort: 'low', maxTokens: 16_000, expectedOutputTokens: 2_000 },

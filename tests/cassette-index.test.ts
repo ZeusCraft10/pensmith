@@ -5,6 +5,9 @@
 //     by file order. They disagree when the recorded `response` values differ,
 //     even when they replay the same body: an object replays with
 //     content-type application/json, its JSON string with no content-type.
+//   - No GET request of the committed cassettes is recorded twice with different
+//     answers, so two lanes that each record the same lookup cannot meet in one
+//     tree and make every test that asks for it miss.
 //   - A malformed entry (no string `method`) fails every replay loudly, like an
 //     invalid `scope`. It must not drop out of the index while the rest of the
 //     cassettes keep answering.
@@ -18,7 +21,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { _replayFromRootForTest, CassetteMissError } from '../bin/lib/http-mock.js';
+import { _replayFromRootForTest, ambiguousCassetteKeys, CassetteMissError } from '../bin/lib/http-mock.js';
 
 const SCOPE = 'https://api.example.test';
 
@@ -109,4 +112,14 @@ test('cassette index: a binary body recorded beside its cassette replays byte fo
 test('cassette index: a responseFile that names a path outside the folder is refused', () => {
   const root = cassetteRoot({ 'pdf.json': [entry('/paper.pdf', undefined, { responseFile: '../secret.pdf' })] });
   assert.throws(() => _replayFromRootForTest(root, 'GET', `${SCOPE}/paper.pdf`), /invalid responseFile/);
+});
+
+// GET only: the index key leaves a POST's body out, so recordings of one POST URL that differ by body (the OpenRouter ones) count as one request here.
+test('cassette index: no GET request of the committed cassettes is recorded twice with different answers', () => {
+  assert.deepEqual(ambiguousCassetteKeys().filter((key) => key.startsWith('get ')), []);
+});
+
+test('cassette index: ambiguousCassetteKeys names a request recorded twice with different answers', () => {
+  const root = cassetteRoot({ 'a.json': [entry('/x', 'one')], 'b.json': [entry('/x', 'two'), entry('/y', 'same')], 'c.json': [entry('/y', 'same')] });
+  assert.deepEqual(ambiguousCassetteKeys(root), [`get ${SCOPE}/x?`]);
 });

@@ -21,7 +21,7 @@ import { pensmithHttpCacheDir } from '../bin/lib/paths.js';
 import { JSON_HEADERS, listOaPdfs, showPass3, useMockRegistries } from './lib/mock-registries.js';
 import { ARXIV_ID, ARXIV_PDF, COPY_HEAD, arxivDoiPass3 } from './lib/arxiv-pass3.js';
 import { textPdf } from './lib/pdf-fixture.js';
-import { VISIBLE_ISLANDS_CSL } from './lib/verify-cli.js';
+import { FAITHFUL_SENTENCE, VISIBLE_ISLANDS_CSL } from './lib/verify-cli.js';
 
 // Live transport against a MockAgent with net connect disabled, not cassette
 // replay, with an empty HTTP cache for each test.
@@ -93,7 +93,8 @@ async function pass3With(s: Served): Promise<{ results: Pass3Result[]; hits: Rec
   return { results, hits, cacheFiles };
 }
 
-const pdf = () => ({ statusCode: 200, data: PDF, headers: { 'content-type': 'application/pdf' } });
+const pdfRoute = (body: Buffer) => () => ({ statusCode: 200, data: body, headers: { 'content-type': 'application/pdf' } });
+const pdf = pdfRoute(PDF);
 
 test('pass 3: a real (compressed) PDF arrives byte for byte, so the misquotation is NOT_FOUND', async () => {
   const { results } = await pass3With({ pdfUrl: `${OA}/paper.pdf`, routes: { [`${OA}/paper.pdf`]: pdf } });
@@ -243,7 +244,7 @@ for (const [what, bytes] of Object.entries(DAMAGED)) {
     try {
       const { results } = await pass3With({
         pdfUrl: `${OA}/damaged.pdf`,
-        routes: { [`${OA}/damaged.pdf`]: () => ({ statusCode: 200, data: bytes, headers: { 'content-type': 'application/pdf' } }) },
+        routes: { [`${OA}/damaged.pdf`]: pdfRoute(bytes) },
       });
       assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'PDF_UNAVAILABLE'], showPass3(results));
       assert.match(results[0]!.reason, /could not be read/);
@@ -282,7 +283,7 @@ test('pass 3: a link that failed for one quotation is asked again for the next q
     routes: {
       // Refused once, then served.
       [`${OA}/vor.pdf`]: (n) => (n === 1 ? { statusCode: 403, data: '', headers: { 'content-type': 'text/html' } } : { statusCode: 200, data: VOR, headers: { 'content-type': 'application/pdf' } }),
-      [`${OA}/preprint.pdf`]: () => ({ statusCode: 200, data: PREPRINT, headers: { 'content-type': 'application/pdf' } }),
+      [`${OA}/preprint.pdf`]: pdfRoute(PREPRINT),
     },
   });
   assert.deepEqual(results.map((r) => r.verdict), ['OK', 'OK'], showPass3(results));
@@ -291,6 +292,35 @@ test('pass 3: a link that failed for one quotation is asked again for the next q
   assert.equal(hits[`${OA}/vor.pdf`], 2, 'the failed link was asked again');
   assert.equal(hits[`${OA}/preprint.pdf`], 1);
 });
+
+// A supplement that prints the work's title and byline and sets its own label
+// under them is not the work, whichever copy the registry lists first: the
+// work's real sentence is found in the article, and not refused against the
+// supplement (nor the sentence the supplement does not print passed on it).
+const ISLANDS_DRAFT = `# Results\n\nThe authors write "${FAITHFUL_SENTENCE}" [@k, p. 1].\n`;
+const ISLANDS_ARTICLE = textPdf([...COPY_HEAD, `${FAITHFUL_SENTENCE}.`]);
+const ISLANDS_SUPPLEMENT = (label: string): Buffer =>
+  textPdf([COPY_HEAD[0]!, COPY_HEAD[1]!, label, COPY_HEAD[2]!, 'Table S1 lists the sample coverage for each county in the study.']);
+
+for (const label of ['Supplementary Material', 'Online Appendix', 'Supporting Information', 'Peer Review File', 'Response to Reviewers']) {
+  for (const [order, urls] of [['first', ['supp', 'article']], ['second', ['article', 'supp']]] as const) {
+    test(`pass 3: a supplement headed "${label}" under its title and byline, listed ${order}, does not stand for the article`, async () => {
+      const { results, hits } = await pass3With({
+        pdfUrl: `${OA}/${urls[0]}.pdf`,
+        morePdfUrls: [`${OA}/${urls[1]}.pdf`],
+        email: null,
+        draft: ISLANDS_DRAFT,
+        routes: {
+          [`${OA}/supp.pdf`]: pdfRoute(ISLANDS_SUPPLEMENT(label)),
+          [`${OA}/article.pdf`]: pdfRoute(ISLANDS_ARTICLE),
+        },
+      });
+      assert.deepEqual(results.map((r) => r.verdict), ['OK'], showPass3(results));
+      assert.match(results[0]!.reason, /article\.pdf$/);
+      assert.ok(hits[`${OA}/article.pdf`]! >= 1, 'the article was read');
+    });
+  }
+}
 
 // A PDF that reads as scanned images, with no text to check, is a failure
 // like any other: it is not kept for the run, so the next quotation of the

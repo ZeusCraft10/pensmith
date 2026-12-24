@@ -43,6 +43,9 @@ export function isolatedCliEnv(
 /** The setting that runs a spawned CLI as inside Claude Code (isolatedCliEnv removes the variables that say so). */
 export const INSIDE_CLAUDE_CODE: Readonly<Record<string, string>> = { CLAUDECODE: '1' };
 
+/** The two tiers a CLI test runs a case in: a label and the environment that sets the tier. */
+export const TIERS = [['in a terminal', {}], ['inside Claude Code', INSIDE_CLAUDE_CODE]] as const;
+
 /** A spawned CLI's exit status and output. */
 export interface CliStreams { status: number | null; stdout: string; stderr: string }
 

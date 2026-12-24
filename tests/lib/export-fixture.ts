@@ -226,6 +226,14 @@ export function startedPaper(prefix: string): string {
   return root;
 }
 
+/** A new folder (named from `prefix`) holding an empty `.paper/` and `files` (name to text) beside it. */
+export function projectWith(prefix: string, files: Record<string, string> = {}): string {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  mkdirSync(join(root, '.paper'));
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
+  return root;
+}
+
 /** The last decision line done printed when it needed an answer (`{"pending": …}`), parsed. */
 export function pendingDecision(stdout: string): Record<string, unknown> {
   const line = stdout.split('\n').filter((l) => l.includes('{"pending":')).pop();

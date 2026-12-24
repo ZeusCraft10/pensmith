@@ -1,0 +1,25 @@
+{
+  "work": {
+    "title": "Why Most Published Research Findings Are False",
+    "families": [
+      "Ioannidis"
+    ],
+    "doi": "10.1371/journal.pmed.0020124"
+  },
+  "source": "synthetic",
+  "cites": "J. P. A. Ioannidis, PLoS Med. 2(8), e124 (2005), doi:10.1371/journal.pmed.0020124",
+  "licence": "none (synthetic)",
+  "synthetic": true,
+  "note": "synthetic: written for the tests from the shape of the real first page; no text of any paper is copied",
+  "lines": [
+    "Essay",
+    "Open access, freely available online",
+    "WhyMostPublishedResearch",
+    "FindingsAreFalse",
+    "John P. A. Ioannidis",
+    "Summary",
+    "This sentence is a stand-in for the summary and is written for a test.",
+    "Citation: Ioannidis JPA (2005) Why most published research findings are false. PLoS Med 2(8): e124.",
+    "DOI: 10.1371/journal.pmed.0020124"
+  ]
+}

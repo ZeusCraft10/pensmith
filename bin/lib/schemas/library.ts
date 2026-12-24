@@ -16,6 +16,14 @@ import { CslNameSchema } from './source-candidate.js';
 
 export const CURRENT_LIBRARY_VERSION = 2;
 
+// CSL's name variables: lists of name objects.
+export const CSL_NAME_VARIABLES: ReadonlySet<string> = new Set([
+  'author', 'editor', 'translator', 'container-author', 'collection-editor', 'composer', 'director',
+  'editorial-director', 'illustrator', 'interviewer', 'original-author', 'recipient', 'reviewed-author',
+  'chair', 'compiler', 'contributor', 'curator', 'executive-producer', 'guest', 'host', 'narrator',
+  'organizer', 'performer', 'producer', 'script-writer', 'series-creator',
+]);
+
 /** Where an item's metadata, or a record merged into it, came from. */
 export const ProvenanceSchema = z.object({
   /** An adapter ('crossref', 'arxiv', ...), 'CITATIONS.bib', 'pdf' or 'bibtex'. */

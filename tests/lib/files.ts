@@ -47,6 +47,11 @@ export function changedFiles(before: ReadonlyMap<string, string>, after: Readonl
   return [...after].filter(([p, h]) => before.get(p) !== h).map(([p]) => p.split(path.sep).join('/')).sort();
 }
 
+/** `changedFiles`, without the session log, which every command that reads a paper adds a line to. */
+export function changedBesidesSessionLog(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): string[] {
+  return changedFiles(before, after).filter((f) => !f.endsWith('SESSION.log'));
+}
+
 /** The output of `git ls-tree -r`, as each file's path mapped to its mode (`100755`). */
 export function treeModes(listing: string): Map<string, string> {
   return new Map(listing.split('\n').map((line) => {

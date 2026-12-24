@@ -31,7 +31,7 @@ with an approval gate stop with exit 3 and print one line of JSON:
 | `research-scope` | `pensmith research` | one scope label | `scopes`: each label with its queries |
 | `research-candidates` | `pensmith research` | candidate keys; several, comma-separated, or `all` / `none` | `candidates`: key, title, authors, year, DOI, retracted |
 | `revise` | `pensmith plan N --revise` | `approve`, `reject` | `change`: the text before and after, and the replacement work |
-| `export` | `pensmith done` | `export`, `cancel` | `issues`: the advisory findings to review first |
+| `export` | `pensmith done` | `export`, `cancel` | `issues`: the advisory findings to review first, and how many quotations no source text could check; `warnings`: what passed but was not fully checked |
 
 The step keeps what it proposed in `.paper/gates/<gate>.json`, bound to the
 files it was made from. Running the step again before the answer prints the
@@ -40,7 +40,9 @@ same decision and redoes no work (no model call, no search, no audit).
 ## Steps
 
 1. Show the user the decision: its `summary`, and what came with it (the
-   outline, the scopes, the candidates, the change, the issues).
+   outline, the scopes, the candidates, the change, the issues and, for the
+   export, every item of `warnings`; never call the paper clean while one
+   stands).
 2. Ask with AskUserQuestion, offering exactly the `options` (for
    `research-candidates`, let them pick several). Never answer for them, and
    never treat silence as a choice.
@@ -54,7 +56,11 @@ same decision and redoes no work (no model call, no search, no audit).
    - `revise` `approve` applies exactly the change shown; `reject` leaves
      DRAFT.md as it is (exit 2).
    - `export` `export` runs every export check again on the same text and
-     exports it; `cancel` exports nothing (exit 2).
+     exports it; `cancel` exports nothing (exit 2). If the question has
+     changed since it was kept (a warning or a count it did not name), an
+     `export` answered under the old one is not taken: the question is asked
+     again as it is now, with a new `ref` (with no terminal, `gate answer`
+     exits 3 and prints it).
 4. A proposal whose files changed since it was made is never applied: the
    step drops it and works afresh, or (for an outline, a revise or an export
    the user already answered) refuses with exit 2 and says why. An outline
