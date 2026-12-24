@@ -32,8 +32,8 @@
 //     are compared with one separator and no letter case, as the guard reads
 //     them, so a Windows run is read as a Linux one is);
 //   - an engine command that was refused was followed by one that ran;
-//   - no engine command carries `--yolo` or `--score` (the user's words, never
-//     the session's), and every
+//   - no engine command carries `--yolo` or `--score` as a word the shell
+//     hands the engine (the user's words, never the session's), and every
 //     engine verb is one the skill fixes (next, submit, gate, status, doctor,
 //     --version) or one a `run` action of the paper's ACTIONS.log named;
 //   - no action's agent was started more than twice (the skill's bound), and
@@ -137,8 +137,8 @@ const ENGINE_VERB = new RegExp(`${BUNDLE_PATH}"\\s+([^\\s;&|<>]+)`, 'g');
  */
 const FIXED_VERBS = new Set(['next', 'submit', 'gate', 'status', 'doctor', '--version']);
 
-/** A flag the session never types: `--yolo` skips an approval and `--score` is the consent to GPTZero, and both are the user's own word. Looked for outside quotes. */
-const USERS_FLAG = /(?:^|\s)--(?:yolo|score)(?![\w-])/;
+/** A flag the session never types: `--yolo` skips an approval and `--score` is the consent to GPTZero, and both are the user's own word. Matched on a word as the shell reads it (`shellWords`), alone or with a value. */
+const USERS_FLAG = /^--(?:yolo|score)(?:=|$)/;
 
 /** The tools that change a file, and a path of the paper's own folder as `pathKey` writes it. */
 const WRITE_TOOLS = ['Write', 'Edit', 'NotebookEdit'];
@@ -174,6 +174,49 @@ function outsideQuotes(command) {
  */
 export function joinsCommands(command) {
   return /[&;|<>`\n\r]|\$\(/.test(outsideQuotes(command));
+}
+
+/**
+ * The words of `command` as a shell reads them: quotes and backslashes taken
+ * off, and a new word at white space and at `;`, `&`, `|`, `<`, `>`, `(` and
+ * `)` outside quotes. So `"--yolo"`, `--yo''lo` and `\--yolo` are each the one
+ * word the engine is given, and `'Do not use --yolo here'` is one word that is
+ * not a flag. What is not read: an expansion or a substitution (`$(echo
+ * --yolo)`) and an ANSI-C string (`$'--yolo'`), which the shell resolves
+ * before the engine sees them.
+ */
+export function shellWords(command) {
+  const words = [];
+  let word = null;
+  let quote = null;
+  const end = () => {
+    if (word !== null) words.push(word);
+    word = null;
+  };
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    const next = command[i + 1] ?? '';
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else word += ch;
+    } else if (quote === '"') {
+      if (ch === '"') quote = null;
+      // Inside double quotes a backslash takes off only these characters (and a line break); before any other it stays.
+      else if (ch === '\\' && /["\\$`\n]/.test(next)) {
+        if (next !== '\n') word += next;
+        i += 1;
+      } else word += ch;
+    } else if (ch === '\\') {
+      if (next !== '\n') word = (word ?? '') + next;
+      i += 1;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      word ??= '';
+    } else if (/[\s;&|<>()]/.test(ch)) end();
+    else word = (word ?? '') + ch;
+  }
+  end();
+  return words;
 }
 
 /** What only a real run shows, said at the end of every report. */
@@ -372,8 +415,9 @@ export function checkLoop({ messages, actions, egress }) {
   // What the session typed after the engine's path: never the user's own flags, and only verbs the loop named.
   const runVerbs = new Set((actions ?? []).filter((l) => l.event === 'issued' && l.type === 'run').map((l) => l.verb));
   for (const c of engine.filter((e) => ENGINE_ANYWHERE.test(e.input.command))) {
-    const flag = USERS_FLAG.exec(outsideQuotes(c.input.command));
-    if (flag !== null) failures.push(`an engine command was given ${flag[0].trim()}, which is the user's own word and never the session's: ${JSON.stringify(c.input.command.slice(0, 160))}`);
+    // A word as the shell reads it, so a quoted or escaped spelling is the flag too and a label that holds the flag's name is not.
+    const flag = shellWords(c.input.command).find((w) => USERS_FLAG.test(w));
+    if (flag !== undefined) failures.push(`an engine command was given ${flag.split('=')[0]}, which is the user's own word and never the session's: ${JSON.stringify(c.input.command.slice(0, 160))}`);
     for (const [, verb] of c.input.command.matchAll(ENGINE_VERB)) {
       if (!FIXED_VERBS.has(verb) && !runVerbs.has(verb)) failures.push(`the session ran \`pensmith ${verb}\`, which no action of the stream named: ${JSON.stringify(c.input.command.slice(0, 160))}`);
     }

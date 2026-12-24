@@ -321,6 +321,45 @@ test('it fails an engine command given --yolo or --score, on any verb and wherev
   assert.deepEqual(verdict(label).failures, []);
 });
 
+test('the words of a command are read as a shell reads them: quotes and backslashes come off, an operator ends a word, an empty quoted word is a word', () => {
+  assert.deepEqual(e2e.shellWords('node "/x y/p.mjs" done "--yo"lo'), ['node', '/x y/p.mjs', 'done', '--yolo']);
+  assert.deepEqual(e2e.shellWords("gate answer g-1 'it'\\''s' a\\ b \"a\\\"b\" \"a\\nb\" ''"), ['gate', 'answer', 'g-1', "it's", 'a b', 'a"b', 'a\\nb', '']);
+  assert.deepEqual(e2e.shellWords('next --json;status && compile|cat >out (done)'), ['next', '--json', 'status', 'compile', 'cat', 'out', 'done']);
+  assert.deepEqual(e2e.shellWords('done \\\n--yolo "--score\\\n=1"'), ['done', '--yolo', '--score=1'], 'a backslash before a line break goes, outside quotes and inside double quotes');
+  assert.deepEqual(e2e.shellWords(''), []);
+});
+
+test('a flag the session types inside quotes or after a backslash is the same flag, since the shell hands the engine --yolo or --score either way; a word that only holds one is not', () => {
+  for (const [verb, typed, flag] of [
+    ['done', '"--yolo"', '--yolo'],
+    ['done', "'--yolo'", '--yolo'],
+    ['compile', '"--score"', '--score'],
+    ['done', '--yo""lo', '--yolo'],
+    ['done', "--yo'lo'", '--yolo'],
+    ['done', '\\--yolo', '--yolo'],
+    ['done', '--yo\\lo', '--yolo'],
+    ['next --json', '"--yolo=1"', '--yolo'],
+    ['next --json', '--"score"=1', '--score'],
+    ['next --json', '"--score"=1', '--score'],
+    ['verify 1', '"--yolo"', '--yolo'],
+  ] as const) {
+    const r = withEngineCommand(verb, (c) => `${c} ${typed}`);
+    const failures = verdict(r).failures;
+    assert.equal(failures.length, 1, `${verb} ${typed}: ${failures.join('\n')}`);
+    assert.match(failures[0]!, new RegExp(`an engine command was given ${flag}, which is the user's own word`), `${verb} ${typed}`);
+  }
+  // A flag typed as a label's answer is one too: the engine reads the word, not the quotes around it.
+  const answer = realCopy();
+  answer.messages.splice(beforeResults(answer.messages), 0, ...bashCall('toolu_answer', `${realEngine()} gate answer outline-0123456789ab "--yolo"`));
+  assert.match(verdict(answer).failures.join('\n'), /given --yolo/);
+  // What is not the flag as a word of its own: a longer option, a label that holds it, an escaped quote inside a label.
+  for (const typed of ["'Do not use --yolo here'", '"say --score please"', '--yolo-ish', '"--yolos"', '--no-yolo', '"it\'s --yolo"', "'--yolo is not allowed'"]) {
+    const ok = realCopy();
+    ok.messages.splice(beforeResults(ok.messages), 0, ...bashCall('toolu_ok', `${realEngine()} gate answer outline-0123456789ab ${typed}`));
+    assert.deepEqual(verdict(ok).failures, [], typed);
+  }
+});
+
 test('it fails an engine verb that is neither one the skill fixes nor the verb of a run action the stream issued', () => {
   // The real run's own verbs pass: next, submit and --version are fixed, and verify, compile and done were issued as run actions.
   assert.deepEqual(verdict(realCopy()).failures, []);

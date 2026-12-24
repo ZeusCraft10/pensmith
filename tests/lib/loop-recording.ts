@@ -47,6 +47,7 @@ export interface E2eScript {
   checkRecording(dir: string): { failures: string[]; warnings: string[]; facts: Record<string, unknown> };
   engineCommandFor(pluginDir: string): string;
   joinsCommands(command: string): boolean;
+  shellWords(command: string): string[];
   looksLikeLostSignIn(streamText: string, stderr?: string): boolean;
   parseLog(text: string | null | undefined): Line[];
   providerKeysSet(env: Record<string, string | undefined>): string[];
