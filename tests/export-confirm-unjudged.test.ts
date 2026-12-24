@@ -54,15 +54,25 @@ const BOLD_CLAIM = 'The same review proves that barrages cure every known cancer
 
 interface Judged { root: string; run: Cli }
 
+/** What verify recorded for the claim: the scripted model's verdict, or UNCLEAR when no model answered. */
+type Recorded = 'SUPPORTED' | 'UNSUPPORTED' | 'UNCLEAR';
+const VERIFY_ENV: Record<Recorded, Record<string, string>> = {
+  SUPPORTED: {},
+  UNSUPPORTED: { PENSMITH_TEST_CLAIM_VERDICT: 'UNSUPPORTED' },
+  UNCLEAR: { PENSMITH_NO_LLM: '1' },
+};
+
 /**
  * A paper whose sections each cite alpha2019 once, verified by the real verify
- * with a model that answers SUPPORTED, and compiled. Built once per section
- * count and copied for each test, so that a test may change what it is given.
+ * (a model that gives `recorded`, or none), and compiled. Built once per
+ * section count and verdict and copied for each test, so that a test may
+ * change what it is given.
  */
-const judgedTemplates = new Map<number, Promise<string>>();
-async function judgedPaper(sections: number): Promise<Judged> {
+const judgedTemplates = new Map<string, Promise<string>>();
+async function judgedPaper(sections: number, recorded: Recorded = 'SUPPORTED'): Promise<Judged> {
   const run = scriptedCli(GENERATOR);
-  let template = judgedTemplates.get(sections);
+  const id = `${recorded}:${sections}`;
+  let template = judgedTemplates.get(id);
   if (template === undefined) {
     template = (async () => {
       const root = await compiledPaper({
@@ -70,23 +80,23 @@ async function judgedPaper(sections: number): Promise<Judged> {
         sections: Array.from({ length: sections }, (_, i) => ({ slug: `part-${i + 1}`, title: `Part ${i + 1}`, draft: CITING, sources: ['alpha2019'] })),
       });
       for (let n = 1; n <= sections; n += 1) {
-        const v = run(root, ['verify', String(n)]);
+        const v = run(root, ['verify', String(n)], VERIFY_ENV[recorded]);
         assert.equal(v.status, 0, `${v.stdout}\n${v.stderr}`);
         const record = readFileSync(join(root, '.paper', 'sections', `${String(n).padStart(2, '0')}-part-${n}`, 'VERIFICATION.json'), 'utf8');
-        assert.match(record, /\*\*SUPPORTED\*\*/, 'the scripted model judged the claim');
+        assert.match(record, new RegExp(`\\*\\*${recorded}\\*\\*`), `verify recorded ${recorded} for the claim`);
       }
       const c = run(root, ['compile']);
       assert.equal(c.status, 0, `${c.stdout}\n${c.stderr}`);
       return root;
     })();
-    judgedTemplates.set(sections, template);
+    judgedTemplates.set(id, template);
   }
   let source: string;
   try {
     source = await template;
   } catch (error) {
     // A build that failed fails the call that asked for it, and the next call builds again.
-    if (judgedTemplates.get(sections) === template) judgedTemplates.delete(sections);
+    if (judgedTemplates.get(id) === template) judgedTemplates.delete(id);
     throw error;
   }
   const root = mkdtempSync(join(tmpdir(), 'pensmith-export-'));
@@ -97,8 +107,8 @@ async function judgedPaper(sections: number): Promise<Judged> {
 const draftOf = (root: string, n: number): string => join(root, '.paper', 'sections', `${String(n).padStart(2, '0')}-part-${n}`, 'DRAFT.md');
 
 /** A one-section paper verified and compiled, then changed after verify, and compiled again: compile re-checked the section. */
-async function recheckedPaper(): Promise<Judged> {
-  const paper = await judgedPaper(1);
+async function recheckedPaper(recorded: Recorded = 'SUPPORTED'): Promise<Judged> {
+  const paper = await judgedPaper(1, recorded);
   appendFileSync(draftOf(paper.root, 1), `\n${BOLD_CLAIM}`);
   const c = paper.run(paper.root, ['compile']);
   assert.equal(c.status, 0, `${c.stdout}\n${c.stderr}`);
@@ -134,6 +144,34 @@ test('export confirmation: a section that is not stale keeps the claims verify j
   assert.equal(d.status, 3, `${d.stdout}\n${d.stderr}`);
   assert.match(d.stdout, /"claims_not_judged":0/);
   assert.doesNotMatch((pendingDecision(d.stdout) as { summary: string }).summary, /could not judge/);
+});
+
+// The record verify wrote still holds a row for the claim, and the reader
+// collects some kinds of row. A re-checked section's recorded rows must not be
+// read at all, or its claim is counted twice, or a verdict on a sentence that
+// has since changed comes back.
+
+test('export confirmation: a re-checked section whose claim verify could not judge is counted once, not once more for the record', async () => {
+  const { root, run } = await recheckedPaper('UNCLEAR');
+  const d = run(root, ['done', '--format', 'md', '--no-score']);
+  assert.equal(d.status, 3, `${d.stdout}\n${d.stderr}`);
+  assert.match(d.stdout, /"claims_not_judged":1[,}]/, 'the one claim, from the draft as it is now');
+  assert.match((pendingDecision(d.stdout) as { summary: string }).summary, /1 claim\(s\) Pass 2 could not judge/);
+});
+
+test('export confirmation: a recorded UNSUPPORTED verdict on a sentence that changed after verify is not reported as one', async () => {
+  const { root, run } = await recheckedPaper('UNSUPPORTED');
+  const d = run(root, ['done', '--format', 'md', '--no-score']);
+  assert.equal(d.status, 3, `${d.stdout}\n${d.stderr}`);
+  assert.match(d.stdout, /"unsupported":\[\],"claims_not_judged":1[,}]/, 'the old verdict is not read, and the claim is not judged now');
+  assert.doesNotMatch((pendingDecision(d.stdout) as { summary: string }).summary, /advisory issue\(s\) to review first/);
+});
+
+test('export confirmation: a recorded UNSUPPORTED verdict still counts for a section that is not stale', async () => {
+  const { root, run } = await judgedPaper(1, 'UNSUPPORTED');
+  const d = run(root, ['done', '--format', 'md', '--no-score']);
+  assert.equal(d.status, 3, `${d.stdout}\n${d.stderr}`);
+  assert.match(d.stdout, /"unsupported":\["alpha2019"\],"claims_not_judged":0[,}]/);
 });
 
 test('export confirmation: only the section compile re-checked loses its judged claims', async () => {
