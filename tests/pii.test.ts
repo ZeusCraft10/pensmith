@@ -572,6 +572,15 @@ test('redactPii: a date whose month reads as the last word of a longer name keep
   assert.equal(redactPii('Born March 12, 2004 in Leeds.'), 'Born [REDACTED:DATE] in Leeds.');
 });
 
+test('redactPii: a name, a date and a number written one after the other are covered whole', () => {
+  // The month after the name reads as a date and as a part of the name; the number that
+  // runs on from the date is longer than both, so it covers the name too.
+  assert.equal(redactPii('Roberta May 05 2016 00298 805259'), '[REDACTED:PHONE]');
+  assert.equal(redactPii('Roberta May 01 2004 0412 345 678'), '[REDACTED:PHONE]');
+  // Without a number after it, a date that a name's last word starts is a date, and the first word stays.
+  assert.equal(redactPii('John March 12, 2004'), 'John [REDACTED:DATE]');
+});
+
 test('redactPii: a US number broken over a line right after another number keeps its last group redacted', () => {
   for (const text of ['212 555 0100 646 555\n0199', '212-555-0100 646-555\n0199', '212 555 0100 646555\n0199', '212 555 0100\n646 555\n0199']) {
     assert.equal(uncoveredDigits(text), '', text);
@@ -616,12 +625,32 @@ test('redactPii: a number that a dash joins to groups that hold none is still fo
   assert.equal(redactPii('212 555 0100.020 7946 0958.0044 20 7946 0958'), '[REDACTED:PHONE].[REDACTED:PHONE].[REDACTED:PHONE]');
 });
 
+test('redactPii: a number right after one that another number runs into is still found', () => {
+  // The second number runs on after the end of the first number's longer reading.
+  // The 219 and the 2027 before a dash stay in the text, as they did before.
+  assert.equal(redactPii('01253 755331 6098 219-085-116 67 36'), '[REDACTED:PHONE] 219-[REDACTED:PHONE]');
+  assert.equal(redactPii('07911 123456-1738 8371-020 7946 0958'), '[REDACTED:PHONE] [REDACTED:PHONE]');
+  assert.equal(
+    redactPii('1-734-453-3755 0044 7155 649541-1997 2027-0049 66 14852394'),
+    '[REDACTED:PHONE] [REDACTED:PHONE] 2027-[REDACTED:PHONE]',
+  );
+});
+
 test('classifyPii: a text gives the same spans whatever was read before it', () => {
   const text = 'Call 212\n555\n0100 or 646\n555\n0199';
   const spans = classifyPii(text);
   assert.equal(spans.length, 2);
   classifyPii(`${'word '.repeat(20)}212\n555 0100`);
   assert.deepEqual(classifyPii(text), spans);
+
+  // A number broken over a line after another one is covered by the US-style pattern
+  // alone. An earlier text that ends on a match of that pattern must not make the scan
+  // of this one start late and leave the last group (0199) in the text.
+  const broken = '212 555 0100 646 555\n0199';
+  for (const earlier of ['a'.repeat(7) + '212 555 0100', 'a'.repeat(19) + '212 555 0100']) {
+    classifyPii(earlier);
+    assert.equal(redactPii(broken), '[REDACTED:PHONE]', JSON.stringify(earlier));
+  }
 });
 
 test('redactPii: no-leak property — a US number with a country code or mixed separators, next to a number, a date or a security number', () => {

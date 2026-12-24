@@ -336,7 +336,7 @@ function numberRunningPast(text: string, { start, end }: Reading, doubtful: bool
   const usStyle = !national && !isFromAbroad(part);
   let furthest: Reading | null = null;
   const consider = (found: RegExpExecArray | null): void => {
-    // A match that ends inside the number cannot run past it.
+    // Only a speed guard: a match that ends inside the number cannot run past it, so readNumber is not called for it.
     if (found === null || found.index + found[0].length <= (furthest?.end ?? end)) return;
     const reading = readNumber(text, found);
     if (reading.end > (furthest?.end ?? end)) furthest = reading;
@@ -546,7 +546,8 @@ function numberSpans(text: string, match: RegExpExecArray): PhoneSpan[] {
     const inner: Reading | null = next?.index === end + 1 ? null : numberRunningPast(text, reading, reading.start !== match.index);
     if (inner !== null && (firstEnd === null || inner.start <= firstEnd)) {
       firstEnd ??= end;
-      reading = inner;
+      // The number that follows the first reading still follows the two together.
+      reading = inner.next === null && next !== null && next.index > inner.end ? { ...inner, next } : inner;
       continue;
     }
     spans.push({ start: spanStart, end: inner === null ? end : inner.start - 1, merged: firstEnd !== null });
@@ -585,10 +586,9 @@ function groupedPhoneSpans(text: string): PhoneSpan[] {
 }
 
 /** Every match of the US-style pattern, wherever it stands. */
-function* plainPhoneSpans(text: string): Generator<PhoneSpan> {
-  // matchAll starts at the lastIndex the pattern was left with (phoneSpansBetween sets it).
-  RE_PHONE.lastIndex = 0;
-  for (const m of text.matchAll(RE_PHONE)) yield { start: m.index, end: m.index + m[0].length, merged: false };
+function plainPhoneSpans(text: string): PhoneSpan[] {
+  // Matched with a copy: matchAll would start at the shared pattern's lastIndex.
+  return [...text.matchAll(new RegExp(RE_PHONE))].map((m) => ({ start: m.index, end: m.index + m[0].length, merged: false }));
 }
 
 /** The matches of the US-style pattern that a search from the end of each span finds before the next. */
@@ -627,27 +627,27 @@ function* spansJoined(text: string, spans: readonly PhoneSpan[]): Generator<Phon
 }
 
 /**
- * The union of the grouped spans and the matches of the US-style pattern, both in
- * order: a match that overlaps a span lends it the digits that no span covers, so
- * none that a pattern matched comes back into the text, and the rest of a run of
- * digits that it starts or ends in. Two readings are left out, because what they add
- * is not part of a number:
+ * The union of the spans and more spans, both in order (the matches of the US-style
+ * pattern, the numbers a dash or a dot joins to a span, the matches between spans): a
+ * span in `more` that overlaps a span lends it the digits that no span covers, so none
+ * that a pattern matched comes back into the text, and the rest of a run of digits
+ * that it starts or ends in. Two readings are left out, because what they add is not
+ * part of a number:
  *   - six digits at the end of a number and the year or the number after it (isTailAndNext);
  *   - three digits on the line before a number with a leading 0 or +, when that number
  *     is the longer match (Room 101, a line break and 020 7946 0958), unless a number starts right after the US-style match, which is then right.
  * The spans are extended in place, so the matches are all read first.
  */
-function withPlainSpans(text: string, spans: PhoneSpan[], plain: Iterable<PhoneSpan>): PhoneSpan[] {
+function withSpans(text: string, spans: PhoneSpan[], more: Iterable<PhoneSpan>): PhoneSpan[] {
   const apart: PhoneSpan[] = [];
   let i = 0;
-  for (const match of [...plain]) {
+  for (const match of [...more]) {
     while ((spans[i]?.end ?? Infinity) <= match.start) i++;
     const first = spans[i];
     if (first === undefined || first.start >= match.end) {
       apart.push(match);
       continue;
     }
-    if (match.start >= first.start && match.end <= first.end) continue;
     if (match.start < first.start) {
       const before = text.slice(match.start, first.start);
       const isCount =
@@ -676,9 +676,9 @@ function withPlainSpans(text: string, spans: PhoneSpan[], plain: Iterable<PhoneS
 
 /** Every phone number of a text, in order and without overlaps. */
 function phoneMatches(text: string): PiiMatch[] {
-  let spans = withPlainSpans(text, groupedPhoneSpans(text), plainPhoneSpans(text));
-  spans = withPlainSpans(text, spans, spansJoined(text, spans));
-  return withPlainSpans(text, spans, phoneSpansBetween(text, spans)).map(({ start, end }) => ({
+  let spans = withSpans(text, groupedPhoneSpans(text), plainPhoneSpans(text));
+  spans = withSpans(text, spans, spansJoined(text, spans));
+  return withSpans(text, spans, phoneSpansBetween(text, spans)).map(({ start, end }) => ({
     kind: 'PHONE',
     span: [start, end],
     raw: text.slice(start, end),
@@ -770,20 +770,25 @@ export function classifyPii(text: string): PiiMatch[] {
   });
 
   const accepted: PiiMatch[] = [];
+  // Whether the last accepted span already covers more than one candidate.
+  let lastIsUnion = false;
   for (const cand of candidates) {
     const last = accepted.at(-1);
     if (last === undefined || cand.span[0] >= last.span[1]) {
       accepted.push(cand);
+      lastIsUnion = false;
       continue;
     }
     const longer = cand.raw.length > last.raw.length ? cand : last;
-    if (longer.kind !== 'NAME' && (cand.kind === 'NAME' || last.kind === 'NAME')) {
+    // A NAME that is already a union holds more than a name, so a longer candidate joins it instead of replacing it.
+    if (longer.kind !== 'NAME' && (cand.kind === 'NAME' || (last.kind === 'NAME' && !lastIsUnion))) {
       accepted[accepted.length - 1] = longer;
       continue;
     }
     const start = last.span[0];
     const end = Math.max(last.span[1], cand.span[1]);
     accepted[accepted.length - 1] = { kind: longer.kind, span: [start, end], raw: text.slice(start, end) };
+    lastIsUnion = true;
   }
 
   return accepted;
