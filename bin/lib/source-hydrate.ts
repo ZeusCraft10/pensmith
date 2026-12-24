@@ -825,9 +825,11 @@ const THIS_WORK_RUN = /^this(?:article|paper)/;
 // The longest line that can be a label, run together or not.
 const LABEL_LINE_MAX = 100;
 
-// A line that is one word, as a text extraction runs a label's words together: no white space and no mark inside it, an apostrophe aside
-// ("Reviewer'sComments"), and a full stop or a colon after it at most ("PeerReviewFile:"), as a spaced label may have.
-const RUN_WORD = /^[^\p{L}\p{N}]*[\p{L}\p{N}\p{M}'’]+[.:]?\s*$/u;
+// A line that is one word, as a text extraction runs a label's words together: no white space and no mark inside it, an apostrophe and the "&"
+// that is one of a label's words aside ("Reviewer'sComments", "SupplementaryFigures&Tables"), and a full stop or a colon after it at most
+// ("PeerReviewFile:"), as a spaced label may have. Its letters are Basic Latin, as the labels' are: runKey folds a dotless i into an i, so
+// "sıSupportingInformation" (the ACS marker glued on) would be read as the "SI" qualifier and a label, where spaced "sı Supporting Information" is not.
+const RUN_WORD = /^[^\p{L}\p{N}]*[A-Za-z0-9'’&]+[.:]?\s*$/u;
 
 /** The letters and digits of `line` run together, for the run-together labels; '' for a line that is not one word (RUN_WORD) or is too long to be one. */
 function labelLetters(line: string): string {

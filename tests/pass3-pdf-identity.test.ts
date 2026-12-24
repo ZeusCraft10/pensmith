@@ -359,6 +359,7 @@ test('pass 3: footnotes, notes and a contents list that start like a supplement\
   ];
   for (const [what, lines] of under) {
     expectKind(underIslands(...lines), 'confirmed', what);
+    expectKind(islands(RUN_TITLE, RUN_BYLINE, ...lines), 'confirmed', `${what}, under a run-together title`);
   }
 });
 
@@ -488,6 +489,8 @@ const RUN_LABELS = [
   ...new Set([
     ...UNDER_LABELS.map(runTogether),
     'SUPPLEMENTARYINFORMATION', 'SupplementaryInformation', 'PeerReviewFile', 'SupplementaryMaterial', 'OnlineAppendix', 'ResponsetoReviewers',
+    // The "&" of a label is one of its words, as it is spaced ("Supplementary Figures & Tables").
+    'SupplementaryFigures&Tables',
   ]),
 ];
 const RUN_TITLE = runTogether(ISLANDS_TITLE);
@@ -538,6 +541,8 @@ test('pass 3: run-together words that are no label under the title leave the art
     ['a section heading', ['AppendixAProofs', 'Abstract', 'Text follows.']],
     ['a generic word alone', ['Appendix', 'Abstract', 'Text follows.']],
     ['a marker before the label', ['*SSupportingInformation', 'Abstract', 'Text follows.']],
+    // The ACS marker's dotless i is not an i: a line that holds one is read as it is printed, spaced or glued to the label.
+    ['a marker with a dotless i glued to the label', ['sıSupportingInformation', 'Abstract', 'Text follows.']],
     ['a sentence of the abstract', ['Wereadthesupportinginformationandtheonlineappendix.', 'Abstract', 'Text follows.']],
     ['a sentence that starts with a label', ['SupplementaryMaterialisavailableforthesemodels', 'Abstract', 'Text follows.']],
     ['a spaced sentence that holds a label', ['The online appendix tables show the results of the supplementary material', 'Abstract', 'Text follows.']],
@@ -545,6 +550,7 @@ test('pass 3: run-together words that are no label under the title leave the art
   ];
   for (const [what, lines] of under) {
     expectKind(underIslands(...lines), 'confirmed', what);
+    expectKind(islands(RUN_TITLE, RUN_BYLINE, ...lines), 'confirmed', `${what}, under a run-together title`);
   }
 });
 
