@@ -318,6 +318,10 @@ const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const ATTR_ID = String.raw`\p{L}[\p{L}\p{N}_:.\-]*`;
 const FENCE_ATTRS = String.raw`\{[ \t]*(?:(?:[#.]${ATTR_ID}|${ATTR_ID}=(?:"[^"\n]*"|'[^'\n]*'|[^\s"'{}]*)|-)[ \t]*)*\}`;
 const FENCE_INFO = new RegExp(String.raw`^[ \t]*[^\s\x60{}]*[ \t]*(?:${FENCE_ATTRS})?[ \t]*$`, 'u');
+const RAW_FORMAT = /^[ \t]*\{=[\w+-]+\}[ \t]*$/;
+
+/** Whether a fence with `info` after its run opens a code block: a raw format does only where `rawFormats` (BlockReading). */
+const opensFence = (info: string, rawFormats: boolean): boolean => FENCE_INFO.test(info) || (rawFormats && RAW_FORMAT.test(info));
 
 /** Whether `text` closes a fence of `size` `ch`s: as many or more, at most three spaces in, nothing after. */
 function closesFence(text: string, ch: string, size: number): boolean {
@@ -329,11 +333,12 @@ function closesFence(text: string, ch: string, size: number): boolean {
 /**
  * The first of lines `i + 1` to `last` that closes a fenced code block
  * opening at line `i` (closesFence), indented at least as far as the
- * opener where `closerIndented`; or -1, for no closer or no opener there.
+ * opener where `closerIndented`; or -1, for no closer or no opener there
+ * (opensFence).
  */
-function fenceCloser(ls: readonly MdLine[], i: number, last: number, closerIndented = false): number {
+function fenceCloser(ls: readonly MdLine[], i: number, last: number, closerIndented = false, rawFormats = false): number {
   const m = FENCE_OPEN.exec(ls[i]!.text);
-  if (!m || !FENCE_INFO.test(m[2]!)) return -1;
+  if (!m || !opensFence(m[2]!, rawFormats)) return -1;
   const indent = indentWidth(ls[i]!.text);
   for (let j = i + 1; j <= last; j += 1) {
     const t = ls[j]!.text;
@@ -862,7 +867,7 @@ function definitionBlocks(ls: readonly MdLine[]): (line: number) => boolean {
  * `continuesDefinitions(i)` that a block opening with a definition at line
  * `i` continues a definition list (definitionBlocks); `inInline(o)` that
  * offset `o` is in math or code read earlier, so a line that starts there
- * opens nothing.
+ * opens nothing. `rawFormats` is the block reading's.
  */
 function mathLines(
   ls: readonly MdLine[],
@@ -871,6 +876,7 @@ function mathLines(
   closedFence: (line: number) => boolean,
   continuesDefinitions: (line: number) => boolean,
   inInline: (offset: number) => boolean,
+  rawFormats: boolean,
 ): (a: number, b: number, escaped: boolean) => boolean {
   const placed: Placed[] = []; // each line's, from `first` on
   const indents: Array<{ indent: number; t: string }> = []; // each line's, from `first` on
@@ -1072,7 +1078,7 @@ function mathLines(
       // At the margin the blocks are read before math is (readStructure).
       const blockStart = fresh && r <= 3 && out.length > 0;
       const fence = blockStart ? FENCE_OPEN.exec(t) : null;
-      if (fence && FENCE_INFO.test(fence[2]!)) {
+      if (fence && opensFence(fence[2]!, rawFormats)) {
         const closer = splitFenceCloser(out, line, fence[1]![0]!, fence[1]!.length);
         if (closer > line) return { splits: out, blankAt: at.blankAt, term: false, fenceTo: closer, opensUnder: false };
       }
@@ -1196,6 +1202,8 @@ interface BlockContext {
   endsAtRule: boolean;
   /** A tilde fence on the next line ends the block, as a backtick one does. */
   tildeInterrupts: boolean;
+  /** A fence with a raw format opens a code block (BlockReading). */
+  rawFormats: boolean;
   /** The block is in a list for sure. */
   inList: boolean;
   /** The index of the line that closes a fence opening at a line, or -1. */
@@ -1230,6 +1238,7 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
   // Where math that opens in the block may run on to.
   const mathEndsAt = mathLines(
     ls, first, ctx.inList, (i) => ctx.fenceEnd(i) >= 0, ctx.continuesDefinitions, (o) => inSorted(out.math, o) || inSorted(out.code, o),
+    ctx.rawFormats,
   );
   for (;;) {
     if (p >= ls[li]!.end) {
@@ -1633,12 +1642,19 @@ interface BlockReading {
    * line differently.
    */
   tildeInterrupts: boolean;
+  /**
+   * A fence with a raw format (```` ```{=latex} ````) opens a block, as Pandoc
+   * reads one unless told not to, as the export tells it. As text it leaves
+   * its closer to open a code block, over lines another block may end in.
+   */
+  rawFormats: boolean;
 }
 const BLOCK_READINGS: readonly BlockReading[] = [
-  { rawBlocks: true, closerIndented: false, tildeInterrupts: false },
-  { rawBlocks: false, closerIndented: true, tildeInterrupts: false },
-  { rawBlocks: false, closerIndented: false, tildeInterrupts: true },
+  { rawBlocks: true, closerIndented: false, tildeInterrupts: false, rawFormats: false },
+  { rawBlocks: false, closerIndented: true, tildeInterrupts: false, rawFormats: false },
+  { rawBlocks: false, closerIndented: false, tildeInterrupts: true, rawFormats: false },
 ];
+const RAW_FORMAT_READINGS: readonly BlockReading[] = BLOCK_READINGS.map((br) => ({ ...br, rawFormats: true }));
 
 /**
  * A list item, a definition or a note a line opens: the column of its
@@ -1784,7 +1800,7 @@ function readStructure(
   const fenceEnds = new Map<number, number>();
   const fenceEnd = (i: number): number => {
     let end = fenceEnds.get(i);
-    if (end === undefined) fenceEnds.set(i, (end = fenceCloser(ls, i, ls.length - 1, br.closerIndented)));
+    if (end === undefined) fenceEnds.set(i, (end = fenceCloser(ls, i, ls.length - 1, br.closerIndented, br.rawFormats)));
     return end;
   };
 
@@ -1868,7 +1884,7 @@ function readStructure(
       continue;
     }
     const ctx: BlockContext = {
-      heading: ATX_LINE.test(text), endsAtRule: br.rawBlocks, tildeInterrupts: br.tildeInterrupts, inList, fenceEnd, continuesDefinitions,
+      heading: ATX_LINE.test(text), endsAtRule: br.rawBlocks, tildeInterrupts: br.tildeInterrupts, rawFormats: br.rawFormats, inList, fenceEnd, continuesDefinitions,
     };
     const block = scanBlock(md, ls, i, ctx, PANDOC_READING);
     markup.push(...block.markup);
@@ -1946,13 +1962,15 @@ function structureOf(md: string): Structure {
   // Every reading asks the same of a block that opens with a definition.
   let definitions: ((line: number) => boolean) | null = null;
   const continuesDefinitions = (line: number): boolean => (definitions ??= definitionBlocks(ls))(line);
-  const [first, ...rest] = readings.map((br) => readStructure(md, ls, br, continuesDefinitions));
+  const read = (br: BlockReading): ReturnType<typeof readStructure> => readStructure(md, ls, br, continuesDefinitions);
+  const [first, ...rest] = readings.map(read);
+  const rawFormats = md.includes('{=') ? RAW_FORMAT_READINGS.map(read) : [];
   const tables = tableRanges(md);
   // Math outside anything that may be a table (Structure.math).
   const firstMath = first!.math.filter(([a, b]) => !tables.some(([x, y]) => a < y && b > x));
   let { code, markup } = first!;
   let math = firstMath;
-  for (const r of rest) {
+  for (const r of [...rest, ...rawFormats]) {
     code = intersectRanges(code, r.code);
     markup = intersectRanges(markup, r.markup);
     math = intersectRanges(math, r.math);
@@ -1961,7 +1979,7 @@ function structureOf(md: string): Structure {
   code = mergeRanges([...code, ...sure.failedFences]);
   const pandocNotProse = mergeRanges([...first!.pandocCode, ...first!.markup, ...firstMath, ...sure.failedFences]);
   // Unlike the rest, an address is kept when any reading finds it.
-  const links = [first!, ...rest].flatMap((r) => r.links).filter(([a]) => !inSorted(code, a));
+  const links = [first!, ...rest, ...rawFormats].flatMap((r) => r.links).filter(([a]) => !inSorted(code, a));
   const blockCode = mergeRanges([first!, ...rest].flatMap((r) => r.blockCode));
   const s: Structure = { code, math, tables, notProse: mergeRanges([...code, ...markup, ...math]), links, pandocNotProse, blockCode, headings: first!.headings, sure };
   lastStructure = { md, s };
