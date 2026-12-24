@@ -65,9 +65,25 @@ const BELOW_A_TAG_AND_MORE = [
   ['a heading tag and dashes above', '<h1>--\n(\n\n@g) p\n\n-\n@g and [@islands].\n'] as Form,
 ];
 
+/**
+ * A reference after a bracket whose `]` a key stands right after: where a `]`
+ * follows, Pandoc reads the whole of it as one citation, from the `[` on, and
+ * the bracket's text as its first key's prefix.
+ */
+const AFTER_A_BRACKET_THAT_GOES_ON = [
+  '[see]@g, p. 2]', '[e.g.]@g]', '[]@g]', '[x, 2]@g, 2]', '[x]-@g]', '[x]@g{.a}]', '[x]@g and [more] text]', '[@islands; see]@g, p. 2]', '[see [x]]@g]',
+  '@islands [x]@g]', '@islands [p. 2; x]@g]', '@islands [p. 2;]@g]', '[x]@islands; @g]', '[x]@islands; see @g]', '[x]@islands, p. 2; (@g)]',
+].map((cite): Form => [`a citation typed ${cite}`, `(@g) The cat sat.\n\nAs ${cite} shows, and [@islands] says.\n`]);
+
+/** A carriage return that ends no line, which Pandoc drops: the line under the marker is an underline, and the marker's line a heading that cites. */
+const OVER_A_STRAY_CARRIAGE_RETURN = ['\n--\r-\n', '\n==\r=\n', '\n\r---\n', '\r\n---\r\r\n'].map((under): Form =>
+  [`a line over ${JSON.stringify(under)}`, `(@g) The cat sat.${under}\nAnd [@islands].\n`]);
+
 /** Drafts that cite `g`: Pandoc reads no example list there, and the grammar must report the key. */
 export const KEYS_THAT_ONLY_LOOK_DEFINED: readonly Form[] = [
   ...BELOW_A_TAG_AND_MORE,
+  ...AFTER_A_BRACKET_THAT_GOES_ON,
+  ...OVER_A_STRAY_CARRIAGE_RETURN,
   // Markup that runs on across blank lines, and code.
   ...([
     ['a <pre> element', '<pre>', '</pre>'], ['a <script> element', '<script>', '</script>'], ['a <style> element', '<style>', '</style>'],
@@ -125,6 +141,9 @@ export const KEYS_CUT_SHORT: ReadonlyArray<readonly [name: string, draft: string
   ['a cell in a list item', '(@ex1) One.\n\n- a\n\n    ----- -----\n       @ex1 b c d\n    ----- -----\n', 'ex', 'ex1'],
   ['a cell of a later row in a list item', '(@ex1) One.\n\n- a\n\n    ----- -----\n    a     b\n\n       @ex1 b c d\n\n    c     d\n    ----- -----\n', 'ex', 'ex1'],
   ['a carriage return in the key', '(@ex) One.\n\nSee @ex\r1 here.\n', 'ex1', 'ex'],
+  ["a header's cell, with a carriage return at each line's end", '(@ex1) One.\r\n\r\n   @ex1 b c d\r\n----- -----\r\n x y\r\n', 'ex', 'ex1'],
+  ["a multiline table's header, with a carriage return at each line's end", '(@ex1) One.\r\n\r\n   @ex1 b\r\n----- -----\r\n a     b\r\n\r\n-----\r\n', 'ex', 'ex1'],
+  ["a header's cell over a rule with a carriage return in it", '(@ex1) One.\n---\r ---\n a b\n', 'ex', 'ex1'],
 ];
 
 // ---------------------------------------------------------------------------
@@ -177,6 +196,9 @@ export const MARKERS_UNDER_A_QUOTE_LINE: readonly Form[] = [
   ...['```', '```{=latex}', '```}', '```r', '~~~'].flatMap((fence): Form[] => ['> quoted', '  > x = 1'].map((line) =>
     [`${fence} under text, and ${line} in it`, `See [@islands] first.\n\nCode follows:\n  ${fence}\n${line}\n  ${fence.slice(0, 3)}\nThen [7] holds.\n`])),
   ['a quote line under an item', 'See [@islands] first.\n\n- An item\n> quoted\nThen [7] holds.\n'],
+  // The export's reader prints this one in a block quote, and plain Pandoc after a raw block.
+  ...['~~~ {=html}', '```{=latex}'].map((fence): Form =>
+    [`${fence} and a quote after a blank line in it`, `See [@islands] first.\n\n${fence}\n\n> quoted\n${fence.slice(0, 3)}\nThen [7] holds.\n`]),
 ];
 
 // ---------------------------------------------------------------------------
@@ -221,6 +243,8 @@ export const NOTE_MARKS_PRINTED: readonly Form[] = [
   ['a definition under a comment and a tilde fence', `${MARKED}\n\n<!-- c -->~~~\n\n${NOTE}\n\n~~~\n`],
   ['a definition under a tag and a rule', `${MARKED}\n\n<hr>-----\n a b\n\n${NOTE}\n\n-----\n`],
   ['a definition with a line of dashes under it', `${MARKED}\n\n${NOTE}\n---\n`],
+  ['a definition with a line of = under it, a carriage return in it', `${MARKED}\n\n${NOTE}\n==\r=\n`],
+  ['a definition with a line that defines it under it, after a carriage return', `${MARKED}\n\n${NOTE}\n\r: x\n`],
   ["a pipe table's header", `${MARKED}\n\n${NOTE} | b\n---|---\nc | d\n`],
   ['a definition list whose later term it is', `${MARKED}\n\nTerm\n:   text\n\n${NOTE}\n:   more\n`],
   // The mark stands in a note's own text, or is none.

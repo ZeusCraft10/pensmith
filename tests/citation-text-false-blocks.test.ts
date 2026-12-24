@@ -65,7 +65,7 @@ test('the body of a fence that is no code, or may be none, is read as text', () 
 test('a numeric marker after a line that only looks like a block quote is a citation typed as text', () => {
   for (const [name, draft] of MARKERS_UNDER_A_QUOTE_LINE) assert.deepEqual(rawsOf(draft), ['[7]'], name);
   // One in a block quote is the quoted work's own.
-  for (const draft of ['> quoted [7] text\n', 'Text\n\n> quoted\nThen [7] holds.\n', '# Heading\n> quoted [7]\n', '- > quoted [7]\n']) {
+  for (const draft of ['> quoted [7] text\n', 'Text\n\n> quoted\nThen [7] holds.\n', '# Heading\n> quoted [7]\n', '- > quoted [7]\n', '~~~ {=html}\n\n> quoted [7]\n~~~\n']) {
     assert.deepEqual(rawsOf(`See [@islands].\n\n${draft}`), [], draft);
   }
 });

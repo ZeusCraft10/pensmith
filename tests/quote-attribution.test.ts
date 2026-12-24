@@ -624,6 +624,17 @@ for (const [label, env] of LEGS) {
     await mapPool(forms, 4, async ([name, draft]) => check(await verifySectionAsync(`# Introduction\n\n${draft}`, BIB, env), name));
   };
 
+  test(`verify ${label}: a made-up quotation is checked against the work cited after a bracket left open at its paragraph's end`, tool, async () => {
+    await quotationsOf([
+      ['a bracket after it', `They write "${FABRICATED_QUOTE}" [\n\n@islands, p. 1].\n`],
+      ['a bracket around it', `They [state that "${FABRICATED_QUOTE}"\n\nas shown in @islands].\n`],
+      ['a bracket after a block quotation', `> ${FABRICATED_QUOTE} [see\n\nalso @islands].\n`],
+    ], (v, name) => {
+      assert.equal(v.status, 2, `${name}: ${v.out}`);
+      assert.deepEqual(rows(v), [['islands', 'NOT_FOUND']], name);
+    });
+  });
+
   test(`verify ${label}: a footnote mark is no word of the quotation it stands in where Pandoc surely reads the note`, tool, async () => {
     await quotationsOf(NOTE_MARKS_LEFT_OUT, (v, name) => {
       assert.equal(v.status, 0, `${name}: ${v.out}`);
