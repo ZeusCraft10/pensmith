@@ -78,6 +78,27 @@ const _POSITIVES_RAW = [
   { input: 'Call +44 20 7946 0958 020 7946 0959 today', kind: 'PHONE', raw: '020 7946 0959' },
   { input: 'Call 06 12345678 06 12345679 today', kind: 'PHONE', raw: '06 12345679' },
   { input: 'Call +31 6 12345678 06 12345679 today', kind: 'PHONE', raw: '06 12345679' },
+  // A number written after the exit prefix 00 (or 011 as a group of its own) is longer than a
+  // national one, and is kept whole; a year after it is still left out.
+  { input: 'Call 0044 20 7946 0958 for the office.', kind: 'PHONE', raw: '0044 20 7946 0958' },
+  { input: 'Call 0049 151 1234 5678 for the office.', kind: 'PHONE', raw: '0049 151 1234 5678' },
+  { input: 'Call 0049 30 901820 12 for the office.', kind: 'PHONE', raw: '0049 30 901820 12' },
+  { input: 'Call 0043 664 123 4567 for the office.', kind: 'PHONE', raw: '0043 664 123 4567' },
+  { input: 'Call 00353 87 123 4567 for the office.', kind: 'PHONE', raw: '00353 87 123 4567' },
+  { input: 'Call 0039 06 6982 1234 for the office.', kind: 'PHONE', raw: '0039 06 6982 1234' },
+  { input: 'Call 0086 138 0013 8000 for the office.', kind: 'PHONE', raw: '0086 138 0013 8000' },
+  { input: 'Call 00 44 20 7946 0958 for the office.', kind: 'PHONE', raw: '00 44 20 7946 0958' },
+  { input: 'Call 011 44 20 7946 0958 for the office.', kind: 'PHONE', raw: '011 44 20 7946 0958' },
+  { input: 'Call 0044 20 7946 0958 2024 for the office.', kind: 'PHONE', raw: '0044 20 7946 0958' },
+  { input: 'Call 0044-20-7946-0958 for the office.', kind: 'PHONE', raw: '0044-20-7946-0958' },
+  // A group of one digit after the exit prefix, as after a +.
+  { input: 'Paris office 0033 1 23 45 67 89 until six.', kind: 'PHONE', raw: '0033 1 23 45 67 89' },
+  { input: 'Paris office 011 33 1 23 45 67 89 until six.', kind: 'PHONE', raw: '011 33 1 23 45 67 89' },
+  // A leading 011 is an area code too (Leeds 0113, Turin 011): not an exit prefix unless a country code follows it.
+  { input: 'Leeds office 0113 496 0000 2024 closed.', kind: 'PHONE', raw: '0113 496 0000' },
+  // A stray group of digits in front of a number is not part of it: the number is kept whole.
+  { input: 'Reach me on ext 0412 020 7946 0958 today.', kind: 'PHONE', raw: '0412 020 7946 0958' },
+  { input: 'Reach me on 0951 020 7946 0959 today.', kind: 'PHONE', raw: '0951 020 7946 0959' },
   // NAME: middle initials, accents, apostrophes, inner capitals, capitals only, titles.
   { input: 'Supervisor is Jane Q. Smith this term.', kind: 'NAME', raw: 'Jane Q. Smith' },
   { input: 'Interview with José García in March.', kind: 'NAME', raw: 'José García' },

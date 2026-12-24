@@ -254,6 +254,11 @@ test('classifyPii: runs of a single pattern\'s own pieces finish inside the time
     ['international numbers and years', '+44 20 7946 0958 2024 '.repeat(450)],
     ['groups that never end', '0 12 '.repeat(2_000) + '+1 '.repeat(3_000)],
     ['a student and years', 'student 2023 2024 '.repeat(550)],
+    ['exit-prefixed numbers and years', '0044 20 7946 0958 2024 '.repeat(450)],
+    ['an exit prefix and one-digit groups', '00 1 '.repeat(2_500)],
+    ['an exit prefix and dashes', '0044-'.repeat(2_000)],
+    ['numbers joined by dashes', '020-7946-0958-'.repeat(700)],
+    ['stray groups before numbers', '0412 020 7946 0958 '.repeat(500)],
   ];
   for (const [what, text] of runs) {
     const ms = timed(text);
@@ -270,19 +275,23 @@ test('redactPii: no-leak property — a phone number outside the United States n
       fc.record({
         intl: fc.tuple(digits(2), digits(4), digits(4)),
         national: fc.tuple(digits(2), digits(4), digits(4)),
+        abroad: fc.tuple(fc.constantFrom('0044', '00 44', '011 44'), digits(2), digits(4), digits(4)),
         afterIntl: after,
         afterNational: after,
+        afterAbroad: after,
       }),
-      ({ intl, national, afterIntl, afterNational }) => {
+      ({ intl, national, abroad, afterIntl, afterNational, afterAbroad }) => {
         const international = `+44 ${intl[0]} ${intl[1]} ${intl[2]}`;
         const local = `0${national[0]} ${national[1]} ${national[2]}`;
-        const out = redactPii(`Reach me on ${international}${afterIntl} or ${local}${afterNational}.`);
+        const exitPrefixed = `${abroad[0]} ${abroad[1]} ${abroad[2]} ${abroad[3]}`;
+        const out = redactPii(`Reach me on ${international}${afterIntl} or ${local}${afterNational} or ${exitPrefixed}${afterAbroad}.`);
         assert.ok(!out.includes(international), `leak: ${international} in ${out}`);
         assert.ok(!out.includes(local), `leak: ${local} in ${out}`);
+        assert.ok(!out.includes(exitPrefixed), `leak: ${exitPrefixed} in ${out}`);
         // The whole of each number is gone, not only its first groups: no group of four
         // digits survives unless the text after a number spells it.
-        const rest = `${afterIntl}${afterNational}`;
-        for (const group of [intl[1], intl[2], national[1], national[2]]) {
+        const rest = `${afterIntl}${afterNational}${afterAbroad}`;
+        for (const group of [intl[1], intl[2], national[1], national[2], abroad[2], abroad[3]]) {
           assert.ok(rest.includes(group) || !out.includes(group), `leak: group ${group} of a number in ${out}`);
         }
       },
@@ -293,11 +302,18 @@ test('redactPii: no-leak property — a phone number outside the United States n
 
 test('redactPii: no-leak property — two numbers written one after the other are both redacted whole', () => {
   const digits = (n: number) => fc.array(fc.integer({ min: 0, max: 9 }), { minLength: n, maxLength: n }).map((d) => d.join(''));
-  const number = fc.tuple(fc.constantFrom('national', 'pairs', 'intl', 'mobile', 'short'), digits(2), digits(4), digits(4)).map(([form, a, b, c]) => {
-    if (form === 'national') return `0${a} ${b} ${c}`;
-    if (form === 'pairs') return `0${a} ${b}${c}`;
+  const forms = ['national', 'pairs', 'intl', 'mobile', 'short', 'exit', 'exit-spaced', 'exit-011', 'exit-one-digit'] as const;
+  const number = fc.tuple(fc.constantFrom(...forms), digits(2), digits(4), digits(4)).map(([form, a, b, c]) => {
+    // A national number never starts with 00: that is the exit prefix.
+    const area = a.replace(/^0/, '1');
+    if (form === 'national') return `0${area} ${b} ${c}`;
+    if (form === 'pairs') return `0${area} ${b}${c}`;
     if (form === 'intl') return `+44 ${a} ${b} ${c}`;
     if (form === 'mobile') return `+31 6 ${b}${c}`;
+    if (form === 'exit') return `0044 ${a} ${b} ${c}`;
+    if (form === 'exit-spaced') return `00 44 ${a} ${b} ${c}`;
+    if (form === 'exit-011') return `011 44 ${a} ${b} ${c}`;
+    if (form === 'exit-one-digit') return `0033 1 ${a} ${b.slice(0, 2)} ${b.slice(2)} ${c.slice(0, 2)}`;
     return `+33 1 ${a} ${b.slice(0, 2)} ${b.slice(2)} ${c.slice(0, 2)}`;
   });
   fc.assert(
@@ -327,6 +343,59 @@ test('redactPii: a number that is the longest a person writes keeps all its digi
   assert.equal(redactPii('Büro 0221 12 34 56 78 bis fünf'), 'Büro [REDACTED:PHONE] bis fünf');
   // A 15-digit international number written in groups of four stays whole.
   assert.equal(redactPii('Fax +49 1512 3456 789 ok'), 'Fax [REDACTED:PHONE] ok');
+});
+
+test('redactPii: a number written after the exit prefix 00 or 011 is redacted whole', () => {
+  const written = [
+    '0044 20 7946 0958',
+    '0049 151 1234 5678',
+    '0049 30 901820 12',
+    '0043 664 123 4567',
+    '00353 87 123 4567',
+    '0039 06 6982 1234',
+    '0086 138 0013 8000',
+    '00 44 20 7946 0958',
+    '011 44 20 7946 0958',
+    '0044-20-7946-0958',
+    '0033 1 23 45 67 89',
+    '00 33 1 23 45 67 89',
+    '011 33 1 23 45 67 89',
+  ];
+  for (const number of written) assert.equal(redactPii(`Call ${number} today`), 'Call [REDACTED:PHONE] today', number);
+});
+
+test('redactPii: a year after an exit-prefixed number is not part of it, and a second number is its own', () => {
+  assert.equal(redactPii('Call 0044 20 7946 0958 2024 today'), 'Call [REDACTED:PHONE] 2024 today');
+  assert.equal(redactPii('Call 0044 20 7946 0958 2024 2025 today'), 'Call [REDACTED:PHONE] 2024 2025 today');
+  assert.equal(redactPii('Call 011 44 20 7946 0958 2024 today'), 'Call [REDACTED:PHONE] 2024 today');
+  // The last group of a 14-digit number starts with 0, and another number follows: the cut
+  // goes between the two numbers, not before that group.
+  assert.equal(redactPii('Call 0044 20 7946 0958 0044 20 7946 0959 today'), 'Call [REDACTED:PHONE] [REDACTED:PHONE] today');
+  assert.equal(redactPii('Call 0044 20 7946 0958 020 7946 0959 today'), 'Call [REDACTED:PHONE] [REDACTED:PHONE] today');
+  assert.equal(redactPii('Call 020 7946 0958 0044 20 7946 0959 today'), 'Call [REDACTED:PHONE] [REDACTED:PHONE] today');
+  assert.equal(redactPii('Call +44 20 7946 0958 0044 20 7946 0959 today'), 'Call [REDACTED:PHONE] [REDACTED:PHONE] today');
+});
+
+test('redactPii: 011 is an exit prefix only as a group of its own, followed by a country code', () => {
+  // Leeds is 0113: a national number, cut at 13 digits as any other, so the year stays.
+  assert.equal(redactPii('Call 0113 496 0000 2024 today'), 'Call [REDACTED:PHONE] 2024 today');
+  assert.equal(redactPii('Call 0113 496 0000 today'), 'Call [REDACTED:PHONE] today');
+});
+
+test('redactPii: a stray group of digits in front of a number is not part of it, and the number is kept whole', () => {
+  assert.equal(redactPii('Reach me on ext 0412 020 7946 0958 today'), 'Reach me on ext [REDACTED:PHONE] today');
+  assert.equal(redactPii('Reach me on 0951 020 7946 0959 today'), 'Reach me on [REDACTED:PHONE] today');
+  // Nothing follows a number inside the match that is a number of its own: the year still stays.
+  assert.equal(redactPii('Tel 020 7946 0958 1500 words'), 'Tel [REDACTED:PHONE] 1500 words');
+  assert.equal(redactPii('Office 020 7946 0958 2024 2025 closed.'), 'Office [REDACTED:PHONE] 2024 2025 closed.');
+});
+
+test('redactPii: two numbers joined by a dash are each redacted whole', () => {
+  assert.equal(redactPii('Call 020-7946-0958-020-7946-0959 today'), 'Call [REDACTED:PHONE]-[REDACTED:PHONE] today');
+  assert.equal(redactPii('Call +44-20-7946-0958-020-7946-0959 today'), 'Call [REDACTED:PHONE]-[REDACTED:PHONE] today');
+  assert.equal(redactPii('Call 0044-20-7946-0958-0044-20-7946-0959 today'), 'Call [REDACTED:PHONE]-[REDACTED:PHONE] today');
+  // A dash before a year is not a seam.
+  assert.equal(redactPii('Phone +44 20 7946 0958-2024 term'), 'Phone [REDACTED:PHONE]-2024 term');
 });
 
 test('redactPii: a row of grouped digits that starts with 0 is read as a phone number, and only as far as ten digits', () => {

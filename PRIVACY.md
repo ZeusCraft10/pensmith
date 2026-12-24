@@ -107,13 +107,17 @@ config to see whether a Zotero MCP server is set up there.
   the model. It is not a filter on every later prompt.
   What each kind covers, and what it does not:
   - Phone numbers: North American numbers, and numbers written with a `+` and
-    a country code or with a leading `0`, of 10 to 15 digits in groups split
-    by spaces or dashes (`020 7946 0958`, `+44 20 7946 0958`,
-    `+33 1 23 45 67 89`). A number with dots in it is not read as one unless it
-    is North American. Digits that follow a number are left out of it when they
-    would make it longer than a phone number can be (a year after
-    `020 7946 0958` stays in the text); a short group that still fits is
-    redacted with it.
+    a country code, with an exit prefix (`00`, or `011` when a country code
+    follows it) and a country code, or with a leading `0`, of 10 to 15 digits
+    (not counting an exit prefix) in groups split by spaces or dashes
+    (`020 7946 0958`, `+44 20 7946 0958`, `0044 20 7946 0958`,
+    `+33 1 23 45 67 89`, `0033 1 23 45 67 89`). A number with dots in it is not
+    read as one unless it is North American. Digits that follow a number are
+    left out of it when they would make it longer than a phone number can be
+    (a year after `020 7946 0958` or `0044 20 7946 0958` stays in the text); a
+    short group that still fits is redacted with it. A second number written
+    right after the first, with a space or a dash between them, is redacted as
+    a number of its own.
   - Labelled ID numbers: a number of 6 to 12 letters and digits (with at least
     one digit), or digits in groups such as `943 476 5919`, right after
     `student` (or `student id`), `passport` or `NHS` in any case, or `ID` in

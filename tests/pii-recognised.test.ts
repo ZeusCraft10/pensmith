@@ -74,3 +74,17 @@ test('PRIVACY.md names every title a name can start with, and each is a title th
     assert.ok(classifyPii(`ask ${title} Field today.`).some((m) => m.kind === 'NAME' && m.raw === `${title} Field`), `${title} Field is a name`);
   }
 });
+
+test('every phone number PRIVACY.md gives as an example is read whole', () => {
+  const text = flat(read('PRIVACY.md'));
+  const at = text.indexOf('Phone numbers:');
+  assert.ok(at >= 0, 'PRIVACY.md describes phone numbers');
+  const bullet = text.slice(at, text.indexOf('Labelled ID numbers:', at));
+  // The numbers, not the prefixes the bullet names (`00`).
+  const examples = [...bullet.matchAll(/`([+0][\d ()-]+)`/g)].map((m) => m[1] as string).filter((e) => e.replace(/\D/g, '').length >= 10);
+  assert.ok(examples.length >= 5, `PRIVACY.md gives phone examples: ${bullet}`);
+  for (const example of examples) {
+    const found = classifyPii(`Reach me on ${example} today.`);
+    assert.deepEqual(found.map((m) => [m.kind, m.raw]), [['PHONE', example]], example);
+  }
+});
