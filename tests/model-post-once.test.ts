@@ -70,7 +70,7 @@ type Failure = 'reset' | 500 | 502 | 503 | 504 | 520 | 524;
  * A local server that reads each request's whole body and then fails as
  * `failure` says, counting the requests. `fn` gets its base URL.
  */
-async function failingServer<T>(failure: Failure, fn: (base: string, hits: () => number) => Promise<T>): Promise<T> {
+async function failingServer<T>(failure: Failure, fn: (base: string, hits: () => number) => Promise<T>, errorType = 'api_error'): Promise<T> {
   let hits = 0;
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     req.resume();
@@ -81,7 +81,7 @@ async function failingServer<T>(failure: Failure, fn: (base: string, hits: () =>
         return;
       }
       res.writeHead(failure, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: { type: 'api_error', message: 'upstream failed' } }));
+      res.end(JSON.stringify({ type: 'error', error: { type: errorType, message: 'upstream failed' } }));
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -160,6 +160,23 @@ for (const failure of [500, 502, 503, 504] as const) {
     assert.equal(rows[0]!['outputTokens'], 10_000, 'the write role\'s expected output');
   });
 }
+
+// Only a 529 says the API was too busy to start. A gateway can send another
+// 5xx with an overloaded_error body after the origin ran the model, and the
+// SDK is not told to resend it either, so it is charged like any other 5xx.
+test('an Anthropic request answered 503 with an overloaded_error body is sent once, and charged like any 5xx', async () => {
+  await failingServer(503, async (base, hits) => {
+    const e = await anthropicFailure(base);
+    assert.equal(hits(), 1, 'the SDK was not let send it again');
+    assert.equal(e.kind, 'server');
+    assert.match(e.message, /not sent again/);
+    assert.doesNotMatch(e.message, /kept refusing after retries/);
+    assert.equal(e.mayHaveBilled, true);
+  }, 'overloaded_error');
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['estimated'], true);
+});
 
 // A request that never left the machine is not billed. The SDK's failure for
 // it was reported as "broke after the request was sent", and charged.

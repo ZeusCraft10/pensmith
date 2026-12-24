@@ -242,7 +242,8 @@ function providerError(err: unknown, model: string, timeoutMs: number): Generati
         'nothing was saved, and what it used so far is counted in .paper/COSTS.jsonl. ' +
         `Run the step again${overloaded ? ' in a few minutes' : ''}.`, { cause: err });
     }
-    if (status === 529 || overloaded) return new ProviderError('overloaded', status, `the Anthropic API is overloaded and kept refusing after retries (HTTP ${status}). Try again in a few minutes.`, { cause: err });
+    // The status decides: only a 529 is the API too busy to start. Any other 5xx may have come after the model worked, whatever its body says.
+    if (status === 529 || (overloaded && status < 500)) return new ProviderError('overloaded', status, `the Anthropic API is overloaded and kept refusing after retries (HTTP ${status}). Try again in a few minutes.`, { cause: err });
     if (status >= 500) return serverStatusError(status, 'the Anthropic API', detail, err);
     return new ProviderError('bad_request', status, `the Anthropic API refused the request${status ? ` (HTTP ${status})` : ''}: ${detail}`, { cause: err });
   }

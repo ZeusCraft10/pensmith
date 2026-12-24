@@ -374,7 +374,9 @@ export default [
       // and TeX fetch nothing for an export.
       'tests/export-sandbox.test.ts',
       // Counts the POSTs a failing model server or GPTZero gets, with a local
-      // node:http server and a MockAgent, to prove a billed request is sent once.
+      // node:http server and a MockAgent, to prove a billed request is sent
+      // once, and the connections a server that refuses the handshake gets
+      // from the real CLI, to prove a request that never left is not charged.
       'tests/model-post-once.test.ts',
       // Runs a loopback server, a CONNECT proxy and a MockAgent, with DNS
       // stubbed, to prove the SSRF guard checks the address it connects to.
