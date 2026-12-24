@@ -3117,7 +3117,7 @@ const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}
 // writes no spaces between words, and before an English function word
 // (`[1]and`), which starts no name.
 const UNSPACED_SCRIPT = String.raw`[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]`;
-const NAME_CHARACTER = String.raw`(?!${UNSPACED_SCRIPT})[\p{L}\p{N}]`;
+const NAME_CHARACTER = String.raw`(?!${UNSPACED_SCRIPT})[\p{L}\p{Nd}]`;
 const WORD_AFTER_MARKER = String.raw`(?:and|or|as|in|to|the|of|for|on|is|are|was|were|be|that|this|these|which|who|by|with|from|at|but|also|has|have|had|it|not|than|can|may)(?![\p{L}\p{N}]|[-‐‑–]\p{L})`;
 const NUMERIC_MARKER = new RegExp(
   String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])(?!(?!${WORD_AFTER_MARKER})${NAME_CHARACTER})(?![-‐‑–]${NAME_CHARACTER})`,

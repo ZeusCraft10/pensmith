@@ -156,6 +156,7 @@ export const CHEMISTRY_NAMES: readonly string[] = [
 /** Each a numeric citation marker, with the markers it gives. */
 export const MARKERS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['This holds [1].', ['[1]']],
+  ['As the trial showed [1]² the effect holds.', ['[1]']],
   ['This holds [1, 7] here.', ['[1, 7]']],
   ['This holds [2-4]', ['[2-4]']],
   ['This holds [1]-[3].', ['[1]', '[3]']],
