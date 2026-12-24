@@ -339,7 +339,8 @@ test('offline LaTeX, IEEE and APA: a note that is only a citation keeps the auth
 
 /**
  * What Pandoc prints for the file `path` (read as `from`) in plain text, from the first section on, whitespace
- * collapsed and a table's rules, which the Markdown draws and the docx does not always, left out.
+ * collapsed and a table's rules, which Pandoc draws on more lines for a table read from the docx than for one read
+ * from Markdown, left out.
  */
 function printedBody(path: string, from: 'markdown' | 'docx'): string {
   const r = spawnSync('pandoc', ['-f', from, '-t', 'plain', '--columns=100000', path], { encoding: 'utf8' });
