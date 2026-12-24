@@ -2000,7 +2000,10 @@ function closingBracket(md: string, open: number, skip: readonly Range[]): numbe
 // block's lines above its first `[^label]:` line, and `note` what that line is
 // under them.
 const PLAIN_TEXT = /^["'“‘([*_]{0,3}[\p{L}\p{N}]/u;
-const isPlain = (t: string): boolean => PLAIN_TEXT.test(t) && !ITEM_MARKER.test(expandTabs(t)) && !/<|^\[.*\]:/.test(t);
+// Pandoc numbers an item with a run of digits or roman letters of any length, longer than ITEM_MARKER knows.
+const LONG_MARKER = /^\(?(?:\d+|[ivxlcdm]+|[IVXLCDM]+)[.)](?: |$)/;
+const isPlain = (t: string): boolean =>
+  PLAIN_TEXT.test(t) && !ITEM_MARKER.test(expandTabs(t)) && !LONG_MARKER.test(expandTabs(t)) && !/<|^\[.*\]:/.test(t);
 const isOrdinalMarker = (t: string): boolean => EMPTY_ITEM.test(t) && !/^[-*+]/.test(t);
 const BARE_LABEL = new RegExp(String.raw`^${DEFINITION_LABEL_SRC}$`);
 const TAGGED_WORD = /^<(a|abbr|b|cite|code|del|em|i|ins|kbd|mark|q|s|small|span|strong|sub|sup|u)>[\p{L}\p{N}][^\s<]*(?:<\/\1>)?$/u;
@@ -2016,8 +2019,8 @@ const LISTED_BLOCKS: ReadonlyArray<{ note: boolean; matches: (head: string[]) =>
   // A tag under a bare label, which is not the label's address.
   { note: false, matches: ([label, tag, ...more]) => BARE_LABEL.test(label!) && TAGGED_WORD.test(tag ?? '') && more.length === 0 },
 ];
-// What may leave raw HTML, a div, code or a multiline table open over the lines under it, and a stray carriage return.
-const MAY_STAY_OPEN = /<|:::|```|~~~|\r|^[ \t]*-[ \t-]*$/;
+// What may leave raw HTML, a div, code or a multiline table open over the lines under it.
+const MAY_STAY_OPEN = /<|:::|```|~~~|^[ \t]*-[ \t-]*$/;
 
 /**
  * For each `[^label]:` line of a listed block, whether it opens a note. The
@@ -2026,6 +2029,8 @@ const MAY_STAY_OPEN = /<|:::|```|~~~|\r|^[ \t]*-[ \t-]*$/;
  */
 function listedReadings(lines: readonly MdLine[]): Map<number, boolean> {
   const out = new Map<number, boolean>();
+  // Pandoc drops a stray carriage return, so a line that holds one is not the line read here.
+  if (lines.some((l) => l.text.includes('\r'))) return out;
   const definition = (l: string): boolean => {
     const open = NOTE_DEFINITION_LINE.exec(l);
     return open?.[1] === '' && !l.includes('<') && !BLANK_TEXT.test(l.slice(open[0].length));
@@ -2033,7 +2038,7 @@ function listedReadings(lines: readonly MdLine[]): Map<number, boolean> {
   // A label defined again, wherever Pandoc reads that, keeps its note whatever this line is.
   const counts = new Map<string, number>();
   for (const line of lines) {
-    for (const [mark] of line.text.toLowerCase().matchAll(/\[\^[^\]\s]+\]:/g)) counts.set(mark, (counts.get(mark) ?? 0) + 1);
+    for (const [mark] of line.text.toLowerCase().matchAll(/\[\^[^\]\s[]+\]:/g)) counts.set(mark, (counts.get(mark) ?? 0) + 1);
   }
   const definedOnce = (l: string): boolean => counts.get(`[^${NOTE_DEFINITION_LINE.exec(l)![2]!}]:`.toLowerCase()) === 1;
   let above: string[] = [];

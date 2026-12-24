@@ -202,6 +202,16 @@ const DEFINITION_LINES: ReadonlyArray<readonly [string, string, boolean]> = [
   ['under a bullet\'s text, after a line of dashes and a tab', 'A.[^a]\n\n-----\t\ncell\n\n# H\n\n-\n    text\n[^a]: x [@k].\n', true],
   ['in a table that lines of dashes hold in a draft with carriage returns',
     'A.[^a]\r\n\r\n-----\r\ncell\r\n\r\nplain\r\n\r\n1.\r\n===\r\n[^a]: x [@k].\r\n\r\n-----\r\n', false],
+  // A number longer than a marker is known by is a list item to Pandoc all the same, so it is no plain text.
+  ['under a number over equals signs, after an item numbered with ten digits',
+    'A.[^a]\n\n1234567890. item\n\n2.\n===\n[^a]: x [@k].\n', false],
+  ['under a number over equals signs, after an item with a long roman numeral',
+    'A.[^a]\n\nmdccclxxxviii. item\n\nii.\n===\n[^a]: x [@k].\n', false],
+  ['under a bullet\'s text and a long number under it', 'A.[^a]\n\n-\n    text\n    1234567890.\n[^a]: x [@k].\n', true],
+  ['under a bullet\'s long roman numeral', 'A.[^a]\n\n-\n    clxxxviii.\n[^a]: x [@k].\n', true],
+  // Pandoc drops a stray carriage return, which leaves an empty marker here.
+  ['under a bullet\'s text and a number split by a carriage return', 'A.[^a]\n\n-\n    text\n    1\r.\n[^a]: x [@k].\n', true],
+  ['under a bullet\'s number split by a carriage return', 'A.[^a]\n\n-\n    1\r.\n[^a]: x [@k].\n', true],
   // List items around an empty marker.
   ['under a marker after an indented number and its text', 'A.[^a]\n\n   2.\n  text\n    *\n[^a]: x [@k].\n', false],
   ['under an indented marker after a numbered item', 'A.[^a]\n\n   -\n2. b\n    -\n[^a]: x [@k].\n', false],
