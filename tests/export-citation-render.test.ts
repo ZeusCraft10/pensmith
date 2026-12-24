@@ -120,6 +120,15 @@ const NOTE_DRAFTS = {
   footnote: 'Barrages change estuaries in measurable ways.[^a]\n\n[^a]: The standard review is by Alpha [@alpha2019].\n',
   inline: 'Barrages change estuaries in measurable ways.^[The standard review is by Alpha [@alpha2019].]\n',
   order: 'Barrages change estuaries.[^a] Tides rise [@alpha2019].\n\n[^a]: See also @alpha2019 for the review.\n',
+  // A note that is only a citation, with the full stop after it or without, is the citation's own note.
+  alone: 'Barrages change estuaries.[^a]\n\n[^a]: [@alpha2019, p. 3].\n',
+  aloneUnstopped: 'Barrages change estuaries.[^a]\n\n[^a]: [see @alpha2019, p. 3]\n',
+  aloneInline: 'Barrages change estuaries.^[[@alpha2019, p. 3].]\n',
+  aloneNarrative: 'Barrages change estuaries.[^a]\n\n[^a]: @alpha2019 [p. 3].\n',
+  // A citation in a note with text after it is a remark in parentheses.
+  alonePlusText: 'Barrages change estuaries.[^a]\n\n[^a]: [@alpha2019, p. 3] and more.\n\n    A second paragraph.\n',
+  // A definition in a block quote is a note too.
+  quoted: '> Barrages change estuaries.[^a]\n>\n> [^a]: The standard review is by Alpha [@alpha2019].\n\nTides rise [@alpha2019].\n',
 };
 
 /** The exported file of a one-section Chicago-notes paper whose section reads `draft`, from the library entry point. */
@@ -167,6 +176,23 @@ test('Chicago notes: a citation in a note counts where the note is referred to, 
   assert.match(md, /^\[\^1\]: Alpha\.$/m, `the body citation is the short form, as the docx prints it:\n${md}`);
   for (const [label, text] of definedNotes(md)) assert.notEqual(text, '', `the note [^${label}] is empty:\n${md}`);
   assertNotesPair(md);
+});
+
+test('Chicago notes: a note that is only a citation is that citation\'s note, as Pandoc writes it: no parentheses, and one full stop', async () => {
+  const stopped = readFileSync(await exportNoteDraft(NOTE_DRAFTS.alone, 'md'), 'utf8');
+  assert.match(stopped, /^\[\^a\]: Al Alpha, “Barrage Effects,” \*K\*, 2019, 3, https:\/\/doi\.org\/10\.1000\/alpha\.$/m, stopped);
+  const bare = readFileSync(await exportNoteDraft(NOTE_DRAFTS.aloneUnstopped, 'md'), 'utf8');
+  assert.match(bare, /^\[\^a\]: see Al Alpha, “Barrage Effects,” \*K\*, 2019, 3, https:\/\/doi\.org\/10\.1000\/alpha\.$/m, bare);
+  const inline = readFileSync(await exportNoteDraft(NOTE_DRAFTS.aloneInline, 'md'), 'utf8');
+  assert.match(inline, /estuaries\.\^\[Al Alpha, “Barrage Effects,” \*K\*, 2019, 3, https:\/\/doi\.org\/10\.1000\/alpha\.\]/, inline);
+  for (const md of [stopped, bare, inline]) assertNotesPair(md);
+});
+
+test('Chicago notes: a citation in a note that is written in a block quote is written into that note', async () => {
+  const md = readFileSync(await exportNoteDraft(NOTE_DRAFTS.quoted, 'md'), 'utf8');
+  assert.match(md, /^> \[\^a\]: The standard review is by Alpha \(Al Alpha, “Barrage Effects,” \*K\*, 2019, https:\/\/doi\.org\/10\.1000\/alpha\)\.$/m, md);
+  assert.deepEqual(definedNotes(md.replace(/^> /gm, '')).map(([label]) => label), ['a', '1'], `the citation of the body is the only note of its own:\n${md}`);
+  assert.match(md, /^\[\^1\]: Alpha\.$/m, md);
 });
 
 test('offline LaTeX, Chicago notes: a citation in a note the author wrote is written in the note, and only the body\'s citation is a \\footnote', async () => {
