@@ -2912,13 +2912,11 @@ const WORDS_BEFORE = 200;
 
 /** The end of the text before `at`, each run of white space as one space. */
 function wordsBefore(text: string, at: number): string {
-  let out = '';
-  for (let i = at - 1; i >= 0 && out.length < WORDS_BEFORE; i -= 1) {
-    const c = text[i]!;
-    if (!/\s/u.test(c)) out = c + out;
-    else if (!out.startsWith(' ')) out = ` ${out}`;
+  // A longer stretch is read only where runs of white space leave too little of it.
+  for (let length = WORDS_BEFORE * 2; ; length *= 4) {
+    const out = text.slice(Math.max(0, at - length), at).replace(/\s+/gu, ' ');
+    if (out.length >= WORDS_BEFORE || length >= at) return out.slice(-WORDS_BEFORE);
   }
-  return out;
 }
 
 /** Whether the words before a name make it a work after `of` or `on`. */
@@ -3894,8 +3892,21 @@ interface TypedReading {
  */
 function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: string[]): RawCitation[] {
   const patterns = typedCitationPatterns();
-  const { taken } = r;
-  const overlaps = (a: number, b: number): boolean => taken.some(([x, y]) => a < y && b > x);
+  // The spans a row may not overlap, sorted, none overlapping another: a long
+  // note has thousands of rows, each looked up and put in its place.
+  const taken = mergeRanges(r.taken);
+  // The first of them that ends after `a`.
+  const after = (a: number): number => {
+    let lo = 0;
+    let hi = taken.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (taken[mid]![1] <= a) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const overlaps = (a: number, b: number): boolean => (taken[after(a)]?.[0] ?? b) < b;
   const out: RawCitation[] = [];
   // `whole`: an entry read as its whole line, whatever formulas, code or
   // inline elements it holds.
@@ -3923,7 +3934,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       ...(opts.bare ? { bare: true as const } : {}),
       ...(opts.namesWork ? { namesWork: true as const } : {}),
     });
-    taken.push([start, end]);
+    taken.splice(after(start), 0, [start, end]);
   };
   for (const p of patterns.raw) {
     for (const m of text.matchAll(p.re)) {
