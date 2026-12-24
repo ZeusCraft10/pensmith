@@ -115,16 +115,18 @@ config to see whether a Zotero MCP server is set up there.
   - Phone numbers: North American numbers, and numbers written with a `+` and
     a country code, with an exit prefix (`00`, or `011` when a country code
     follows it) and a country code, or with a leading `0`, of 10 to 15 digits
-    (not counting an exit prefix) in groups split by one space or one dash
-    (`020 7946 0958`, `+44 20 7946 0958`, `0044 20 7946 0958`,
+    (not counting an exit prefix; 13 at most for a number written in groups) in
+    groups split by one space or one dash (`020 7946 0958`, `+44 20 7946 0958`, `0044 20 7946 0958`,
     `+33 1 23 45 67 89`, `0033 1 23 45 67 89`). Not read: a `+` or `0`
     number with two spaces, a tab, a line break or a no-break space between its
     groups (a North American number may have a tab, a line break or a no-break
     space between its groups, but not two spaces), a number with dots in it
     unless it is North American, a number with no leading `0` and
     no `+`, a `+` or `0` number glued to the word before it with no space
-    (`tel.` and the number), a bracketed `(0)` glued to its country code, and
-    card numbers. A second number written right
+    (`tel.` and the number), a bracketed `(0)` glued to a country code written
+    with an exit prefix, and card numbers (a dotted
+    number of another country or a card number written without spaces can be
+    redacted in part as another kind). A second number written right
     after the first is read as a number of its own, and digits that follow a
     number are left out of it when they would make it longer than a phone
     number can be, but the cut is made by the shape of the digits: where two

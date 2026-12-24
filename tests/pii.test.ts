@@ -1,5 +1,7 @@
 // tests/pii.test.ts — corpus-driven coverage of bin/lib/pii.ts (D-49 / ARCH-17).
 //
+// The phone-shaped numbers in this file are invented or are output of a random test generator, not anyone's number.
+//
 // Coverage axes:
 //   - classifyPii positives: every fixture finds the expected kind+raw span
 //   - redactPii positives: original raw substring is gone, [REDACTED:KIND]

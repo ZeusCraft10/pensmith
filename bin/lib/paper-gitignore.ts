@@ -1,7 +1,7 @@
 // bin/lib/paper-gitignore.ts — the .paper/.gitignore pensmith needs.
 //
 // Two kinds of file in .paper/ must never be committed:
-//   - INTAKE.raw.local (any *.local): the unredacted assignment and answers
+//   - INTAKE.raw.local (any *.local): the unredacted assignment and thesis
 //     when PII redaction is on;
 //   - sources/: the full text of every PDF `pensmith add` read, which is
 //     usually someone else's copyrighted work.
@@ -30,7 +30,7 @@ const REQUIRED_LINES = ['INTAKE.raw.local', '*.local', 'sources/', 'work/', 'act
 
 const NEW_FILE = [
   '# Written by pensmith: keep these out of git.',
-  '# INTAKE.raw.local holds the unredacted assignment and answers when PII redaction is on.',
+  '# INTAKE.raw.local holds the unredacted assignment (and thesis) when PII redaction is on.',
   'INTAKE.raw.local',
   '*.local',
   '# sources/ holds the full text of the PDFs you added.',

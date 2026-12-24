@@ -482,7 +482,7 @@ test('pass 3: a title line that goes on with a part and then a label is a label 
 // whichever copy OpenAlex lists first, and a supplement is not read as it. The
 // supplement-first order is also run on the visible-islands work in
 // pass3-pdf-fetch.test.ts; here it is the review's own probe (Aragón 2022,
-// finding 40), whose BibTeX author is TeX-escaped and whose title ends in "?".
+// the review's probe), whose BibTeX author is TeX-escaped and whose title ends in "?".
 const ARAGON_QUOTE = 'yields pick up size-dependent market distortions and decreasing returns to scale';
 const aragonSupplement = (label: string): Buffer =>
   textPdf([ARAGON_TITLE, ARAGON_BYLINE, label, 'Table S1: Sample coverage', 'Notes: counts of households per county.']);
