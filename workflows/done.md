@@ -78,7 +78,8 @@ the question names it.
    warns that the comparison did not run. The citation style is then read from
    `.paper/config.toml`; a file that does not parse (or that links out of the
    paper) is refused with exit 2, `--raw` and `--yolo` included, and nothing is
-   exported; it is not read as "no style set". The export is then made once and
+   exported; it is not read as "no style set". With `--yolo` the cost cap's
+   pre-flight reads the file first and refuses with the line about the cap. The export is then made once and
    thrown away, so a refusal that only the finished file shows (a character the PDF's TeX
    cannot set, a path the file carries) comes before the audit and the question.
 
