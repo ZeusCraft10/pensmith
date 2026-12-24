@@ -1543,10 +1543,11 @@ function sureBlocks(ls: readonly MdLine[]): SureBlocks {
   const notes = new Set<string>();
   const failedFences: Range[] = [];
   const code: Range[] = [];
-  let limit = ls.some(({ text }) => text.includes('\r')) ? 0 : Infinity;
+  if (ls.some(({ text }) => text.includes('\r'))) return { limit: 0, examples, markers, notes, failedFences, code };
+  let limit = Infinity;
   let opens = true; // a block opens on the line, whatever it is
   let above = ''; // the kind of the sure marker or definition right above the line
-  for (let i = 0; i < ls.length && limit > 0; i += 1) {
+  for (let i = 0; i < ls.length; i += 1) {
     const { start, text } = ls[i]!;
     if (BLANK_TEXT.test(text)) { opens = true; above = ''; continue; }
     let below = i + 1;

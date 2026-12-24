@@ -939,7 +939,8 @@ test('pandoc parity: a footnote mark left out of a quotation is a note Pandoc pr
 
 // Generated drafts of example lists, notes and chunks beside what may hold
 // them open, a line at a time: a tag, a comment, a fence, a rule, a table, a
-// heading, an item, a quote, a carriage return.
+// heading, an item, a quote, a carriage return, a bracket a key follows. Some
+// have a carriage return at each line's end.
 const lineArb = fc.constantFrom(
   '(@g) The cat sat.', '(@g) The cat sat.', '@h. The dog lay.', '@h) As (@g) says', '(@g) `code', '(@g) <b>x</b>',
   'As (@g) shows, and @h.', 'See @g [p. 3] here.', '[see @h]', '[a @g] b', '@g', 'text [ @h b', '[p. 4] is', "@g's and @h-x",
@@ -949,11 +950,13 @@ const lineArb = fc.constantFrom(
   '```{r}', '```{r}', '```', '```', '```r', '```{=latex}', '```}', '~~~', '````', 'x <- lru_cache(@g)', '# comment @h', 'z [@k] y',
   'Some text.', '# Title', '# T `c`', '- item', '> quoted', '  indented', '    four', '---', '----- -----', '===', '| a | b |', '|---|---|', 'a | b',
   '<div>', '</div>', '<!-- c -->', '<!-- open', '-->', '<pre>', '</pre>', '<div>```', '<!-- c -->-----', '\\foo{', '$x', ': def', ':::', '`code', 'end \\', '[', ']', 'a\rb',
+  '--\r-', '\r===', '[x]@g, p. 3] holds', 'As [see]-@g and [more] text]', '[x]@k; see @g]', '```{=html}',
 );
 const listDocArb = fc.tuple(
   fc.constantFrom('', '(@g) One.\n\n', '[^n]: Emphasis added.\n\n'),
   fc.array(fc.tuple(fc.constantFrom('', '', '', '', '', '', '  ', '- ', '> '), lineArb, fc.constantFrom('\n', '\n\n', '\n\n', '\n \n')), { minLength: 2, maxLength: 8 }),
-).map(([first, ls]) => first + ls.flat().join(''));
+  fc.constantFrom('\n', '\n', '\r\n'),
+).map(([first, ls, eol]) => (first + ls.flat().join('')).replaceAll('\n', eol));
 
 test('pandoc parity: no key Pandoc cites is taken for an example label or code, and no footnote mark it prints as typed is left out, on generated drafts', needsTool('pandoc'), async () => {
   const docs = fc.sample(listDocArb, { numRuns: 1000, seed: 20261224 });
