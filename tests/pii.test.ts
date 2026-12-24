@@ -267,6 +267,7 @@ test('classifyPii: runs of a single pattern\'s own pieces finish inside the time
     ['stray groups that start with 0', '0412 '.repeat(2_000)],
     ['groups of three', '123 '.repeat(2_500)],
     ['US numbers and line breaks', '212 555 1234\n020 7946 0958\n'.repeat(370)],
+    ['numbers joined by dots', '020 7946 0958.'.repeat(700)],
     ['US numbers and tabs', '212\t555\t0100\t'.repeat(770)],
     ['stray groups and an exit prefix', '100 200 0044 20 7946 0958 '.repeat(380)],
   ];
@@ -509,7 +510,7 @@ test('redactPii: numbers on lines of their own, or split by a tab, are each reda
     assert.deepEqual(classifyPii(`212 555 1234${join}020 7946 0958`).map((m) => m.raw), ['212 555 1234', '020 7946 0958']);
   }
   // A US number broken over two lines keeps its first groups redacted when years follow it.
-  assert.equal(redactPii('212\n555 0100 2024 2025'), '[REDACTED:PHONE] [REDACTED:PHONE]');
+  assert.equal(redactPii('212\n555 0100 2024 2025'), '[REDACTED:PHONE]');
   // A count at the end of a line is not part of the number on the next one.
   assert.equal(redactPii('Room 101\n020 7946 0958'), 'Room 101\n[REDACTED:PHONE]');
 });
@@ -545,6 +546,103 @@ test('redactPii: a year after a number that ends like a US one goes with it', ()
   // Accepted: 922 476 2024 reads as a US number after a stray group, as 212 555 0100 does after 0412.
   assert.equal(redactPii('Call 07587 922 476 2024 today'), 'Call [REDACTED:PHONE] today');
   assert.equal(redactPii('Call 07587 922476 2024 today'), 'Call [REDACTED:PHONE] 2024 today');
+});
+
+test('classifyPii: a date or a security number that starts inside a phone number is covered to its end', () => {
+  // The year reads as the last group of the number, so the two matches overlap: one span covers both.
+  for (const text of [
+    '07911 123 456 1990-05-17',
+    '0491 570 156 1990-05-17',
+    '0664 045 872 636 1990-05-17',
+    '03 22 05 88 91 1990-05-17',
+    '212-555-0100 555 1990-05-17',
+    '+1 212 555 0100 1990-05-17',
+    '+33 1 23 45 67 89 1990-05-17',
+    '07911 123 456 12/05/1990',
+    '0412 345 678 123-45-6789',
+  ]) {
+    assert.equal(uncoveredDigits(text), '', text);
+  }
+  // Two matches that do not overlap keep a tag each.
+  assert.equal(redactPii('07911 123456 1990-05-17'), '[REDACTED:PHONE] [REDACTED:DATE]');
+});
+
+test('redactPii: a date whose month reads as the last word of a longer name keeps its day and year redacted', () => {
+  assert.equal(redactPii('Anna Smith March 12, 2004'), '[REDACTED:NAME]');
+  assert.equal(redactPii('Born March 12, 2004 in Leeds.'), 'Born [REDACTED:DATE] in Leeds.');
+});
+
+test('redactPii: a US number broken over a line right after another number keeps its last group redacted', () => {
+  for (const text of ['212 555 0100 646 555\n0199', '212-555-0100 646-555\n0199', '212 555 0100 646555\n0199', '212 555 0100\n646 555\n0199']) {
+    assert.equal(uncoveredDigits(text), '', text);
+  }
+});
+
+test('redactPii: a US number is redacted with its country code, whatever separators it is written with', () => {
+  for (const text of [
+    '+1 212 555.0100',
+    '+1-212-555.0100',
+    '+1 212-555.0100',
+    '+1\t212 555 0100',
+    '+1\t(212) 555-0100',
+    '1\n212-555-0100',
+    '+1\t212 555 0100 2024 2025',
+  ]) {
+    assert.equal(redactPii(text), '[REDACTED:PHONE]', text);
+  }
+});
+
+test('redactPii: what the US pattern matches across the edge of another number stays redacted', () => {
+  assert.equal(uncoveredDigits('395\t079 1585 175'), '');
+  assert.equal(uncoveredDigits('5 003 633 1 366\t292 9601').replace(/^5/, ''), '');
+  assert.equal(uncoveredDigits('922\n1449385 2013'), '');
+  assert.equal(uncoveredDigits('200\n000 0000 020 7946 0958'), '');
+  assert.equal(redactPii('x0186 004 0475 350'), 'x[REDACTED:PHONE]');
+  assert.equal(uncoveredDigits('0412 5550 212 555 0100'), '');
+  assert.equal(uncoveredDigits('04 12 2024 212 555 0100'), '');
+  // Four digits after a number that are neither a year after a space nor the start of a number go with it.
+  assert.equal(redactPii('0044 31 6 59539178\n8435'), '[REDACTED:PHONE]');
+  assert.equal(redactPii('07440 878170 0390'), '[REDACTED:PHONE]');
+  // Accepted limit: six digits and a year are not read as a US number after a number.
+  assert.equal(redactPii('Call 07911 123456 2024 today'), 'Call [REDACTED:PHONE] 2024 today');
+});
+
+test('redactPii: a number that a dash joins to groups that hold none is still found', () => {
+  assert.equal(uncoveredDigits('092-0049 79 0517127-04 0681 0580').replace('092', ''), '');
+  assert.equal(uncoveredDigits('0613-0044 20 7946 0958').replace('0613', ''), '');
+  // The first is read by the US pattern alone, for its line break.
+  assert.equal(redactPii('200 000\n1000-0044 20 7946 0958'), '[REDACTED:PHONE]-[REDACTED:PHONE]');
+  assert.equal(redactPii('07937 687936 3152057922.0120-448-922'), '[REDACTED:PHONE] [REDACTED:PHONE].[REDACTED:PHONE]');
+  assert.equal(redactPii('212 555 0100.020 7946 0958.0044 20 7946 0958'), '[REDACTED:PHONE].[REDACTED:PHONE].[REDACTED:PHONE]');
+});
+
+test('classifyPii: a text gives the same spans whatever was read before it', () => {
+  const text = 'Call 212\n555\n0100 or 646\n555\n0199';
+  const spans = classifyPii(text);
+  assert.equal(spans.length, 2);
+  classifyPii(`${'word '.repeat(20)}212\n555 0100`);
+  assert.deepEqual(classifyPii(text), spans);
+});
+
+test('redactPii: no-leak property — a US number with a country code or mixed separators, next to a number, a date or a security number', () => {
+  // An exchange starts with 2 to 9. With a 0 there, an area code alone on its line can be read as a count (Room 101).
+  const part = fc.tuple(fc.integer({ min: 200, max: 999 }), fc.integer({ min: 200, max: 999 }), digits(4));
+  const separator = fc.constantFrom(' ', '-', '.', '\t', '\n');
+  const us = fc.tuple(fc.constantFrom('', '+1', '1'), separator, part, separator, separator)
+    .map(([code, a, [x, y, z], b, c]) => `${code}${code === '' ? '' : a}${x}${b}${y}${c}${z}`);
+  const other = fc.tuple(fc.constantFrom('uk', 'mobile', 'intl', 'exit'), digits(3), digits(3), digits(4)).map(([form, a, b, c]) => {
+    if (form === 'uk') return `020 1${a} ${c}`;
+    if (form === 'mobile') return `07${a} ${b} ${c.slice(1)}`;
+    return form === 'intl' ? `+44 20 1${a} ${c}` : `0044 20 1${a} ${c}`;
+  });
+  const last = fc.constantFrom('', ' 1990-05-17', ' 12/05/1990', ' 17.05.1990', ' 123-45-6789', ' 17 May 1990');
+  fc.assert(
+    fc.property(us, fc.constantFrom(' ', '-', '\n', '\t'), fc.oneof(us, other), last, fc.boolean(), (a, join, b, after, swap) => {
+      const text = `${swap ? b : a}${join}${swap ? a : b}${after}`;
+      assert.equal(uncoveredDigits(text), '', `${JSON.stringify(text)}: ${redactPii(text)}`);
+    }),
+    { numRuns: 1_000 },
+  );
 });
 
 test('redactPii: no-leak property — two numbers are both covered whatever joins them, with stray groups between them too', () => {

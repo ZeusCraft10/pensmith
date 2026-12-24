@@ -146,7 +146,13 @@ const PHONE_DIGITS = { min: 10, max: 15, nationalGrouped: 13, shortAfterExit: 9 
 // is not one: a group of zeros inside a number is not the start of another.
 const PHONE_EXIT_PREFIX = /^\(?(?:00(?=[1-9]|[ -][1-9])|011(?=[ -][1-9]\d{0,2}[ -]))/;
 
-const digitCount = (text: string): number => text.replace(/\D/g, '').length;
+const isDigit = (char: string | undefined): boolean => char !== undefined && char >= '0' && char <= '9';
+
+function digitCount(text: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) if (isDigit(text[i])) count++;
+  return count;
+}
 
 /**
  * The digits of a number that count toward its length: all of them, less those
@@ -158,17 +164,19 @@ function numberDigits(part: string): number {
   return digitCount(part.replace(/\(0\)/g, '')) - (exit === null ? 0 : digitCount(exit[0]));
 }
 
-/**
- * The match of one phone pattern that starts exactly at `at` and holds a number,
- * one of its prefixes having 10 to 15 digits, or null (05 350 058 46081288 holds none).
- */
+/** Whether a match holds a number: one of its prefixes has 10 to 15 digits (05 350 058 46081288 has none). */
+function holdsNumber(match: string): boolean {
+  if (digitCount(match) < PHONE_DIGITS.min) return false;
+  let part: string | null = match;
+  while (part !== null && numberDigits(part) > PHONE_DIGITS.max) part = dropLastGroup(part);
+  return part !== null;
+}
+
+/** The match of one phone pattern that starts exactly at `at` and holds a number, or null. */
 function matchAt(re: RegExp, text: string, at: number): RegExpExecArray | null {
   re.lastIndex = at;
   const found = re.exec(text);
-  if (found === null || digitCount(found[0]) < PHONE_DIGITS.min) return null;
-  let part: string | null = found[0];
-  while (part !== null && numberDigits(part) > PHONE_DIGITS.max) part = dropLastGroup(part);
-  return part === null ? null : found;
+  return found !== null && holdsNumber(found[0]) ? found : null;
 }
 
 /** The phone number that starts exactly at `at`, in either pattern, or null. */
@@ -206,7 +214,7 @@ function secondNumberAt(text: string, start: number, raw: string): { cut: number
   let digits = 0;
   for (let i = 0; i <= raw.length; i++) {
     const char = text[start + i];
-    if (char !== undefined && char >= '0' && char <= '9') digits++;
+    if (isDigit(char)) digits++;
     if ((char !== ' ' && char !== '-') || digits < PHONE_DIGITS.min) continue;
     const first = raw.slice(0, i);
     const whole = numberDigits(first);
@@ -259,10 +267,10 @@ function endsWithWholeNumber(part: string): boolean {
  * The part of a RE_PHONE_SCAN match that is a phone number: the match cut where
  * a second number starts (`next` is that number's match, null when there is
  * none), then with its last groups dropped (at a space or a dash) while it is
- * too long, or null when no prefix of 10 to 15 digits is left. A cut-off part
- * is read again by groupedPhoneMatches.
+ * too long. The match holds a number (holdsNumber), so 10 to 15 digits are left. A
+ * cut-off part is read again by numberSpans.
  */
-function fitPhone(text: string, start: number, raw: string): { raw: string | null; next: RegExpExecArray | null } {
+function fitPhone(text: string, start: number, raw: string): { raw: string; next: RegExpExecArray | null } {
   const second = secondNumberAt(text, start, raw);
   let out = second === null ? raw : raw.slice(0, second.cut);
   const trim = (limit: number, stop: (part: string) => boolean): void => {
@@ -274,30 +282,45 @@ function fitPhone(text: string, start: number, raw: string): { raw: string | nul
   };
   trim(PHONE_DIGITS.max, () => false);
   if (!isFromAbroad(out)) trim(PHONE_DIGITS.nationalGrouped, endsWithWholeNumber);
-  const fits = digitCount(out) >= PHONE_DIGITS.min && numberDigits(out) <= PHONE_DIGITS.max;
-  return { raw: fits ? out : null, next: second === null ? null : second.next };
+  return { raw: out, next: second === null ? null : second.next };
 }
 
-/** Where the number that starts at a match ends in the text, or -1 when the match holds none. */
-function fitEnd(text: string, match: RegExpExecArray): number {
-  const { raw } = fitPhone(text, match.index, match[0]);
-  return raw === null ? -1 : match.index + raw.length;
+/** A number read from a match: where it starts and ends in the text, and the match of the number after it, if any. */
+type Reading = { start: number; end: number; next: RegExpExecArray | null };
+
+function readNumber(text: string, match: RegExpExecArray): Reading {
+  const { raw, next } = fitPhone(text, match.index, match[0]);
+  return { start: match.index, end: match.index + raw.length, next };
 }
 
 // A stray group in front of a number, or two short ones, has at most this many
 // digits: 0412, 012 345 (and 020 7946, of 020 7946 0958, has more).
 const PHONE_STRAY_DIGITS = 6;
 
+// Six digits in a row, a space and a year: a US-style match that the last group of a
+// number and the year after it make too (123456 2024, of 07911 123456 2024).
+const PHONE_TAIL_AND_YEAR = /^\d{6} (?:19|20)\d{2}$/;
+const PHONE_TAIL_AND_FOUR = /^\d{6}\D\d{4}$/;
+
 /**
- * The number that starts at an inner group of the number `part`, read at `from`,
- * and runs past its end, or null: 020 7946 0958 for 555 020 7946, and 0044 20
+ * Whether a US-style match is the last group of one number and what comes after it:
+ * a year, or the first four digits of the next number (057922.0120, of 3152057922.0120-448-922).
+ */
+function isTailAndNext(text: string, start: number, end: number): boolean {
+  const match = text.slice(start, end);
+  return PHONE_TAIL_AND_YEAR.test(match) || (PHONE_TAIL_AND_FOUR.test(match) && numberAt(text, end - 4) !== null);
+}
+
+/**
+ * The number that starts at an inner group of the number just read (`part`) and
+ * runs past its end, or null: 020 7946 0958 for 555 020 7946, and 0044 20
  * 7946 0958 for 100 200 0044 or 0412 0044 20 7946. Two readings that overlap
  * cannot both be right, and which one is cannot always be told (212 555 0100 2024
  * 2025), so the caller covers both. Every inner group counts, with these limits,
  * without which the years after a number would go with it:
  *   - inside a US-style number, a number with a leading 0, a + or an exit prefix;
  *   - inside a national number, one from abroad, or any after a stray group, a
- *     US-style one too, but not in two groups (07911 123456 2024);
+ *     US-style one too, but not a tail and a year (07911 123456 2024);
  *   - inside a number with an exit prefix, any after a stray group (002 823, which
  *     only look like a prefix and a group, before 0664 224 008 573);
  *   - inside a number with a +, none.
@@ -307,25 +330,25 @@ const PHONE_STRAY_DIGITS = 6;
  * 263 1632).
  * Of several, the one that runs furthest.
  */
-function numberRunningPast(text: string, from: number, part: string, doubtful: boolean): RegExpExecArray | null {
+function numberRunningPast(text: string, { start, end }: Reading, doubtful: boolean): Reading | null {
+  const part = text.slice(start, end);
   const national = isNational(part);
   const usStyle = !national && !isFromAbroad(part);
-  let furthest: RegExpExecArray | null = null;
-  let end = from + part.length;
-  const consider = (found: RegExpExecArray): void => {
-    const foundEnd = fitEnd(text, found);
-    if (foundEnd <= end) return;
-    furthest = found;
-    end = foundEnd;
+  let furthest: Reading | null = null;
+  const consider = (found: RegExpExecArray | null): void => {
+    // A match that ends inside the number cannot run past it.
+    if (found === null || found.index + found[0].length <= (furthest?.end ?? end)) return;
+    const reading = readNumber(text, found);
+    if (reading.end > (furthest?.end ?? end)) furthest = reading;
   };
   for (const group of part.matchAll(/(?<=[-.\s])[\d(]/g)) {
-    const at = from + group.index;
+    const at = start + group.index;
     const afterStray = digitCount(part.slice(0, group.index)) <= PHONE_STRAY_DIGITS;
     const anyNumber = doubtful || (afterStray && !part.startsWith('+'));
     const intl = matchAt(RE_PHONE_INTL_AT, text, at);
-    if (intl !== null && (usStyle || anyNumber || (national && isFromAbroad(intl[0])))) consider(intl);
+    if (usStyle || anyNumber || (national && intl !== null && isFromAbroad(intl[0]))) consider(intl);
     const us = anyNumber ? matchAt(RE_PHONE_US_AT, text, at) : null;
-    if (us !== null && us[0].split(/\D+/).length !== 2) consider(us);
+    if (us !== null && !isTailAndNext(text, at, at + us[0].length)) consider(us);
   }
   return furthest;
 }
@@ -501,96 +524,165 @@ function resolveSuppressedName(raw: string): { raw: string; startDelta: number }
   return { raw: raw.slice(kept.at), startDelta: kept.at };
 }
 
-// The scan takes any grouped run of digits with a leading 0 or +, and any whole
-// US-style number. Each match is cut to the part that is a number (fitPhone), and
-// what was cut off is read again:
-//   - a second number that starts at a seam is read from the seam itself, where the
-//     pattern's lookbehind would refuse it after a dash;
-//   - when another number starts inside the one just read and runs past its end, both
-//     are covered, by one span (numberRunningPast), or by two when the other number
-//     starts after the end of the first reading;
-//   - otherwise the scan goes on where the number ends or, when the match holds no
-//     number (0613 0044), at its second group, where one may start.
-// Every step moves forward by at least one group. The patterns are shared, which is
-// safe because the scan is synchronous and sets each one's lastIndex before it reads.
-function groupedPhoneMatches(text: string): PiiMatch[] {
-  const found: PiiMatch[] = [];
-  const add = (from: number, to: number): void => {
-    found.push({ kind: 'PHONE', span: [from, to], raw: text.slice(from, to) });
-  };
+/** A stretch of the text that holds phone numbers. `merged`: more than one reading covers it. */
+type PhoneSpan = { start: number; end: number; merged: boolean };
+
+/**
+ * The spans of the numbers read one after the other from a match: each number cut
+ * from its neighbour at the seam between them, where the scan's lookbehind would
+ * refuse it after a dash. When another number starts inside the one just read and
+ * runs past its end, both are covered, by one span (numberRunningPast), or by two
+ * when the other starts after the end of the first reading.
+ */
+function numberSpans(text: string, match: RegExpExecArray): PhoneSpan[] {
+  const spans: PhoneSpan[] = [];
+  let reading: Reading | null = readNumber(text, match);
+  let spanStart = reading.start;
+  // Where the first reading of the span ends, or null while there is only one.
+  let firstEnd: number | null = null;
+  while (reading !== null) {
+    const { end, next }: Reading = reading;
+    // A number that starts right at the end of this one says that this one is right.
+    const inner: Reading | null = next?.index === end + 1 ? null : numberRunningPast(text, reading, reading.start !== match.index);
+    if (inner !== null && (firstEnd === null || inner.start <= firstEnd)) {
+      firstEnd ??= end;
+      reading = inner;
+      continue;
+    }
+    spans.push({ start: spanStart, end: inner === null ? end : inner.start - 1, merged: firstEnd !== null });
+    reading = inner ?? (next === null ? null : readNumber(text, next));
+    spanStart = reading?.start ?? end;
+    firstEnd = null;
+  }
+  return spans;
+}
+
+/** The first number that starts at an inner group of a match that holds none (0613 0044, then 20 7946 0958), or null. */
+function numberInside(text: string, match: RegExpExecArray): RegExpExecArray | null {
+  for (const group of match[0].matchAll(/(?<=[ -])[\d(]/g)) {
+    const found = numberAt(text, match.index + group.index);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/**
+ * The spans of the numbers written in groups: any run with a leading 0 or +, and any
+ * whole US-style number. The scan goes on where the last number of a match ends. The
+ * patterns are shared, which is safe because the scan is synchronous and sets each
+ * one's lastIndex before it reads.
+ */
+function groupedPhoneSpans(text: string): PhoneSpan[] {
+  const found: PhoneSpan[] = [];
   RE_PHONE_SCAN.lastIndex = 0;
   for (let m = RE_PHONE_SCAN.exec(text); m !== null; m = RE_PHONE_SCAN.exec(text)) {
-    let spanStart = m.index;
-    // Where the first reading of the span ends, or null before it is read.
-    let firstEnd: number | null = null;
-    let at: RegExpExecArray | null = m;
-    let resume = m.index;
-    while (at !== null) {
-      const { raw, next }: ReturnType<typeof fitPhone> = fitPhone(text, at.index, at[0]);
-      if (raw === null) {
-        const secondGroup = at[0].search(/[ -]/);
-        resume = at.index + (secondGroup > 0 ? secondGroup : at[0].length);
-        break;
-      }
-      const end: number = at.index + raw.length;
-      resume = end;
-      // A number that starts right at the end of this one says that this one is right.
-      const inner: RegExpExecArray | null = next?.index === end + 1 ? null : numberRunningPast(text, at.index, raw, at !== m);
-      if (inner === null) {
-        add(spanStart, end);
-      } else if (firstEnd !== null && inner.index > firstEnd) {
-        add(spanStart, inner.index - 1);
-      } else {
-        firstEnd ??= end;
-        at = inner;
-        continue;
-      }
-      at = inner ?? next;
-      if (at !== null) spanStart = at.index;
-      firstEnd = null;
-    }
-    RE_PHONE_SCAN.lastIndex = resume;
+    const first = holdsNumber(m[0]) ? m : numberInside(text, m);
+    const spans = first === null ? [] : numberSpans(text, first);
+    for (const span of spans) found.push(span);
+    RE_PHONE_SCAN.lastIndex = spans.at(-1)?.end ?? m.index + m[0].length;
   }
   return found;
 }
 
-/**
- * Every phone number of a text, in order and without overlaps: those of the
- * grouped scan and, in the text between them, every other match of the US-style
- * pattern: one broken by a line break or a tab, or inside a longer run of digits.
- */
-function phoneMatches(text: string): PiiMatch[] {
-  const found: PiiMatch[] = [];
-  let from = 0;
-  // The next match of the plain pattern, kept from one gap to the next: a search that
-  // finds nothing near reads on to the end of the text, and is made once.
-  let plain: RegExpExecArray | null | undefined;
-  const readGap = (to: number): void => {
-    for (;;) {
-      if (plain === undefined || (plain !== null && plain.index < from)) {
+/** Every match of the US-style pattern, wherever it stands. */
+function* plainPhoneSpans(text: string): Generator<PhoneSpan> {
+  // matchAll starts at the lastIndex the pattern was left with (phoneSpansBetween sets it).
+  RE_PHONE.lastIndex = 0;
+  for (const m of text.matchAll(RE_PHONE)) yield { start: m.index, end: m.index + m[0].length, merged: false };
+}
+
+/** The matches of the US-style pattern that a search from the end of each span finds before the next. */
+function* phoneSpansBetween(text: string, spans: readonly PhoneSpan[]): Generator<PhoneSpan> {
+  // The next match is kept from one gap to the next: a search that finds nothing near
+  // reads on to the end of the text, and is made once.
+  let match: RegExpExecArray | null | undefined;
+  for (let i = -1; i < spans.length; i++) {
+    let from = spans[i]?.end ?? 0;
+    const to = spans[i + 1]?.start ?? text.length;
+    while (from < to) {
+      if (match === undefined || (match !== null && match.index < from)) {
         RE_PHONE.lastIndex = from;
-        plain = RE_PHONE.exec(text);
+        match = RE_PHONE.exec(text);
       }
-      const m = plain;
-      if (m === null || m.index >= to) return;
-      const end = m.index + m[0].length;
-      // A US-style number with a line break inside it is not read by the grouped scan and
-      // may lose its last group to it (212, a line break and 555 0100 2024 2025): the
-      // rest is covered here.
-      if (end > to && end - to !== 4) return;
-      const raw = text.slice(m.index, Math.min(end, to)).replace(/[-.\s]+$/, '');
-      found.push({ kind: 'PHONE', span: [m.index, m.index + raw.length], raw });
-      if (end > to) return;
-      from = end;
+      if (match === null || match.index >= to) break;
+      from = match.index + match[0].length;
+      yield { start: match.index, end: from, merged: false };
     }
-  };
-  for (const grouped of groupedPhoneMatches(text)) {
-    readGap(grouped.span[0]);
-    found.push(grouped);
-    from = grouped.span[1];
   }
-  readGap(text.length);
-  return found;
+}
+
+/** The spans of the numbers that a dash or a dot joins to the end of a span, where the scan does not start one. */
+function* spansJoined(text: string, spans: readonly PhoneSpan[]): Generator<PhoneSpan> {
+  for (const [i, span] of spans.entries()) {
+    let { end } = span;
+    while ((text[end] === '-' || text[end] === '.') && spans[i + 1]?.start !== end + 1) {
+      const found = numberAt(text, end + 1);
+      if (found === null) break;
+      for (const joined of numberSpans(text, found)) {
+        yield joined;
+        end = joined.end;
+      }
+    }
+  }
+}
+
+/**
+ * The union of the grouped spans and the matches of the US-style pattern, both in
+ * order: a match that overlaps a span lends it the digits that no span covers, so
+ * none that a pattern matched comes back into the text, and the rest of a run of
+ * digits that it starts or ends in. Two readings are left out, because what they add
+ * is not part of a number:
+ *   - six digits at the end of a number and the year or the number after it (isTailAndNext);
+ *   - three digits on the line before a number with a leading 0 or +, when that number
+ *     is the longer match (Room 101, a line break and 020 7946 0958), unless a number starts right after the US-style match, which is then right.
+ * The spans are extended in place, so the matches are all read first.
+ */
+function withPlainSpans(text: string, spans: PhoneSpan[], plain: Iterable<PhoneSpan>): PhoneSpan[] {
+  const apart: PhoneSpan[] = [];
+  let i = 0;
+  for (const match of [...plain]) {
+    while ((spans[i]?.end ?? Infinity) <= match.start) i++;
+    const first = spans[i];
+    if (first === undefined || first.start >= match.end) {
+      apart.push(match);
+      continue;
+    }
+    if (match.start >= first.start && match.end <= first.end) continue;
+    if (match.start < first.start) {
+      const before = text.slice(match.start, first.start);
+      const isCount =
+        /^\d{3}[\r\n]+$/.test(before) &&
+        /^\(?[0+]/.test(text.slice(first.start, first.start + 2)) &&
+        match.end - match.start < first.end - first.start &&
+        numberAt(text, match.end + 1) === null;
+      if (!isCount) {
+        first.start = match.start;
+        while (isDigit(text[first.start - 1]) && first.start > (spans[i - 1]?.end ?? 0)) first.start--;
+      }
+    }
+    let last = first;
+    for (let k = i + 1; (spans[k]?.start ?? Infinity) < match.end; k++) {
+      const next = spans[k] as PhoneSpan;
+      last.end += text.slice(last.end, next.start).replace(/\D+$/, '').length;
+      last = next;
+    }
+    if (match.end > last.end && (last.merged || !isTailAndNext(text, match.start, match.end))) {
+      last.end = match.end;
+      while (isDigit(text[last.end])) last.end++;
+    }
+  }
+  return apart.length === 0 ? spans : [...spans, ...apart].sort((a, b) => a.start - b.start);
+}
+
+/** Every phone number of a text, in order and without overlaps. */
+function phoneMatches(text: string): PiiMatch[] {
+  let spans = withPlainSpans(text, groupedPhoneSpans(text), plainPhoneSpans(text));
+  spans = withPlainSpans(text, spans, spansJoined(text, spans));
+  return withPlainSpans(text, spans, phoneSpansBetween(text, spans)).map(({ start, end }) => ({
+    kind: 'PHONE',
+    span: [start, end],
+    raw: text.slice(start, end),
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -659,7 +751,10 @@ function patterns(): readonly Scan[] {
 
 // ---------------------------------------------------------------------------
 // classifyPii — returns spans in source order, no overlaps.
-// Overlap rule: longer raw wins; on tie, earlier start wins.
+// Overlap rule: candidates that overlap become one span that covers them all, so
+// nothing a pattern matched stays in the text. Its kind is that of the longer; on
+// a tie, of the one that starts earlier. A NAME is loose (Born March, of Born March
+// 12, 2004), so a longer candidate of another kind replaces it instead.
 // ---------------------------------------------------------------------------
 
 export function classifyPii(text: string): PiiMatch[] {
@@ -667,37 +762,28 @@ export function classifyPii(text: string): PiiMatch[] {
 
   const candidates = patterns().flatMap((scan) => scan(text));
 
-  // Sort by start ascending; on tie, longer first (so the longer wins the
-  // overlap pass below).
+  // Sort by start ascending; on tie, longer first. The sort is stable, so an exact
+  // tie keeps the order of the patterns.
   candidates.sort((a, b) => {
     if (a.span[0] !== b.span[0]) return a.span[0] - b.span[0];
     return b.raw.length - a.raw.length;
   });
 
-  // Resolve overlaps: walk left-to-right, drop any candidate whose span
-  // overlaps an already-accepted span. Because we sorted longer-first on
-  // tied starts, the longer candidate is accepted first and the shorter
-  // tied candidate is dropped. For non-tied starts, an earlier-starting
-  // candidate that is shorter than a later-starting longer one is replaced
-  // only when the later candidate extends further — handled by a swap.
   const accepted: PiiMatch[] = [];
   for (const cand of candidates) {
-    const last = accepted.length > 0 ? accepted[accepted.length - 1] : undefined;
-    if (!last) {
+    const last = accepted.at(-1);
+    if (last === undefined || cand.span[0] >= last.span[1]) {
       accepted.push(cand);
       continue;
     }
-    const overlaps = cand.span[0] < last.span[1];
-    if (!overlaps) {
-      accepted.push(cand);
+    const longer = cand.raw.length > last.raw.length ? cand : last;
+    if (longer.kind !== 'NAME' && (cand.kind === 'NAME' || last.kind === 'NAME')) {
+      accepted[accepted.length - 1] = longer;
       continue;
     }
-    // Overlap. Keep the longer raw; on tie, keep the earlier-starting one
-    // (which is `last`, since sort placed earlier starts first).
-    if (cand.raw.length > last.raw.length) {
-      accepted[accepted.length - 1] = cand;
-    }
-    // else: drop cand
+    const start = last.span[0];
+    const end = Math.max(last.span[1], cand.span[1]);
+    accepted[accepted.length - 1] = { kind: longer.kind, span: [start, end], raw: text.slice(start, end) };
   }
 
   return accepted;
