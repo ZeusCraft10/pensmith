@@ -71,7 +71,7 @@ function cliOn(env: Record<string, string>, script: string, preload: readonly st
 }
 
 /** What a CLI that replays recorded registry answers does not inherit from the shell that started it (its switches, provider keys, contact address and cost cap), and the cassettes switched on. */
-export const RECORDED_ANSWERS: Record<string, string | undefined> = {
+const RECORDED_ANSWERS: Record<string, string | undefined> = {
   PENSMITH_NO_LLM: undefined,
   PENSMITH_OFFLINE: undefined,
   OPENAI_API_KEY: undefined,
