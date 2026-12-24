@@ -38,6 +38,7 @@ import { _resetWarnedForTest } from '../bin/lib/http.js';
 import { escapeRe } from '../bin/lib/citation-grammar.js';
 import { pdfIdentity, type PdfIdentity } from '../bin/lib/source-hydrate.js';
 import { listOaPdfs, showPass3, useMockRegistries, withPublicDns } from './lib/mock-registries.js';
+import { LABEL_HEADING, runTogether } from './lib/pdf-labels.js';
 import { opening } from './lib/pdf-openings.js';
 import { textPdf } from './lib/pdf-fixture.js';
 import { VISIBLE_ISLANDS_CSL, verifySection } from './lib/verify-cli.js';
@@ -246,7 +247,7 @@ for (const label of UNDER_LABELS) {
   test(`pass 3: "${label}" under the article's title and byline shows the PDF is no article`, () => {
     const identity = underIslands(label, 'Abstract', 'A first sentence of the text follows.');
     expectKind(identity, 'refuted');
-    assert.match((identity as { why: string }).why, new RegExp(`not the cited work: "${escapeRe(label)}" under its title is a (?:supplement's or an appendix's|peer review file's) heading`));
+    assert.match((identity as { why: string }).why, new RegExp(`not the cited work: "${escapeRe(label)}" under its title is a ${LABEL_HEADING}`));
   });
 }
 
@@ -270,7 +271,7 @@ for (const [sep, label] of [[': ', 'Supplementary Material'], [' – ', 'Online 
   test(`pass 3: a title line that goes on with "${sep.trim()} ${label}" shows the PDF is no article`, () => {
     const identity = islands(`${ISLANDS_TITLE}${sep}${label}`, ISLANDS_BYLINE, 'Abstract', 'A first sentence of the text follows.');
     expectKind(identity, 'refuted');
-    assert.match((identity as { why: string }).why, /not the cited work: it prints its title followed by ".*", a (?:supplement's or an appendix's|peer review file's) heading/);
+    assert.match((identity as { why: string }).why, new RegExp(`not the cited work: it prints its title followed by ".*", a ${LABEL_HEADING}`));
   });
 }
 
@@ -484,7 +485,6 @@ test('pass 3: a title line that goes on with a part and then a label is a label 
 // by its letters, so it is found whichever way it is set. A label is read the
 // same way: whatever the spacing of the title and of the label, a supplement or
 // a peer review file is not the article.
-const runTogether = (s: string): string => s.replace(/\s+/g, '');
 const RUN_LABELS = [
   ...new Set([
     ...UNDER_LABELS.map(runTogether),
@@ -522,7 +522,7 @@ test('pass 3: a title line that goes on with a run-together label after a colon 
   for (const [sep, label] of [[':', 'SupplementaryMaterial'], [' - ', 'OnlineAppendix'], [': ', 'PeerReviewFile'], ['—', 'ResponsetoReviewers']] as const) {
     const identity = islands(`${ISLANDS_TITLE}${sep}${label}`, ISLANDS_BYLINE, 'Abstract', 'Text follows.');
     expectKind(identity, 'refuted', label);
-    assert.match((identity as { why: string }).why, /it prints its title followed by ".*", a (?:supplement's or an appendix's|peer review file's) heading/, label);
+    assert.match((identity as { why: string }).why, new RegExp(`it prints its title followed by ".*", a ${LABEL_HEADING}`), label);
   }
 });
 
@@ -560,31 +560,32 @@ test('pass 3: run-together words that are no label under the title leave the art
 // spaced patterns turn those lines away on purpose (a contents entry's dot
 // leader, a section's subtitle, a marker before a label), and the letters of
 // the line are not a second chance.
-const SPACED_NOT_LABELS = [
+// The lines that are headings above a title, spaced (a colon, a bracket or a dash after the label's words), as they always were...
+const SPACED_HEADINGS_ABOVE_TITLE = [
   'Supplementary Material: Methods',
   'Supplementary Tables . . . .',
   'Supplementary material: online',
   'Supplementary Material (online)',
   'Supplementary (Online)',
+  'Supplementary-Material',
+];
+// ...and the lines that are no heading above a title either.
+const SPACED_UNREAD_ABOVE_TITLE = [
   'Supplementary/Online Material',
   'sı Supporting Information',
-  'Supplementary-Material', 'Supporting-Information', 'Web-Appendix', 'Peer-Review File', 'Response-to-Reviewers',
+  'Supporting-Information', 'Web-Appendix', 'Peer-Review File', 'Response-to-Reviewers',
   // The label's words and then words of its own, and a label with only some of its words run together.
   'Supplementary Material Methods and Results',
   'Supplementary InformationOnline', 'Online SupplementaryMaterial',
 ];
-// Of those, the lines that are no heading above a title either, spaced. The others (a colon, a bracket or a dash after the label's words) are headings
-// there, as they always were.
-const ABOVE_TITLE_UNREAD = new Set([
-  'Supplementary/Online Material', 'sı Supporting Information', 'Supporting-Information', 'Web-Appendix', 'Peer-Review File', 'Response-to-Reviewers',
-  'Supplementary Material Methods and Results', 'Supplementary InformationOnline', 'Online SupplementaryMaterial',
-]);
 test('pass 3: a line with white space or punctuation between its words that the spaced reading turns away is no label, under the title or on its line', () => {
-  for (const line of SPACED_NOT_LABELS) {
+  for (const line of [...SPACED_HEADINGS_ABOVE_TITLE, ...SPACED_UNREAD_ABOVE_TITLE]) {
     expectKind(underIslands(line, 'Abstract', 'Text follows.'), 'confirmed', `under the byline: ${line}`);
     assert.notEqual(islands(ISLANDS_TITLE, line, ISLANDS_BYLINE, 'Abstract', 'Text follows.').kind, 'refuted', `between the title and the byline: ${line}`);
     assert.notEqual(islands(`${ISLANDS_TITLE}: ${line}`, ISLANDS_BYLINE, 'Abstract', 'Text follows.').kind, 'refuted', `after the title's colon: ${line}`);
-    if (ABOVE_TITLE_UNREAD.has(line)) expectKind(islands(line, ISLANDS_TITLE, ISLANDS_BYLINE, 'Abstract', 'Text follows.'), 'confirmed', `above the title: ${line}`);
+  }
+  for (const line of SPACED_UNREAD_ABOVE_TITLE) {
+    expectKind(islands(line, ISLANDS_TITLE, ISLANDS_BYLINE, 'Abstract', 'Text follows.'), 'confirmed', `above the title: ${line}`);
   }
 });
 

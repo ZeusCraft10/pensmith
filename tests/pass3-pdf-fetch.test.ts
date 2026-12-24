@@ -20,6 +20,7 @@ import { isBlockingVerdict } from '../bin/lib/verify/verdict-rows.js';
 import { pensmithHttpCacheDir } from '../bin/lib/paths.js';
 import { JSON_HEADERS, listOaPdfs, showPass3, useMockRegistries } from './lib/mock-registries.js';
 import { ARXIV_ID, ARXIV_PDF, COPY_HEAD, arxivDoiPass3 } from './lib/arxiv-pass3.js';
+import { runTogether } from './lib/pdf-labels.js';
 import { textPdf } from './lib/pdf-fixture.js';
 import { FAITHFUL_SENTENCE, VISIBLE_ISLANDS_CSL } from './lib/verify-cli.js';
 
@@ -304,10 +305,8 @@ const ISLANDS_SUPPLEMENT = (label: string): Buffer =>
 
 // The label can be run together, as a PDF whose extraction runs its words
 // together prints it ("PeerReviewFile").
-for (const label of [
-  'Supplementary Material', 'Online Appendix', 'Supporting Information', 'Peer Review File', 'Response to Reviewers',
-  'SupplementaryMaterial', 'OnlineAppendix', 'SupportingInformation', 'PeerReviewFile', 'ResponsetoReviewers',
-]) {
+const SUPPLEMENT_LABELS = ['Supplementary Material', 'Online Appendix', 'Supporting Information', 'Peer Review File', 'Response to Reviewers'];
+for (const label of [...SUPPLEMENT_LABELS, ...SUPPLEMENT_LABELS.map(runTogether)]) {
   for (const [order, urls] of [['first', ['supp', 'article']], ['second', ['article', 'supp']]] as const) {
     test(`pass 3: a supplement headed "${label}" under its title and byline, listed ${order}, does not stand for the article`, async () => {
       const { results, hits } = await pass3With({
