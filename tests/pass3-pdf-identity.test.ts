@@ -478,6 +478,120 @@ test('pass 3: a title line that goes on with a part and then a label is a label 
   assert.match((identity as { why: string }).why, /it prints its title followed by "Supplementary Material"/);
 });
 
+// A text extraction can run a line's words together ("SupplementaryInformation",
+// "PeerReviewFile"), which a PLOS ONE PDF's whole text is, and a title is found
+// by its letters, so it is found whichever way it is set. A label is read the
+// same way: whatever the spacing of the title and of the label, a supplement or
+// a peer review file is not the article.
+const runTogether = (s: string): string => s.replace(/\s+/g, '');
+const RUN_LABELS = [
+  ...new Set([
+    ...UNDER_LABELS.map(runTogether),
+    'SUPPLEMENTARYINFORMATION', 'SupplementaryInformation', 'PeerReviewFile', 'SupplementaryMaterial', 'OnlineAppendix', 'ResponsetoReviewers',
+  ]),
+];
+const RUN_TITLE = runTogether(ISLANDS_TITLE);
+const RUN_BYLINE = runTogether(ISLANDS_BYLINE);
+// A page that prints its title and byline set as the extraction sets them: with
+// their spaces, or run together, and the label under the byline or above the title.
+const PAGE_SHAPES: Array<[string, (label: string | undefined) => string[]]> = [
+  ['under a spaced title', (label) => [ISLANDS_TITLE, ISLANDS_BYLINE, ...(label ? [label] : []), 'Abstract', 'A first sentence of the text follows.']],
+  ['above a spaced title', (label) => [...(label ? [label] : []), ISLANDS_TITLE, ISLANDS_BYLINE, 'Abstract', 'A first sentence of the text follows.']],
+  ['under a run-together title', (label) => [RUN_TITLE, RUN_BYLINE, ...(label ? [label] : []), 'Abstract', 'Afirstsentenceofthetextfollows.']],
+  ['above a run-together title', (label) => [...(label ? [label] : []), RUN_TITLE, RUN_BYLINE, 'Abstract', 'Afirstsentenceofthetextfollows.']],
+];
+
+for (const [where, page] of PAGE_SHAPES) {
+  test(`pass 3: the page that prints no label ${where} is the article (the control of the run-together labels)`, () => {
+    expectKind(islands(...page(undefined)), 'confirmed');
+  });
+  for (const label of RUN_LABELS) {
+    test(`pass 3: a run-together "${label}" ${where} shows the PDF is no article`, () => {
+      const identity = islands(...page(label));
+      assert.notEqual(identity.kind, 'confirmed', JSON.stringify(identity));
+      expectKind(identity, 'refuted');
+      assert.match((identity as { why: string }).why, new RegExp(escapeRe(label)));
+    });
+  }
+}
+
+test('pass 3: a title line that goes on with a run-together label after a colon or a dash shows the PDF is no article', () => {
+  for (const [sep, label] of [[':', 'SupplementaryMaterial'], [' - ', 'OnlineAppendix'], [': ', 'PeerReviewFile'], ['—', 'ResponsetoReviewers']] as const) {
+    const identity = islands(`${ISLANDS_TITLE}${sep}${label}`, ISLANDS_BYLINE, 'Abstract', 'Text follows.');
+    expectKind(identity, 'refuted', label);
+    assert.match((identity as { why: string }).why, /it prints its title followed by ".*", a (?:supplement's or an appendix's|peer review file's) heading/, label);
+  }
+});
+
+test('pass 3: a run-together label between the title and the byline, and one a footnote\'s words do not follow, shows the PDF is no article', () => {
+  expectKind(islands(RUN_TITLE, 'SupplementaryMaterial', RUN_BYLINE, 'Abstract', 'Text follows.'), 'refuted');
+  expectKind(underIslands('Online Appendix', 'Abstract', 'Text follows.'), 'refuted');
+  expectKind(underIslands('OnlineAppendixto', 'Table S1: Sample coverage'), 'refuted');
+});
+
+// Only a line that is the label and nothing else is one, as spaced: the letters
+// of a label inside running text, a contents entry's number, a section's
+// heading and a footnote's marker are no label.
+test('pass 3: run-together words that are no label under the title leave the article an article', () => {
+  const under: Array<[string, string[]]> = [
+    ['a contents entry', ['SupplementaryMaterial45', 'Abstract', 'Text follows.']],
+    ['a section heading', ['AppendixAProofs', 'Abstract', 'Text follows.']],
+    ['a generic word alone', ['Appendix', 'Abstract', 'Text follows.']],
+    ['a marker before the label', ['*SSupportingInformation', 'Abstract', 'Text follows.']],
+    ['a sentence of the abstract', ['Wereadthesupportinginformationandtheonlineappendix.', 'Abstract', 'Text follows.']],
+    ['a sentence that starts with a label', ['SupplementaryMaterialisavailableforthesemodels', 'Abstract', 'Text follows.']],
+    ['a spaced sentence that holds a label', ['The online appendix tables show the results of the supplementary material', 'Abstract', 'Text follows.']],
+    ['a contents list with its page numbers', ['Contents', 'Introduction', '3', 'OnlineAppendix', '41']],
+  ];
+  for (const [what, lines] of under) {
+    expectKind(underIslands(...lines), 'confirmed', what);
+  }
+});
+
+// A footnote that breaks after its label is the page's own, as it is spaced.
+// A run-together page runs the footnote's words together too, so the words
+// that tell it are read in the letters of the line.
+test('pass 3: a run-together footnote under a label that breaks after it does not make an article a supplement', () => {
+  const cases: Array<[string, string[]]> = [
+    ['Springer\'s, with its link', ['SupplementaryInformation', 'Theonlineversioncontainssupplementarymaterialavailableathttps://doi.org/10.1007/s00000-021-00000-0.']],
+    ['Springer\'s, without one', ['SupplementaryInformation', 'Theonlineversioncontainssupplementarymaterial.']],
+    ['"is available"', ['SupportingInformation', 'Supportinginformationforthisarticleisavailableontheweb.']],
+    ['"accompanies"', ['SupportingInformation', 'AdditionalSupportingInformationaccompaniesthispaperatthepublisherwebsite.']],
+    ['"this article"', ['SupplementaryInformation', 'Thisarticlehasasupplementhostedbythepublisher.']],
+    ['the footnote\'s words straddle the break', ['ElectronicSupplementaryMaterial', 'Theonline', 'versionofthisarticlecontainssupplementarymaterial.']],
+  ];
+  for (const [what, under] of cases) {
+    expectKind(underIslands(...under, 'Abstract', 'Text follows.'), 'confirmed', what);
+  }
+});
+
+// A line's words can be run together over the label's end too ("Supplementary
+// data" broken from its footnote).
+test('pass 3: a supplement\'s heading that ends in "to" is read run together too, and a banner broken after it is not one', () => {
+  expectKind(underIslands('SupplementaryMaterialto', 'Foodpolicy'), 'refuted');
+  for (const rest of ['thisarticlecanbefoundonlineathttps://doi.org/10.1016/j.example.2020.1', 'thisarticleisavailableonline.']) {
+    expectKind(underIslands('Supplementarydatato', rest, 'Abstract', 'Text follows.'), 'confirmed', rest);
+  }
+});
+
+// A page whose byline runs over more than the title block's 30 lines holds its
+// label under the byline, before the abstract's label, past the block's end.
+test('pass 3: a label printed before the abstract, past a byline of more than 30 lines, shows the PDF is no article', () => {
+  const authors = Array.from({ length: 34 }, (_, i) => `Author ${String.fromCharCode(65 + (i % 26))}${i}, University of Somewhere`);
+  const lines = [ISLANDS_TITLE, ISLANDS_BYLINE, ...authors, 'Received: 29 January 2019'];
+  expectKind(islands(...lines, 'Abstract', 'Text follows.'), 'confirmed', 'the control, with no label');
+  for (const label of ['Peer Review File', 'PeerReviewFile', 'Supplementary Material', 'SupplementaryMaterial']) {
+    const identity = islands(...lines, label, 'Abstract', 'Text follows.');
+    expectKind(identity, 'refuted', label);
+    assert.match((identity as { why: string }).why, new RegExp(`"${escapeRe(label)}" under its title is a`), label);
+  }
+  // A label after the abstract's label is the article's text, which no label is read in.
+  expectKind(islands(...lines, 'Abstract', 'Peer Review File', 'Text follows.'), 'confirmed', 'past the abstract');
+  // Running text before the abstract's label ends the front matter, as it does where no abstract's label is printed.
+  const text = Array.from({ length: 3 }, (_, i) => `The argument of this section develops the case of ${i + 1} visible islands in the plane.`);
+  expectKind(islands(...lines, ...text, 'Peer Review File', 'Abstract', 'Text follows.'), 'confirmed', 'after running text');
+});
+
 // Through Pass 3: the cited work's real quotation is found in the article
 // whichever copy OpenAlex lists first, and a supplement is not read as it. The
 // supplement-first order is also run on the visible-islands work in

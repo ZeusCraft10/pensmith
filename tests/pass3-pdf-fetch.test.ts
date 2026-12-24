@@ -302,7 +302,12 @@ const ISLANDS_ARTICLE = textPdf([...COPY_HEAD, `${FAITHFUL_SENTENCE}.`]);
 const ISLANDS_SUPPLEMENT = (label: string): Buffer =>
   textPdf([COPY_HEAD[0]!, COPY_HEAD[1]!, label, COPY_HEAD[2]!, 'Table S1 lists the sample coverage for each county in the study.']);
 
-for (const label of ['Supplementary Material', 'Online Appendix', 'Supporting Information', 'Peer Review File', 'Response to Reviewers']) {
+// The label can be run together, as a PDF whose extraction runs its words
+// together prints it ("PeerReviewFile").
+for (const label of [
+  'Supplementary Material', 'Online Appendix', 'Supporting Information', 'Peer Review File', 'Response to Reviewers',
+  'SupplementaryMaterial', 'OnlineAppendix', 'SupportingInformation', 'PeerReviewFile', 'ResponsetoReviewers',
+]) {
   for (const [order, urls] of [['first', ['supp', 'article']], ['second', ['article', 'supp']]] as const) {
     test(`pass 3: a supplement headed "${label}" under its title and byline, listed ${order}, does not stand for the article`, async () => {
       const { results, hits } = await pass3With({
@@ -320,6 +325,22 @@ for (const label of ['Supplementary Material', 'Online Appendix', 'Supporting In
       assert.ok(hits[`${OA}/article.pdf`]! >= 1, 'the article was read');
     });
   }
+}
+
+// A peer review file that prints the work's title and byline, and then its
+// reviewers' sentences, is no copy of the work: a sentence of it, put to the
+// work, is not verified as the work's own, whether its label is spaced or not.
+for (const label of ['Peer Review File', 'PeerReviewFile', 'Supplementary Material', 'SupplementaryMaterial']) {
+  test(`pass 3: a sentence of a "${label}" served alone is not verified as the work's own`, async () => {
+    const reviewers = 'The reviewer notes that the argument proves a stronger version of this question than the authors claim.';
+    const { results } = await pass3With({
+      pdfUrl: `${OA}/review.pdf`,
+      email: null,
+      draft: `# Results\n\nThe reviewer writes "${reviewers.replace(/\.$/, '')}" [@k, p. 1].\n`,
+      routes: { [`${OA}/review.pdf`]: pdfRoute(textPdf([COPY_HEAD[0]!, COPY_HEAD[1]!, label, COPY_HEAD[2]!, reviewers])) },
+    });
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+  });
 }
 
 // A PDF that reads as scanned images, with no text to check, is a failure

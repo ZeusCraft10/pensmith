@@ -233,8 +233,13 @@ function openingLines(text: string): string[] {
  * ("Abstract Meaning Representation for Sembanking"), not the abstract.
  */
 function titleBlock(opening: readonly string[]): string[] {
-  const abstractAt = opening.findIndex((l, i) => i > 0 && ABSTRACT_START.test(l));
+  const abstractAt = abstractStart(opening);
   return opening.slice(0, Math.min(abstractAt < 0 ? opening.length : abstractAt, TITLE_BLOCK_LINES));
+}
+
+/** The index of the line that opens the abstract (ABSTRACT_START), past the first line, which is a title; -1 where there is none. */
+function abstractStart(opening: readonly string[]): number {
+  return opening.findIndex((l, i) => i > 0 && ABSTRACT_START.test(l));
 }
 
 // A line of digits alone inside a title is a sub- or superscript that the PDF
@@ -406,7 +411,8 @@ function titleGoesOn(c: NamedWork, block: readonly string[], last: number): bool
  * title as a subtitle is.
  */
 function headingAlone(line: string): boolean {
-  if (SUPPLEMENT_HEADING.test(line) || SUPPLEMENT_TO.test(line)) return true;
+  const run = labelLetters(line);
+  if (supplementHeading(line, run) || supplementToKind(line, run) !== undefined) return true;
   const notice = NOTICE.exec(line);
   return notice !== null && !/\p{L}/u.test(line.slice(notice[0].length));
 }
@@ -703,10 +709,14 @@ const NOTICE = new RegExp(
 //     banner.
 // A "to" that ends the line is SUPPLEMENT_TO.
 const SUPPLEMENT_QUALIFIERS = 'online|electronic|web|si|data';
-const SUPPLEMENT_WORDS =
-  `^\\W*(?:(?:${SUPPLEMENT_QUALIFIERS})\\s+)*` +
-  '(?:supplement(?:ary|al)?|appendix|appendices|supporting\\s+(?:information|materials?|data|text))' +
-  '(?:\\s+(?:(?:and|&)\\s+)?(?:online|content|data|materials?|information|appendix|text|figures?|tables?|methods|files?))*';
+const SUPPLEMENT_TAILS = 'online|content|data|materials?|information|appendix|text|figures?|tables?|methods|files?';
+// The words of a supplement's label, with `gap` between them: white space as
+// printed, or none as a text extraction runs them together (SUPPLEMENT_WORDS_RUN).
+const supplementWords = (gap: string, and: string): string =>
+  `(?:(?:${SUPPLEMENT_QUALIFIERS})${gap})*` +
+  `(?:supplement(?:ary|al)?|appendix|appendices|supporting${gap}(?:information|materials?|data|text))` +
+  `(?:${gap}(?:(?:${and})${gap})?(?:${SUPPLEMENT_TAILS}))*`;
+const SUPPLEMENT_WORDS = `^\\W*${supplementWords('\\s+', 'and|&')}`;
 // What a first page's footnote on its supplement says: "... is available
 // online", "The online version contains ...", "... can be found online".
 const FOOTNOTE_WORDS =
@@ -762,6 +772,52 @@ const LABEL_FOOTNOTE = new RegExp(String.raw`\baccompan(?:y|ies)\b|${THIS_WORK}|
 const PAGE_NUMBER = /^\d{1,4}$/;
 const CONTENTS_HEADING = /^(?:table\s+of\s+)?contents$/i;
 
+// The labels above, for a line whose words the text extraction ran together
+// ("SupplementaryInformation": a PLOS ONE PDF is all of it so). They are read
+// in the line's letters and digits (runKey), where the line must be the label
+// and nothing else: "Supplementary Material 45" and "Appendix A: Proofs" print
+// more than the label's words, and the letters of a label inside a sentence
+// are no label. Only the supplement's and peer review file's labels are read
+// so; a notice's word (NOTICE) is one word or a phrase with white space.
+const SUPPLEMENT_WORDS_RUN = supplementWords('', 'and');
+const SUPPLEMENT_LABEL_RUN = new RegExp(`^${SUPPLEMENT_WORDS_RUN}$`);
+const SUPPLEMENT_HEADING_RUN = new RegExp(`^${SUPPLEMENT_WORDS_RUN}(?:s?\\d+|[a-z])?$`);
+const SUPPLEMENT_TO_RUN = new RegExp(`^${SUPPLEMENT_WORDS_RUN}to$`);
+const UNDER_QUALIFIED_RUN = new RegExp(`^(?:(?:${SUPPLEMENT_QUALIFIERS}).|supplement(?:ary|al).|supporting(?:information|materials?))`);
+const PEER_REVIEW_RUN = /^(?:peerreview(?:files?|information)|responsetoreviewers?(?:comments)?|reviewers?s?comments)$/;
+// What a footnote that breaks after its label says, run together: the words of
+// FOOTNOTE_WORDS and of FOOTNOTE_REST without their spaces.
+const FOOTNOTE_WORDS_RUN = FOOTNOTE_WORDS.replace(/ /g, '');
+const LABEL_FOOTNOTE_RUN = new RegExp(`accompan(?:y|ies)|${FOOTNOTE_WORDS_RUN}`);
+const THIS_WORK_RUN = /^this(?:article|paper)/;
+// The longest line that can be a label, run together or not.
+const LABEL_LINE_MAX = 100;
+
+/** The letters and digits of `line` run together, for the run-together labels; '' for a line too long to be one. */
+function labelLetters(line: string): string {
+  return line.length > LABEL_LINE_MAX ? '' : runKey(line);
+}
+
+/** Whether `line` is a peer review file's label (PEER_REVIEW), or the same run together (`run`: its letters, labelLetters). */
+function peerReviewLabel(line: string, run = labelLetters(line)): boolean {
+  return PEER_REVIEW.test(line) || PEER_REVIEW_RUN.test(run);
+}
+
+/** Whether `line` is a supplement's heading (SUPPLEMENT_HEADING), or its words run together with nothing after them. */
+function supplementHeading(line: string, run = labelLetters(line)): boolean {
+  return SUPPLEMENT_HEADING.test(line) || SUPPLEMENT_HEADING_RUN.test(run);
+}
+
+/**
+ * How `line` is a supplement's heading that ends in "to" (SUPPLEMENT_TO): with
+ * its words spaced, or run together ("OnlineAppendixto"); undefined where it
+ * is not one.
+ */
+function supplementToKind(line: string, run = labelLetters(line)): 'spaced' | 'run' | undefined {
+  if (SUPPLEMENT_TO.test(line)) return 'spaced';
+  return SUPPLEMENT_TO_RUN.test(run) ? 'run' : undefined;
+}
+
 /**
  * Whether `line` is a notice's, a supplement's or a peer review file's
  * heading (headingKind): the work under it is not the PDF's own. One that
@@ -774,9 +830,10 @@ function notTheWorkHeading(line: string): boolean {
 
 /** What `line` is a heading of, for the reason a PDF is passed over; undefined where it is no such heading. */
 function headingKind(line: string): string | undefined {
-  if (PEER_REVIEW.test(line)) return 'a peer review file\'s heading';
+  const run = labelLetters(line);
+  if (peerReviewLabel(line, run)) return 'a peer review file\'s heading';
   if (NOTICE.test(line)) return 'a notice\'s heading';
-  if (SUPPLEMENT_HEADING.test(line) || SUPPLEMENT_TO.test(line)) return 'a supplement\'s or an appendix\'s heading';
+  if (supplementHeading(line, run) || supplementToKind(line, run) !== undefined) return 'a supplement\'s or an appendix\'s heading';
   return undefined;
 }
 
@@ -1798,6 +1855,7 @@ function namedBy(lines: readonly string[]): (key: string) => boolean {
 // What a supplement's heading can set between "to" and the work's title:
 // "the article", "the paper", "the article entitled".
 const THE_WORK = /^\W*the\s+(?:article|paper)(?:\s+(?:entitled|titled))?\W*$/i;
+const THE_WORK_RUN = /^the(?:article|paper)(?:entitled|titled)?$/;
 // How a footnote broken after "to" goes on: about the article ("this article
 // appears in the online edition."), or where its supplement is (FOOTNOTE_WORDS,
 // as SUPPLEMENT_NOTE reads them).
@@ -1811,7 +1869,9 @@ const FOOTNOTE_REST = new RegExp(String.raw`${THIS_WORK}|\b(?:${FOOTNOTE_WORDS})
  * the page's own.
  */
 function footnoteRest(lines: readonly string[], i: number): boolean {
-  return i > 0 && SUPPLEMENT_TO.test(lines[i - 1]!) && FOOTNOTE_REST.test(lines[i]!);
+  const kind = i > 0 ? supplementToKind(lines[i - 1]!) : undefined;
+  if (kind === undefined) return false;
+  return kind === 'spaced' ? FOOTNOTE_REST.test(lines[i]!) : THIS_WORK_RUN.test(runKey(lines[i]!)) || LABEL_FOOTNOTE_RUN.test(runKey(lines[i]!));
 }
 
 /**
@@ -1825,23 +1885,31 @@ function footnoteRest(lines: readonly string[], i: number): boolean {
  * passed over, so a made-up quotation of it is still refused.
  */
 function supplementToHeads(work: NamedWork, opening: readonly string[], i: number, first: number): boolean {
-  if ((i !== first - 1 && i !== first - 2) || !SUPPLEMENT_TO.test(opening[i]!)) return false;
+  const kind = i === first - 1 || i === first - 2 ? supplementToKind(opening[i]!) : undefined;
+  if (kind === undefined) return false;
   if (i === first - 1) return true;
   const mid = opening[i + 1]!;
-  return !SUPPLEMENT_NOTE.test(mid) && (namedIn(work, [mid]) || THE_WORK.test(mid));
+  const spaced = kind === 'spaced';
+  const note = spaced ? SUPPLEMENT_NOTE.test(mid) : LABEL_FOOTNOTE_RUN.test(runKey(mid));
+  return !note && (namedIn(work, [mid]) || (spaced ? THE_WORK.test(mid) : THE_WORK_RUN.test(runKey(mid))));
 }
 
 /**
- * Whether `text` is a label of a supplement or a peer review file that can
- * stand under a title: it starts with a letter (a symbol before it is a
- * footnote's marker, "* Supporting Information"), and says the page is
- * another's (UNDER_QUALIFIED) or is a peer review file's (PEER_REVIEW). One
- * that ends in "to" (SUPPLEMENT_TO) counts where `endsInTo`.
+ * How `text` is a label of a supplement or a peer review file that can stand
+ * under a title, spaced or run together; undefined where it is none: it starts
+ * with a letter (a symbol before it is a footnote's marker, "* Supporting
+ * Information"), and says the page is another's (UNDER_QUALIFIED) or is a peer
+ * review file's (PEER_REVIEW). One that ends in "to" (SUPPLEMENT_TO) counts
+ * where `endsInTo`.
  */
-function underLabel(text: string, endsInTo: boolean): boolean {
-  if (!/^\p{L}/u.test(text)) return false;
-  if (PEER_REVIEW.test(text)) return true;
-  return UNDER_QUALIFIED.test(text) && (SUPPLEMENT_LABEL.test(text) || (endsInTo && SUPPLEMENT_TO.test(text)));
+function underLabel(text: string, endsInTo: boolean): 'spaced' | 'run' | undefined {
+  if (!/^\p{L}/u.test(text)) return undefined;
+  if (PEER_REVIEW.test(text)) return 'spaced';
+  if (UNDER_QUALIFIED.test(text) && (SUPPLEMENT_LABEL.test(text) || (endsInTo && SUPPLEMENT_TO.test(text)))) return 'spaced';
+  // The same words with none between them, the line being nothing else.
+  const run = labelLetters(text);
+  if (PEER_REVIEW_RUN.test(run)) return 'run';
+  return UNDER_QUALIFIED_RUN.test(run) && (SUPPLEMENT_LABEL_RUN.test(run) || (endsInTo && SUPPLEMENT_TO_RUN.test(run))) ? 'run' : undefined;
 }
 
 /**
@@ -1851,10 +1919,11 @@ function underLabel(text: string, endsInTo: boolean): boolean {
  * The footnote goes on, with the next line or the two after it joined (its
  * words can straddle the break), with what a footnote says (SUPPLEMENT_NOTE,
  * LABEL_FOOTNOTE). A contents list sets the page number on a line of its own,
- * under a contents heading. Lines from `limit` on (the abstract's label,
- * where it ends the title block) are not read: its sentences are no footnote.
+ * under a contents heading. Lines from `limit` on (the abstract's label, where
+ * there is one) are not read: its sentences are no footnote. A label whose
+ * words are run together (`run`) is a page whose footnote's words are too.
  */
-function notALabel(opening: readonly string[], i: number, last: number, limit: number): boolean {
+function notALabel(opening: readonly string[], i: number, last: number, limit: number, run: boolean): boolean {
   if (i - 1 > last && LONE_MARKER.test(opening[i - 1]!)) return true;
   if (i + 1 >= limit) return false;
   const next = opening[i + 1]!;
@@ -1862,14 +1931,16 @@ function notALabel(opening: readonly string[], i: number, last: number, limit: n
   return (
     (PAGE_NUMBER.test(next) && opening.slice(last + 1, i).some((l) => CONTENTS_HEADING.test(l))) ||
     LABEL_FOOTNOTE.test(next) ||
-    SUPPLEMENT_NOTE.test(`${next} ${after}`)
+    SUPPLEMENT_NOTE.test(`${next} ${after}`) ||
+    // A label whose words are run together is a page whose footnote's are too.
+    (run && (THIS_WORK_RUN.test(runKey(next)) || LABEL_FOOTNOTE_RUN.test(runKey(`${next} ${after}`))))
   );
 }
 
 /**
  * The label of a supplement or a peer review file printed under the title
- * that ends in line `last` of `opening`: a line of its own before line
- * `blockEnd` that is nothing but the label (underLabel) and is no footnote's
+ * that ends in line `last` of `opening`: a line of its own in the front matter
+ * (frontMatter) that is nothing but the label (underLabel) and is no footnote's
  * or contents entry's (notALabel), or what the title's own line goes on with
  * after a colon or a dash, any one of them in it: a part number or a subtitle
  * can stand between. `titleEnd` is the count of that line's letters the title
@@ -1887,22 +1958,53 @@ function notALabel(opening: readonly string[], i: number, last: number, limit: n
 function labelUnderTitle(
   opening: readonly string[],
   last: number,
-  blockEnd: number,
-  atAbstract: boolean,
+  front: FrontMatter,
   titleEnd: number,
 ): { label: string; sameLine: boolean } | undefined {
-  for (let i = last + 1; i < blockEnd; i++) {
+  for (let i = last + 1; i < front.end; i++) {
     const line = opening[i]!;
-    if (!atAbstract && runningText(line)) break;
-    if (underLabel(line, true) && !notALabel(opening, i, last, atAbstract ? blockEnd : opening.length)) return { label: line, sameLine: false };
+    if (!front.atAbstract && runningText(line)) break;
+    const kind = underLabel(line, true);
+    if (kind !== undefined && !notALabel(opening, i, last, front.limit, kind === 'run')) return { label: line, sameLine: false };
   }
   const lastLine = opening[last]!;
   const rest = lastLine.slice(beforeLetters(lastLine, titleEnd).length);
   for (const m of rest.matchAll(/[:–—-]\s*/gu)) {
     const after = rest.slice(m.index + m[0].length);
-    if (underLabel(after, false)) return { label: after.trim(), sameLine: true };
+    if (underLabel(after, false) !== undefined) return { label: after.trim(), sameLine: true };
   }
   return undefined;
+}
+
+/**
+ * The lines of `opening` that a label under the title is read in: the title
+ * block, and, where the abstract's label is printed past its end (a byline of
+ * more than TITLE_BLOCK_LINES lines), up to that label, since what stands
+ * between the title and the abstract is front matter whatever its length.
+ * `end` is the first line not read, `limit` the first line a footnote that
+ * breaks after a label is not read in, and `atAbstract` whether the title
+ * block itself ends at the abstract's label (running text is read as the
+ * article's own only where it does not).
+ */
+interface FrontMatter {
+  end: number;
+  limit: number;
+  atAbstract: boolean;
+}
+
+function frontMatter(opening: readonly string[], blockEnd: number): FrontMatter {
+  const abstractAt = abstractStart(opening);
+  return {
+    end: abstractAt >= 0 ? abstractAt : blockEnd,
+    limit: abstractAt >= 0 ? abstractAt : opening.length,
+    atAbstract: abstractAt === blockEnd,
+  };
+}
+
+/** The reason a PDF is not the work it prints the title of, for the label `labelUnderTitle` found: Pass 3 says it, and so does `add`. */
+function underReason(under: { label: string; sameLine: boolean }): string {
+  const what = headingKind(under.label)!;
+  return under.sameLine ? `it prints its title followed by "${under.label}", ${what}` : `"${under.label}" under its title is ${what}`;
 }
 
 const IDENTITY_RANK: Readonly<Record<PdfIdentity['kind'], number>> = { refuted: 0, uncertain: 1, confirmed: 2 };
@@ -1924,8 +2026,7 @@ function identityByTitle(text: string, work: NamedWork, printed: string): PdfIde
   const opening = openingLines(text);
   const block = titleBlock(opening);
   const blockEnd = block.length;
-  // Whether the title block ends at the abstract's label, not at the block's cap or the end of the opening.
-  const atAbstract = ABSTRACT_START.test(opening[blockEnd] ?? '');
+  const front = frontMatter(opening, blockEnd);
   const title = letters(printed);
   // The opening's letters run together, and where each line's start in them.
   const folded = opening.map(letters);
@@ -1966,7 +2067,7 @@ function identityByTitle(text: string, work: NamedWork, printed: string): PdfIde
     // One that ends its line in "to" heads the title only when it goes on to the title, which starts its line.
     const marked = above
       .slice(0, blockEnd)
-      .find((l, i) => notTheWorkHeading(l) && (!SUPPLEMENT_TO.test(l) || (startsLine && supplementToHeads(work, opening, i, first))));
+      .find((l, i) => notTheWorkHeading(l) && (supplementToKind(l) === undefined || (startsLine && supplementToHeads(work, opening, i, first))));
     const holds = !startsLine && first < blockEnd && notTheWorkHeading(opening[first]!);
     if (marked !== undefined || holds) {
       const line = marked ?? opening[first]!;
@@ -1978,12 +2079,9 @@ function identityByTitle(text: string, work: NamedWork, printed: string): PdfIde
       continue;
     }
     // A supplement's or a peer review file's label printed under the title.
-    const under = first < blockEnd
-      ? labelUnderTitle(opening, last, blockEnd, atAbstract, p + title.length - starts[last]!)
-      : undefined;
+    const under = first < blockEnd ? labelUnderTitle(opening, last, front, p + title.length - starts[last]!) : undefined;
     if (under !== undefined) {
-      const what = headingKind(under.label)!;
-      refutedBy ??= under.sameLine ? `it prints its title followed by "${under.label}", ${what}` : `"${under.label}" under its title is ${what}`;
+      refutedBy ??= underReason(under);
       // A line that prints the title and then a label is a line that prints it within longer text: no title below it is confirmed.
       if (under.sameLine) within ??= first;
       continue;
@@ -2089,9 +2187,9 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
       break;
     }
   }
-  const others = notes.length ? `, and ${notes.join('; ')}` : '';
   // A PDF that prints no identifier has none to add the work by. A search that finds no work, or could not be made, is no reason to think the work
   // does not exist: its .bib entry carries an identifier of its own. Works that were found alike are named by their DOIs, and are added by one.
+  const others = notes.length ? `, and ${notes.join('; ')}` : '';
   const refused = (why: string, tail: string): Hydration => ({
     kind: 'none',
     reason: `${why}${others}${printed.length > 0 ? ADD_BY_ID : tail}`,
