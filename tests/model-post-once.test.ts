@@ -63,11 +63,13 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-type Failure = 'reset' | 500 | 502 | 503 | 504 | 520 | 524;
+type Failure = 'reset' | 'stall-after-head' | 'close-after-head' | 500 | 502 | 503 | 504 | 520 | 524;
 
 /**
  * A local server that reads each request's whole body and then fails as
- * `failure` says, counting the requests. `fn` gets its base URL.
+ * `failure` says, counting the requests: it hangs up, answers with that
+ * status, or sends the head of a 200 answer and then stalls or hangs up
+ * (the head is on the wire first). `fn` gets its base URL.
  */
 async function failingServer<T>(failure: Failure, fn: (base: string, hits: () => number) => Promise<T>, errorType = 'api_error'): Promise<T> {
   let hits = 0;
@@ -77,6 +79,12 @@ async function failingServer<T>(failure: Failure, fn: (base: string, hits: () =>
       hits += 1;
       if (failure === 'reset') {
         req.socket.destroy();
+        return;
+      }
+      if (failure === 'stall-after-head' || failure === 'close-after-head') {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.flushHeaders();
+        if (failure === 'close-after-head') setTimeout(() => req.socket.destroy(), 100);
         return;
       }
       res.writeHead(failure, { 'content-type': 'application/json' });
@@ -175,6 +183,66 @@ test('an Anthropic request answered 503 with an overloaded_error body is sent on
   const rows = costRows(root);
   assert.equal(rows.length, 1, JSON.stringify(rows));
   assert.equal(rows[0]!['estimated'], true);
+});
+
+// An answer that stalls or breaks after its 200 head reached the model, and
+// nothing in it says what it used: it is charged its estimate, and the message
+// that says so is true. The timeout is long enough for a slow runner to get the
+// head in; the server then says nothing more.
+test('an OpenAI-compatible answer that stalls after its head is sent once, and charged its estimate', async () => {
+  await failingServer('stall-after-head', async (base, hits) => {
+    _setGeneratorForTest(openAiGenerator({ apiKey: 'sk-openai-test', baseUrl: `${base}/v1`, timeoutMs: 2000 }));
+    await assert.rejects(complete(ASK), (e: unknown) => {
+      assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+      assert.equal(e.kind, 'timeout');
+      assert.match(e.message, /partway through its answer/, e.message);
+      assert.doesNotMatch(e.message, /did not answer within/, 'the head did arrive');
+      assert.match(e.message, /counted in \.paper\/COSTS\.jsonl/);
+      assert.equal(e.mayHaveBilled, true);
+      return true;
+    });
+    assert.equal(hits(), 1, 'one billed generation was asked for');
+  });
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['estimated'], true);
+  assert.equal(rows[0]!['outputTokens'], 10_000, 'the write role\'s expected output');
+});
+
+test('an OpenAI-compatible connection that closes after its head is sent once, and charged its estimate', async () => {
+  await failingServer('close-after-head', async (base, hits) => {
+    _setGeneratorForTest(openAiGenerator({ apiKey: 'sk-openai-test', baseUrl: `${base}/v1`, timeoutMs: 2000 }));
+    await assert.rejects(complete(ASK), (e: unknown) => {
+      assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+      assert.match(e.message, /not sent again/, e.message);
+      assert.equal(e.mayHaveBilled, true);
+      return true;
+    });
+    assert.equal(hits(), 1, 'one billed generation was asked for');
+  });
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['estimated'], true);
+});
+
+test('an Anthropic answer that stalls after its head, with no event, is sent once, and charged its estimate', async () => {
+  await failingServer('stall-after-head', async (base, hits) => {
+    _setGeneratorForTest(anthropicGenerator({ apiKey: 'sk-ant-test', baseUrl: base, timeoutMs: 2000 }));
+    await assert.rejects(complete(ASK), (e: unknown) => {
+      assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+      assert.equal(e.kind, 'timeout');
+      assert.match(e.message, /partway through its answer/, e.message);
+      assert.doesNotMatch(e.message, /did not answer within/, 'the head did arrive');
+      assert.match(e.message, /counted in \.paper\/COSTS\.jsonl/);
+      assert.equal(e.mayHaveBilled, true);
+      return true;
+    });
+    assert.equal(hits(), 1, 'the SDK was not let send it again');
+  });
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['estimated'], true);
+  assert.equal(rows[0]!['outputTokens'], 10_000);
 });
 
 // A request that never left the machine is not billed. The SDK's failure for

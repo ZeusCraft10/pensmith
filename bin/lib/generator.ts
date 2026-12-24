@@ -175,14 +175,19 @@ export class ProviderError extends GenerationError {
 
 /**
  * The error for a model that missed its deadline: the answer did not start
- * ('head'), after a request that may have reached the provider and is
- * therefore not sent again, or the answer stopped arriving partway ('idle').
+ * ('head'), or it stopped arriving partway ('idle'). Either way the request
+ * may have reached the provider, so it is not sent again and complete() charges
+ * what was reported, or its estimate where nothing was.
  */
 export function timeoutError(missed: 'head' | 'idle', model: string, timeoutMs: number, cause: unknown): ProviderError {
   const seconds = timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} s` : `${timeoutMs} ms`;
   if (missed === 'idle') {
-    return new ProviderError('timeout', null, `${model} stopped sending for ${seconds} partway through its answer; nothing was saved, ` +
-      'and what it used so far is counted in .paper/COSTS.jsonl. Run the step again.', { cause });
+    return unansweredError(
+      'timeout',
+      `${model} stopped sending for ${seconds} partway through its answer; nothing was saved. The request was not sent again, ` +
+      'because it may still be billed; what it used so far, or failing that its estimated cost, is counted in .paper/COSTS.jsonl. Run the step again.',
+      cause,
+    );
   }
   return unansweredError(
     'timeout',
