@@ -28,6 +28,9 @@ export const TOPIC_NOTES: readonly string[] = [
 
 /** Each a work typed as text in a citation's own text, with the rows' text: none is a topic. */
 export const WORK_NOTES: ReadonlyArray<readonly [string, string]> = [
+  // A lead before the key stands in the same clause as the name after it.
+  ['[see @k, for O’Brien, 2018 cases]', 'O’Brien, 2018'],
+  ['[see also @k, on Smith 2019]', 'Smith 2019'],
   // The name is plainly a work: a page or another locator, a year letter, no date, several names.
   ['[@k, on Smith, 2019, ch. 2]', 'Smith, 2019, ch. 2'],
   ['[@k, on Smith, 2019, 45]', 'Smith, 2019, 45'],
@@ -105,6 +108,8 @@ export const ENDED_LEADS: readonly string[] = [
   '[@k, see Table A1. Figures for Japan, 2018]',
   '[@k, see the appendix.) Figures for Japan, 2018]',
   '[@k, see above; figures for Japan, 2018]',
+  '[see the web; @k, for Japan, 2018]',
+  '[see @k. Figures for Japan, 2018]',
 ];
 
 /** An escaped comma clears a single name and year that nothing marks as a work. */

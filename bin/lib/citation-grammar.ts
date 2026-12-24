@@ -2937,14 +2937,15 @@ function locatorFollows(text: string, at: number): boolean {
 
 /**
  * Which places of `text` stand behind a lead: after one, and before the end of
- * its clause, which is a `;` or the end of a sentence (sentenceEnds). The text
- * is read once, when the first place is asked about.
+ * its clause, which is a `;` or the end of a sentence (sentenceEnds). With
+ * `carried`, a lead before `text` is still open where it starts. The text is
+ * read once, when the first place is asked about.
  */
-function ledPlaces(text: string): (at: number) => boolean {
+function ledPlaces(text: string, carried: boolean): (at: number) => boolean {
   let read: { leads: number[]; ends: number[] } | undefined;
   return (at) => {
     if (read === undefined) {
-      const leads = [...text.matchAll(CITING_LEAD)].map((m) => m.index + m[0].length);
+      const leads = [...(carried ? [0] : []), ...[...text.matchAll(CITING_LEAD)].map((m) => m.index + m[0].length)];
       // `esp.` abbreviates a word inside its sentence.
       const ends = leads.length === 0 ? [] : [
         ...sentenceEnds(text).filter((i) => !/(?<![\p{L}])esp$/iu.test(text.slice(Math.max(0, i - 4), i))),
@@ -2954,7 +2955,8 @@ function ledPlaces(text: string): (at: number) => boolean {
     }
     const lead = read.leads[upperBound(read.leads, at) - 1];
     if (lead === undefined) return false;
-    // The first clause end at or after the lead's last character.
+    // The first clause end at or after the lead's last character; a carried
+    // lead stands at 0, before any.
     const end = read.ends[upperBound(read.ends, lead - 2)];
     return end === undefined || end >= at;
   };
@@ -2990,14 +2992,15 @@ interface BareWork {
 
 /**
  * The works typed with no bracket in `gap`, a stretch of a citation's own text
- * between its keys, by their offsets in it. A topic is none, and neither is a
+ * between its keys, by their offsets in it, and whether a lead is still open
+ * where it ends (`carried`: one is where it starts). A topic is none, and neither is a
  * single name and year whose comma the draft escapes (`WHO\, 2021`) where
  * nothing marks it as a work. `escapes` says whether the text holds backslash
  * escapes: Pandoc's printed text holds none.
  */
-function bareWorks(gap: string, bare: RegExp, escapes: boolean): BareWork[] {
+function bareWorks(gap: string, bare: RegExp, escapes: boolean, carried: boolean): { works: BareWork[]; open: boolean } {
   const { read, at, commas } = escapes ? withoutEscapes(gap) : { read: gap, at: null, commas: [] };
-  const led = ledPlaces(read);
+  const led = ledPlaces(read, carried);
   const typed = (i: number): number => (at === null ? i : at[i]!);
   const out: BareWork[] = [];
   // Where the last topic ended, while nothing but topics has followed it.
@@ -3020,7 +3023,7 @@ function bareWorks(gap: string, bare: RegExp, escapes: boolean): BareWork[] {
     if (!namesWork && inRange(commas, start, end)) continue;
     out.push({ start: typed(start), end: typed(end - 1) + 1, namesWork });
   }
-  return out;
+  return { works: out, open: led(read.length) };
 }
 
 /** Whether ascending `a` holds a value from `from` up to, not with, `to`. */
@@ -4018,9 +4021,12 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   const bare = patterns.bareWork;
   for (const t of r.texts()) {
     let from = t.start;
+    let led = false;
     for (const [a, b] of [...t.keys, [t.end, t.end] as Range]) {
       const gap = text.slice(from, a);
-      for (const w of bareWorks(gap, bare, r.escapes)) {
+      const { works, open } = bareWorks(gap, bare, r.escapes, led);
+      led = open;
+      for (const w of works) {
         add('author-year', from + w.start, gap.slice(w.start, w.end), { bare: true, namesWork: w.namesWork });
       }
       from = b;
