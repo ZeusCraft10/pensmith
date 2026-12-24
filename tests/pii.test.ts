@@ -261,6 +261,9 @@ test('classifyPii: runs of a single pattern\'s own pieces finish inside the time
     ['stray groups before numbers', '0412 020 7946 0958 '.repeat(500)],
     ['a lower-case label and an engine noun', 'run id '.repeat(1_400)],
     ['a bare lower-case label', 'id '.repeat(3_300)],
+    ['US numbers', '212 555 0100 '.repeat(800)],
+    ['national and US numbers', '0800 028 0000 212-555-0100 '.repeat(400)],
+    ['short groups that start with 0', '0613 0044 '.repeat(1_000)],
   ];
   for (const [what, text] of runs) {
     const ms = timed(text);
@@ -367,6 +370,87 @@ test('redactPii: two numbers written one after the other are both redacted, what
   assert.equal(redactPii('Call +33 1 23 45 67 81 020 7946 0959 today'), 'Call [REDACTED:PHONE] [REDACTED:PHONE] today');
   assert.equal(redactPii('Phone +44 20 7946 0958 2024-25 term'), 'Phone [REDACTED:PHONE] 2024-25 term');
   assert.equal(redactPii('Office 020 7946 0958 2024 2025 closed.'), 'Office [REDACTED:PHONE] 2024 2025 closed.');
+});
+
+test('redactPii: a US number written right after a number is redacted whole, and so is the number before it', () => {
+  const pairs = [
+    ['0800 028 0000', '212-555-0100'],
+    ['0800 028 0000', '212 555 0100'],
+    ['+44 (0)20 7946 0958', '212-555-0100'],
+    ['+44 (0)20 7946 0958', '212 555 0100'],
+    ['0044 7700 900123', '212-555-0100'],
+    ['0044 20 7946 0958', '1-212-555-0100'],
+    ['+44 20 7946 0958', '212-555-0100'],
+    // Dots, and no separators at all: the group limit or the dot ends the first match before the US number.
+    ['+44 20 7946 0958', '212.555.0100'],
+    ['+44 20 7946 0958', '2125550100'],
+    ['+1 212 555 0100', '212 555 0101'],
+    // Nine digits after the exit prefix.
+    ['00298 123456', '212-555-0100'],
+    ['00298 123456', '020 7946 0958'],
+    ['00298 123456', '02079460958'],
+  ];
+  for (const [first, second] of pairs) {
+    assert.equal(redactPii(`${first} ${second}`), '[REDACTED:PHONE] [REDACTED:PHONE]', `${first} ${second}`);
+  }
+});
+
+test('redactPii: a US number whose last group starts with 0 is redacted whole when a number or years follow it', () => {
+  // 0100 020 7946 0958 reads as a grouped national number too: the longer match must not leave 212 555 behind.
+  assert.equal(redactPii('212 555 0100 020 7946 0958'), '[REDACTED:PHONE] [REDACTED:PHONE]');
+  assert.equal(redactPii('212 555 0100 0044 20 7946 0958'), '[REDACTED:PHONE] [REDACTED:PHONE]');
+  assert.equal(redactPii('212 555 0100 0044 (0)20 7946 0958'), '[REDACTED:PHONE] [REDACTED:PHONE]');
+  assert.equal(redactPii('212-555-0100-020-7946-0958'), '[REDACTED:PHONE]-[REDACTED:PHONE]');
+  assert.equal(redactPii('00298 123456-+44 20 7946 0958'), '[REDACTED:PHONE]-[REDACTED:PHONE]');
+  // Accepted: the years go with the number, on the safe side.
+  assert.equal(redactPii('212 555 0100 2024 2025'), '[REDACTED:PHONE] [REDACTED:PHONE]');
+  // The US reading of the first three groups does not hide the national number that starts at the second.
+  assert.equal(redactPii('123 020 7946 0958'), '[REDACTED:PHONE] [REDACTED:PHONE]');
+});
+
+test('redactPii: a match that straddles two numbers and loses to the second does not leave the first in the text', () => {
+  // 066 064 3631 is a US-style match across the seam.
+  assert.equal(redactPii('06 90626066 064 3631 7514'), '[REDACTED:PHONE] [REDACTED:PHONE]');
+});
+
+test('redactPii: no-leak property — a US number and any other, in either order, are both redacted whole', () => {
+  const part = fc.tuple(fc.integer({ min: 200, max: 999 }), fc.integer({ min: 200, max: 999 }), digits(4));
+  const us = fc.tuple(fc.constantFrom('dash', 'space', 'dot', 'run', 'bracket', 'one', 'plus'), part).map(([form, [a, b, c]]) => {
+    if (form === 'dash') return `${a}-${b}-${c}`;
+    if (form === 'space') return `${a} ${b} ${c}`;
+    if (form === 'dot') return `${a}.${b}.${c}`;
+    if (form === 'run') return `${a}${b}${c}`;
+    if (form === 'bracket') return `(${a}) ${b}-${c}`;
+    return form === 'one' ? `1-${a}-${b}-${c}` : `+1 ${a} ${b} ${c}`;
+  });
+  const abroad = fc
+    .tuple(fc.constantFrom('national', 'freephone', 'mobile', 'intl', 'bracket', 'faroe', ...EXIT_FORM_NAMES), fc.integer({ min: 11, max: 99 }).map(String), digits(4), digits(4))
+    .map(([form, a, b, c]) => {
+      if (isExitForm(form)) return EXIT_FORMS[form](a, b, c);
+      if (form === 'national') return `0${a} ${b} ${c}`;
+      if (form === 'freephone') return `0800 ${b.slice(1)} ${c}`;
+      if (form === 'mobile') return `06 ${b}${c}`;
+      if (form === 'faroe') return `00298 ${b}${c.slice(0, 2)}`;
+      return form === 'intl' ? `+44 ${a} ${b} ${c}` : `+44 (0)${a} ${b} ${c}`;
+    });
+  fc.assert(
+    fc.property(us, fc.oneof(us, abroad), fc.boolean(), (a, b, swap) => {
+      const text = swap ? `${b} ${a}` : `${a} ${b}`;
+      assert.equal(redactPii(`Call ${text} today`), 'Call [REDACTED:PHONE] [REDACTED:PHONE] today', text);
+    }),
+    { numRuns: 1_000 },
+  );
+});
+
+test('redactPii: one number is one redaction, however long it is or whatever extension follows it', () => {
+  for (const one of ['+491512345678901', '+49 1512 3456 78901', '+49 151 234 567 8901', '+44 20 7946 0958', '+1 212-555-0100', '0800 028 0000', '212-555-0100']) {
+    assert.equal(redactPii(`Call ${one} today`), 'Call [REDACTED:PHONE] today', one);
+  }
+  assert.equal(redactPii('Call +1 212 555 0100 ext 5 today'), 'Call [REDACTED:PHONE] ext 5 today');
+  assert.equal(redactPii('Call 212-555-0100 x123 today'), 'Call [REDACTED:PHONE] x123 today');
+  assert.equal(redactPii('NHS number 943 476 5919 today'), 'NHS number [REDACTED:ID] today');
+  assert.equal(redactPii('Call 212 555 0100 2024 today'), 'Call [REDACTED:PHONE] 2024 today');
+  assert.equal(redactPii('Call 07911 123456 2024 today'), 'Call [REDACTED:PHONE] 2024 today');
 });
 
 test('redactPii: a number that is the longest a person writes keeps all its digits in the match', () => {
