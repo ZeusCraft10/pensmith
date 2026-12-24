@@ -300,12 +300,14 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
         streamedChars: number;
         /** The SDK's running snapshot of the message, as the last event left it. */
         snapshot: Anthropic.Beta.Messages.BetaMessage | undefined;
+        thinking: boolean;
         outputReported: boolean;
-      } = { stopDetails: null, streamedChars: 0, snapshot: undefined, outputReported: false };
+      } = { stopDetails: null, streamedChars: 0, snapshot: undefined, thinking: false, outputReported: false };
       stream.on('streamEvent', (event, snapshot) => {
-        const { delta, usage } = event as {
+        const { delta, usage, content_block: block } = event as {
           delta?: { stop_details?: StopDetails | null; text?: unknown; thinking?: unknown };
           usage?: unknown;
+          content_block?: { type?: string };
         };
         // The SDK drops its snapshot when a body ends without a message_stop, and this keeps the last one.
         seen.snapshot = snapshot;
@@ -313,6 +315,7 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
           if (delta?.stop_details) seen.stopDetails = delta.stop_details;
           if (usage) seen.outputReported = true;
         }
+        if (event.type === 'content_block_start' && (block?.type === 'thinking' || block?.type === 'redacted_thinking')) seen.thinking = true;
         if (event.type === 'content_block_delta') {
           // A stream reports its output total only at the end; a failed one is charged what it sent.
           // Counted as it arrives too: a delta the SDK does not fold into its snapshot (one for a block of
@@ -331,8 +334,9 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
         const chars = Math.max(seen.streamedChars, snapshotChars(partial));
         failure.usage = withStreamedOutput(usageRows(partial, req.model), chars, partial?.model || req.model);
         // Thinking is billed, and a stream sends none of it by default, so until a message_delta reports
-        // the output total the output charged is short of what was used.
-        failure.outputUncounted = !seen.outputReported && (partial?.content ?? []).some((b) => b.type === 'thinking' || b.type === 'redacted_thinking');
+        // the output total the output charged is short of what was used. A thinking block counts when the
+        // stream opens one (the API starts a message with no blocks), not when message_start carries one.
+        failure.outputUncounted = seen.thinking && !seen.outputReported;
         throw failure;
       }
 

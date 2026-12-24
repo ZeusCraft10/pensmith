@@ -33,7 +33,7 @@ import { estimateCost } from '../bin/lib/pricing.js';
 import { CHARS_PER_TOKEN } from '../bin/lib/generator.js';
 import { costRows } from './lib/cost-ledger.js';
 import { messageStream, messageStreamBefore, sse } from './lib/messages-stream.js';
-import { answerHeadThen, withNetworkEnv } from './lib/net-harness.js';
+import { withNetworkEnv } from './lib/net-harness.js';
 
 const ENV_KEYS = [
   'PENSMITH_TEST_CASSETTES', 'PENSMITH_OFFLINE', 'PENSMITH_NO_LLM', 'PENSMITH_COST_CAP_USD',
@@ -210,8 +210,9 @@ async function quietServer<T>(events: string, fn: (base: string) => Promise<T>, 
   const server = createServer((req, res) => {
     req.resume();
     req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
       // The hang-up comes after the head and the events are on the wire.
-      answerHeadThen(req, res, events, ending);
+      res.write(events, () => { if (ending === 'reset') setTimeout(() => req.socket.destroy(), 50); });
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -450,6 +451,27 @@ test('a stream that reported its output and lost only message_stop is charged wh
   assert.equal(rows[0]!['inputTokens'], 20_000);
   assert.equal(rows[0]!['outputTokens'], 500, 'the total message_delta reported, not the step\'s expected output');
   assert.equal(rows[0]!['estimated'], undefined, 'nothing about it is estimated');
+});
+
+// The API starts every message with `content: []`, so a thinking block opens only with a content_block_start
+// event, and that is what puts the step's expected output under a failed stream. A server that does not follow
+// that and hands a block over inside message_start has not opened one, and what it reported is what is charged.
+test('a thinking block that message_start already carries does not put the step\'s expected output under a failed stream', async () => {
+  const body = sse([{
+    type: 'message_start',
+    message: {
+      id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-opus-5-5',
+      content: [{ type: 'thinking', thinking: '', signature: '' }], stop_reason: null, stop_sequence: null,
+      usage: { input_tokens: 1000, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    },
+  }]);
+  answerMessages({ body });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => e instanceof ProviderError && /partway/.test(e.message));
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['inputTokens'], 1000);
+  assert.equal(rows[0]!['outputTokens'], 1, 'the output message_start reported, not the step\'s expected output');
+  assert.equal(rows[0]!['estimated'], undefined);
 });
 
 test('an answer whose head arrives and whose body is empty is charged its estimate', async () => {

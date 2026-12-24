@@ -31,7 +31,7 @@ import { scoreHonestyWithOptions } from '../bin/lib/honesty.js';
 import { cliAsync } from './lib/cli-env.js';
 import { costRows } from './lib/cost-ledger.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
-import { answerHeadThen, startFakeProxy, withNetworkEnv, type ConnectBehaviour } from './lib/net-harness.js';
+import { startFakeProxy, withNetworkEnv, type ConnectBehaviour } from './lib/net-harness.js';
 import { wavePaper } from './lib/wave-paper.js';
 
 // These tests drive the live transport against local servers and MockAgents,
@@ -82,7 +82,9 @@ async function failingServer<T>(failure: Failure, fn: (base: string, hits: () =>
         return;
       }
       if (failure === 'stall-after-head' || failure === 'close-after-head') {
-        answerHeadThen(req, res, '', failure === 'close-after-head' ? 'reset' : 'quiet');
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.flushHeaders();
+        if (failure === 'close-after-head') setTimeout(() => req.socket.destroy(), 100);
         return;
       }
       res.writeHead(failure, { 'content-type': 'application/json' });
@@ -187,30 +189,25 @@ test('an Anthropic request answered 503 with an overloaded_error body is sent on
 // nothing in it says what it used: it is charged its estimate, and the message
 // that says so is true. The timeout is long enough for a slow runner to get the
 // head in; the server then says nothing more.
-for (const [name, generator] of [
-  ['OpenAI-compatible', (base: string) => openAiGenerator({ apiKey: 'sk-openai-test', baseUrl: `${base}/v1`, timeoutMs: 2000 })],
-  ['Anthropic', (base: string) => anthropicGenerator({ apiKey: 'sk-ant-test', baseUrl: base, timeoutMs: 2000 })],
-] as const) {
-  test(`an ${name} answer that stalls after its head, with no event, is sent once, and charged its estimate`, async () => {
-    await failingServer('stall-after-head', async (base, hits) => {
-      _setGeneratorForTest(generator(base));
-      await assert.rejects(complete(ASK), (e: unknown) => {
-        assert.ok(e instanceof ProviderError, `got ${String(e)}`);
-        assert.equal(e.kind, 'timeout');
-        assert.match(e.message, /partway through its answer/, e.message);
-        assert.doesNotMatch(e.message, /did not answer within/, 'the head did arrive');
-        assert.match(e.message, /counted in \.paper\/COSTS\.jsonl/);
-        assert.equal(e.mayHaveBilled, true);
-        return true;
-      });
-      assert.equal(hits(), 1, 'one billed generation was asked for');
+test('an OpenAI-compatible answer that stalls after its head is sent once, and charged its estimate', async () => {
+  await failingServer('stall-after-head', async (base, hits) => {
+    _setGeneratorForTest(openAiGenerator({ apiKey: 'sk-openai-test', baseUrl: `${base}/v1`, timeoutMs: 2000 }));
+    await assert.rejects(complete(ASK), (e: unknown) => {
+      assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+      assert.equal(e.kind, 'timeout');
+      assert.match(e.message, /partway through its answer/, e.message);
+      assert.doesNotMatch(e.message, /did not answer within/, 'the head did arrive');
+      assert.match(e.message, /counted in \.paper\/COSTS\.jsonl/);
+      assert.equal(e.mayHaveBilled, true);
+      return true;
     });
-    const rows = costRows(root);
-    assert.equal(rows.length, 1, JSON.stringify(rows));
-    assert.equal(rows[0]!['estimated'], true);
-    assert.equal(rows[0]!['outputTokens'], 10_000, 'the write role\'s expected output');
+    assert.equal(hits(), 1, 'one billed generation was asked for');
   });
-}
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['estimated'], true);
+  assert.equal(rows[0]!['outputTokens'], 10_000, 'the write role\'s expected output');
+});
 
 test('an OpenAI-compatible connection that closes after its head is sent once, and charged its estimate', async () => {
   await failingServer('close-after-head', async (base, hits) => {
@@ -226,6 +223,26 @@ test('an OpenAI-compatible connection that closes after its head is sent once, a
   const rows = costRows(root);
   assert.equal(rows.length, 1, JSON.stringify(rows));
   assert.equal(rows[0]!['estimated'], true);
+});
+
+test('an Anthropic answer that stalls after its head, with no event, is sent once, and charged its estimate', async () => {
+  await failingServer('stall-after-head', async (base, hits) => {
+    _setGeneratorForTest(anthropicGenerator({ apiKey: 'sk-ant-test', baseUrl: base, timeoutMs: 2000 }));
+    await assert.rejects(complete(ASK), (e: unknown) => {
+      assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+      assert.equal(e.kind, 'timeout');
+      assert.match(e.message, /partway through its answer/, e.message);
+      assert.doesNotMatch(e.message, /did not answer within/, 'the head did arrive');
+      assert.match(e.message, /counted in \.paper\/COSTS\.jsonl/);
+      assert.equal(e.mayHaveBilled, true);
+      return true;
+    });
+    assert.equal(hits(), 1, 'the SDK was not let send it again');
+  });
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!['estimated'], true);
+  assert.equal(rows[0]!['outputTokens'], 10_000);
 });
 
 test('an Anthropic connection that closes after its head, with no event, is sent once, and charged its estimate', async () => {
