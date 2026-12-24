@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { cliAsync } from './cli-env.js';
 import { runCli } from './export-fixture.js';
 import { outlineTable } from './outline-fixture.js';
 import { citedKeys, findCitations } from '../../bin/lib/citation-grammar.js';
@@ -53,6 +54,17 @@ export function verifyWritten({ root, section }: { root: string; section: string
 /** writtenSection(draft, bib) run through `pensmith verify 1` in the real CLI. */
 export function verifySection(draft: string, bib: string, env: Record<string, string> = {}): VerifiedSection {
   return verifyWritten(writtenSection(draft, bib), env);
+}
+
+/** verifySection, without blocking this process: a test that verifies many drafts runs a few at a time (mapPool). */
+export async function verifySectionAsync(draft: string, bib: string, env: Record<string, string> = {}): Promise<VerifiedSection> {
+  const { root, section } = writtenSection(draft, bib);
+  const r = await cliAsync(root, ['verify', '1'], {
+    ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, GPTZERO_API_KEY: undefined, PENSMITH_OFFLINE: undefined,
+    PENSMITH_NO_LLM: '1', PENSMITH_TEST_CASSETTES: '1', ...env,
+  });
+  const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as VerificationRecord;
+  return { root, status: r.status, out: r.stdout + r.stderr, record };
 }
 
 /** A section's draft with one sentence citing each of `keys`. */
@@ -146,6 +158,16 @@ export const WAKEFIELD_BIB =
 export const VISIBLE_ISLANDS_BIB = (key: string): string =>
   `@article{${key},\n  title = {A Note on Visible Islands},\n  author = {Leuchtner, Sophie and Nicol{\\'a}s, Carlos M. and Suk, Andrew},\n` +
   '  journal = {Studia Scientiarum Mathematicarum Hungarica},\n  year = {2022},\n  doi = {10.1556/012.2022.01524}\n}\n';
+
+/**
+ * M. Wrochna, "A note on hardness of promise hypergraph colouring" (2022), as
+ * CITATIONS.bib writes a work kept under its arXiv record. Its arXiv record
+ * and PDF (arXiv:2205.14719) are recorded, so Pass 3 checks quotations of it
+ * against real text.
+ */
+export const WROCHNA_NOTE_BIB =
+  '@misc{wrochna2022,\n  title = {A note on hardness of promise hypergraph colouring},\n  author = {Wrochna, Marcin},\n' +
+  '  year = {2022},\n  eprint = {2205.14719},\n  archiveprefix = {arXiv}\n}\n';
 
 /**
  * A quotation that reads as a finding of "A Note on Visible Islands" and is not

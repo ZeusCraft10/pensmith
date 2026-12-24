@@ -1,0 +1,236 @@
+// tests/lib/citation-text-forms.ts — drafts whose text only looks like a
+// citation, and drafts whose citation only looks like something else: example
+// lists, footnote marks in quotations and fences Pandoc does not read. The
+// grammar's tests, the parity tests against Pandoc and the tests of the real
+// `pensmith verify` read the same tables.
+//
+// Not a test file (the runner collects only *.test.ts).
+
+/** A draft, and what it shows. */
+export type Form = readonly [name: string, draft: string];
+
+/** A sentence that refers to the example `(@g)` and cites a work. */
+const REFERS = 'As @g shows, and [@islands] says, the cat sat.\n';
+const FENCE = '```';
+
+// ---------------------------------------------------------------------------
+// Example lists
+// ---------------------------------------------------------------------------
+
+/** Drafts whose only citation is `[@islands]`: each example's label is defined where a list surely starts. */
+export const EXAMPLE_LISTS: readonly Form[] = [
+  ['a marker and a reference to it', `(@g) The cat sat on the mat.\n\n${REFERS}`],
+  ['a reference in brackets of its own', '(@g) The cat sat on the mat.\n\nAs (@g) shows, and [@islands] says, it sat.\n'],
+  ['a reference before the marker', `${REFERS}\n(@g) The cat sat on the mat.\n`],
+  ['a marker with a full stop', `@g. The cat sat on the mat.\n\n${REFERS}`],
+  ['a marker with one bracket', `@g) The cat sat on the mat.\n\n${REFERS}`],
+  ['a tight list', `(@f) The dog lay on the mat.\n(@g) The cat sat on the mat.\n(@h) \`x\` ran.\n\nAs (@f) and (@h) show. ${REFERS}`],
+  ['an item on two lines', `(@g) The cat sat\n    on the mat.\n\n${REFERS}`],
+  ['a list right under a heading', `# Two examples: first\n(@g) The cat sat on the mat.\n\n${REFERS}`],
+  ['a label with a hyphen and an underscore', '(@my-long_label2) The cat sat.\n\nAs @my-long_label2 shows, and [@islands] says.\n'],
+  ['a possessive, an emphasis and a full stop', "(@g) The cat sat.\n\nIn @g's case, *@g*, and in @g. So [@islands] says.\n"],
+  ['closed brackets before the reference', '(@g) The cat sat.\n\nSee [the list] and [@islands, p. 4] and a note[^1] on @g.\n\n[^1]: A note.\n'],
+  ['a list below a comment and a tag that end on their lines', `<!-- examples -->\n\n<div>\n\n(@g) The cat sat.\n\n</div>\n\nH<sub>2</sub>O well-known. ${REFERS}`],
+  ['a list below a code block', `${FENCE}python\nx = "@g"\n\ny = "<div"\n${FENCE}\n\n(@g) The cat sat.\n\n${REFERS}`],
+  ['a list below a chunk Pandoc reads as a code span', `${FENCE}{r}\nx <- y[@g] \\alpha\n${FENCE}\n\n(@g) The cat sat.\n\n${REFERS}`],
+  ['a list below a formula', `We set $\\alpha_{1} = 2$ and $$\\beta = 3$$ here.\n\n(@g) The cat sat.\n\n${REFERS}`],
+  ['a list below a rule and a pipe table', `* * *\n\n---\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n(@g) The cat sat.\n\n${REFERS}`],
+  ['a line that ends in a dash above it', `The mat was red --\nand the cat was not.\n\n(@g) The cat sat.\n\n${REFERS}`],
+];
+
+/**
+ * Example lists Pandoc reads and the grammar does not take for one: only a
+ * reading of what each line stands in could tell, so the marker and the
+ * reference are read as citations, which blocks.
+ */
+export const EXAMPLE_LISTS_READ_AS_CITATIONS: readonly Form[] = [
+  ['in a list item', `- An item.\n\n  (@g) The cat sat.\n\n${REFERS}`],
+  ['in a block quote', `> (@g) The cat sat.\n\n${REFERS}`],
+  ['indented', `  (@g) The cat sat.\n\n${REFERS}`],
+  ['in a note', `[^1]: (@g) The cat sat.\n\nA note[^1]. ${REFERS}`],
+  ['right under an item of another list', `#. An item.\n(@g) The cat sat.\n\n${REFERS}`],
+  ['under an item that runs on to a second line', `(@f) The dog\nlay.\n(@g) The cat sat.\n\n${REFERS}`],
+  ['with no text on its line', `(@g)\n\n${REFERS}`],
+  ['below a line of dashes with text right under it', `Heading\n-------\nText.\n\n(@g) The cat sat.\n\n${REFERS}`],
+  ['below a tag that does not end on its line', `x <y and more\n\n(@g) The cat sat.\n\n${REFERS}`],
+  ['below a TeX command', `\\begin{x}\n\n(@g) The cat sat.\n\n${REFERS}`],
+  ['a reference in a link', '(@g) The cat sat.\n\nSee [the one in @g](https://x.example) and [@islands].\n'],
+];
+
+/** Example lists below a fence, a rule or a table that a tag or a comment stands before on its line: Pandoc reads the marker as code or a table's row. */
+const BELOW_A_TAG_AND_MORE = [
+  ...['<div>', '<p>', '<hr>', '<hr/>', '<table>', '<td>', '</div>', '<div class="a">', '<div><div>', '<!-- c -->', 'Text <div>', '<h1> '].flatMap((tag) =>
+    [FENCE, '~~~'].map((fence): Form => [`${tag}${fence} above`, `${tag}${fence}\n\n(@g) The cat sat.\n\n${fence}\n\n${REFERS}`])),
+  ...['<div>', '<!-- c -->', '</p>'].map((tag): Form => [`${tag}----- above`, `${tag}-----\n a b\n\n(@g) The cat sat.\n\n-----\n\n${REFERS}`]),
+  ['a heading tag and dashes above', '<h1>--\n(\n\n@g) p\n\n-\n@g and [@islands].\n'] as Form,
+];
+
+/** Drafts that cite `g`: Pandoc reads no example list there, and the grammar must report the key. */
+export const KEYS_THAT_ONLY_LOOK_DEFINED: readonly Form[] = [
+  ...BELOW_A_TAG_AND_MORE,
+  // Markup that runs on across blank lines, and code.
+  ...([
+    ['a <pre> element', '<pre>', '</pre>'], ['a <script> element', '<script>', '</script>'], ['a <style> element', '<style>', '</style>'],
+    ['a <textarea> element', '<textarea>', '</textarea>'], ['a comment', '<!-- a', '-->'], ['an instruction', '<?php', '?>'],
+    ["a tag's attribute", '<div class="', '">'], ["a link's title", 'Text <a title="', '">b</a>'],
+    ['a carriage return in a comment', '<\r!-- a', '-->'], ['a carriage return in a fence', '``\r`', FENCE],
+    ['a fence', FENCE, FENCE], ['a tilde fence', '~~~', '~~~'], ['a fence under text', `Text\n${FENCE}`, FENCE],
+    ['the second fence of a failed one', `${FENCE}{r}\nx\n\ny\n${FENCE}`, FENCE],
+    ['a table of dashes', '-----\na b', '-----'], ['a table of two columns', '--- ---\na b', '--- ---'], ['a metadata block', '---\na: b', '---'],
+    ['a tag in code that is none', '`<b title="` <c d="', '">'],
+  ] as const).map(([name, open, close]): Form => [name, `${open}\n\n(@g) The cat sat.\n\n${close}\n\n${REFERS}`]),
+  // Lines that are no list: a heading, a table's header or row, a paragraph's line.
+  ['an underlined heading', `(@g) The cat sat.\n---\n\n${REFERS}`],
+  ['a heading of the first level', `(@g) The cat sat.\n===\n\n${REFERS}`],
+  ["a simple table's header", `(@g) The   cat\n---- ----\na b\n\n${REFERS}`],
+  ["a pipe table's header", `(@g) The | cat\n---|---\na | b\n\n${REFERS}`],
+  ['a definition list whose later term it is', `Term\n:   text\n\n(@g) The cat\n:   sat.\n\n${REFERS}`],
+  ["a paragraph's line", `Text\n(@g) The cat sat.\n\n${REFERS}`],
+  ['a line under a no-break space', `\u00a0\n(@g) The cat sat.\n\n${REFERS}`],
+  ['a line under a form feed', `\f\n(@g) The cat sat.\n\n${REFERS}`],
+  ['a line after a no-break space', `\u00a0(@g) The cat sat.\n\n${REFERS}`],
+  ['a heading whose formula runs on', `# A $x\n(@g) The cat sat$ here.\n\n${REFERS}`],
+  ["a reference definition's address", `[r]:\n(@g) x\n\n${REFERS}`],
+  ["a reference definition's address with no text after it", `[r]:\n\n(@g)\n\n${REFERS}`],
+  // Markers of no label.
+  ['a marker with no space after it', `(@g)The cat sat.\n\n${REFERS}`],
+  ['an escaped marker', `\\(@g) The cat sat.\n\n${REFERS}`],
+  ['a key with no bracket after it', `@g The cat sat.\n\n${REFERS}`],
+  ['a label that ends in an underscore', '(@g_) The cat sat.\n\nAs @g_ shows, and [@islands] says.\n'],
+  ['a label with a colon', '(@g:h) The cat sat.\n\nAs @g:h shows, and [@islands] says.\n'],
+  // The label is defined, and Pandoc cites the key all the same.
+  ['a bracket before the marker is read', `See @g [p. 4] and [@islands].\n\n(@g) The cat sat.\n`],
+  ['a bracket on the next line', `See @g\n[p. 4] and [@islands].\n\n(@g) The cat sat.\n`],
+  ['a citation of its own', `(@g) The cat sat.\n\nSee [@g] and [@islands].\n`],
+  ['a citation with a prefix', `(@g) The cat sat.\n\nSee [see @g, p. 2] and [@islands].\n`],
+  ['a citation around a bracket', `(@g) The cat sat.\n\nSee [a [b] @g] and [@islands].\n`],
+  ['a citation around a bracket in quotation marks', `(@g) The cat sat.\n\nSee ["a] b" @g] and [@islands].\n`],
+  ['a citation around code', `(@g) The cat sat.\n\nSee [\`a]\` b @g] and [@islands].\n`],
+  // A key passed over in what the grammar takes for code.
+  ['a key in what looks like code above dashes', '(@g) The cat sat.\n\n    [@g]\n---\n\nAnd [@islands].\n'],
+];
+
+/**
+ * Drafts in which Pandoc reads another key than the one typed, at a
+ * reference to an example that is defined: the key Pandoc reads, and the draft.
+ */
+export const KEYS_CUT_SHORT: ReadonlyArray<readonly [name: string, draft: string, pandoc: string, typed: string]> = [
+  ['a cell cut inside the key', '(@ex1) One.\n\n----- -----\n   @ex1 b c d\n----- -----\n', 'ex', 'ex1'],
+  ["a header's cell", '(@ex1) One.\n\n   @ex1 b c d\n----- -----\n x y\n', 'ex', 'ex1'],
+  ['a cell in a block quote', '(@ex1) One.\n\n> ----- -----\n>    @ex1 b c d\n> ----- -----\n', 'ex', 'ex1'],
+  ['a cell in a list item', '(@ex1) One.\n\n- a\n\n    ----- -----\n       @ex1 b c d\n    ----- -----\n', 'ex', 'ex1'],
+  ['a cell of a later row in a list item', '(@ex1) One.\n\n- a\n\n    ----- -----\n    a     b\n\n       @ex1 b c d\n\n    c     d\n    ----- -----\n', 'ex', 'ex1'],
+  ['a carriage return in the key', '(@ex) One.\n\nSee @ex\r1 here.\n', 'ex1', 'ex'],
+];
+
+// ---------------------------------------------------------------------------
+// Fences Pandoc does not read
+// ---------------------------------------------------------------------------
+
+/** A chunk of code whose body holds what looks like a key, a marker and an author and year. */
+const CHUNK = 'x[1] (Doe, 2001) [7]\n@lru_cache [@ghost]';
+
+/** Drafts whose fence Pandoc reads as an inline code span: nothing in it is a citation. */
+export const FAILED_FENCES: readonly Form[] = [
+  ...['{r}', '{r setup, include=FALSE}', '{python}', 'python title="islands.py"', 'python linenums="1"', 'js filename', ' {r}'].map((info): Form =>
+    [`${FENCE}${info}`, `Text [@islands].\n\n${FENCE}${info}\n${CHUNK}\n${FENCE}\n\nMore.\n`]),
+  ['a chunk as the first block', `${FENCE}{r}\n${CHUNK}\n${FENCE}\n\nMore [@islands].\n`],
+  ['a chunk right under a heading', `# Code\n${FENCE}{r}\n${CHUNK}\n${FENCE}\n\nMore [@islands].\n`],
+  ['a longer fence around a shorter run', `Text [@islands].\n\n${FENCE}\`{r}\n${CHUNK}\n${FENCE}\nx [@ghost]\n${FENCE}\`\n\nMore.\n`],
+  ['a chunk with a tag, a command and a list in it', `Text [@islands].\n\n${FENCE}{r}\n<div \\alpha\n- a\n> [@ghost]\n${FENCE}\n\nMore.\n`],
+  ['a chunk closed at the end of a line', `Text [@islands].\n\n${FENCE}{r}\nx [@ghost] ${FENCE}\n\nMore.\n`],
+];
+
+/** Drafts with such a fence whose body is read as text: Pandoc cites `ghost`. */
+export const FAILED_FENCES_OF_TEXT: readonly Form[] = [
+  ['a blank line in the body', `${FENCE}{r}\nx [@ghost]\n\ny [7]\n${FENCE}\n`],
+  ['no closing run', `${FENCE}{r}\nx [@ghost]\n`],
+  ['a longer closing run', `${FENCE}{r}\nx [@ghost]\n${FENCE}\`\n`],
+  ['a run on a line of the body', `${FENCE}{r}\nx ${FENCE} [@ghost]\n${FENCE}\n`],
+  ['tildes', '~~~{r}\nx [@ghost]\n~~~\n'],
+  ['a line of dashes under it', `${FENCE}{r}\n---\nx [@ghost]\n${FENCE}\n`],
+  ['an indented line of dashes under it', ` ${FENCE}{r}\n ---\n x [@ghost] (Zed, 2001) [7]\n ${FENCE}\n`],
+  ['a line block above it', `| verse line\n  ${FENCE}{r}\n  x [@ghost]\n${FENCE}\n`],
+  ['a definition under it', `${FENCE}{r}\n: x [@ghost]\n${FENCE}\n`],
+  ['a raw format with a blank line in the body', `${FENCE}{=latex}\nx\n\ny [@ghost]\n${FENCE}\n`],
+  ['a raw HTML format with a blank line in the body', `${FENCE}{=html}\nx\n\ny [@ghost]\n${FENCE}\n`],
+];
+
+/** Drafts with a chunk that Pandoc reads as code and the grammar as text, since something above may take its line. */
+export const FAILED_FENCES_READ_AS_TEXT: readonly Form[] = [
+  ['a chunk under a line of text', `Text\n${FENCE}{r}\nx [@ghost]\n${FENCE}\n`],
+  ['a chunk in a list item', `- An item.\n\n  ${FENCE}{r}\n  x [@ghost]\n  ${FENCE}\n`],
+  ["a chunk in a pipe table", `a | b\n---|---\n${FENCE}{r} |\n[@ghost] |\n${FENCE} |\n`],
+  ['a chunk three columns in', `   ${FENCE}{r}\nx [@ghost]\n${FENCE}\n`],
+];
+
+/** Drafts with a numeric marker typed after a line that only looks like a block quote's: Pandoc prints it as text of the paragraph. */
+export const MARKERS_UNDER_A_QUOTE_LINE: readonly Form[] = [
+  ['a quote line under text', 'See [@islands] first.\n\nText\n> quoted\nThen [7] holds.\n'],
+  ...['```', '```{=latex}', '```}', '```r', '~~~'].flatMap((fence): Form[] => ['> quoted', '  > x = 1'].map((line) =>
+    [`${fence} under text, and ${line} in it`, `See [@islands] first.\n\nCode follows:\n  ${fence}\n${line}\n  ${fence.slice(0, 3)}\nThen [7] holds.\n`])),
+  ['a quote line under an item', 'See [@islands] first.\n\n- An item\n> quoted\nThen [7] holds.\n'],
+];
+
+// ---------------------------------------------------------------------------
+// Footnote marks in quotations
+// ---------------------------------------------------------------------------
+
+/** A quotation of one work, in the paper's words but for the mark in it, which prints as the word "not" where Pandoc reads no note. */
+const MARKED = 'The authors write "we study a relaxed version of this question by[^not] replacing holes with visible islands" [@islands].';
+const NOTE = '[^not]: Emphasis added.';
+
+/** Drafts whose quotation's mark is surely a note's: Pandoc prints a note's number there, and the quotation is read without it. */
+export const NOTE_MARKS_LEFT_OUT: readonly Form[] = [
+  ['a note under the paragraph', `${MARKED}\n\n${NOTE}\n`],
+  ['a note above the paragraph', `${NOTE}\n\n${MARKED}\n`],
+  ['a note right under a heading', `${MARKED}\n\n# Notes\n${NOTE}\n`],
+  ['notes in a tight run', `${MARKED} More.[^b]\n\n[^b]: Another note.\n${NOTE}\n`],
+  ['a note of two paragraphs', `${MARKED}\n\n${NOTE}\n\n    More of it.\n`],
+  ['a mark before a comma', `${MARKED.replace('by[^not]', 'by[^not],')}\n\n${NOTE}\n`],
+  ['two marks', `${MARKED.replace('[^not]', '[^b][^not]')}\n\n[^b]: Another note.\n${NOTE}\n`],
+  ['a block quotation', `> we study a relaxed version of this question by[^not] replacing holes\n> with visible islands [@islands].\n\n${NOTE}\n`],
+  ['another note mark before the quotation', `First.[^b] ${MARKED}\n\n[^b]: Another note.\n\n${NOTE}\n`],
+];
+
+/** Drafts whose quotation prints the mark as typed: Pandoc reads no note, and the quotation must be read with the mark in it. */
+export const NOTE_MARKS_PRINTED: readonly Form[] = [
+  // No definition there.
+  ['no definition', `${MARKED}\n`],
+  ['a definition of another label', `${MARKED}\n\n[^Not]: Emphasis added.\n`],
+  ['a definition after a no-break space', `${MARKED}\n\n\u00a0${NOTE}\n`],
+  ['a definition after a form feed', `${MARKED}\n\n\f${NOTE}\n`],
+  ['a definition after a byte-order mark', `${MARKED}\n\n\ufeff${NOTE}\n`],
+  ["a definition in a paragraph's lazy quote", `${MARKED}\n\nSome text.\n> more\n>\n> ${NOTE}\n`],
+  ["a definition in a note's lazy quote", `${MARKED}\n\n[^a]: First note.\n> ${NOTE}\n`],
+  ["a definition on a paragraph's line", `${MARKED}\n\nSome text.\n${NOTE}\n`],
+  ['a definition in a fence', `${MARKED}\n\n${FENCE}\n${NOTE}\n${FENCE}\n`],
+  ['a definition in a fence with blank lines', `${MARKED}\n\n${FENCE}\n\n${NOTE}\n\n${FENCE}\n`],
+  ['an indented definition', `${MARKED}\n\n    ${NOTE}\n`],
+  ['a definition in a comment', `${MARKED}\n\n<!--\n\n${NOTE}\n\n-->\n`],
+  ['a definition in a <pre> element', `${MARKED}\n\n<pre>\n\n${NOTE}\n\n</pre>\n`],
+  ['a definition in a table', `${MARKED}\n\n-----\n a b\n\n${NOTE}\n\n-----\n`],
+  ['a definition under a tag and a fence', `${MARKED}\n\n<div>${FENCE}\n\n${NOTE}\n\n${FENCE}\n`],
+  ['a definition under a comment and a tilde fence', `${MARKED}\n\n<!-- c -->~~~\n\n${NOTE}\n\n~~~\n`],
+  ['a definition under a tag and a rule', `${MARKED}\n\n<hr>-----\n a b\n\n${NOTE}\n\n-----\n`],
+  ['a definition with a line of dashes under it', `${MARKED}\n\n${NOTE}\n---\n`],
+  ["a pipe table's header", `${MARKED}\n\n${NOTE} | b\n---|---\nc | d\n`],
+  ['a definition list whose later term it is', `${MARKED}\n\nTerm\n:   text\n\n${NOTE}\n:   more\n`],
+  // The mark stands in a note's own text, or is none.
+  ['a mark in the text an empty definition takes', `A note.[^a]\n\n[^a]:\n\n${MARKED}\n\n${NOTE}\n`],
+  ["a mark in its own note's text", `A note.[^not]\n\n[^not]:\n\n${MARKED}\n`],
+  ["a mark in a note's text", `A note.[^a]\n\n[^a]: ${MARKED}\n\n${NOTE}\n`],
+  ["a mark in a note's second paragraph", `A note.[^a]\n\n[^a]: Text.\n\n    ${MARKED}\n\n${NOTE}\n`],
+  ['an escaped mark', `${MARKED.replace('[^not]', '\\[^not]')}\n\n${NOTE}\n`],
+];
+
+/** Drafts whose mark Pandoc reads as a note's and the grammar cannot be sure of, so the quotation is read with the mark in it, which blocks. */
+export const NOTE_MARKS_KEPT: readonly Form[] = [
+  ['an indented definition', `${MARKED}\n\n  ${NOTE}\n`],
+  ['a definition in a block quote', `${MARKED}\n\n> ${NOTE}\n`],
+  ['a definition in a list item', `${MARKED}\n\n- An item.\n\n  ${NOTE}\n`],
+  ['an empty definition', `${MARKED}\n\n[^not]:\n    Emphasis added.\n`],
+  ['a mark inside a word', `${MARKED.replace('by[^not]', 'b[^not]y')}\n\n${NOTE}\n`],
+  ['a mark in an inline note', `A note.^[${MARKED}]\n\n${NOTE}\n`],
+  ['a mark below a tag that does not end on its line', `x <y and more\n\n${MARKED}\n\n${NOTE}\n`],
+];

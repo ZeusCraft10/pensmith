@@ -18,13 +18,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FABRICATED_QUOTE, JSLIS_BIB, verifySection, VISIBLE_ISLANDS_BIB, type VerifiedSection } from './lib/verify-cli.js';
+import { FABRICATED_QUOTE, JSLIS_BIB, verifySection, VISIBLE_ISLANDS_BIB, WROCHNA_NOTE_BIB, type VerifiedSection } from './lib/verify-cli.js';
 import { needsTool, pathWithoutPandoc } from './lib/export-fixture.js';
 
-const WROCHNA_BIB =
-  '@misc{wrochna2022,\n  title = {A note on hardness of promise hypergraph colouring},\n  author = {Wrochna, Marcin},\n' +
-  '  year = {2022},\n  eprint = {2205.14719},\n  archiveprefix = {arXiv}\n}\n';
-const BIB = VISIBLE_ISLANDS_BIB('islands') + WROCHNA_BIB;
+const BIB = VISIBLE_ISLANDS_BIB('islands') + WROCHNA_NOTE_BIB;
 
 // Page 1 of each paper, word for word.
 const WROCHNA_SAYS = 'Thus instead of a more quantitative analysis, we use only constants everywhere';

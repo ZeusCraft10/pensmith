@@ -21,12 +21,8 @@ import { runPass3 } from '../bin/lib/verify/pass3.js';
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
 import { readIntake } from '../bin/lib/intake-record.js';
 import { runCli } from './lib/export-fixture.js';
-import { verifySection } from './lib/verify-cli.js';
+import { verifySection, WROCHNA_NOTE_BIB } from './lib/verify-cli.js';
 
-// As CITATIONS.bib writes a work kept under its arXiv record.
-const NOTE_BIB =
-  '@misc{wrochna2022,\n  title = {A note on hardness of promise hypergraph colouring},\n  author = {Wrochna, Marcin},\n' +
-  '  year = {2022},\n  eprint = {2205.14719},\n  archiveprefix = {arXiv}\n}\n';
 const ISLANDS_BIB =
   '@misc{leuchtner2022,\n  title = {A Note on Visible Islands},\n  author = {Leuchtner, Sophie and Nicol{\\\'a}s, Carlos M. and Suk, Andrew},\n' +
   '  year = {2022},\n  eprint = {2109.00022},\n  archiveprefix = {arXiv}\n}\n';
@@ -44,13 +40,13 @@ async function quoteVerdicts(draft: string, bibText: string): Promise<Array<{ ve
 }
 
 test('a quotation of a work known only by its arXiv ID is checked against its arXiv PDF and found', async () => {
-  const [r] = await quoteVerdicts(quoting('wrochna2022', NOTE_SAYS), NOTE_BIB);
+  const [r] = await quoteVerdicts(quoting('wrochna2022', NOTE_SAYS), WROCHNA_NOTE_BIB);
   assert.equal(r?.verdict, 'OK', r?.reason);
   assert.match(r!.reason, /https:\/\/arxiv\.org\/pdf\/2205\.14719/);
 });
 
 test('a quotation of a work known only by its arXiv ID that its arXiv PDF does not print is NOT_FOUND', async () => {
-  const [r] = await quoteVerdicts(quoting('wrochna2022', NOTE_CHANGED), NOTE_BIB);
+  const [r] = await quoteVerdicts(quoting('wrochna2022', NOTE_CHANGED), WROCHNA_NOTE_BIB);
   assert.equal(r?.verdict, 'NOT_FOUND', r?.reason);
 });
 
@@ -58,7 +54,7 @@ test('a quotation of a work known only by its arXiv ID that its arXiv PDF does n
 // not print the cited work's title: its words are not taken for the cited
 // work's, so they are checked against nothing.
 test('a quotation of a work whose arXiv ID names another paper is not checked against that paper\'s PDF', async () => {
-  const wrongId = NOTE_BIB.replace('title = {A note on hardness of promise hypergraph colouring}', 'title = {Promise Colourings of Imaginary Hypergraphs}');
+  const wrongId = WROCHNA_NOTE_BIB.replace('title = {A note on hardness of promise hypergraph colouring}', 'title = {Promise Colourings of Imaginary Hypergraphs}');
   const [r] = await quoteVerdicts(quoting('wrochna2022', NOTE_SAYS), wrongId);
   assert.equal(r?.verdict, 'PDF_UNAVAILABLE', r?.reason);
   assert.match(r!.reason, /the arXiv PDF of 2205\.14719 was not taken for the cited work: https:\/\/arxiv\.org\/pdf\/2205\.14719: could not be confirmed as the cited work: its opening does not print its title/);
@@ -143,21 +139,21 @@ test('verify checks a quotation of a computer-science work added by its arXiv ID
 // is the source's.
 test('verify blocks a quotation that runs two of its source\'s words into another word', () => {
   const said = 'We aim to show that f in a way distinguishes a constant number of coordinates';
-  const ok = verifySection(quoting('wrochna2022', said), NOTE_BIB);
+  const ok = verifySection(quoting('wrochna2022', said), WROCHNA_NOTE_BIB);
   assert.equal(ok.status, 0, ok.out);
   assert.deepEqual(ok.record.quotes.map((q) => q.verdict), ['OK'], ok.out);
 
-  const joined = verifySection(quoting('wrochna2022', said.replace('a way', 'away')), NOTE_BIB);
+  const joined = verifySection(quoting('wrochna2022', said.replace('a way', 'away')), WROCHNA_NOTE_BIB);
   assert.equal(joined.status, 2, joined.out);
   assert.deepEqual(joined.record.quotes.map((q) => q.verdict), ['NOT_FOUND'], joined.out);
   assert.match(joined.record.quotes[0]!.reason, /"a way"/, joined.out);
 });
 
 test('verify reads a work\'s arXiv ID from its eprint field alone, as a hand-written bibliography gives it', () => {
-  const ok = verifySection(quoting('wrochna2022', NOTE_SAYS), NOTE_BIB);
+  const ok = verifySection(quoting('wrochna2022', NOTE_SAYS), WROCHNA_NOTE_BIB);
   assert.equal(ok.status, 0, ok.out);
   assert.deepEqual(ok.record.quotes.map((q) => q.verdict), ['OK'], ok.out);
-  const changed = verifySection(quoting('wrochna2022', NOTE_CHANGED), NOTE_BIB);
+  const changed = verifySection(quoting('wrochna2022', NOTE_CHANGED), WROCHNA_NOTE_BIB);
   assert.equal(changed.status, 2, changed.out);
   assert.deepEqual(changed.record.quotes.map((q) => q.verdict), ['NOT_FOUND'], changed.out);
 });
@@ -168,7 +164,7 @@ test('done\'s check of a humanized FINAL.md reads a work\'s arXiv ID from its ep
   // not reach the export because FINAL.md repeats it word for word.
   const root = mkdtempSync(join(tmpdir(), 'pensmith-pass3-arxiv-final-'));
   const bibPath = join(root, 'CITATIONS.bib');
-  writeFileSync(bibPath, NOTE_BIB);
+  writeFileSync(bibPath, WROCHNA_NOTE_BIB);
 
   const real = quoting('wrochna2022', NOTE_SAYS);
   assert.deepEqual(await reCheckFinalMd(real, real, bibPath), { passed: true, reason: '' });
