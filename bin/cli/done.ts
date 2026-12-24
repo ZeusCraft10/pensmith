@@ -31,7 +31,7 @@ import { runPass4, renderPass4Section, type Pass4Result } from '../lib/verify/pa
 import { runPass3 } from '../lib/verify/pass3.js';
 import { parseBibForPass1, readBibText, type Bib } from '../lib/verify/pass1.js';
 import { extractQuotes } from '../lib/quote-extractor.js';
-import { type Pass2Result, type Pass2Verdict } from '../lib/verify/pass2.js';
+import { claimPairs, type Pass2Result, type Pass2Verdict } from '../lib/verify/pass2.js';
 import { PLAGIARISM_SKIPS, QUOTATIONS_ONLY_NOTE, runPlagiarism, renderPlagiarismSection, searchedNothingForQuotations, type PlagiarismResult } from '../lib/plagiarism.js';
 import { decideGptzeroConsent, HONESTY_SKIPS, scoreHonesty, renderHonestyReport, renderHonestySkipped, type HonestySkip } from '../lib/honesty.js';
 import {
@@ -50,7 +50,7 @@ import {
 import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, projectRoot } from '../lib/paths.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
 import { exportBinding } from '../lib/gate-binding.js';
-import { currentCompileSha256 } from '../lib/compile-manifest.js';
+import { currentCompileSha256, readCompileManifest } from '../lib/compile-manifest.js';
 import { capturedByOf, recordApproval } from '../lib/approvals.js';
 import { resolveCitationStyle } from '../lib/citation-style.js';
 import { isPandocPresent } from '../lib/ecosystem-presence.js';
@@ -80,7 +80,7 @@ import { printableLine, quotations } from '../lib/verify/verdict-rows.js';
 export interface GateIssues {
   /** Pass-2 rows whose verdict is UNSUPPORTED. */
   unsupported: Pass2Result[];
-  /** Pass-2 claims no model judged (UNCLEAR): claim support is not checked for them, which is not clean. */
+  /** Pass-2 claims nobody judged (UNCLEAR): no model answered, or the section changed after verify. Claim support is not checked for them, which is not clean. */
   claimsUnjudged: number;
   /** Pass-4 paragraphs carrying at least one HIGH-confidence orphan claim. */
   orphanClaims: Pass4Result[];
@@ -124,7 +124,8 @@ export interface GateInputs {
  * Bucket the three advisory inputs into the DONE-09 gate issue set. Pure,
  * deterministic, never throws:
  *   - UNSUPPORTED  ← Pass2Result.verdict === 'UNSUPPORTED'
- *   - not judged   ← Pass2Result.verdict === 'UNCLEAR' (no model answered)
+ *   - not judged   ← Pass2Result.verdict === 'UNCLEAR' (no model answered, or
+ *                    the section changed after verify)
  *   - orphan       ← Pass4Result.orphanCount > 0
  *   - plagiarism   ← PlagiarismResult.matches.length > 0, a phrase not searched,
  *                    or nothing searched because the text is quotations
@@ -184,7 +185,7 @@ function writeGateSummary(issues: GateIssues): void {
   }
   if (issues.claimsUnjudged > 0) {
     process.stdout.write(
-      `  - ${unjudgedClaims(issues.claimsUnjudged)}: no model answered, so they do not show the claims are supported\n`,
+      `  - ${issues.claimsUnjudged} claim(s) Pass 2 could not judge (no model answered, or the section changed after verify), so they do not show the claims are supported\n`,
     );
   }
   if (issues.orphanClaims.length > 0) {
@@ -402,6 +403,24 @@ function parseSectionPass2(md: string, sectionName: string): Pass2Result[] {
   return out;
 }
 
+/** Why a claim of a section that changed after verify is not judged. */
+const CHANGED_AFTER_VERIFY = 'changed after verify; compile re-checked its citations and quotations, not its claims';
+
+/**
+ * The claims of a section's current DRAFT.md as claims nobody judged. Used for
+ * a section compile re-checked: it did so with Pass 1 and Pass 3 only, so the
+ * Pass-2 rows recorded by verify describe a text or a bibliography that has
+ * changed since, and what they say of support is not read. A draft that
+ * cannot be read counts as one claim (the export gate refuses it first).
+ */
+function changedSectionClaims(draftPath: string, entry: string): Pass2Result[] {
+  const draft = readFileOrNullSync(draftPath, 'utf8');
+  const pairs = draft === null
+    ? [{ citekey: '<unreadable>', claimSentence: `${entry}/DRAFT.md could not be read` }]
+    : claimPairs(draft);
+  return pairs.map((p) => ({ ...p, verdict: 'UNCLEAR', rationale: CHANGED_AFTER_VERIFY, evidence: '' }));
+}
+
 /**
  * The ## Pass-2 UNSUPPORTED and UNCLEAR rows of each section, as
  * Pass2Result[], for the export confirmation's UNSUPPORTED and not-judged
@@ -409,7 +428,9 @@ function parseSectionPass2(md: string, sectionName: string): Pass2Result[] {
  * part of the section's recorded verdicts (VERIFICATION.json), so deleting
  * rows from the rendered VERIFICATION.md hides nothing; a section with no
  * record is read from its VERIFICATION.md. A record that cannot be read gives
- * the fail-safe sentinel.
+ * the fail-safe sentinel. A section the compile manifest marks as re-checked
+ * (changed after verify) is not read from its record: each claim of its
+ * current draft is one that nobody judged.
  *
  * Defensive on I/O ONLY: a missing sections dir or an unreadable report is
  * SKIPPED (contributes nothing for that section) and never throws (a link out
@@ -425,8 +446,16 @@ export function readSectionPass2Issues(paperRoot: string): Pass2Result[] {
   const entries = outline.ok
     ? outline.outline.sections.map((s) => sectionFolderName(s.n, s.slug, paperRoot))
     : (readdirOrNullSync(sectionsDir) ?? []); // no sections dir → nothing to report
+  const manifest = readCompileManifest(paperRoot);
+  const reChecked = new Set(
+    manifest.ok ? manifest.manifest.sections.filter((s) => s.re_verified).map((s) => sectionFolderName(s.n, s.slug, paperRoot)) : [],
+  );
   const out: Pass2Result[] = [];
   for (const entry of entries) {
+    if (reChecked.has(entry)) {
+      out.push(...changedSectionClaims(join(sectionsDir, entry, 'DRAFT.md'), entry));
+      continue;
+    }
     const record = readVerificationRecord(join(sectionsDir, entry, 'VERIFICATION.json'));
     if (record.ok) {
       out.push(...parseSectionPass2(record.record.advisory_markdown, entry));
