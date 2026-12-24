@@ -57,7 +57,7 @@ same decision and redoes no work (no model call, no search, no audit).
      DRAFT.md as it is (exit 2).
    - `export` `export` runs every export check again on the same text and
      exports it; `cancel` exports nothing (exit 2). If the question has
-     changed since it was kept (a warning or a count it did not name), an
+     changed since it was kept (a warning or a count more or fewer than this run finds), an
      `export` answered under the old one is not taken: the question is asked
      again as it is now, with a new `ref` (with no terminal, `gate answer`
      exits 3 and prints it).

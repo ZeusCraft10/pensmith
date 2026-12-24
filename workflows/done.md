@@ -106,8 +106,8 @@ the question names it.
 6. **DONE-09 export-confirmation gate** (`runDoneGate`): collect the gate issue
    set — UNSUPPORTED Pass-2 rows (read from each section's recorded verdicts,
    FAIL SAFE on an unreadable record), the claims Pass 2 did not judge (no model
-   answered, or compile re-checked the section because it, its sources or
-   pensmith changed after verify: compile re-checks citations and quotations,
+   answered, or compile re-checked the section because it, its sources, an
+   acknowledgement or pensmith changed after verify: compile re-checks citations and quotations,
    not claims, so each claim of such a section counts as not judged and its
    recorded rows are not read), Pass-4 orphans, plagiarism hits, and what passed
    but must not look clean (the `warnings`: a quotation no source text could
@@ -127,7 +127,7 @@ the question names it.
    `issues.quotations_not_checked` counts the quotations no source text could
    check), exports nothing and exits 3. Running done again shows the same
    decision without auditing again, unless what the question says has changed
-   since it was kept (a warning or a count it did not name): it is then asked
+   since it was kept (a warning or a count more or fewer than this run finds): it is then asked
    again with the kept audit and a new `ref`, and an `export` answered under
    the old one is not taken.
    On exit 3, show the user the summary, the issues and every item of
