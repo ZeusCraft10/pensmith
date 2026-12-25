@@ -99,7 +99,7 @@ Where the label is read as a citation, `FABRICATED` says how to write the list s
 - **A reference** is in square brackets (`[@good]` is always a citation, as in Pandoc), in a table, or with a `[` right after it.
 - **A reference's paragraph** holds a `|` or a line that may be a table's rule, has an unclosed `[` before the reference, or has a bracket before it that a key follows right after its `]` (`[see]@good, p. 2]` is one citation to Pandoc).
 - **A label typed inside a citation bracket that cites another key** (`[see (@c1) and @islands]`) makes every use of that label in the section a citation, the marker too.
-- **The whole section** has a key in indented code, or in code or markup below a line of the next list, or a carriage return that ends no line.
+- **The whole section** has a key in indented code, or in code or markup below one of the lines listed next, or a carriage return that ends no line.
 
 Nothing at or below the first line that may open something Pandoc reads on past a blank line counts:
 
