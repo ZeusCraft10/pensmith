@@ -4618,7 +4618,7 @@ Three tasks added after the plan was written: R-verifier-7b and E2E-checker by t
 - **So do the layouts under a block that is not plain text or may stay open** (a comment, a rule, HTML, a list item, a fence).
 - **So does every layout after the first one that holds a `-` marker, a `:::` fence or a tag:** the scan stops there, so a second such block in a draft keeps the old reading (`1.` markers and `===` blocks do not stop it).
 - **So do the forms of R-compile-4's Carried that `READ_OTHERWISE` holds** (a lone `>`, a comment or `~~~` under text, a simple table's end rule, `IIII.` and others).
-- **Speed.** The last review's contrived 200 KB block (25,600 lines of `[x` under an empty bullet; 5.2 s) was fixed by the simplify commit: 213 ms here against 208 ms at db8c80b.
+- **Speed.** The last review's contrived 200 KB block (25,600 lines of `[x` under an empty bullet; 5.2 s) was fixed by the simplify commit, which scans it once: the join review timed `noteBodies` on it at 22 ms, against 4 ms at db8c80b and 4.1 s before the fix.
 - **The measurement covers generated drafts and is no proof.**
 
 ## Not planned
