@@ -2071,7 +2071,7 @@ function listedReadings(lines: readonly MdLine[]): Map<number, boolean> {
       : undefined;
     if (listed) {
       // Under the block, a `:` or `~` line makes the note's line a term. Under
-      // text the block may go on into an indented line: BASE's reading is kept.
+      // text the block may go on into an indented line: startsNote's reading is kept.
       let next = end;
       while (next < lines.length && BLANK_TEXT.test(lines[next]!.text)) next += 1;
       const rejects = listed.note ? /^[ \t]*[:~]/ : /^(?:[ \t]*[:~]| {4}| {0,3}\t)/;
