@@ -15,6 +15,7 @@ import {
   findQuotes,
   findRawCitations,
   findUnparseableCitations,
+  noteBodies,
   sentenceSpan,
   type Quote,
 } from '../bin/lib/citation-grammar.js';
@@ -727,4 +728,44 @@ test('raw identifiers: in a formula an address with a DOI in it is a typed citat
   assert.deepEqual(raws('A bound $link.springer.com/article/10.1234/x$ holds.').map(([k]) => k), ['doi']);
   assert.deepEqual(raws('A bound $a = https://link.springer.com/article/10.1234/x$ holds.').map(([k]) => k), ['doi']);
   assert.deepEqual(raws('A bound $doi.org/10.1234/x$ holds.').map(([k]) => k), ['doi']);
+});
+
+test('a line of list markers or quote marks set apart by spaces is read in time that grows with its length', () => {
+  const read = (read: (md: string) => unknown, unit: string, n: number, tail: string): number => {
+    const md = `Text [@a].\n\n${unit.repeat(n)}${tail}\n\nMore.\n`;
+    const t = performance.now();
+    read(md);
+    return performance.now() - t;
+  };
+  // A few repeats first, as many as show a reading that doubles with each one: it
+  // fails there, before a long line could hold the run for hours.
+  const cases: Array<[(md: string) => unknown, string, string, number]> = [
+    ...['  - ', '   - ', '  1. '].map((unit): [(md: string) => unknown, string, string, number] => [findQuotes, unit, '', 18]),
+    ...['-  ', '*  ', '+  ', '1.  '].map((unit): [(md: string) => unknown, string, string, number] => [findQuotes, unit, '', 28]),
+    ...['> ', ' > ', '>  '].map((unit): [(md: string) => unknown, string, string, number] => [noteBodies, unit, '[^x', 28]),
+  ];
+  for (const [fn, unit, tail, few] of cases) {
+    for (const [small, large] of [[few / 2, few], [2_000, 16_000]] as const) {
+      const first = read(fn, unit, small, tail);
+      const then = read(fn, unit, large, tail);
+      assert.ok(then < Math.max(1500, first * 24), `${fn.name} ${JSON.stringify(unit)} x${large}: ${Math.round(first)} ms, then ${Math.round(then)} ms`);
+    }
+  }
+});
+
+test('a pasted entry with a no-break space is read as the one with a space', () => {
+  const plain = raws('Results [1]Smith 2019.').map(([, raw]) => raw);
+  assert.deepEqual(plain, ['[1]']);
+  for (const md of [
+    'Results [1]Smith\u00a02019.',
+    'Results [1]Smith&nbsp;2019.',
+    'Results [1]Smith&#160;2019.',
+    'Results [1]Smith&#xA0;2019.',
+    'Results [1]Smith,&nbsp;2019.',
+    'Results [1]Smith&nbsp;and&nbsp;Lee 2019.',
+    'Results [1]Smith et&nbsp;al.&nbsp;2019.',
+    '[1]Smith&nbsp;2019',
+  ]) {
+    assert.deepEqual(raws(md).map(([, raw]) => raw), plain, JSON.stringify(md));
+  }
 });

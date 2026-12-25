@@ -2151,7 +2151,7 @@ export interface NoteBody {
 }
 
 // One mark of a block quote, and the space after it.
-const QUOTE_MARK_SRC = String.raw` {0,3}>[ ]?`;
+const QUOTE_MARK_SRC = String.raw` {0,3}>(?: |(?! ))`;
 // A footnote's definition at the margin of the text or in block quotes (one
 // in a list item is not read): the quote marks, then up to three spaces and
 // `[^label]:`.
@@ -3477,11 +3477,14 @@ const TAKES_A_WORK = /(?<![\p{L}\p{N}])(?:critiques?|reviews?|readings?|accounts
 // More words that take a work (`a study of Doe 2019`, `replicated for Doe
 // 2019`). A place or an event follows them too (`a study of Japan, 2018`), so
 // the name is read as a work and the escaped comma still says it is none.
-const MAY_TAKE_A_WORK = /(?<![\p{L}\p{N}])(?:findings?|stud(?:y|ies)|results?|works?|papers?|articles?|essays?|books?|chapters?|monographs?|thes[ei]s|dissertations?|reports?|reported|models?|frameworks?|theor(?:y|ies|ems?)|arguments?|claims?|conclusions?|comments?|commentar(?:y|ies)|rejoinders?|overviews?|synthes[ei]s|interpretations?|treatments?|approach(?:es)?|methods?|experiments?|estimates?|versions?|proposals?|hypothes[ei]s|derivations?|proofs?|conjectures?|algorithms?|taxonom(?:y|ies)|typolog(?:y|ies)|classifications?|formulations?|specifications?|replicated) (?:\p{Ll}+ly )?(?:\()?$/iu;
+const MAY_TAKE_A_WORK = /(?<![\p{L}\p{N}])(?:findings?|stud(?:y|ies)|results?|works?|papers?|articles?|essays?|books?|chapters?|monographs?|thes[ei]s|dissertations?|reports?|reported|models?|frameworks?|theor(?:y|ies|ems?)|arguments?|claims?|conclusions?|comments?|commentar(?:y|ies)|rejoinders?|overviews?|synthes[ei]s|interpretations?|treatments?|approach(?:es)?|methods?|experiments?|estimates?|versions?|proposals?|hypothes[ei]s|derivations?|proofs?|conjectures?|algorithms?|taxonom(?:y|ies)|typolog(?:y|ies)|classifications?|formulations?|specifications?|views?|ideas?|insights?|notions?|observations?|suggestions?|positions?|contributions?|definitions?|lemmas?|constructions?|techniques?|terminolog(?:y|ies)|notations?|logics?|assumptions?|intuitions?|replicated) (?:\p{Ll}+ly )?(?:\()?$/iu;
 const REPLICATED_FOR = /(?<![\p{L}\p{N}])(?:replications?|replicated|reproduced) (?:\p{Ll}+ly )?for (?:(?:the|a|an) )?$/iu;
 // `the Smith 2019 study` names a work by its author and year.
 const THE_BEFORE = /(?:^|[\s(\["'“‘—])the $/iu;
 const WORK_AFTER_YEAR = /^ ?(?:stud(?:y|ies)|papers?|articles?|books?|reports?|models?|experiments?)(?![\p{L}\p{N}])/iu;
+// A word after the year that names a work or a topic alike (`the PISA 2018
+// results`), so the name may be a work's and an escaped comma says it is none.
+const MAY_BE_WORK_AFTER_YEAR = /^ ?(?:results?|findings?|frameworks?|analys[ei]s|estimates?)(?![\p{L}\p{N}])/iu;
 const PART_VALUES = String.raw`\s*${PART_VALUE}(?:\s*(?:[-–—,&]|and|to)\s*${PART_VALUE})*(?:\s*ff?\.)?(?:\s*\([^()\n]{0,40}\))?,? $`;
 const A_YEAR = String.raw`(?:1[5-9]|20)\d\d[a-z]?(?!\p{N}|\.\d)`;
 const PARTS_BEFORE_OF: readonly RegExp[] = [
@@ -3516,9 +3519,9 @@ function wordsBefore(text: string, at: number): string {
   }
 }
 
-/** Whether a name between `before` and `after` is named as a work's: `the … study`. */
-function namesAStudy(before: string, after: string): boolean {
-  return THE_BEFORE.test(before.replace(MARKS, '')) && WORK_AFTER_YEAR.test(after.replace(MARKS, '').replace(/\s+/gu, ' '));
+/** Whether a name between `before` and `after` is named as a work's (`the … study`, by a word of `word`). */
+function namedBefore(before: string, after: string, word: RegExp): boolean {
+  return THE_BEFORE.test(before.replace(MARKS, '')) && word.test(after.replace(MARKS, '').replace(/\s+/gu, ' '));
 }
 
 /**
@@ -3693,8 +3696,8 @@ function bareWorks(gap: string, bare: RegExp, typed: boolean, carried: boolean):
     const by = workBefore(before);
     const carriesOn = joins(workEnd, start, AND_OF);
     const namesWork: boolean = WORK_SHAPED.test(read.slice(start, end)) || by === 'work' || valueFollows(end)
-      || (carriesOn && workNamed) || led(start) || namesAStudy(before, read.slice(end, end + WORDS_BEFORE));
-    const mayBeWork = !namesWork && (by === 'may' || carriesOn);
+      || (carriesOn && workNamed) || led(start) || namedBefore(before, read.slice(end, end + WORDS_BEFORE), WORK_AFTER_YEAR);
+    const mayBeWork = !namesWork && (by === 'may' || carriesOn || namedBefore(before, read.slice(end, end + WORDS_BEFORE), MAY_BE_WORK_AFTER_YEAR));
     if (!namesWork && !mayBeWork && (joins(topicEnd, start, JOINED_BY_AND) || (TOPIC_WORD.test(before) && !NAMED_WITH.test(before)))) {
       topicEnd = end;
       workEnd = -1;
@@ -3808,7 +3811,10 @@ const NAME_CHARACTER = String.raw`(?!${UNSPACED_SCRIPT})[\p{L}\p{Nd}]`;
 const FUNCTION_WORDS = 'and or as in to the of for on is are was were be that this these which who by with from at but also has have had it not than can may see a an we its if so when where while though although however';
 const WORD_AFTER_MARKER = String.raw`(?:(?:${FUNCTION_WORDS.split(' ').map((w) => `[${w[0]!.toUpperCase()}${w[0]}]${w.slice(1)}`).join('|')})(?![\p{L}\p{N}]|[-‐‑–][\p{L}\[])|\p{Lu}\.(?=\s|\p{Lu}\.))`;
 const CAPITALISED = String.raw`\p{Lu}[\p{L}\p{M}'’-]*`;
-const NAME_AND_YEAR = String.raw`${PARTICLE}${CAPITALISED}(?:[ \t]+(?:and|&|et[ \t]+al\.?|${PARTICLE}${CAPITALISED})){0,4}(?:,[ \t]*|[ \t]+)\(?(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`;
+// The space between the words of such an entry, a no-break one included, as
+// text pasted from a web page has.
+const ENTRY_SPACE = String.raw`(?:[ \t\u00a0]|&(?:nbsp|#160|#[xX]0*[aA]0);)`;
+const NAME_AND_YEAR = String.raw`${PARTICLE}${CAPITALISED}(?:${ENTRY_SPACE}+(?:and|&|et${ENTRY_SPACE}+al\.?|${PARTICLE}${CAPITALISED})){0,4}(?:,${ENTRY_SPACE}*|${ENTRY_SPACE}+)\(?(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`;
 const ENTRY_OPENS = String.raw`${CAPITALISED}(?:[ \t]+${CAPITALISED}){0,5}(?:[,.](?=\s)|[ \t]+(?:and|&)[ \t]+\p{Lu})`;
 const NUMBERS_IN_BRACKETS = String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])`;
 // A marker glued to a pasted entry's name and year. It is read after the lines
@@ -5698,11 +5704,11 @@ function quoteText(inner: string): string {
 
 // A block quote's `>`: after at most three spaces, or in a list item, after
 // its markers and indentation (`- > ...`, `1. > ...`, `    > ...`).
-const ITEM_MARKERS = String.raw`(?:[ \t]*(?:[-*+]|\(?(?:${ORDINAL})[.)])[ \t]+)`;
-const QUOTE_LINE = new RegExp(String.raw`^${ITEM_MARKERS}*[ \t]*> ?`);
+const ITEM_MARKER_AND_SPACE = String.raw`(?:(?:[-*+]|\(?(?:${ORDINAL})[.)])[ \t]+)`;
+const QUOTE_LINE = new RegExp(String.raw`^[ \t]*${ITEM_MARKER_AND_SPACE}*> ?`);
 // A line that leads with a list item's marker: a `>` line that does starts
 // that item's own block quote.
-const LEADS_WITH_ITEM_MARKER = new RegExp(String.raw`^${ITEM_MARKERS}`);
+const LEADS_WITH_ITEM_MARKER = new RegExp(String.raw`^[ \t]*${ITEM_MARKER_AND_SPACE}`);
 
 /**
  * Markdown block quotes: runs of `>` lines and the lines that continue them
