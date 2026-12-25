@@ -130,7 +130,7 @@ export async function runPass3(
     }
     if (q.ambiguousWith) {
       push('NOT_FOUND', `the sentence credits ${q.citekey} before this quotation and cites ${andList(q.ambiguousWith)} after it, with a ";", ` +
-        'a joining word, a comma, a dash, another quotation or a "[" left open at a blank line between, so pensmith cannot tell which of them it is from and checked it against ' +
+        'a joining word, a comma, a dash or another quotation between, so pensmith cannot tell which of them it is from and checked it against ' +
         'neither — cite its source right after the closing quote mark, as "…" [@key, p. N]');
       continue;
     }

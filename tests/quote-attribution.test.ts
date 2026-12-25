@@ -633,14 +633,19 @@ for (const [label, env] of LEGS) {
       assert.equal(v.status, 2, `${name}: ${v.out}`);
       assert.deepEqual(rows(v), [['islands', 'NOT_FOUND']], name);
     });
-    // The sentence credits one work and the bracket another: neither for sure, until the quotation is cited right after it.
+    // The sentence credits one work and the bracket another: it is checked against both, unless it is cited right after its closing mark.
     const two = verifySection(`# Introduction\n\nAs @wrochna2022 says, "${WROCHNA_SAYS}" [see\n\nalso @islands].\n`, BIB, env);
     assert.equal(two.status, 2, two.out);
-    assert.deepEqual(rows(two), [['wrochna2022', 'NOT_FOUND']], two.out);
-    assert.match(two.record.quotes[0]!.reason, /cites islands after it, .*a "\[" left open at a blank line .*cite its source right after the closing quote mark/);
+    assert.deepEqual(rows(two), [['wrochna2022', 'OK'], ['islands', 'NOT_FOUND']], two.out);
     const cited = verifySection(`# Introduction\n\nAs they say, "${WROCHNA_SAYS}" [@wrochna2022] [see\n\nalso @islands].\n`, BIB, env);
     assert.equal(cited.status, 0, cited.out);
     assert.deepEqual(rows(cited), [['wrochna2022', 'OK']], cited.out);
+  });
+
+  test(`verify ${label}: a block quotation keeps its source beside a raw format's text that cites another work`, tool, () => {
+    const v = verifySection(`# Introduction\n\n> ${FABRICATED_QUOTE} [@islands]\n\`\`\`{=latex}\n[@wrochna2022]\n\`\`\`\n`, BIB, env);
+    assert.equal(v.status, 2, v.out);
+    assert.ok(rows(v).some(([key, verdict]) => key === 'islands' && verdict === 'NOT_FOUND'), v.out);
   });
 
   test(`verify ${label}: a footnote mark is no word of the quotation it stands in where Pandoc surely reads the note`, tool, async () => {

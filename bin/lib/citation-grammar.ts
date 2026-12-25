@@ -1584,8 +1584,8 @@ function sureBlocks(ls: readonly MdLine[]): SureBlocks {
   return { limit, examples, markers, notes, failedFences, code };
 }
 
-/** What Pandoc does not read as prose in a draft. */
-interface Structure {
+/** What some readings of a draft's blocks agree is no prose. */
+interface Agreed {
   /** Code blocks and the inline code spans every reading agrees on. */
   code: Range[];
   /**
@@ -1593,13 +1593,23 @@ interface Structure {
    * splits its cells before Pandoc reads the math in them.
    */
   math: Range[];
-  /** The spans that may be tables (tableRanges). */
-  tables: Range[];
   /**
    * Code, math and markup (link destinations and titles, reference
    * definitions, autolinks and raw HTML), merged: where nothing is prose.
    */
   notProse: Range[];
+  /**
+   * Where nothing is prose in the reading that follows Pandoc's rules as
+   * the grammar models them, every code span included. Quote marks pair
+   * differently in it, so quotations are looked for in both.
+   */
+  pandocNotProse: Range[];
+}
+
+/** What Pandoc does not read as prose in a draft: what every reading of it agrees on. */
+interface Structure extends Agreed {
+  /** The spans that may be tables (tableRanges). */
+  tables: Range[];
   /**
    * The addresses links give (BlockScan's `links`), as every reading of the
    * blocks finds them together and outside code: a destination any reading
@@ -1608,18 +1618,12 @@ interface Structure {
    * more than once, and unordered: linkDestinations folds them.
    */
   links: Range[];
-  /**
-   * Where nothing is prose in the reading that follows Pandoc's rules as
-   * the grammar models them, every code span included. Quote marks pair
-   * differently in it, so quotations are looked for in both.
-   */
-  pandocNotProse: Range[];
   /** Fenced and indented code blocks in any reading of the blocks: where no heading is moved. */
   blockCode: Range[];
   /** The setext headings in the reading that follows Pandoc's rules: before the code and table filters of headingsOf. */
   headings: Heading[];
-  /** The code blocks of the readings in which a raw format's fence opens one (RAW_FORMAT_READINGS). */
-  rawFormatCode: Range[];
+  /** What the readings in which a raw format's fence opens a block (RAW_FORMAT_READINGS) agree on, in a draft that may hold one. */
+  rawFormats: Agreed | null;
   /** Where a block surely opens (sureBlocks). */
   sure: SureBlocks;
 }
@@ -1966,27 +1970,35 @@ function structureOf(md: string): Structure {
   let definitions: ((line: number) => boolean) | null = null;
   const continuesDefinitions = (line: number): boolean => (definitions ??= definitionBlocks(ls))(line);
   const read = (br: BlockReading): ReturnType<typeof readStructure> => readStructure(md, ls, br, continuesDefinitions);
-  const [first, ...rest] = readings.map(read);
+  const own = readings.map(read);
   const rawFormats = md.includes('{=') ? RAW_FORMAT_READINGS.map(read) : [];
   const tables = tableRanges(md);
-  // Math outside anything that may be a table (Structure.math).
-  const firstMath = first!.math.filter(([a, b]) => !tables.some(([x, y]) => a < y && b > x));
-  let { code, markup } = first!;
-  let math = firstMath;
-  for (const r of [...rest, ...rawFormats]) {
-    code = intersectRanges(code, r.code);
-    markup = intersectRanges(markup, r.markup);
-    math = intersectRanges(math, r.math);
-  }
   const sure = sureBlocks(ls);
-  code = mergeRanges([...code, ...sure.failedFences]);
-  const pandocNotProse = mergeRanges([...first!.pandocCode, ...first!.markup, ...firstMath, ...sure.failedFences]);
+  const agreed = (rs: ReadonlyArray<ReturnType<typeof read>>): Agreed => {
+    const [first, ...rest] = rs;
+    // Math outside anything that may be a table (Structure.math).
+    const firstMath = first!.math.filter(([a, b]) => !tables.some(([x, y]) => a < y && b > x));
+    let { code, markup } = first!;
+    let math = firstMath;
+    for (const r of rest) {
+      code = intersectRanges(code, r.code);
+      markup = intersectRanges(markup, r.markup);
+      math = intersectRanges(math, r.math);
+    }
+    code = mergeRanges([...code, ...sure.failedFences]);
+    return {
+      code, math,
+      notProse: mergeRanges([...code, ...markup, ...math]),
+      pandocNotProse: mergeRanges([...first!.pandocCode, ...first!.markup, ...firstMath, ...sure.failedFences]),
+    };
+  };
+  const all = agreed([...own, ...rawFormats]);
   // Unlike the rest, an address is kept when any reading finds it.
-  const links = [first!, ...rest, ...rawFormats].flatMap((r) => r.links).filter(([a]) => !inSorted(code, a));
-  const blockCode = mergeRanges([first!, ...rest].flatMap((r) => r.blockCode));
-  const rawFormatCode = mergeRanges(rawFormats.flatMap((r) => r.blockCode));
-  const notProse = mergeRanges([...code, ...markup, ...math]);
-  const s: Structure = { code, math, tables, notProse, links, pandocNotProse, blockCode, headings: first!.headings, rawFormatCode, sure };
+  const links = [...own, ...rawFormats].flatMap((r) => r.links).filter(([a]) => !inSorted(all.code, a));
+  const blockCode = mergeRanges(own.flatMap((r) => r.blockCode));
+  const s: Structure = {
+    ...all, tables, links, blockCode, headings: own[0]!.headings, rawFormats: rawFormats.length > 0 ? agreed(rawFormats) : null, sure,
+  };
   lastStructure = { md, s };
   return s;
 }
@@ -4475,7 +4487,7 @@ export function findRawCitations(
   opts: RawCitationOptions = {},
   quotedMarkers?: string[],
 ): RawCitation[] {
-  const { code, math, notProse, tables, rawFormatCode } = structureOf(md);
+  const { code, math, notProse, tables, rawFormats } = structureOf(md);
   const spans = cites.map(keySpans);
   const taken: Range[] = [...code, ...spans.flat()];
   // An address a character reference or an escape spells differently from
@@ -4505,12 +4517,13 @@ export function findRawCitations(
   // Where the source's own markers are: in a quotation, but for a block quote
   // that may be none. One that opens in a raw format's block, where a reader
   // that takes the format has no quotation, is followed to that block's end only.
+  const block = rawFormats?.code ?? [];
   let quoted: Range[] | null = null;
   const quotations = (): Range[] => findQuotes(md, cites)
     .filter((q) => q.kind === 'inline' || mayOpenBlockQuote(md, q.start, code))
     .map(({ start, end }): Range => {
-      const k = sortedIndex(rawFormatCode, start);
-      return [start, k < 0 ? end : Math.min(end, rawFormatCode[k]![1])];
+      const k = sortedIndex(block, start);
+      return [start, k < 0 ? end : Math.min(end, block[k]![1])];
     });
   const typedRows = readTypedCitations(md, {
     taken,
@@ -4669,8 +4682,7 @@ export interface Quote {
    * which of the two the quotation is from, so neither is its source (see
    * ambiguousCredit). Which works of each citation count as sources, a work a
    * bracket adds with a signal not among them, is the extractor's rule
-   * (sourceKeys in quote-extractor.ts), not this reader's. Set as well when a
-   * bracket left open at a blank line cites another work than the sentence.
+   * (sourceKeys in quote-extractor.ts), not this reader's.
    */
   rival?: Citation;
 }
@@ -5313,7 +5325,8 @@ function unsureStopBetween(md: string, from: number, to: number, cites: readonly
 export function findQuotes(md: string, cites: readonly Citation[] = findCitations(md)): Quote[] {
   // A span the grammar reads as prose may be code to Pandoc, and a quote mark
   // in it pairs with the next: a quotation either reading finds is checked.
-  const { notProse, pandocNotProse, math, tables } = structureOf(md);
+  const structure = structureOf(md);
+  const { math, tables, rawFormats } = structure;
   // Inline math ends a word where it ends, as in Pandoc, when a space or an
   // opening mark stands before it (after a letter it may be part of a
   // citation key, `@k$G$`), and it opens and closes on one line (a list item
@@ -5323,27 +5336,30 @@ export function findQuotes(md: string, cites: readonly Citation[] = findCitation
     .filter(([a, b]) => (a === 0 || CLEAN_BEFORE.test(md[a - 1]!)) && !/\n|\$\$/.test(md.slice(a, b)))
     .map(([, b]) => b));
   const breaks = paragraphBreaks(md);
-  const found = new Map<string, Quote>();
-  const readings = (sources: readonly Citation[]): Quote[] => {
-    const first = quotesIn(md, sources, notProse, mathEnds, tables, breaks);
-    return [...first, ...quotesIn(md, sources, pandocNotProse, mathEnds, tables, breaks, first)];
+  const readings = (sources: readonly Citation[], a: Agreed): Quote[] => {
+    const first = quotesIn(md, sources, a.notProse, mathEnds, tables, breaks);
+    return [...first, ...quotesIn(md, sources, a.pandocNotProse, mathEnds, tables, breaks, first)];
   };
-  for (const q of readings(cites)) if (!found.has(quoteId(q))) found.set(quoteId(q), q);
-  // A bracket left open at a blank line is no citation (clustersOf), but was
-  // typed for one. So the quotations are also read as if it were: one with no
-  // other source is checked against its works, and one that the two readings
-  // credit to different works is from neither for sure.
-  const leftOpen = clustersOf(md, notProse, true);
-  if (leftOpen.length > 0) {
-    const outside = cites.filter((c) => !leftOpen.some((o) => c.start >= o.start && c.end <= o.end));
-    for (const q of readings([...outside, ...leftOpen].sort((a, b) => a.start - b.start))) {
-      const known = found.get(quoteId(q));
-      if (!known) found.set(quoteId(q), q);
-      else if (known.citation === null) known.citation = q.citation;
-      else if (q.citation && q.citation !== known.citation) known.rival ??= q.citation;
-    }
+  const found = readings(cites, structure);
+  // A bracket left open at a blank line is text to Pandoc, but was typed for
+  // one citation (clustersOf), and a fence with a raw format opens a code block
+  // to a reader that takes the format. Where a draft holds either, its
+  // quotations are read that way too, and checked against each work that one of
+  // the readings credits.
+  const typed = rawFormats ?? structure;
+  const leftOpen = clustersOf(md, typed.notProse, true);
+  if (rawFormats || leftOpen.length > 0) {
+    const held = (c: Citation): boolean => inSorted(typed.notProse, c.start) || leftOpen.some((o) => c.start >= o.start && c.start < o.end);
+    found.push(...readings([...cites.filter((c) => !held(c)), ...leftOpen].sort((a, b) => a.start - b.start), typed));
   }
-  return [...found.values()].sort((a, b) => a.start - b.start);
+  const credited = new Set(found.filter((q) => q.citation).map(quoteId));
+  const keysOf = (c: Citation | null | undefined): string => c?.items.map((i) => i.key).join(' ') ?? '';
+  const out = new Map<string, Quote>();
+  for (const q of found) {
+    const id = `${quoteId(q)} ${keysOf(q.citation)}; ${keysOf(q.rival)}`;
+    if ((q.citation || !credited.has(quoteId(q))) && !out.has(id)) out.set(id, q);
+  }
+  return [...out.values()].sort((a, b) => a.start - b.start);
 }
 
 // What may stand right before an opening emphasis delimiter, or before math,
