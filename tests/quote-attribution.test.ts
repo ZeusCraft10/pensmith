@@ -20,6 +20,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FABRICATED_QUOTE, JSLIS_BIB, verifySection, verifySectionAsync, VISIBLE_ISLANDS_BIB, WROCHNA_NOTE_BIB, type VerifiedSection } from './lib/verify-cli.js';
 import { needsTool, pandocLegs } from './lib/export-fixture.js';
+import { findQuotes } from '../bin/lib/citation-grammar.js';
 import { bodiesOfText, NOTE_MARKS_KEPT, NOTE_MARKS_LEFT_OUT, NOTE_MARKS_PRINTED, type Form } from './lib/citation-text-forms.js';
 import { mapPool } from './lib/map-pool.js';
 
@@ -686,5 +687,81 @@ for (const [label, legEnv, tool] of LEGS) {
       assert.equal(v.status, 2, `${name}: ${v.out}`);
       assert.deepEqual(rows(v), [['islands', 'NOT_FOUND']], name);
     });
+  });
+}
+
+// A bare `-@key` cites a work with its author left out, and the `-` is part of
+// the citation: right after a quotation it takes the quotation, as `[-@key]`
+// does, from a work the sentence or the paragraph before names.
+
+/** Drafts that print `words` right before a `-@wrochna2022`, `[-@wrochna2022]` among them, under another work's name. */
+const beforeDashAt = (words: string): ReadonlyArray<readonly [string, string]> => [
+  ['after the closing mark', `See @islands words "${words}" -@wrochna2022.`],
+  ['after the closing mark with no space', `See @islands words "${words}"-@wrochna2022.`],
+  ['after a locator in parentheses', `See @islands words "${words}" (p. 1) -@wrochna2022.`],
+  ['in brackets', `See @islands words "${words}" [-@wrochna2022].`],
+  ['in an inline note', `See the note.[^x](@islands) words^["${words}" -@wrochna2022]`],
+  ['opening the paragraph after a block quotation', `As @islands argues:\n\n> ${words}\n\n-@wrochna2022 records this.`],
+];
+
+test('a -@key right after a quotation is the work it is attributed to', () => {
+  for (const [name, draft] of beforeDashAt(WROCHNA_SAYS)) {
+    assert.deepEqual(findQuotes(draft).map((q) => q.citation?.items.map((i) => i.key)), [['wrochna2022']], name);
+  }
+  // After words of its own the citation is not the quotation's.
+  assert.equal(findQuotes(`See @islands words "${WROCHNA_SAYS}" and -@wrochna2022.`)[0]!.citation?.items[0]!.key, 'islands');
+});
+
+for (const [leg, env, tool] of pandocLegs(needsTool('pandoc'))) {
+  test(`verify ${leg}: a quotation before -@key is checked against that work, not one named earlier`, tool, async () => {
+    for (const [words, verdict, status] of [[ISLANDS_SAYS, 'NOT_FOUND', 2], [WROCHNA_SAYS, 'OK', 0]] as const) {
+      await mapPool(beforeDashAt(words), 3, async ([name, draft]) => {
+        const v = await verifySectionAsync(`# Introduction\n\n${draft}\n`, BIB, env());
+        assert.equal(v.status, status, `${name}: ${v.out}`);
+        assert.deepEqual(rows(v), [['wrochna2022', verdict]], `${name}: ${v.out}`);
+      });
+    }
+  });
+}
+
+// A citation that opens a parenthesis right after a quotation is printed beside
+// it, as one in square brackets is, though a short parenthesis there is
+// otherwise read past as a page note or an aside.
+
+/** Drafts that print `words` right before a parenthesis `@wrochna2022` opens, under another work's name. */
+const beforeParenthesis = (words: string): ReadonlyArray<readonly [string, string]> => [
+  ['(@key)', `See @islands words "${words}" (@wrochna2022).`],
+  ['(-@key)', `See @islands words "${words}" (-@wrochna2022).`],
+  ['(@key, p. 1)', `See @islands words "${words}" (@wrochna2022, p. 1).`],
+  ['(@key [p. 1])', `See @islands words "${words}" (@wrochna2022 [p. 1]).`],
+  ['([@key])', `See @islands words "${words}" ([@wrochna2022]).`],
+  ['a long parenthesis', `See @islands words "${words}" (@wrochna2022, in the remarks that close the first section of the note).`],
+  ['after a page in parentheses', `See @islands words "${words}" (p. 1) (@wrochna2022).`],
+  ['after a stop inside the marks', `See @islands words "${words}." (@wrochna2022)`],
+  ['in an inline note', `See the note.[^x](@islands) words^["${words}" (@wrochna2022)]`],
+  ['opening the paragraph after a block quotation', `As @islands argues:\n\n> ${words}\n\n(@wrochna2022, p. 1)`],
+];
+
+const attributedTo = (md: string): string[][] => findQuotes(md).map((q) => q.citation?.items.map((i) => i.key) ?? []);
+
+test('a citation that opens a parenthesis right after a quotation is the work it is attributed to', () => {
+  for (const [name, draft] of beforeParenthesis(WROCHNA_SAYS)) assert.deepEqual(attributedTo(draft), [['wrochna2022']], name);
+  // A citation that follows the parenthesis keeps the quotation, and one that does not open it is not right after it.
+  for (const [after, key] of [
+    [' (@wrochna2022) [@c]', 'c'], [' (p. 4) [@c]', 'c'], [' (see @wrochna2022)', 'islands'], [', as @wrochna2022 notes', 'islands'],
+  ] as const) {
+    assert.deepEqual(attributedTo(`See @islands words "${WROCHNA_SAYS}"${after}.`), [[key]], after);
+  }
+});
+
+for (const [leg, env, tool] of pandocLegs(needsTool('pandoc'))) {
+  test(`verify ${leg}: a quotation before (@key) is checked against that work, not one named earlier`, tool, async () => {
+    for (const [words, verdict, status] of [[ISLANDS_SAYS, 'NOT_FOUND', 2], [WROCHNA_SAYS, 'OK', 0]] as const) {
+      await mapPool(beforeParenthesis(words), 3, async ([name, draft]) => {
+        const v = await verifySectionAsync(`# Introduction\n\n${draft}\n`, BIB, env());
+        assert.equal(v.status, status, `${name}: ${v.out}`);
+        assert.deepEqual(rows(v), [['wrochna2022', verdict]], `${name}: ${v.out}`);
+      });
+    }
   });
 }

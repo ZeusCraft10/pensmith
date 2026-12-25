@@ -5785,6 +5785,29 @@ function blockQuoteSpans(md: string, notProse: (i: number) => boolean): Array<{ 
   return out;
 }
 
+/**
+ * The citation typed at `at`, right where a quotation's work may stand. A bare
+ * `-@key` begins at its `@` here: the `-` is its own, and leaves the author out,
+ * as in `[-@key]`. A dash of another kind is no part of one.
+ */
+function citationAt(md: string, cites: readonly Citation[], at: number): Citation | undefined {
+  const bare = md[at] === '-' && md[at + 1] === '@';
+  return cites.find((c) => c.start === at || (bare && c.start === at + 1));
+}
+
+/**
+ * The citation that opens the parenthesis at `at`: `(@b)`, `(-@b, p. 4)`,
+ * `(@b [p. 4])`. Pandoc prints it where the parenthesis stands, so it is the
+ * work named there, however short or long the parenthesis is. `(see @b)` opens
+ * with words, and none opens it.
+ */
+function openingParenthesis(md: string, cites: readonly Citation[], at: number): Citation | undefined {
+  if (md[at] !== '(') return undefined;
+  let i = at + 1;
+  while (/\s/.test(md[i] ?? '')) i += 1;
+  return citationAt(md, cites, i);
+}
+
 /** The citation a block quotation is attributed to. */
 function blockAttribution(
   md: string,
@@ -5798,7 +5821,7 @@ function blockAttribution(
   if (inside.length > 0) return inside.at(-1)!;
   // A citation that opens the next paragraph: `[@key, p. 4]` on its own line.
   const next = end + (/^\s*/.exec(md.slice(end))?.[0].length ?? 0);
-  const opening = cites.find((c) => c.start === next);
+  const opening = citationAt(md, cites, next) ?? openingParenthesis(md, cites, next);
   if (opening) return opening;
   // The paragraph before introduces it: `As @key argues:`.
   const before = md.slice(0, start).replace(/\s+$/, '');
@@ -5816,7 +5839,9 @@ function blockAttribution(
 // the opening one.
 const SHORT_PAREN = String.raw`\([^()\n]{0,40}\)`;
 // What may stand between a quotation's closing mark and the citation it takes.
-const AFTER_MARK = new RegExp(String.raw`^[\s,.;:*_~]*(?:${SHORT_PAREN}[\s,.;:]*)?`);
+const MARKS_AFTER = String.raw`^[\s,.;:*_~]*`;
+const BEFORE_PAREN = new RegExp(MARKS_AFTER);
+const AFTER_MARK = new RegExp(String.raw`${MARKS_AFTER}(?:${SHORT_PAREN}[\s,.;:]*)?`);
 const SHORT_PARENS = new RegExp(SHORT_PAREN, 'g');
 
 /**
@@ -5833,9 +5858,14 @@ function inlineAttribution(
   quotes: readonly Quote[],
 ): { citation: Citation | null; rival?: Citation } {
   // Right after the closing mark: `"..." [@key, p. 4]`, `"...," [@key]`,
-  // `"..." (p. 4) [@key]`, `*"..."* [@key]`.
-  const tail = AFTER_MARK.exec(md.slice(end))?.[0] ?? '';
-  const direct = cites.find((c) => c.start === end + tail.length);
+  // `"..." (p. 4) [@key]`, `*"..."* [@key]`, `"..." -@key`. Where none starts
+  // there, one that opens a parenthesis there does, before the page note or
+  // after it: `"..." (@key)`, `"..." (p. 4) (@key, ch. 2)`.
+  const rest = md.slice(end);
+  const after = end + (AFTER_MARK.exec(rest)?.[0].length ?? 0);
+  const direct = citationAt(md, cites, after)
+    ?? openingParenthesis(md, cites, end + (BEFORE_PAREN.exec(rest)?.[0].length ?? 0))
+    ?? openingParenthesis(md, cites, after);
   if (direct) return { citation: direct };
   const inner = cites.filter((c) => c.start > start && c.end <= end);
   if (inner.length > 0) return { citation: inner.at(-1)! };
