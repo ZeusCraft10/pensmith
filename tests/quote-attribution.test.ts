@@ -19,7 +19,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FABRICATED_QUOTE, JSLIS_BIB, verifySection, verifySectionAsync, VISIBLE_ISLANDS_BIB, WROCHNA_NOTE_BIB, type VerifiedSection } from './lib/verify-cli.js';
-import { needsTool, pathWithoutPandoc } from './lib/export-fixture.js';
+import { needsTool, pandocLegs } from './lib/export-fixture.js';
 import { bodiesOfText, NOTE_MARKS_KEPT, NOTE_MARKS_LEFT_OUT, NOTE_MARKS_PRINTED, type Form } from './lib/citation-text-forms.js';
 import { mapPool } from './lib/map-pool.js';
 
@@ -584,10 +584,10 @@ function ambiguousAfter(draft: string): Case {
   return { draft, expect: ['islands:NOT_FOUND', 'islands:NOT_FOUND'], reason: AMBIGUOUS_REASON };
 }
 
-const LEGS = [['without Pandoc', { PATH: pathWithoutPandoc() }], ['with Pandoc', {}]] as const;
+const LEGS = pandocLegs(needsTool('pandoc'));
 
-for (const [label, env] of LEGS) {
-  const tool = label === 'with Pandoc' ? needsTool('pandoc') : {};
+for (const [label, legEnv, tool] of LEGS) {
+  const env = legEnv();
   test(`verify ${label}: a quotation is checked against the work its own sentence credits, wherever a sentence ends before it`, tool, () => {
     verifyCases(NEW_SENTENCE, env);
   });

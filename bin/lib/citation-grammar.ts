@@ -184,8 +184,8 @@ function inRanges(rs: ReadonlyArray<readonly [number, number]>, i: number): bool
   return rs.some(([a, b]) => i >= a && i < b);
 }
 
-/** The index of the one of `rs`, sorted by start and not overlapping, that `i` falls inside; -1 if none. */
-function sortedIndex(rs: ReadonlyArray<readonly [number, number]>, i: number): number {
+/** The index of the first of `rs`, sorted by start and not overlapping, that ends after `i`; `rs.length` if none does. */
+function firstEndingAfter(rs: ReadonlyArray<readonly [number, number]>, i: number): number {
   let lo = 0;
   let hi = rs.length;
   while (lo < hi) {
@@ -193,7 +193,13 @@ function sortedIndex(rs: ReadonlyArray<readonly [number, number]>, i: number): n
     if (rs[mid]![1] <= i) lo = mid + 1;
     else hi = mid;
   }
-  return lo < rs.length && rs[lo]![0] <= i ? lo : -1;
+  return lo;
+}
+
+/** The index of the one of `rs`, sorted by start and not overlapping, that `i` falls inside; -1 if none. */
+function sortedIndex(rs: ReadonlyArray<readonly [number, number]>, i: number): number {
+  const k = firstEndingAfter(rs, i);
+  return k < rs.length && rs[k]![0] <= i ? k : -1;
 }
 
 /** Whether `i` falls inside one of `rs`, sorted by start and not overlapping. */
@@ -1389,9 +1395,12 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
   return out;
 }
 
+// What may stand before a line's own text in a quote or a list item: the
+// marks of its containers and the space between them.
+const CONTAINER_MARKS = String.raw`(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*`;
 // A line that opens with a fence's run, in a list item or a quote too, up to
 // its info string; and the first name in one that is no info string.
-const ANY_FENCE = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*(`{3,}(?!`)(?=[^`]*$)|~{3,}(?!~))(.*)$/;
+const ANY_FENCE = new RegExp(String.raw`^${CONTAINER_MARKS}(\x60{3,}(?!\x60)(?=[^\x60]*$)|~{3,}(?!~))(.*)$`);
 const FENCE_LANGUAGE = /[\p{L}][\p{L}\p{N}_+#-]*/u;
 
 /**
@@ -1477,7 +1486,8 @@ const EMPTY_NOTE = /\[\^\S+\]:[ \t]*$/;
 // metadata block do, inside a list item or a quote too: where text follows
 // right under it, the rows may run on over blank lines. A line that starts
 // with a word is text (`the first --`), and one with a bar is a pipe table's.
-const DASHES_END = /(?:^|[^\p{L}\p{N}])-+[ \t]*$/u;
+// Only the last dash or two are matched, so a long run is read once.
+const DASHES_END = /(?:(?:^|[^\p{L}\p{N}-])-|--)[ \t]*$/u;
 const STARTS_WITH_WORD = /^[ \t]*\p{L}{2,}[ ,;]/u;
 // What surely ends on the line it stands on: a comment, a tag, and an address
 // in angle brackets. None may hold a `<`, so each is whole however the line
@@ -1714,6 +1724,8 @@ const BLOCK_READINGS: readonly BlockReading[] = [
   { rawBlocks: false, closerIndented: false, tildeInterrupts: true, rawFormats: false },
 ];
 const RAW_FORMAT_READINGS: readonly BlockReading[] = BLOCK_READINGS.map((br) => ({ ...br, rawFormats: true }));
+// Those read otherwise than BLOCK_READINGS only where a raw format follows a fence's run.
+const RAW_FORMAT_AFTER_RUN = /(?:\x60{3}|~{3})[ \t]*\{=/;
 
 /**
  * A list item, a definition or a note a line opens: the column of its
@@ -2023,7 +2035,7 @@ function structureOf(md: string): Structure {
   const continuesDefinitions = (line: number): boolean => (definitions ??= definitionBlocks(ls))(line);
   const read = (br: BlockReading): ReturnType<typeof readStructure> => readStructure(md, ls, br, continuesDefinitions);
   const own = readings.map(read);
-  const rawFormats = md.includes('{=') ? RAW_FORMAT_READINGS.map(read) : [];
+  const rawFormats = !md.includes('{=') ? [] : RAW_FORMAT_AFTER_RUN.test(md) ? RAW_FORMAT_READINGS.map(read) : own;
   const tables = tableRanges(md);
   const agreed = (rs: ReadonlyArray<ReturnType<typeof read>>): Agreed => {
     const [first, ...rest] = rs;
@@ -2549,8 +2561,8 @@ function mayBeInBrackets(p: Paragraph, at: number): boolean {
 
 /** Whether `md` writes `key` as an example list's marker at the start of a line, wherever the line stands: `(@good) ...`, `@good. ...`. */
 export function writtenAsExample(md: string, key: string): boolean {
-  const label = key.replace(/[^\p{L}\p{N}]/gu, '\\$&');
-  return new RegExp(String.raw`^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*(?:\(@${label}\)|@${label}[.)])(?=\s|$)`, 'm').test(md);
+  const label = escapeRe(key);
+  return new RegExp(String.raw`^${CONTAINER_MARKS}(?:\(@${label}\)|@${label}[.)])(?=\s|$)`, 'm').test(md);
 }
 
 // What surely ends a key right after it: nothing, or a character that neither
@@ -2588,7 +2600,7 @@ function exampleLabelsAt(md: string, keys: ReturnType<typeof keysAt>): ReadonlyS
  * example list's label is none (exampleLabelsAt).
  */
 export function findCitations(md: string): Citation[] {
-  return citationsIn(md, exampleLabelsAt);
+  return citationsIn(md, true);
 }
 
 /**
@@ -2597,7 +2609,7 @@ export function findCitations(md: string): Citation[] {
  * example list opens in them, so a key at their start is a citation.
  */
 export function citationsInFragment(text: string): Citation[] {
-  return citationsIn(text, () => new Set());
+  return citationsIn(text, false);
 }
 
 /**
@@ -2620,15 +2632,15 @@ function clustersOf(md: string, skip: readonly Range[]): { clusters: Citation[];
   return { clusters, leftOpen };
 }
 
-/** findCitations, but for the narrative keys whose `@` stands where `except` says. */
-function citationsIn(md: string, except: (md: string, keys: ReturnType<typeof keysAt>) => ReadonlySet<number>): Citation[] {
+/** findCitations, taking an example list's label for no citation only where `examples`. */
+function citationsIn(md: string, examples: boolean): Citation[] {
   const { notProse: skip, sure } = structureOf(md);
   const { clusters: out, leftOpen } = clustersOf(md, skip);
   const claimed = out.map(({ start, end }): Range => [start, end]);
 
   // Narrative citations: `@key`, optionally followed by ` [locator]`.
   const keys = keysAt(md, skip);
-  const labels = except(md, keys);
+  const labels = examples ? exampleLabelsAt(md, keys) : new Set<number>();
   for (const { start, end: keyEnd, key } of keys) {
     if (labels.has(start) || inRanges(claimed, start)) continue;
     let end = keyEnd;
@@ -3357,7 +3369,7 @@ const PARTS_BEFORE_OF: readonly RegExp[] = [
 const AND_OF = /^\s*(?:,\s*)?and\s+(?:of|on)(?:\s+(?:the|a|an))?\s+$/iu;
 // The leads that introduce a work. One in the same clause before a name keeps
 // it a citation, whatever stands between them (`see on Smith, 2019`).
-const CITING_LEAD = /(?<![\p{L}\p{N}])(?:see|cf\.?|also|e\.g\.|i\.e\.|compare|contra|cited\s+in|quoted\s+in)(?![\p{L}\p{N}])/giu;
+const CITING_LEAD = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${SIGNAL_WORDS}|cf|i\.e\.|compare|contra|cited\s+in|quoted\s+in)(?![\p{L}\p{N}])`, 'giu');
 // A lead just before a citation, which leads the names inside it (`see [@k, on
 // Smith 2019]`).
 const LEAD_BEFORE = new RegExp(String.raw`(?:${CITING_LEAD.source})[,:*_]*\s*(?:\(\s*)?$`, 'iu');
@@ -3548,14 +3560,14 @@ function bareWorks(gap: string, bare: RegExp, typed: boolean, carried: boolean):
     }
     topicEnd = -1;
     workEnd = namesWork ? end : -1;
-    if (!namesWork && printed !== null && inRange(printed.commas, start, end)) continue;
+    if (!namesWork && printed !== null && hasPointWithin(printed.commas, start, end)) continue;
     out.push({ start: printed?.from[start] ?? start, end: printed?.to[end - 1] ?? end, namesWork });
   }
   return { works: out, open: led(read.length) };
 }
 
 /** Whether ascending `a` holds a value from `from` up to, not with, `to`. */
-function inRange(a: readonly number[], from: number, to: number): boolean {
+function hasPointWithin(a: readonly number[], from: number, to: number): boolean {
   const v = a[upperBound(a, from - 1)];
   return v !== undefined && v < to;
 }
@@ -4432,18 +4444,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   // The spans a row may not overlap, sorted, none overlapping another: a long
   // note has thousands of rows, each looked up and put in its place.
   const taken = mergeRanges(r.taken);
-  // The first of them that ends after `a`.
-  const after = (a: number): number => {
-    let lo = 0;
-    let hi = taken.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (taken[mid]![1] <= a) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
-  const overlaps = (a: number, b: number): boolean => (taken[after(a)]?.[0] ?? b) < b;
+  const overlaps = (a: number, b: number): boolean => (taken[firstEndingAfter(taken, a)]?.[0] ?? b) < b;
   const out: RawCitation[] = [];
   // `whole`: an entry read as its whole line, whatever formulas, code or
   // inline elements it holds.
@@ -4471,7 +4472,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       ...(opts.bare ? { bare: true as const } : {}),
       ...(opts.namesWork ? { namesWork: true as const } : {}),
     });
-    taken.splice(after(start), 0, [start, end]);
+    taken.splice(firstEndingAfter(taken, start), 0, [start, end]);
   };
   for (const p of patterns.raw) {
     for (const m of text.matchAll(p.re)) {
@@ -5503,6 +5504,28 @@ function noteMarksOf(md: string): Array<{ start: number; end: number; labels: st
   return out;
 }
 
+/** A draft as its quotations are read with the footnote marks they leave out. */
+interface NotedDraft {
+  /** The draft with each of those marks as MARK_LEFT_OUT, as long as it was. */
+  worded: string;
+  /** The labels of the marks from `a` to `b`, where there are any. */
+  notesIn: (a: number, b: number) => Pick<Quote, 'notes'>;
+}
+
+/** `md` with the marks noteMarksOf finds in it. */
+function notedDraft(md: string): NotedDraft {
+  const marks = noteMarksOf(md);
+  const markStarts = marks.map((m) => m.start);
+  let worded = '';
+  for (const m of marks) worded += md.slice(worded.length, m.start) + MARK_LEFT_OUT.repeat(m.end - m.start);
+  worded += md.slice(worded.length);
+  const notesIn = (a: number, b: number): Pick<Quote, 'notes'> => {
+    const notes = marks.slice(upperBound(markStarts, a - 1), upperBound(markStarts, b - 1)).flatMap((m) => m.labels);
+    return notes.length > 0 ? { notes } : {};
+  };
+  return { worded, notesIn };
+}
+
 /**
  * The words of a quotation, typed as `inner`, as Pandoc prints them, so that
  * Pass 3 compares what the reader sees ("Horton&rsquo;s" is "Horton’s", and
@@ -5751,9 +5774,10 @@ export function findQuotes(md: string, cites: readonly Citation[] = findCitation
     .filter(([a, b]) => (a === 0 || CLEAN_BEFORE.test(md[a - 1]!)) && !/\n|\$\$/.test(md.slice(a, b)))
     .map(([, b]) => b));
   const breaks = paragraphBreaks(md);
+  const noted = notedDraft(md);
   const readings = (sources: readonly Citation[], a: Agreed): Quote[] => {
-    const first = quotesIn(md, sources, a.notProse, mathEnds, tables, breaks);
-    return [...first, ...quotesIn(md, sources, a.pandocNotProse, mathEnds, tables, breaks, first)];
+    const first = quotesIn(md, noted, sources, a.notProse, mathEnds, tables, breaks);
+    return [...first, ...quotesIn(md, noted, sources, a.pandocNotProse, mathEnds, tables, breaks, first)];
   };
   const found = readings(cites, structure);
   // A bracket left open at a blank line is text to Pandoc, but was typed for
@@ -5926,6 +5950,7 @@ const quoteId = (q: Quote): string => `${q.kind}:${q.start}:${q.end}`;
  */
 function quotesIn(
   md: string,
+  { worded, notesIn }: NotedDraft,
   cites: readonly Citation[],
   skip: readonly Range[],
   mathEnds: ReadonlySet<number>,
@@ -5938,18 +5963,6 @@ function quotesIn(
   const out: Quote[] = [];
   // The quotations outside any citation, whose sentence tells their work.
   const unattributed: Quote[] = [];
-
-  // The draft with each footnote mark a quotation leaves out as MARK_LEFT_OUT,
-  // as long as it was, and the labels of those from `a` to `b`.
-  const marks = noteMarksOf(md);
-  const markStarts = marks.map((m) => m.start);
-  let worded = '';
-  for (const m of marks) worded += md.slice(worded.length, m.start) + MARK_LEFT_OUT.repeat(m.end - m.start);
-  worded += md.slice(worded.length);
-  const notesIn = (a: number, b: number): Pick<Quote, 'notes'> => {
-    const notes = marks.slice(upperBound(markStarts, a - 1), upperBound(markStarts, b - 1)).flatMap((m) => m.labels);
-    return notes.length > 0 ? { notes } : {};
-  };
   const blocks = blockQuoteSpans(worded, notProse);
   for (const b of blocks) {
     if (found.has(`block:${b.start}:${b.end}`)) continue;

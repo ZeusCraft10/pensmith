@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
+import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { computeDraftHash } from '../../bin/lib/draft-hash.js';
 import { paperGatesDir } from '../../bin/lib/paths.js';
@@ -152,6 +153,16 @@ export interface CliRunOptions {
   timeoutMs?: number;
 }
 
+/** What runCli sets over the caller's environment: no key and no model, on the recorded registry answers. */
+export const CLI_ON_CASSETTES: Readonly<Record<string, string | undefined>> = {
+  ANTHROPIC_API_KEY: undefined,
+  OPENAI_API_KEY: undefined,
+  GPTZERO_API_KEY: undefined,
+  PENSMITH_NO_LLM: '1',
+  PENSMITH_OFFLINE: undefined,
+  PENSMITH_TEST_CASSETTES: '1',
+};
+
 /**
  * Run the real CLI in `cwd` with its own HOME and data folders, no model, on
  * the recorded registry answers (tests/fixtures/cassettes): done checks every
@@ -161,17 +172,7 @@ export interface CliRunOptions {
  * that say so, whatever shell the test is run from).
  */
 export function runCli(args: string[], cwd: string, extraEnv: Record<string, string> = {}, opts: CliRunOptions = {}): CliRun {
-  const env = isolatedCliEnv(
-    {
-      ANTHROPIC_API_KEY: undefined,
-      OPENAI_API_KEY: undefined,
-      GPTZERO_API_KEY: undefined,
-      PENSMITH_NO_LLM: '1',
-      PENSMITH_OFFLINE: undefined,
-      PENSMITH_TEST_CASSETTES: '1',
-    },
-    'pensmith-export-home-',
-  );
+  const env = isolatedCliEnv(CLI_ON_CASSETTES, 'pensmith-export-home-');
   const home = env['HOME']!;
   env['USERPROFILE'] = home;
   Object.assign(env, extraEnv);
@@ -301,4 +302,22 @@ export function fakePandocPath(body: string, { readsJson = true } = {}): string 
  */
 export function pathWithoutPandoc(): string {
   return mkdtempSync(join(tmpdir(), 'pensmith-no-pandoc-'));
+}
+
+/**
+ * The two readings a test of a typed text runs in, each with its name, what
+ * it adds to the environment and its test options: without Pandoc (a PATH
+ * that has none) and with it. `pandoc` is the test file's own
+ * needsTool('pandoc'), written there, where the export lane's guard looks.
+ */
+export function pandocLegs(pandoc: { skip: string | false }): ReadonlyArray<readonly [string, () => Record<string, string>, { skip?: string | false }]> {
+  return [['without Pandoc', () => ({ PATH: pathWithoutPandoc() }), {}], ['with Pandoc', () => ({}), pandoc]];
+}
+
+/** A registrar of a test in both readings (pandocLegs), named `name, <reading>`. */
+export function inBothReadings(pandoc: { skip: string | false }): (name: string, body: (env: Record<string, string>) => void | Promise<void>) => void {
+  const legs = pandocLegs(pandoc);
+  return (name, body) => {
+    for (const [leg, env, opts] of legs) test(`${name}, ${leg}`, opts, () => body(env()));
+  };
 }

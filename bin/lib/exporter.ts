@@ -37,7 +37,7 @@ import JSZip from 'jszip';
 import { PDFDict, PDFDocument, PDFName, PDFRef, PDFStream } from 'pdf-lib';
 import { cslFilePath, renderCitationsInDocument, SUPPORTED_STYLES, type RenderedCitations } from './citations.js';
 import { atomicRename, atomicWriteFile, ensureDir, makeTempDir, readdirGuarded, readFileGuarded, removePath, type AtomicWriteOptions } from './atomic-write.js';
-import { citedKeys, codeRanges, exportCitations, findCitations, headingsOf, inSorted, mdLines, noteBodies, type Citation, type NoteBody } from './citation-grammar.js';
+import { citedKeys, codeRanges, ESCAPED_PUNCT, exportCitations, findCitations, headingsOf, inSorted, mdLines, noteBodies, type Citation, type NoteBody } from './citation-grammar.js';
 import { cslHtmlToLatex, cslHtmlToMarkdown, escapeLatexText } from './csl-html.js';
 import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, type CslEntry } from './export-bib.js';
 import { isPandocPresent, isPdfEnginePresent, programToRun, relativeEntryReason, relativeEntryRemedy, relativePathProgram } from './ecosystem-presence.js';
@@ -500,7 +500,7 @@ function renderMarkdown(doc: OfflineDoc): string {
 }
 
 // A code span, which holds no escape, or a backslash escape of punctuation.
-const HEADING_ESCAPE = /(`+[^`]*`+)|\\([!-/:-@[-`{-~])/g;
+const HEADING_ESCAPE = new RegExp(`(\\x60+[^\\x60]*\\x60+)|${ESCAPED_PUNCT.source}`, 'g');
 
 /**
  * The offline Markdown→LaTeX writer, used when Pandoc is not installed. It

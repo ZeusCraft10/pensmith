@@ -114,9 +114,9 @@ export function sectionSlugOrWhy(
   let list = outline;
   let why = unusable;
   if (list === undefined) {
-    const read = readOutline(paperRoot ?? projectRoot());
-    list = checkedList(read);
-    why = () => unusableOutlineWhy(read);
+    const once = outlineReadOnce(paperRoot ?? projectRoot());
+    list = once();
+    why = once.unusable;
   }
   if (list === null) {
     if (explicit !== null) return { slug: explicit };

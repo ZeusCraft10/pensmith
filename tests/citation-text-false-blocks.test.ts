@@ -13,7 +13,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { citedKeys, findCitations, findRawCitations } from '../bin/lib/citation-grammar.js';
-import { needsTool, pathWithoutPandoc } from './lib/export-fixture.js';
+import { needsTool, pandocLegs } from './lib/export-fixture.js';
 import { mapPool } from './lib/map-pool.js';
 import { citationRow, citationVerdicts, rawKeys, verificationMd, verifySection, verifySectionAsync, VISIBLE_ISLANDS_BIB } from './lib/verify-cli.js';
 import {
@@ -22,7 +22,7 @@ import {
 } from './lib/citation-text-forms.js';
 
 const BIB = VISIBLE_ISLANDS_BIB('islands');
-const LEGS = [['without Pandoc', () => ({ PATH: pathWithoutPandoc() }), {}], ['with Pandoc', () => ({}), needsTool('pandoc')]] as const;
+const LEGS = pandocLegs(needsTool('pandoc'));
 const keysOf = (md: string): string[] => citedKeys(findCitations(md));
 const rawsOf = (md: string): string[] => findRawCitations(md).map((r) => r.raw);
 const section = (md: string): string => `# Introduction\n\n${md}`;

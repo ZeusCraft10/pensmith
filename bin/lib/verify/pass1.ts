@@ -542,7 +542,6 @@ function rawReason(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork'>
   if (isIdentifierKind(row.kind)) return typedReason(what, 'put it in backticks');
   const bracket = row.bare ? null : bracketEscape(row.raw);
   if (bracket !== null) return typedReason(what, `write its bracket as ${bracket}`);
-  if (row.kind === 'numeric') return typedReason(what, 'write its bracket as \\[');
   const escape = row.bare && !row.namesWork ? `write \\, before the year, or ${A_WORD_BETWEEN}` : A_WORD_BETWEEN;
   return typedReason(what, escape);
 }
@@ -583,30 +582,15 @@ const passesOnce = (left: Map<string, number>) => (printed: string): boolean => 
 };
 
 /**
- * The brackets `md` escapes (`\(`, `\[`, `\)`, `\]`), to tell which typed
- * citations in Pandoc's prose the draft says are none. Pandoc prints an
- * escaped bracket bare and gives no positions, so a printed token is looked
- * for in the draft as Pandoc prints its words, spaces apart: it is escaped
- * where it holds a bracket the draft escapes. Each escaped bracket passes
- * one token, so a second copy that only Pandoc prints still blocks. A
- * backslash in code escapes nothing (Pandoc prints the code as typed), and
- * the `>` that opens a later line of a block quote is no part of a token
- * that wraps there.
+ * The marks `md` escapes that `escapes` matches, to tell which tokens in
+ * Pandoc's prose the draft says are none. Pandoc prints an escaped mark bare
+ * and gives no positions, so a printed token is looked for in the draft as
+ * Pandoc prints its words, spaces apart: it is escaped where it holds a mark
+ * the draft escapes. Each escaped mark passes one token, so a second copy
+ * that only Pandoc prints still blocks. A backslash in code escapes nothing
+ * (Pandoc prints the code as typed), and the `>` that opens a later line of a
+ * block quote is no part of a token that wraps there.
  */
-function escapedBrackets(md: string): (printed: string) => boolean {
-  return escapedMarks(md, /\\[()[\]]/g);
-}
-
-/**
- * The commas `md` escapes (`\,`), to tell which names and years in a
- * citation's own text Pandoc prints that the draft says are none, as
- * escapedBrackets does for brackets.
- */
-function escapedCommas(md: string): (printed: string) => boolean {
-  return escapedMarks(md, /\\,/g);
-}
-
-/** The reading behind escapedBrackets and escapedCommas: the marks `escapes` matches, each escaped once. */
 function escapedMarks(md: string, escapes: RegExp): (printed: string) => boolean {
   let text = '';
   let from = 0;
@@ -702,7 +686,9 @@ function escapedStops(md: string): (printed: string) => boolean {
 /** The draft's escapes, each passing the token it is asked about once. */
 interface DraftEscapes {
   stopped: (printed: string) => boolean;
+  /** Brackets (`\(`, `\[`, `\)`, `\]`), which say a typed citation is none. */
   bracketed: (printed: string) => boolean;
+  /** Commas (`\,`), which say a name and year in a citation's own text is none. */
   commaed: (printed: string) => boolean;
 }
 
@@ -712,7 +698,11 @@ function draftEscapes(md: string): DraftEscapes {
     let passes: ((printed: string) => boolean) | undefined;
     return (printed) => (passes ??= read(md))(printed);
   };
-  return { stopped: lazy(escapedStops), bracketed: lazy(escapedBrackets), commaed: lazy(escapedCommas) };
+  return {
+    stopped: lazy(escapedStops),
+    bracketed: lazy((d) => escapedMarks(d, /\\[()[\]]/g)),
+    commaed: lazy((d) => escapedMarks(d, /\\,/g)),
+  };
 }
 
 /**
@@ -736,7 +726,7 @@ function clearedByEscape(row: RawCitation, printed: string, escapes: DraftEscape
  * with the backslash dropped and reads the heading for it, where the draft's
  * own reading finds neither. The heading passes when every row of the lines it
  * is read for passes by an escape of its own: an entry read whole by a full
- * stop (escapedStops), any other by a bracket (escapedBrackets).
+ * stop (escapedStops), any other by a bracket (DraftEscapes' `bracketed`).
  */
 function headingsOfEscapedEntries(rows: readonly RawCitation[], md: string): ReadonlySet<RawCitation> {
   const out = new Set<RawCitation>();
@@ -878,7 +868,7 @@ export async function runPass1(
   // the text differently from Pandoc (as math or code, say, or in a spelling
   // it does not know), so it blocks rather than passing. Pandoc prints a
   // typed citation the draft escapes (`\[1]`) with the escape dropped, so one
-  // that holds a bracket the draft escapes is none (escapedBrackets). That
+  // that holds a bracket the draft escapes is none (DraftEscapes' `bracketed`). That
   // holds for the kinds an escaped bracket makes text in a draft: an author
   // and year, a numeric marker, a volume and its pages. An identifier is one
   // whatever brackets it holds (only code says a DOI is text), and so is an

@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cliAsync } from './cli-env.js';
-import { runCli } from './export-fixture.js';
+import { CLI_ON_CASSETTES, runCli, type CliRun } from './export-fixture.js';
 import { outlineTable } from './outline-fixture.js';
 import { citedKeys, findCitations } from '../../bin/lib/citation-grammar.js';
 import type { VerificationRecord } from '../../bin/lib/verify/verification-record.js';
@@ -46,7 +46,11 @@ export function writtenSection(draft: string, bib: string): { root: string; sect
  * keys the first was assigned, calls this itself.
  */
 export function verifyWritten({ root, section }: { root: string; section: string }, env: Record<string, string> = {}): VerifiedSection {
-  const r = runCli(['verify', '1'], root, env);
+  return readVerified(root, section, runCli(['verify', '1'], root, env));
+}
+
+/** What a run of `pensmith verify 1` left: its exit, what it printed and the section's record. */
+function readVerified(root: string, section: string, r: Pick<CliRun, 'status' | 'stdout' | 'stderr'>): VerifiedSection {
   const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as VerificationRecord;
   return { root, status: r.status, out: r.stdout + r.stderr, record };
 }
@@ -59,12 +63,7 @@ export function verifySection(draft: string, bib: string, env: Record<string, st
 /** verifySection, without blocking this process: a test that verifies many drafts runs a few at a time (mapPool). */
 export async function verifySectionAsync(draft: string, bib: string, env: Record<string, string> = {}): Promise<VerifiedSection> {
   const { root, section } = writtenSection(draft, bib);
-  const r = await cliAsync(root, ['verify', '1'], {
-    ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, GPTZERO_API_KEY: undefined, PENSMITH_OFFLINE: undefined,
-    PENSMITH_NO_LLM: '1', PENSMITH_TEST_CASSETTES: '1', ...env,
-  });
-  const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as VerificationRecord;
-  return { root, status: r.status, out: r.stdout + r.stderr, record };
+  return readVerified(root, section, await cliAsync(root, ['verify', '1'], { ...CLI_ON_CASSETTES, ...env }));
 }
 
 /** A section's draft with one sentence citing each of `keys`. */
