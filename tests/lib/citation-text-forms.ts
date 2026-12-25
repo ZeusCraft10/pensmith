@@ -229,7 +229,7 @@ export const FAILED_FENCES_READ_AS_TEXT: readonly Form[] = [
   ['a chunk three columns in', `   ${FENCE}{r}\nx [@ghost]\n${FENCE}\n`],
 ];
 
-/** Drafts with a numeric marker typed after a line that only looks like a block quote's: Pandoc prints it as text of the paragraph. */
+/** Drafts with a numeric marker typed after a line that only looks like a block quote's, or after a quotation mark that only code closes: Pandoc prints it as text of the paragraph. */
 export const MARKERS_UNDER_A_QUOTE_LINE: readonly Form[] = [
   ['a quote line under text', 'See [@islands] first.\n\nText\n> quoted\nThen [7] holds.\n'],
   ...['```', '```{=latex}', '```}', '```r', '~~~'].flatMap((fence): Form[] => ['> quoted', '  > x = 1'].map((line) =>
@@ -238,6 +238,8 @@ export const MARKERS_UNDER_A_QUOTE_LINE: readonly Form[] = [
   // The export's reader prints this one in a block quote, and plain Pandoc after a raw block.
   ...['~~~ {=html}', '```{=latex}'].map((fence): Form =>
     [`${fence} and a quote after a blank line in it`, `See [@islands] first.\n\n${fence}\n\n> quoted\n${fence.slice(0, 3)}\nThen [7] holds.\n`]),
+  ['a quotation mark that one in a raw format closes', 'See [@islands] first.\n\nThey "say\n[7]\n```{=latex}\nso"\n```\n'],
+  ['a quotation mark in a run of backticks that one in a raw format closes', 'See [@islands] first.\n\n```"}\n```[7]\n```{=html}\nr"\n```\n'],
 ];
 
 // ---------------------------------------------------------------------------

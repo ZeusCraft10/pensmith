@@ -4561,15 +4561,17 @@ export function findRawCitations(
     return inSorted(parts, i);
   };
   // Where the source's own markers are: in a quotation, but for a block quote
-  // that may be none. One that opens in a raw format's block, where a reader
-  // that takes the format has no quotation, is followed to that block's end only.
+  // that may be none. A reader that takes a raw format has no quotation mark
+  // in its block: a quotation that opens in one is followed to the block's end
+  // only, and one that closes in a block it did not open in is none.
   const block = rawFormats?.code ?? [];
   let quoted: Range[] | null = null;
   const quotations = (): Range[] => findQuotes(md, cites)
     .filter((q) => q.kind === 'inline' || mayOpenBlockQuote(md, q.start, code))
-    .map(({ start, end }): Range => {
-      const k = sortedIndex(block, start);
-      return [start, k < 0 ? end : Math.min(end, block[k]![1])];
+    .flatMap(({ start, end }): Range[] => {
+      const opens = sortedIndex(block, start);
+      if (opens >= 0) return [[start, Math.min(end, block[opens]![1])]];
+      return inSorted(block, end - 1) ? [] : [[start, end]];
     });
   const typedRows = readTypedCitations(md, {
     taken,
