@@ -421,6 +421,7 @@ export function linkTargetAt(md: string, i: number): boolean {
 const ASCII_PUNCT = '!-/:-@[-`{-~';
 // `\` before any ASCII punctuation or a space escapes it.
 const ESCAPABLE = new RegExp(`[${ASCII_PUNCT} ]`);
+const ASCII_PUNCTUATION = new RegExp(`[${ASCII_PUNCT}]`);
 
 // A citation key, where an `@` that opens a citation stands before it.
 const CITE_KEY_AT = new RegExp(String.raw`\{[^{}\n]+\}|${KEY_BODY}`, 'uy');
@@ -3156,6 +3157,13 @@ export interface RawCitation {
   raw: string;
   /** An entry read as its whole line: a reference list's heading or one of its entries, or a list item shaped like an entry. */
   whole?: true;
+  /** An author and year with no bracket in a citation's own text. */
+  bare?: true;
+  /**
+   * On such a row, its own words, a lead or the words before it mark it as a
+   * work: an escaped comma does not make it text.
+   */
+  namesWork?: true;
   /**
    * On the row of the heading of a list of sources that may name something
    * else (`Sources`), which is read for the entries after it: where the
@@ -3210,8 +3218,12 @@ const PARTICLE = String.raw`(?:(?:van|von|der|den|de|del|della|di|da|du|dos|das|
 // have a lower-case letter, so `World War II (1939)` is not a citation.
 const SURNAME_ANY = String.raw`${PARTICLE}${NOT_A_NAME}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}]`;
 const SURNAME_PROSE = String.raw`${PARTICLE}${NOT_A_NAME}\p{Lu}(?=[\p{L}\p{M}'’-]*\p{Ll})[\p{L}\p{M}'’-]*[\p{L}\p{M}]`;
-const authors = (name: string): string =>
-  String.raw`${name}(?:(?:,\s*|\s+)(?:and|&)\s+${name}|,\s+${name}|\s+et\s+al\.?)*`;
+const authors = (name: string, more = '*'): string =>
+  String.raw`${name}(?:(?:,\s*|\s+)(?:and|&)\s+${name}|,\s+${name}|\s+et\s+al\.?)${more}`;
+// A pattern that may start at any name of a long list reads this many names
+// past its first, so a list with no year is not read again from every name to
+// its end. A longer list is still found, from a later name.
+const SOME_MORE_NAMES = '{0,60}';
 // One or more years (`2020`, `2020a`, `n.d.`, `in press`), comma-separated;
 // `range` is what may follow a year's digits.
 const years = (range: string): string => {
@@ -3253,7 +3265,300 @@ export function isSignalPrefix(prefix: string | undefined): boolean {
 const ONE_WORK = String.raw`${LEAD}${authors(SURNAME_ANY)},?\s+${CITED_YEARS}${PAGES}`;
 // A work named by author and year with no bracket at all, as in a cluster's
 // suffix (`[@key, Doe, 2019]`), where it reads as a second citation.
-const BARE_WORK = String.raw`(?<![\p{L}\p{N}])${authors(SURNAME_ANY)},?\s+${CITED_YEARS}${PAGES}`;
+const BARE_WORK = String.raw`(?<![\p{L}\p{N}])${authors(SURNAME_ANY, SOME_MORE_NAMES)},?\s+${CITED_YEARS}${PAGES}`;
+
+// Inside a citation's own text a name and a year after a topic or place word
+// (`figures for Japan, 2018`, `on ImageNet 2012`) names no work. The word is
+// the one right before the name. A second name and year joined to such a one
+// by `and` is a topic too. An article in capitals opens a name (`The Guardian`,
+// `A Smith`).
+const TOPIC_WORD = /(?:^|[\s(\["'“‘—])(?:[Ff]or|[Oo]n|[Oo]f|[Aa]bout|[Cc]omparing|[Dd]uring|[Aa]cross|[Ww]ithin|[Ee]sp\.|the|a|an) $/u;
+// `of`, `for` and `on` are part of a name after a capitalised word (`Bank of
+// England`, `Friends of the Earth`). Before `for` and `on` that word must not
+// open a sentence (`Figures for Japan`), which a stop after an initial or a
+// short title (`U.S.`, `St.`) does not end; a body's own name may
+// (`Department for Education`).
+const NAMED_WITH = /(?<![\p{L}\p{N}'’-])(?:\p{Lu}[\p{L}'’-]*\p{Ll}[\p{L}'’-]*\.? [Oo]f|(?<!(?:^|\p{Ll}\p{Ll}|[\p{N})\]"”’])[.!?]["”’)\]]* )\p{Lu}[\p{L}'’-]*\p{Ll}[\p{L}'’-]*\.? (?:[Ff]or|[Oo]n)|(?:Department|Office|Centre|Center|Institute|Council|Agency|Ministry|Bureau) (?:[Ff]or|[Oo]n))(?: [Tt]he)? $/u;
+const JOINED_BY_AND = /^\s*(?:,\s*)?and\s+$/u;
+// The name is a work all the same where its own words say so: `et al.`, `&` or
+// `and` between names, a list of names, a page or another locator, a year with
+// a letter (a decade such as `1990s` excepted), no date, or a second year.
+const WORK_SHAPED = new RegExp([
+  String.raw`\bet\s+al\b`,
+  String.raw`&|\sand\s`,
+  String.raw`,\s*${PARTICLE}\p{Lu}`,
+  String.raw`(?:(?:1[5-9]|20)\d\d|[-–—]\s*\d\d)(?:[a-rt-z]|(?<!0)s)(?![\p{L}\p{N}])`,
+  String.raw`n\.\s?d\.|in\s+press|forthcoming`,
+  // After a year, a comma or a colon opens a page or a second year.
+  String.raw`\d[a-z]?(?:\s*[-–—]\s*\d+)?\s*[,:]`,
+].join('|'), 'u');
+// Pandoc's locator terms (LOCATOR_TERMS) and a few part names it has none for,
+// each read with its full stop or without (`p 4`, `pp 3-5`): a locator is one
+// of them with a number or a roman numeral after it.
+const LOCATOR_WORD = String.raw`(?<![\p{L}\p{N}])(?:${[
+  ...LOCATOR_TERMS.map(([term]) => term),
+  'tables', 'table', 'equations', 'equation', 'eqs.', 'eq.', 'footnotes', 'footnote', 'fn', 'items', 'item',
+]
+  .sort((a, b) => b.length - a.length)
+  .map((term) => escapeRe(term).replace(/\\\.$/, String.raw`\.?`) + (/\p{L}\.?$/u.test(term) ? String.raw`(?!\p{L})` : ''))
+  .join('|')})`;
+// A part of a work that no list names: a capitalised word or an abbreviation
+// set apart from its value (`Theorem 2`, `App. A`), where a year is no value
+// (`Japan 2018`).
+const NAMED_PART = String.raw`(?<![\p{L}\p{N}])(?:\p{Lu}\p{Ll}+(?=\s)|\p{Lu}?\p{Ll}+\.)(?!\s*(?:1[5-9]|20)\d\d(?![\p{N}.]))`;
+// A part's value: a number or a letter, maybe in brackets (`(3)`) or with a
+// part of its own (`A.1`, `III.B`), or a roman numeral.
+const PART_VALUE = String.raw`(?:(?:[A-Z]\.?)?\d+(?:\.\d+)*(?:ff|[a-z]|\([a-z\d]{1,4}\))?|\((?:\d+(?:\.\d+)*|[a-z]|[ivxl]+)\)|(?:[ivxlcdm]+|[IVXL]+)(?![\p{L}])(?:\.[A-Z\d](?![\p{L}\p{N}]))*|[A-Z](?![\p{L}]))\.?`;
+// What Pandoc prints no character of: the marks of emphasis, subscripts and
+// superscripts, and inline HTML tags. They are left out of what stands before a
+// name and after its year (`*p. 4*`), and not out of the name (`*Walden*,
+// 1854`).
+const MARKS = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>|[*_~^]/g;
+// A locator or a named part with its value, read where it starts.
+const LOCATOR_HERE = String.raw`${LOCATOR_WORD}\s*(?=\(?\d|(?:${ROMAN})(?![\p{L}\p{N}]))`;
+const PART_HERE = String.raw`${NAMED_PART}\s*(?=${PART_VALUE}(?![\p{L}\p{N}]))`;
+// What marks a name and year as a work when it stands anywhere after them in
+// their clause: a number not run into a word, a locator or a named part.
+const VALUES_LATER: readonly RegExp[] = [
+  /(?<![\p{L}\p{N}])\p{N}/gu,
+  new RegExp(LOCATOR_HERE, 'giu'),
+  new RegExp(PART_HERE, 'gu'),
+];
+// A `;` with one of them right after it ends no clause (`2019; p. 4`).
+const GOES_ON: readonly RegExp[] = [
+  new RegExp(String.raw`;\s*(?:[(\[]\s*)?${LOCATOR_HERE}`, 'iuy'),
+  new RegExp(String.raw`;\s*(?:[(\[]\s*)?${PART_HERE}`, 'uy'),
+];
+// What marks it only right after the year: a roman page or a year's letter set
+// apart by marks (`2019: xii`, `2019, iv`, `2019~a~`).
+const RIGHT_AFTER_YEAR = new RegExp([
+  String.raw`\s*:\s*(?:${ROMAN})(?![\p{L}\p{N}])`,
+  String.raw`\s*,\s*(?:[ivxl]+|[IVXL]{2,})(?![\p{L}\p{N}])`,
+  String.raw`[a-z](?![\p{L}\p{N}])`,
+].join('|'), 'uy');
+// `of` and `on`, with an article or without, are no topic words after a noun or
+// participle that takes a work as its object (`a critique of Doe 2019`; this
+// list is closed and short), or after a value, whatever word stands before it
+// (`p. 3 of`, `appendix B of`, `chapter 3 (pp. 40-60) of`). A year is no value
+// (`for Japan 2018 on Korea 2019`), save after a locator's term (`p. 1990 of`),
+// and neither are the last letters of a word (`Council of Trent`).
+const OF_OR_ON = /(?<=^|[\s(\["'“‘—])(?:of|on)(?: (?:the|a|an))? $/iu;
+const TAKES_A_WORK = /(?<![\p{L}\p{N}])(?:critiques?|reviews?|readings?|accounts?|discussions?|analys[ei]s|summar(?:y|ies)|criticisms?|reanalys[ei]s|replications?|extensions?|building|drawing|based|relying|following) (?:\p{Ll}+ly )?(?:\()?$/iu;
+const PART_VALUES = String.raw`\s*${PART_VALUE}(?:\s*(?:[-–—,&]|and|to)\s*${PART_VALUE})*(?:\s*ff?\.)?(?:\s*\([^()\n]{0,40}\))?,? $`;
+const A_YEAR = String.raw`(?:1[5-9]|20)\d\d[a-z]?(?!\p{N}|\.\d)`;
+const PARTS_BEFORE_OF: readonly RegExp[] = [
+  new RegExp(`${LOCATOR_WORD}${PART_VALUES}`, 'iu'),
+  // Set apart by white space or a comma, or run on to an abbreviation or a
+  // sign (`Thm.II`, `§3`).
+  new RegExp(String.raw`(?<=^|[\s,§¶]|\p{Ll}\.)(?!\s*\(?${A_YEAR})${PART_VALUES}`, 'u'),
+  /^\s*(?:,\s*)?\d{1,4}(?:\s*[-–—]\s*\d{1,4})?,? $/u,
+];
+// `and of` or `and on` after a work carries on to the next name.
+const AND_OF = /^\s*(?:,\s*)?and\s+(?:of|on)(?:\s+(?:the|a|an))?\s+$/iu;
+// The leads that introduce a work. One in the same clause before a name keeps
+// it a citation, whatever stands between them (`see on Smith, 2019`).
+const CITING_LEAD = /(?<![\p{L}\p{N}])(?:see|cf\.?|also|e\.g\.|i\.e\.|compare|contra|cited\s+in|quoted\s+in)(?![\p{L}\p{N}])/giu;
+// A lead just before a citation, which leads the names inside it (`see [@k, on
+// Smith 2019]`).
+const LEAD_BEFORE = new RegExp(String.raw`(?:${CITING_LEAD.source})[,:*_]*\s*(?:\(\s*)?$`, 'iu');
+// How far back from a citation it is looked for.
+const LEAD_REACH = 40;
+// A full stop ends a clause only before a capitalised word: before a number or
+// a letter on its own it abbreviates (`Thm. 2`, `App. A`, `Sect. III`).
+const ENDS_CLAUSE = /[.!?]["”’')\]]*\s+["“‘'(]?\p{Lu}\p{Ll}/uy;
+// How much of the text before a name is read for the words above.
+const WORDS_BEFORE = 200;
+
+/** The end of the text before `at`, each run of white space as one space. */
+function wordsBefore(text: string, at: number): string {
+  // A longer stretch is read only where runs of white space leave too little of it.
+  for (let length = WORDS_BEFORE * 2; ; length *= 4) {
+    const out = text.slice(Math.max(0, at - length), at).replace(/\s+/gu, ' ');
+    if (out.length >= WORDS_BEFORE || length >= at) return out.slice(-WORDS_BEFORE);
+  }
+}
+
+/** Whether the words before a name make it a work after `of` or `on`. */
+function takesAWork(before: string): boolean {
+  const printed = before.replace(MARKS, '');
+  const of = OF_OR_ON.exec(printed);
+  if (of === null) return false;
+  const head = printed.slice(0, of.index);
+  return TAKES_A_WORK.test(head) || PARTS_BEFORE_OF.some((re) => re.test(head));
+}
+
+/** The ends of the sentences of `text` that end a clause: those before a capitalised word. */
+function sentenceClauseEnds(text: string): number[] {
+  return sentenceEnds(text).filter((i) => {
+    ENDS_CLAUSE.lastIndex = i;
+    // `esp.` abbreviates a word inside its sentence.
+    return ENDS_CLAUSE.test(text) && !/(?<![\p{L}])esp$/iu.test(text.slice(Math.max(0, i - 4), i));
+  });
+}
+
+/**
+ * Whether what follows a name and year of `text` that ends at `end` makes it a
+ * work: a roman page or a year's letter right after it, or a number, a locator
+ * or a named part before its clause ends that is no part of another of `works`,
+ * the names and years of the text, in order. The text is read once, when the
+ * first of them is asked about.
+ */
+function valuesAfter(text: string, works: readonly Range[]): (end: number) => boolean {
+  const matches = (re: RegExp, at: number): boolean => {
+    re.lastIndex = at;
+    return re.test(clean);
+  };
+  let clean = '';
+  let place: ((i: number) => number) | undefined;
+  let values: number[] = [];
+  let stops: number[] = [];
+  return (end) => {
+    if (place === undefined) {
+      // Where each mark left out starts, and how much is left out before it.
+      const starts: number[] = [];
+      const gone = [0];
+      clean = text.replace(MARKS, (mark: string, at: number) => {
+        starts.push(at);
+        gone.push(gone[gone.length - 1]! + mark.length);
+        return '';
+      });
+      place = (i) => i - gone[upperBound(starts, i - 1)]!;
+      const spans = works.map(([a, b]): Range => [place!(a), place!(b)]);
+      const froms = spans.map(([a]) => a);
+      values = VALUES_LATER.flatMap((re) => [...clean.matchAll(re)].map((m) => m.index))
+        .filter((i) => i >= (spans[upperBound(froms, i) - 1]?.[1] ?? 0))
+        .sort((a, b) => a - b);
+      stops = [
+        ...sentenceClauseEnds(clean),
+        ...[...clean.matchAll(/;/g)].map((m) => m.index).filter((i) => !GOES_ON.some((re) => matches(re, i))),
+      ].sort((a, b) => a - b);
+    }
+    const from = place(end);
+    if (matches(RIGHT_AFTER_YEAR, from)) return true;
+    const value = values[upperBound(values, from - 1)];
+    return value !== undefined && value < (stops[upperBound(stops, from - 1)] ?? Infinity);
+  };
+}
+
+/**
+ * Which places of `text` stand behind a lead: after one, and before the end of
+ * its clause, which is a `;` or the end of a sentence (sentenceEnds) before a
+ * capitalised word. With
+ * `carried`, a lead before `text` is still open where it starts. The text is
+ * read once, when the first place is asked about.
+ */
+function ledPlaces(text: string, carried: boolean): (at: number) => boolean {
+  let read: { leads: number[]; ends: number[] } | undefined;
+  return (at) => {
+    if (read === undefined) {
+      const leads = [...(carried ? [0] : []), ...[...text.matchAll(CITING_LEAD)].map((m) => m.index + m[0].length)];
+      const ends = leads.length === 0 ? [] : [
+        ...sentenceClauseEnds(text),
+        ...[...text.matchAll(/;/g)].map((m) => m.index),
+      ].sort((a, b) => a - b);
+      read = { leads, ends };
+    }
+    const lead = read.leads[upperBound(read.leads, at) - 1];
+    if (lead === undefined) return false;
+    // The first clause end at or after the lead's last character; a carried
+    // lead stands at 0, before any.
+    const end = read.ends[upperBound(read.ends, lead - 2)];
+    return end === undefined || end >= at;
+  };
+}
+
+/**
+ * `text`, a stretch of a draft, as Pandoc prints its characters: each backslash
+ * escape of punctuation and each character reference read as the character it
+ * prints (`&nbsp;` a space, and the `;` of `&ndash;` no end of a clause), `--`
+ * and `---` as dashes, and a backslash before a space as a space. With
+ * it, where in `text` each character of the result starts and ends, and where
+ * in the result the escaped commas stand, ascending.
+ */
+function printedGap(text: string): { read: string; from: number[]; to: number[]; commas: number[] } {
+  let read = '';
+  const from: number[] = [];
+  const to: number[] = [];
+  const commas: number[] = [];
+  for (let i = 0; i < text.length;) {
+    const start = i;
+    const at = printedAt(text, i);
+    let { char, width } = at;
+    if (!at.reference) {
+      const next = text[i + 1] ?? '';
+      if (char === '\\' && ASCII_PUNCTUATION.test(next)) {
+        [char, width] = [next, 2];
+        if (char === ',') commas.push(read.length);
+      } else if (char === '\\' && next === ' ') {
+        [char, width] = ['\u00a0', 2];
+      } else if (char === '-' && next === '-') {
+        [char, width] = text[i + 2] === '-' ? ['—', 3] : ['–', 2];
+      }
+    }
+    i += width;
+    for (let unit = 0; unit < char.length; unit += 1) {
+      from.push(start);
+      to.push(i);
+    }
+    read += char;
+  }
+  return { read, from, to, commas };
+}
+
+/** An author and year with no bracket in a stretch of a citation's own text. */
+interface BareWork {
+  start: number;
+  end: number;
+  /** Its own words, a lead or the words before it mark it as a work, so no escape says it is none. */
+  namesWork: boolean;
+}
+
+/**
+ * The works typed with no bracket in `gap`, a stretch of a citation's own text
+ * between its keys, by their offsets in it, and whether a lead is still open
+ * where it ends (`carried`: one is where it starts). A topic is none, and neither is a
+ * single name and year whose comma the draft escapes (`WHO\, 2021`) where
+ * nothing marks it as a work. `typed` says whether the text is a draft's own,
+ * with escapes and character references: Pandoc's printed text holds none.
+ */
+function bareWorks(gap: string, bare: RegExp, typed: boolean, carried: boolean): { works: BareWork[]; open: boolean } {
+  const printed = typed ? printedGap(gap) : null;
+  const read = printed?.read ?? gap;
+  const led = ledPlaces(read, carried);
+  const out: BareWork[] = [];
+  // Where the last topic ended, while nothing but topics has followed it, and
+  // where the last work ended, while nothing but works has.
+  let topicEnd = -1;
+  let workEnd = -1;
+  const joins = (last: number, start: number, by: RegExp): boolean =>
+    last >= 0 && start - last < WORDS_BEFORE && by.test(read.slice(last, start));
+  // exec on the one regex: matchAll would copy its long pattern for each gap.
+  const found: Range[] = [];
+  bare.lastIndex = 0;
+  for (let m = bare.exec(read); m; m = bare.exec(read)) found.push([m.index, m.index + m[0].length]);
+  const valueFollows = valuesAfter(read, found);
+  for (const [start, end] of found) {
+    const before = wordsBefore(read, start);
+    const namesWork = WORK_SHAPED.test(read.slice(start, end)) || takesAWork(before) || valueFollows(end)
+      || joins(workEnd, start, AND_OF) || led(start);
+    if (!namesWork && (joins(topicEnd, start, JOINED_BY_AND) || (TOPIC_WORD.test(before) && !NAMED_WITH.test(before)))) {
+      topicEnd = end;
+      workEnd = -1;
+      continue;
+    }
+    topicEnd = -1;
+    workEnd = namesWork ? end : -1;
+    if (!namesWork && printed !== null && inRange(printed.commas, start, end)) continue;
+    out.push({ start: printed?.from[start] ?? start, end: printed?.to[end - 1] ?? end, namesWork });
+  }
+  return { works: out, open: led(read.length) };
+}
+
+/** Whether ascending `a` holds a value from `from` up to, not with, `to`. */
+function inRange(a: readonly number[], from: number, to: number): boolean {
+  const v = a[upperBound(a, from - 1)];
+  return v !== undefined && v < to;
+}
 
 // A reference list typed into a section. pensmith writes the paper's
 // reference list from CITATIONS.bib, so a section never needs its own. Its
@@ -3293,7 +3598,7 @@ const VOLUME_ISSUE_PAGES = /(?<![\p{L}\p{N}.])\d{1,4}\s*\(\s*\d{1,4}(?:\s*[-–]
 //  - IEEE or MLA `..., vol. 3, ... pp. 1-10`, the volume after a comma or a
 //    full stop as in an entry, not in running text (`in vol. 2 of the series`),
 //    and beside another part of an entry (see inEntry);
-const VOLUME_PAGES = /(?<=(?:^|[,.;:(])[ \t]*)\b[Vv]ol\.\s*\d+[^\n]{0,60}?\bpp?\.\s*\d+(?:\s*[-–—]\s*\d+)?/gmu;
+const VOLUME_PAGES = /(?=[Vv]ol\.)(?<=(?:^|[,.;:(])[ \t]*)\b[Vv]ol\.\s*\d+[^\n]{0,60}?\bpp?\.\s*\d+(?:\s*[-–—]\s*\d+)?/gmu;
 // The year right after an entry's pages (`pp. 1-10, 2021`, `pp. 1-10, Jan. 2021`)
 // and a title in double quotes before its volume.
 const YEAR_AFTER_PAGES = /^[,.]?[ \t]*(?:\p{Lu}\p{Ll}{2,8}\.?[ \t]+)?(?:\d{1,2},?[ \t]+)?(?:1[5-9]\d\d|20\d\d)(?![\p{L}\p{N}])/u;
@@ -3334,7 +3639,33 @@ const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}
 // A numeric citation marker: `[1]`, `[2-4]`, `[1, 4]`, `[8–10; 12]`. Numbering
 // starts at 1, so an interval `[0, 1]` is not one; a reference link
 // `[text][1]`, a definition `[1]: url` and a link `[1](url)` are not either.
-const NUMERIC_MARKER = /(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])/gu;
+// Nor is a bracketed number that runs on into a chemistry name (`[2]rotaxane`,
+// `[3,3]-sigmatropic`): a letter or a digit follows it at once, or a letter
+// after a hyphen or an en dash. A marker is still one there before a script that
+// writes no spaces between words, before an English function word (`[1]and`,
+// `[1]The`), which starts no name, and before an initial (`[1]J. Smith`), as a
+// pasted reference entry opens. One that opens a line is still one before what
+// opens such an entry: a name and a comma or a stop, or two names (`[1]Jane
+// Smith, Title`, `[1]Smith and Lee`).
+const UNSPACED_SCRIPT = String.raw`[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]`;
+const NAME_CHARACTER = String.raw`(?!${UNSPACED_SCRIPT})[\p{L}\p{Nd}]`;
+const FUNCTION_WORDS = 'and or as in to the of for on is are was were be that this these which who by with from at but also has have had it not than can may see a an we its if so when where while though although however';
+const WORD_AFTER_MARKER = String.raw`(?:(?:${FUNCTION_WORDS.split(' ').map((w) => `[${w[0]!.toUpperCase()}${w[0]}]${w.slice(1)}`).join('|')})(?![\p{L}\p{N}]|[-‐‑–][\p{L}\[])|\p{Lu}\.(?=\s|\p{Lu}\.))`;
+const CAPITALISED = String.raw`\p{Lu}[\p{L}\p{M}'’-]*`;
+const ENTRY_OPENS = String.raw`${CAPITALISED}(?:[ \t]+${CAPITALISED}){0,5}(?:[,.](?=\s)|[ \t]+(?:and|&)[ \t]+\p{Lu})`;
+const NUMERIC_MARKER = new RegExp(
+  String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])(?:(?!(?!${WORD_AFTER_MARKER})${NAME_CHARACTER}|[-‐‑–](?!${WORD_AFTER_MARKER})(?!${UNSPACED_SCRIPT})\p{L})|(?<=^ {0,3}\[[^\]\n]{1,40}\])(?=${ENTRY_OPENS}))`,
+  'gmu',
+);
+
+/**
+ * How to write the bracket a typed citation has so that it is read as text:
+ * `\(` or `\[`, or null for a row with no bracket.
+ */
+export function bracketEscape(raw: string): '\\(' | '\\[' | null {
+  if (raw.startsWith('[')) return '\\[';
+  return raw.includes('(') ? '\\(' : null;
+}
 
 /** A pattern of a citation typed as text. */
 interface RawPattern {
@@ -3450,7 +3781,7 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'author-year', re: new RegExp(String.raw`\(\s*${ONE_WORK}(?:\s*;\s*${ONE_WORK})*\s*\)`, 'gu') },
       // `[Smith, 2020]`, but not a link (`[Smith, 2020](url)`, `[...][ref]`, `[...]: url`).
       { kind: 'author-year', re: new RegExp(String.raw`\[\s*${ONE_WORK}(?:\s*;\s*${ONE_WORK})*\s*\](?![(\[:])`, 'gu') },
-      { kind: 'author-year', re: new RegExp(String.raw`(?<![\p{L}\p{N}])${NOT_AFTER}${authors(SURNAME_PROSE)}\s+\(\s*${PROSE_YEARS}${PAGES}\s*\)`, 'gu') },
+      { kind: 'author-year', re: new RegExp(String.raw`(?<![\p{L}\p{N}])(?=\p{L})${NOT_AFTER}${authors(SURNAME_PROSE, SOME_MORE_NAMES)}\s+\(\s*${PROSE_YEARS}${PAGES}\s*\)`, 'gu') },
       { kind: 'numeric', re: NUMERIC_MARKER },
     ],
     listEntry: new RegExp(String.raw`${LIST_MARKER}(?<authors>${ENTRY_AUTHORS})(?<rest>${ENTRY_TAIL})`, 'gmu'),
@@ -4073,8 +4404,8 @@ interface TypedReading {
   inQuotation(i: number): boolean;
   /** Whether `i` stands in a citation's own text. */
   inCitation(i: number): boolean;
-  /** The citation texts in which an author and year with no bracket count, each with the keys it holds. */
-  texts(): Array<{ start: number; end: number; keys: Range[] }>;
+  /** The citation texts in which an author and year with no bracket count, each with the keys it holds; `led` where a lead stands just before it. */
+  texts(): Array<{ start: number; end: number; keys: Range[]; led?: boolean }>;
   /** Whether a bracket escaped as `\(` or `\[` says the text is no citation: Pandoc's printed text holds no escape. */
   escapes: boolean;
   /** Whether a line at `i` may be a reference list's heading: not one of a table's cell or caption (PrintedProse's `tables`). */
@@ -4098,12 +4429,30 @@ interface TypedReading {
  */
 function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: string[]): RawCitation[] {
   const patterns = typedCitationPatterns();
-  const { taken } = r;
-  const overlaps = (a: number, b: number): boolean => taken.some(([x, y]) => a < y && b > x);
+  // The spans a row may not overlap, sorted, none overlapping another: a long
+  // note has thousands of rows, each looked up and put in its place.
+  const taken = mergeRanges(r.taken);
+  // The first of them that ends after `a`.
+  const after = (a: number): number => {
+    let lo = 0;
+    let hi = taken.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (taken[mid]![1] <= a) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const overlaps = (a: number, b: number): boolean => (taken[after(a)]?.[0] ?? b) < b;
   const out: RawCitation[] = [];
   // `whole`: an entry read as its whole line, whatever formulas, code or
   // inline elements it holds.
-  const add = (kind: RawCitationKind, start: number, raw: string, opts: { mathlike?: boolean; whole?: boolean; scopeEnd?: number } = {}): void => {
+  const add = (
+    kind: RawCitationKind,
+    start: number,
+    raw: string,
+    opts: { mathlike?: boolean; whole?: boolean; scopeEnd?: number; bare?: boolean; namesWork?: boolean } = {},
+  ): void => {
     const end = start + raw.length;
     if (raw.length === 0 || overlaps(start, end) || (opts.mathlike && r.inFormula(start))) return;
     if (r.escapes && (text[start] === '(' || text[start] === '[') && escapedAt(text, start)) return;
@@ -4115,8 +4464,14 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       }
     }
     if (!opts.whole && r.parted(kind, start, end)) return;
-    out.push({ kind, start, end, raw, ...(opts.whole ? { whole: true as const } : {}), ...(opts.scopeEnd !== undefined ? { scopeEnd: opts.scopeEnd } : {}) });
-    taken.push([start, end]);
+    out.push({
+      kind, start, end, raw,
+      ...(opts.whole ? { whole: true as const } : {}),
+      ...(opts.scopeEnd !== undefined ? { scopeEnd: opts.scopeEnd } : {}),
+      ...(opts.bare ? { bare: true as const } : {}),
+      ...(opts.namesWork ? { namesWork: true as const } : {}),
+    });
+    taken.splice(after(start), 0, [start, end]);
   };
   for (const p of patterns.raw) {
     for (const m of text.matchAll(p.re)) {
@@ -4200,11 +4555,14 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   const bare = patterns.bareWork;
   for (const t of r.texts()) {
     let from = t.start;
+    let led = t.led === true;
     for (const [a, b] of [...t.keys, [t.end, t.end] as Range]) {
-      // exec on the one regex: matchAll would copy its long pattern for each gap.
       const gap = text.slice(from, a);
-      bare.lastIndex = 0;
-      for (let m = bare.exec(gap); m; m = bare.exec(gap)) add('author-year', from + m.index, m[0]);
+      const { works, open } = bareWorks(gap, bare, r.escapes, led);
+      led = open;
+      for (const w of works) {
+        add('author-year', from + w.start, gap.slice(w.start, w.end), { bare: true, namesWork: w.namesWork });
+      }
       from = b;
     }
   }
@@ -4592,11 +4950,12 @@ export function findRawCitations(
     // A citation's own text, and a bracket that is no cluster around a
     // narrative citation, read between their keys.
     texts: () => {
-      const texts = cites.map((c, ci) => ({ start: c.start, end: c.end, keys: spans[ci]! }));
+      const led = (start: number): boolean => LEAD_BEFORE.test(md.slice(Math.max(0, start - LEAD_REACH), start));
+      const texts = cites.map((c, ci) => ({ start: c.start, end: c.end, keys: spans[ci]!, led: led(c.start) }));
       for (const g of bracketGroups(md, notProse)) {
         if (cites.some((c) => !c.narrative && c.start === g.start)) continue;
         const inside = cites.flatMap((c, ci) => (c.narrative && c.start > g.start && c.start < g.end ? spans[ci]! : []));
-        if (inside.length > 0) texts.push({ start: g.start + 1, end: g.end - 1, keys: inside });
+        if (inside.length > 0) texts.push({ start: g.start + 1, end: g.end - 1, keys: inside, led: led(g.start) });
       }
       return texts;
     },

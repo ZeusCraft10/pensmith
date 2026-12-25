@@ -499,6 +499,9 @@ function renderMarkdown(doc: OfflineDoc): string {
   return `${body.replace(/\s+$/, '')}\n\n${notes.join('\n\n')}\n`;
 }
 
+// A code span, which holds no escape, or a backslash escape of punctuation.
+const HEADING_ESCAPE = /(`+[^`]*`+)|\\([!-/:-@[-`{-~])/g;
+
 /**
  * The offline Markdown→LaTeX writer, used when Pandoc is not installed. It
  * writes a complete, compilable document: a leading `# ` heading becomes the
@@ -521,7 +524,8 @@ function renderLatex(doc: OfflineDoc): string {
     const h = /^(#{1,3})\s+(.*)$/.exec(line);
     if (h) {
       flush();
-      const text = escapeLatexText(h[2]!.trim());
+      // A title may escape a bracket (`\(1871)`) so that it is no citation: it prints the bracket.
+      const text = escapeLatexText(h[2]!.trim().replace(HEADING_ESCAPE, (_all, code: string | undefined, mark: string) => code ?? mark));
       if (h[1] === '#' && !title) title = text;
       else if (h[1] === '###') body.push(`\\subsection{${text}}`);
       else body.push(`\\section{${text}}`);

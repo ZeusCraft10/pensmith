@@ -76,7 +76,7 @@ const refusedStatus = (args: Record<string, unknown>): 'invalid-input' | 'not-in
 export const argumentChecks: ArgumentChecks = {
   refusals: (args, root, outline) => {
     const num = sectionNumberOrWhy('verify', args['n']);
-    return num.n === null ? num.why : sectionSlugProblem('verify', root, num.n, args['slug'], outline?.());
+    return num.n === null ? num.why : sectionSlugProblem('verify', root, num.n, args['slug'], outline);
   },
 };
 

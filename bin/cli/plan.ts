@@ -81,7 +81,7 @@ export const argumentChecks: ArgumentChecks = {
   refusals: (args, root, outline) => {
     const num = sectionNumberOrWhy('plan', args['n']);
     if (num.n === null) return num.why;
-    return typeof args['research'] === 'string' ? researchUnavailable(num.n) : sectionSlugProblem('plan', root, num.n, args['slug'], outline?.());
+    return typeof args['research'] === 'string' ? researchUnavailable(num.n) : sectionSlugProblem('plan', root, num.n, args['slug'], outline);
   },
 };
 
