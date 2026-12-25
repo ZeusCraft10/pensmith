@@ -433,6 +433,31 @@ export function linkTargetAt(md: string, i: number): boolean {
   return LINK_TARGET_AT.test(md);
 }
 
+// A `^` right before a bracket makes it an inline note's, except where that `^`
+// closes a superscript (`x^2^[a](u)`), or where one runs from it to a `^` right
+// after a link (`^[a](u)^`). Either is sure only where the word before holds
+// nothing that could take a `^` with it.
+const SUPERSCRIPT_CHAR = String.raw`[\p{L}\p{N}.,;:!?()-]`;
+const WORD_START = String.raw`(?<!\S)(?<!\\\s)`;
+const SUPERSCRIPT_OPEN = String.raw`${WORD_START}${SUPERSCRIPT_CHAR}*\^${SUPERSCRIPT_CHAR}+`;
+const CLOSING_CARET = new RegExp(String.raw`(?<=${SUPERSCRIPT_OPEN})\^`, 'uy');
+const OPENING_CARET = new RegExp(String.raw`(?<=${WORD_START}${SUPERSCRIPT_CHAR}*)\^`, 'uy');
+
+/**
+ * Whether the bracket at `open` is no link's text, whatever stands after it:
+ * its text opens with `^` (a footnote's mark, `[^1](u)`), or it is an inline
+ * note's (`^[...]`). Pandoc prints the parentheses after either as text, so
+ * what they hold is read as any other. `end` is where the link would end.
+ */
+function opensNoLink(md: string, open: number, end: number): boolean {
+  if (md[open + 1] === '^') return true;
+  if (md[open - 1] !== '^' || escapedAt(md, open - 1)) return false;
+  CLOSING_CARET.lastIndex = open - 1;
+  if (CLOSING_CARET.test(md)) return false;
+  OPENING_CARET.lastIndex = open - 1;
+  return !(md[end] === '^' && OPENING_CARET.test(md) && !/\s/.test(md.slice(open, end)));
+}
+
 // The ASCII punctuation, as a character class's ranges.
 const ASCII_PUNCT = '!-/:-@[-`{-~';
 // `\` before any ASCII punctuation or a space escapes it.
@@ -1382,12 +1407,13 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
       if (open !== undefined && md[open - 1] !== ']') {
         if (md[p + 1] === '(') {
           const { link: target, broke } = readLinkTarget(md, p + 1, false);
-          if (target && target.end <= blockEnd) {
+          const link = target && target.end <= blockEnd ? target : null;
+          if (link && !opensNoLink(md, open, link.end)) {
             LINK_TARGET_AT.lastIndex = p + 1;
             const strict = LINK_TARGET_AT.exec(md);
-            if (strict && p + 1 + strict[0].length === target.end) out.markup.push([p + 1, target.end]);
-            out.links.push(target.address);
-            advanceTo(target.end);
+            if (strict && p + 1 + strict[0].length === link.end) out.markup.push([p + 1, link.end]);
+            out.links.push(link.address);
+            advanceTo(link.end);
             continue;
           }
           // The lines of a link that runs over a line break may be read with
@@ -1397,8 +1423,8 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
           // markup and the scan does not go past it, so what it holds is
           // read as any other text (an over-read of the address, never of
           // what is prose).
-          const loose = broke ? readLinkTarget(md, p + 1, true).link : null;
-          if (loose && loose.end <= blockEnd) out.links.push(loose.address);
+          const loose = !link && broke ? readLinkTarget(md, p + 1, true).link : null;
+          if (loose && loose.end <= blockEnd && !opensNoLink(md, open, loose.end)) out.links.push(loose.address);
         }
       }
     }
@@ -3820,7 +3846,13 @@ const WORD_AFTER_MARKER = String.raw`(?:(?:${FUNCTION_WORDS.split(' ').map((w) =
 const CAPITALISED = String.raw`\p{Lu}[\p{L}\p{M}'’-]*`;
 const NAME_AND_YEAR = String.raw`${PARTICLE}${CAPITALISED}(?:[ \t]+(?:and|&|et[ \t]+al\.?|${PARTICLE}${CAPITALISED})){0,4}(?:,[ \t]*|[ \t]+)\(?(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`;
 const ENTRY_OPENS = String.raw`${CAPITALISED}(?:[ \t]+${CAPITALISED}){0,5}(?:[,.](?=\s)|[ \t]+(?:and|&)[ \t]+\p{Lu})`;
-const NUMBERS_IN_BRACKETS = String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])`;
+// What stands after a citation typed in brackets: no `(`, `[` or `:`, which
+// make it a link or a definition. An inline note's brackets (`^[7](u)`) are
+// neither, as opensNoLink reads them.
+const AN_INLINE_NOTE = String.raw`(?<=(?<!(?<!\\)\\)(?<!${SUPERSCRIPT_OPEN})\^\[[^\[\]]*\])`;
+const A_LINK_IN_A_SUPERSCRIPT = String.raw`(?<=${WORD_START}${SUPERSCRIPT_CHAR}*\^\[[^\s\[\]]*\])\([^\s()]*\)\^`;
+const NO_LINK_AFTER = String.raw`(?:(?![(\[:])|${AN_INLINE_NOTE}(?!${A_LINK_IN_A_SUPERSCRIPT}))`;
+const NUMBERS_IN_BRACKETS = String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\]${NO_LINK_AFTER}`;
 // A marker glued to a pasted entry's name and year. It is read after the lines
 // of a reference list, whose own row stands where one holds it.
 const PASTED_MARKER = new RegExp(`${NUMBERS_IN_BRACKETS}(?=${NAME_AND_YEAR})`, 'gu');
@@ -3951,7 +3983,7 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'reference', re: new RegExp(CHICAGO_ENTRY, 'gu'), insideCitation: 'author-year' },
       { kind: 'author-year', re: new RegExp(String.raw`\(\s*${ONE_WORK}(?:\s*;\s*${ONE_WORK})*\s*\)`, 'gu') },
       // `[Smith, 2020]`, but not a link (`[Smith, 2020](url)`, `[...][ref]`, `[...]: url`).
-      { kind: 'author-year', re: new RegExp(String.raw`\[\s*${ONE_WORK}(?:\s*;\s*${ONE_WORK})*\s*\](?![(\[:])`, 'gu') },
+      { kind: 'author-year', re: new RegExp(String.raw`\[\s*${ONE_WORK}(?:\s*;\s*${ONE_WORK})*\s*\]${NO_LINK_AFTER}`, 'gu') },
       { kind: 'author-year', re: new RegExp(String.raw`(?<![\p{L}\p{N}])(?=\p{L})${NOT_AFTER}${authors(SURNAME_PROSE, SOME_MORE_NAMES)}\s+\(\s*${PROSE_YEARS}${PAGES}\s*\)`, 'gu') },
       { kind: 'numeric', re: NUMERIC_MARKER },
     ],

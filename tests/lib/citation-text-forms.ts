@@ -346,3 +346,42 @@ export const NOTE_MARKS_KEPT: readonly Form[] = [
   ['a mark in an inline note', `A note.^[${MARKED}]\n\n${NOTE}\n`],
   ['a mark below a tag that does not end on its line', `x <y and more\n\n${MARKED}\n\n${NOTE}\n`],
 ];
+
+// ---------------------------------------------------------------------------
+// Parentheses after a note
+// ---------------------------------------------------------------------------
+
+const afterText = (typed: string): Form => [JSON.stringify(typed), `Text [@islands].\n\nMany.${typed}\n`];
+
+/**
+ * A bracket that opens with `^`, or that a `^` makes an inline note, is no
+ * link's text: Pandoc prints what stands in the parentheses after it, and
+ * cites `ghost`.
+ */
+export const KEYS_AFTER_A_NOTE: readonly Form[] = [
+  ...[
+    '[^1](@ghost)', '[^1](@ghost)\n\n[^1]: A note.', '[^a b](@ghost)', '^[note](@ghost)', '[^1](https://x.org/@ghost)', '![^a](@ghost)', '[^](@ghost)',
+    '[^a^](@ghost)', '[^a](<@ghost>)', '[^a](@ghost "t")', '[^a](\n@ghost)', '[^1][@ghost]', '[a](https://x.org)[^1](@ghost)', ' x^[a](@ghost)',
+    '^^[a](@ghost)', ' x^2^^[a](@ghost)', ' ^x^^[a](@ghost)', ' a^ b^[a](@ghost)', ' ^a^x^[a](@ghost)', ' [a^](u)^[b](@ghost)',
+    ' \\\\^[a](@ghost)', '!^[a](@ghost)', '^[a [b] c](@ghost)',
+  ].map(afterText),
+];
+
+/** A link all the same: what stands in the parentheses is its address, and Pandoc cites nothing there. */
+export const ADDRESSES_AFTER_A_CARET: readonly Form[] = [
+  ...[
+    '[ ^a](@ghost)', '[\\^1](@ghost)', ' \\^[a](@ghost)', ' x^2^[a](@ghost)', ' 2^10^[a](@ghost)', ' ^[a](@ghost)^', ' x^[a](@ghost)^',
+    ' x^ [a](@ghost)', ' `x^`[a](@ghost)', ' ^![a](@ghost)', ' ^[see [a](https://x.org/@ghost)]', ' ^[[a](@ghost)]', ' [[^1]](@ghost)', ' x^2^[7](u)', ' ^[1](https://x.org)^', ' word.^[1](u)^',
+  ].map(afterText),
+];
+
+/** Text typed after a note that Pandoc prints, with the row `verify` gives it. */
+export const TYPED_AFTER_A_NOTE: ReadonlyArray<readonly [typed: string, row: string]> = [
+  ['[^1](10.1000/xyz123)', '10.1000/xyz123'],
+  ['[^1](https://doi.org/10.1000/xyz123)', 'https://doi.org/10.1000/xyz123'],
+  ['^[note](10.1000/xyz123)', '10.1000/xyz123'],
+  ['^[Smith, 2020](u)', '[Smith, 2020]'],
+  ['^[Smith, 2020][x]', '[Smith, 2020]'],
+  ['^[Smith, 2020]: so', '[Smith, 2020]'],
+  ['^[7](u)', '[7]'],
+];
