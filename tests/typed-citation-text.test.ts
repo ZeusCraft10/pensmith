@@ -319,19 +319,24 @@ const LONG_NOTES: ReadonlyArray<readonly [string, (n: number) => string]> = [
   ['values before of', (n) => `${'1, '.repeat(60)}of Doe 2019 `.repeat(n / 192)],
 ];
 
-test('a long note is read in under a second', () => {
+test('a long note is read in time that grows with its length, not its square', () => {
   findRawCitations('warm [@k, on Smith 2019].');
+  // The process's own CPU time: a busy machine makes a read wait, and waiting is not counted.
   const timed = (md: string): number => {
-    const start = performance.now();
+    const start = process.cpuUsage();
     findRawCitations(md);
-    return performance.now() - start;
+    const used = process.cpuUsage(start);
+    return (used.user + used.system) / 1000;
   };
   for (const [name, note] of LONG_NOTES) {
-    const md = `A claim [@k, ${note(200_000)}].`;
-    // The fastest of three, so that another process's load is not measured.
-    let ms = timed(md);
-    for (let again = 0; again < 2 && ms >= 1000; again += 1) ms = Math.min(ms, timed(md));
-    assert.ok(ms < (process.env['NODE_V8_COVERAGE'] ? 5000 : 1000), `${name}: ${Math.round(ms)} ms`);
+    const read = (n: number): number => timed(`A claim [@k, ${note(n)}].`);
+    // A read under a second needs no comparison; the fastest of three.
+    let large = read(200_000);
+    for (let again = 0; again < 2 && large >= 1000; again += 1) large = Math.min(large, read(200_000));
+    if (large < 1000) continue;
+    // Eight times the text: a reading that grows with its square takes 64 times as long.
+    const small = Math.min(read(25_000), read(25_000), read(25_000));
+    assert.ok(large < small * 24, `${name}: ${Math.round(small)} ms of CPU, then ${Math.round(large)} ms`);
   }
 });
 
