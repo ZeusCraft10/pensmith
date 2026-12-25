@@ -24,6 +24,7 @@ export const TOPIC_NOTES: readonly string[] = [
   '[@k, a survey of the Smith 2019]',
   '@k [on Doe, 2019]',
   '[@k, on Japan 2018; on China 2019]',
+  '[@k, for Japan 2018 on Korea 2019]',
 ];
 
 /** Each a work typed as text in a citation's own text, with the rows' text: none is a topic. */
@@ -148,6 +149,55 @@ export const WORK_NOTES: ReadonlyArray<readonly [string, string]> = [
   ['[@k, a response to Doe, 2019]', 'Doe, 2019'],
 ];
 
+/**
+ * Works in forms where the part before `of`, or what follows the year, is
+ * written otherwise: each with the name and year its row holds.
+ */
+export const PART_WORKS: ReadonlyArray<readonly [string, string]> = [
+  // Roman and parenthesised values, a range with `to`, a part after a part.
+  ['[@k, Theorem II of Smith 2019]', 'Smith 2019'],
+  ['[@k, Lemma IV of Smith 2019]', 'Smith 2019'],
+  ['[@k, Appendix II of Smith 2019]', 'Smith 2019'],
+  ['[@k, equation 3 of Doe 2019]', 'Doe 2019'],
+  ['[@k, eq. (3) of Doe 2019]', 'Doe 2019'],
+  ['[@k, Equation (3) of Doe 2019]', 'Doe 2019'],
+  ['[@k, Eq. (3) of Doe 2019]', 'Doe 2019'],
+  ['[@k, footnote 4 of Doe 2019]', 'Doe 2019'],
+  ['[@k, fn 4 of Doe 2019]', 'Doe 2019'],
+  ['[@k, item 3 of Doe 2019]', 'Doe 2019'],
+  ['[@k, pp. 3 to 5 of Doe 2019]', 'Doe 2019'],
+  ['[@k, chapter 3 (pp. 40-60) of Doe 2019]', 'Doe 2019'],
+  ['[@k, ch. 2 (p. 3) of Doe 2019]', 'Doe 2019'],
+  ['[@k, 45 of Doe 2019]', 'Doe 2019'],
+  // Pandoc's spellings of a dash, a space and emphasis.
+  ['[@k, pp. 3--5 of Doe 2019]', 'Doe 2019'],
+  ['[@k, pp. 3---5 of Doe 2019]', 'Doe 2019'],
+  ['[@k, chapters 2--3 of Doe 2019]', 'Doe 2019'],
+  ['[@k, Tables 2--4 of Doe 2019]', 'Doe 2019'],
+  ['[@k, p.\\ 3 of Doe 2019]', 'Doe 2019'],
+  ['[@k, fig.\\ 2 of Doe 2019]', 'Doe 2019'],
+  ['[@k, Theorem\\ 2 of Doe 2019]', 'Doe 2019'],
+  ['[@k, a critique\\ of Doe 2019]', 'Doe 2019'],
+  ['[@k, on Smith 2019, p.\\ 4]', 'Smith 2019'],
+  ['[@k, on Smith 2019, *p. 4*]', 'Smith 2019'],
+  ['[@k, on Smith 2019, _p. 4_]', 'Smith 2019'],
+  ['[@k, on Smith 2019, **45**]', 'Smith 2019'],
+  ['[@k, on Smith 2019~a~]', 'Smith 2019'],
+  // A part after the year, as before `of`.
+  ['[@k, on Smith 2019, Theorem 2]', 'Smith 2019'],
+  ['[@k, on Smith 2019, Appendix A]', 'Smith 2019'],
+  ['[@k, on Smith 2019, Tab. 1]', 'Smith 2019'],
+  ['[@k, on Smith 2019, esp. p. 4]', 'Smith 2019'],
+  ['[@k, on Smith 2019, at p. 4]', 'Smith 2019'],
+  ['[@k, on Smith 2019, pp 3-5]', 'Smith 2019'],
+  ['[@k, on Smith 2019: xii]', 'Smith 2019'],
+  // An organisation named with `of` after a stop.
+  ['[@k, p. 4. Bank of England, 2019]', 'England, 2019'],
+  ['[@k, ch. 3. Bank of England, 2019]', 'England, 2019'],
+  ['[@k, table 2. Department of Health, 2012]', 'Health, 2012'],
+  ['[@k, emphasis added. Bank of England, 2019]', 'England, 2019'],
+];
+
 /** A lead in an earlier clause opens nothing: a topic after it stays one. */
 export const ENDED_LEADS: readonly string[] = [
   '[@k, see the web. Figures for Japan, 2018]',
@@ -167,6 +217,9 @@ export const ESCAPED_TOPICS: readonly string[] = [
   '[@k, CPI\\, 2022]',
   '[@k; Doe\\, 2019]',
   '[@k, WHO\\, 2021; see above]',
+  '[@k, the Council of Trent\\, 1545]',
+  '[@k, the Kingdom of Italy\\, 1861]',
+  '[@k, the Journal of Japan\\, 2018]',
 ];
 
 /** An escaped comma that clears nothing: the name is plainly a work, or behind a lead. */
@@ -199,6 +252,8 @@ export const CHEMISTRY_NAMES: readonly string[] = [
   'A [3,3]–sigmatropic shift.',
   'The [1,2]-as-indaceno core is flat.',
   'A [3]-in-[3]catenane knot.',
+  '[2]Rotaxanes are made this way.',
+  '[1]Benzothieno[3,2-b]benzothiophene films are flat.',
 ];
 
 /** Each a numeric citation marker, with the markers it gives. */
@@ -226,6 +281,12 @@ export const MARKERS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Shown here[2]In a trial.', ['[2]']],
   ['[3]J. Smith and A. Lee wrote a book.', ['[3]']],
   ['[4]J.A. Smith wrote a book.', ['[4]']],
+  // A marker that opens a line, before what opens a reference entry.
+  ['[1]Smith, J. and Lee, A. A Book Title. London: Press, 2019.', ['[1]']],
+  ['[1]Jane Smith, Title, 2019.', ['[1]']],
+  ['[1]World Health Organization. Report. Geneva, 2019.', ['[1]']],
+  ['[1]Smith and Lee wrote it.', ['[1]']],
+  ['[1]See Smith 2019.', ['[1]']],
 ];
 
 /** Each a section title that reads as a citation, with the escaped title that is accepted. */

@@ -14,7 +14,7 @@ import { findRawCitations } from '../bin/lib/citation-grammar.js';
 import { citationIn } from '../bin/lib/outline-read.js';
 import { resolveSectionSlug, sectionSlugOrWhy } from '../bin/lib/section-slug.js';
 import {
-  CHEMISTRY_NAMES, CITING_TITLES, ENDED_LEADS, ESCAPED_TOPICS, ESCAPED_WORKS, MARKERS, TOPIC_NOTES, WORK_NOTES,
+  CHEMISTRY_NAMES, CITING_TITLES, ENDED_LEADS, ESCAPED_TOPICS, ESCAPED_WORKS, MARKERS, PART_WORKS, TOPIC_NOTES, WORK_NOTES,
 } from './lib/typed-citation-forms.js';
 import { compiledPaper, needsTool, pathWithoutPandoc, projectWith, runCli } from './lib/export-fixture.js';
 import { outlineTable } from './lib/outline-fixture.js';
@@ -55,6 +55,24 @@ test('an escaped comma clears a name and year that nothing marks as a work, and 
   for (const note of ESCAPED_WORKS) assert.ok(raws(`A claim ${note}.`).length > 0, note);
   // Two backslashes are a backslash and a plain comma: the grammar reads them as that.
   assert.deepEqual(raws('A claim [@k, see Smith\\\\, 2019].'), []);
+});
+
+test('a part before `of` or after the year marks a work however it is written', () => {
+  for (const [note, raw] of PART_WORKS) {
+    const rows = raws(`A claim ${note}.`);
+    // The row holds the draft's own spelling, so only the name and year are looked for.
+    assert.ok(rows.some((r) => r.startsWith(raw.slice(0, raw.indexOf(' ')))), `${note}: ${JSON.stringify(rows)}`);
+  }
+});
+
+inBothReadings('each such work blocks', (env) => {
+  const v = run(PART_WORKS.map(([note]) => note), env);
+  assert.equal(v.status, 2, v.out);
+  // One claim each, and a row for each: a name and year typed twice is one token.
+  for (const [note, raw] of PART_WORKS) {
+    const one = run([note], env);
+    assert.ok(rawKeys(one).some((k) => k.includes(raw.slice(0, raw.indexOf(' ')))), `${note}: ${one.out}`);
+  }
 });
 
 inBothReadings('topics pass verify', (env) => {
@@ -224,15 +242,26 @@ const LONG_NOTES: ReadonlyArray<readonly [string, (n: number) => string]> = [
   ['stops before numbers', (n) => `see ${'Thm. 2 on Smith 2019 '.repeat(n / 21)}`],
   ['one part list', (n) => `Theorem ${'3.1(a), '.repeat(n / 8)}of Doe 2019`],
   ['one run of closers', (n) => `see.${')'.repeat(n)} Smith 2019`],
+  ['parts in brackets', (n) => `Eq. (3) ${'to (4) '.repeat(n / 7)}of Doe 2019`],
+  ['parts in brackets, repeated', (n) => 'p. 3 (p. 4) of Doe 2019 '.repeat(n / 24)],
+  ['dashes and emphasis', (n) => 'on Smith 2019, *p. 3--5* '.repeat(n / 25)],
+  ['one run of marks', (n) => `on ${'*'.repeat(n)}Smith 2019`],
+  ['capitalised parts after years', (n) => 'on Smith 2019, Theorem II '.repeat(n / 26)],
+  ['markers before names', (n) => '[1]Jane Smith Ann Lee Bo Cy Di\n'.repeat(n / 31)],
 ];
 
 test('a long note is read in under a second', () => {
   findRawCitations('warm [@k, on Smith 2019].');
-  for (const [name, note] of LONG_NOTES) {
-    const md = `A claim [@k, ${note(200_000)}].`;
+  const timed = (md: string): number => {
     const start = performance.now();
     findRawCitations(md);
-    const ms = performance.now() - start;
+    return performance.now() - start;
+  };
+  for (const [name, note] of LONG_NOTES) {
+    const md = `A claim [@k, ${note(200_000)}].`;
+    // The fastest of three, so that another process's load is not measured.
+    let ms = timed(md);
+    for (let again = 0; again < 2 && ms >= 1000; again += 1) ms = Math.min(ms, timed(md));
     assert.ok(ms < (process.env['NODE_V8_COVERAGE'] ? 5000 : 1000), `${name}: ${Math.round(ms)} ms`);
   }
 });

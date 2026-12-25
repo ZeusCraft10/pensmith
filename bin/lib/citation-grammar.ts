@@ -2868,9 +2868,10 @@ const BARE_WORK = String.raw`(?<![\p{L}\p{N}])${authors(SURNAME_ANY, SOME_MORE_N
 // `A Smith`).
 const TOPIC_WORD = /(?:^|[\s(\["'“‘—])(?:[Ff]or|[Oo]n|[Oo]f|[Aa]bout|[Cc]omparing|[Dd]uring|[Aa]cross|[Ww]ithin|[Ee]sp\.|the|a|an) $/u;
 // `of`, `for` and `on` are part of a name after a capitalised word (`Bank of
-// England`, `Friends of the Earth`), unless that word opens a sentence, which a
-// stop after an initial or a short title (`U.S.`, `St.`) does not end.
-const NAMED_WITH = /(?<![\p{L}\p{N}'’-])(?<!(?:^|\p{Ll}\p{Ll}|[\p{N})\]"”’])[.!?]["”’)\]]* )\p{Lu}[\p{L}'’-]*\p{Ll}[\p{L}'’-]*\.? (?:[Oo]f|[Ff]or|[Oo]n)(?: [Tt]he)? $/u;
+// England`, `Friends of the Earth`). Before `for` and `on` that word must not
+// open a sentence (`Figures for Japan`), which a stop after an initial or a
+// short title (`U.S.`, `St.`) does not end.
+const NAMED_WITH = /(?<![\p{L}\p{N}'’-])(?:\p{Lu}[\p{L}'’-]*\p{Ll}[\p{L}'’-]*\.? [Oo]f|(?<!(?:^|\p{Ll}\p{Ll}|[\p{N})\]"”’])[.!?]["”’)\]]* )\p{Lu}[\p{L}'’-]*\p{Ll}[\p{L}'’-]*\.? (?:[Ff]or|[Oo]n))(?: [Tt]he)? $/u;
 const JOINED_BY_AND = /^\s*(?:,\s*)?and\s+$/u;
 // The name is a work all the same where its own words say so: `et al.`, `&` or
 // `and` between names, a list of names, a page or another locator, a year with
@@ -2884,35 +2885,51 @@ const WORK_SHAPED = new RegExp([
   // After a year, a comma or a colon opens a page or a second year.
   String.raw`\d[a-z]?(?:\s*[-–—]\s*\d+)?\s*[,:]`,
 ].join('|'), 'u');
-// Pandoc's locator terms (LOCATOR_TERMS) and `table`: a locator is a term with
-// a number or a roman numeral after it.
-const LOCATOR_WORD = String.raw`(?<![\p{L}\p{N}])(?:${[...LOCATOR_TERMS.map(([term]) => term), 'tables', 'table']
+// Pandoc's locator terms (LOCATOR_TERMS) and a few part names it has none for,
+// each read with its full stop or without (`p 4`, `pp 3-5`): a locator is one
+// of them with a number or a roman numeral after it.
+const LOCATOR_WORD = String.raw`(?<![\p{L}\p{N}])(?:${[
+  ...LOCATOR_TERMS.map(([term]) => term),
+  'tables', 'table', 'equations', 'equation', 'eqs.', 'eq.', 'footnotes', 'footnote', 'fn', 'items', 'item',
+]
   .sort((a, b) => b.length - a.length)
-  .map((term) => escapeRe(term) + (/\p{L}$/u.test(term) ? String.raw`(?!\p{L})` : ''))
+  .map((term) => escapeRe(term).replace(/\\\.$/, String.raw`\.?`) + (/\p{L}\.?$/u.test(term) ? String.raw`(?!\p{L})` : ''))
   .join('|')})`;
+// A part of a work that no list names: a capitalised word or an abbreviation
+// set apart from its value (`Theorem 2`, `App. A`), where a year is no value
+// (`Japan 2018`).
+const NAMED_PART = String.raw`(?<![\p{L}\p{N}])(?:\p{Lu}\p{Ll}+(?=\s)|\p{Lu}?\p{Ll}+\.)(?!\s*(?:1[5-9]|20)\d\d(?![\p{N}.]))`;
+// A part's value: a number or a letter, maybe in brackets (`(3)`), or a roman
+// numeral.
+const PART_VALUE = String.raw`(?:[A-Z]?\d+(?:\.\d+)*(?:ff|[a-z]|\([a-z\d]{1,4}\))?|\((?:\d+(?:\.\d+)*|[a-z]|[ivxl]+)\)|[ivxlcdm]+(?![\p{L}])|[IVXL]+(?![\p{L}])|[A-Z](?![\p{L}]))\.?`;
 // What may follow the name's year and marks it as a work, each read where the
-// match ends: a locator, with a comma, a bracket or neither before it, a
-// Harvard page, and a second year of the same name.
-const LOCATOR_AFTER = new RegExp(String.raw`\s*(?:,\s*)?(?:[(\[]\s*)?${LOCATOR_WORD}\s*(?=\d|(?:${ROMAN})(?![\p{L}\p{N}]))`, 'iuy');
-const PAGE_OR_YEAR_AFTER = new RegExp([
-  String.raw`\s*:\s*\d`,
-  String.raw`\s*,\s*(?:\d|(?:[ivxl]+|[IVXL]{2,})(?![\p{L}\p{N}]))`,
-  String.raw`\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*|\/\s*)(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`,
-  // A short abbreviation and its number (`pg. 4`, `eq. (3)`).
-  String.raw`\s*,?\s*\p{Ll}{1,5}\.\s*\(?\d`,
-].join('|'), 'uy');
+// match ends: a part with its value, with a comma, a bracket or neither before
+// it (`p. 4`, `esp. ch. 2`, `Theorem 2`), a Harvard page, and a second year of
+// the same name.
+const PART_LEAD = String.raw`\s*(?:,\s*)?(?:(?:esp\.|at|see)\s+)?(?:[(\[]\s*)?`;
+const AFTER_YEAR: readonly RegExp[] = [
+  new RegExp(String.raw`${PART_LEAD}${LOCATOR_WORD}\s*(?=\(?\d|(?:${ROMAN})(?![\p{L}\p{N}]))`, 'iuy'),
+  new RegExp(String.raw`${PART_LEAD}${NAMED_PART}\s*(?=${PART_VALUE}(?![\p{L}\p{N}]))`, 'uy'),
+  new RegExp([
+    String.raw`\s*:\s*(?:\d|(?:${ROMAN})(?![\p{L}\p{N}]))`,
+    String.raw`\s*,\s*(?:\d|(?:[ivxl]+|[IVXL]{2,})(?![\p{L}\p{N}]))`,
+    String.raw`\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*|\/\s*)(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`,
+    // A short abbreviation and its number (`pg. 4`).
+    String.raw`\s*,?\s*\p{Ll}{1,5}\.\s*\(?\d`,
+  ].join('|'), 'uy'),
+];
 // `of` and `on`, with an article or without, are no topic words after a noun or
 // participle that takes a work as its object (`a critique of Doe 2019`; this
-// list is closed and short), or after a part of a work with its value: a
-// locator, a capitalised word or an abbreviation, then a number or a letter
-// (`p. 3 of`, `Theorem 2 of`, `Appendix A of`, `chs. 2-3 of`).
+// list is closed and short), after a part of a work with its value (`p. 3 of`,
+// `Theorem II of`, `chapter 3 (pp. 40-60) of`), or after a page alone that
+// opens the text (`, 45 of`).
 const OF_OR_ON = /(?<=^|[\s(\["'“‘—])(?:of|on)(?: (?:the|a|an))? $/iu;
 const TAKES_A_WORK = /(?<![\p{L}\p{N}])(?:critiques?|reviews?|readings?|accounts?|discussions?|analys[ei]s|summar(?:y|ies)|criticisms?|reanalys[ei]s|replications?|extensions?|building|drawing|based|relying|following) (?:\p{Ll}+ly )?(?:\()?$/iu;
-const PART_VALUE = String.raw`(?:[A-Z]?\d+(?:\.\d+)*(?:ff|[a-z]|\([a-z\d]{1,4}\))?|[ivxlcdm]+(?![\p{L}])|[A-Z](?![\p{L}]))\.?`;
-const PART_VALUES = String.raw`\s*${PART_VALUE}(?:\s*(?:[-–—,&]|and)\s*${PART_VALUE})*(?:\s*ff?\.)?,? $`;
+const PART_VALUES = String.raw`\s*${PART_VALUE}(?:\s*(?:[-–—,&]|and|to)\s*${PART_VALUE})*(?:\s*ff?\.)?(?:\s*\([^()\n]{0,40}\))?,? $`;
 const PARTS_BEFORE_OF: readonly RegExp[] = [
   new RegExp(`${LOCATOR_WORD}${PART_VALUES}`, 'iu'),
-  new RegExp(String.raw`(?<![\p{L}\p{N}])(?:\p{Lu}\p{Ll}+\.?|\p{Ll}+\.)${PART_VALUES}`, 'u'),
+  new RegExp(`${NAMED_PART}${PART_VALUES}`, 'u'),
+  /^\s*(?:,\s*)?\d{1,4}(?:\s*[-–—]\s*\d{1,4})?,? $/u,
 ];
 // `and of` or `and on` after a work carries on to the next name.
 const AND_OF = /^\s*(?:,\s*)?and\s+(?:of|on)(?:\s+(?:the|a|an))?\s+$/iu;
@@ -2949,7 +2966,7 @@ function takesAWork(before: string): boolean {
 
 /** Whether what follows a name and year from `at` makes it a work. */
 function locatorFollows(text: string, at: number): boolean {
-  return [LOCATOR_AFTER, PAGE_OR_YEAR_AFTER].some((re) => {
+  return AFTER_YEAR.some((re) => {
     re.lastIndex = at;
     return re.test(text);
   });
@@ -2989,7 +3006,10 @@ function ledPlaces(text: string, carried: boolean): (at: number) => boolean {
 /**
  * `text`, a stretch of a draft, as Pandoc prints its characters: each backslash
  * escape of punctuation and each character reference read as the character it
- * prints (`&nbsp;` a space, and the `;` of `&ndash;` no end of a clause). With
+ * prints (`&nbsp;` a space, and the `;` of `&ndash;` no end of a clause), `--`
+ * and `---` as dashes, a backslash before a space as a space, and the marks of
+ * emphasis and subscripts left out (`*p. 4*`; an underscore inside a word is
+ * text). With
  * it, where in `text` each character of the result starts and ends, and where
  * in the result the escaped commas stand, ascending.
  */
@@ -3000,10 +3020,20 @@ function printedGap(text: string): { read: string; from: number[]; to: number[];
   const commas: number[] = [];
   for (let i = 0; i < text.length;) {
     const start = i;
-    let { char, width, reference } = printedAt(text, i);
-    if (!reference && char === '\\' && ASCII_PUNCTUATION.test(text[i + 1] ?? '')) {
-      [char, width] = [text[i + 1]!, 2];
-      if (char === ',') commas.push(read.length);
+    const at = printedAt(text, i);
+    let { char, width } = at;
+    if (!at.reference) {
+      const next = text[i + 1] ?? '';
+      if (char === '\\' && ASCII_PUNCTUATION.test(next)) {
+        [char, width] = [next, 2];
+        if (char === ',') commas.push(read.length);
+      } else if (char === '\\' && next === ' ') {
+        [char, width] = ['\u00a0', 2];
+      } else if (char === '-' && next === '-') {
+        [char, width] = text[i + 2] === '-' ? ['—', 3] : ['–', 2];
+      } else if (char === '*' || char === '~' || (char === '_' && !(LETTER_OR_DIGIT.test(text[i - 1] ?? '') && LETTER_OR_DIGIT.test(next)))) {
+        char = '';
+      }
     }
     i += width;
     for (let unit = 0; unit < char.length; unit += 1) {
@@ -3014,6 +3044,8 @@ function printedGap(text: string): { read: string; from: number[]; to: number[];
   }
   return { read, from, to, commas };
 }
+
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
 /** An author and year with no bracket in a stretch of a citation's own text. */
 interface BareWork {
@@ -3153,14 +3185,18 @@ const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}
 // hyphen or an en dash. A marker is still one there before a script that
 // writes no spaces between words, before an English function word (`[1]and`,
 // `[1]The`), which starts no name, and before an initial (`[1]J. Smith`), as a
-// pasted reference entry opens.
+// pasted reference entry opens. One that opens a line is still one before what
+// opens such an entry: a name and a comma or a stop, or two names (`[1]Jane
+// Smith, Title`, `[1]Smith and Lee`).
 const UNSPACED_SCRIPT = String.raw`[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]`;
 const NAME_CHARACTER = String.raw`(?!${UNSPACED_SCRIPT})[\p{L}\p{Nd}]`;
-const FUNCTION_WORDS = 'and or as in to the of for on is are was were be that this these which who by with from at but also has have had it not than can may';
+const FUNCTION_WORDS = 'and or as in to the of for on is are was were be that this these which who by with from at but also has have had it not than can may see';
 const WORD_AFTER_MARKER = String.raw`(?:(?:${FUNCTION_WORDS.split(' ').map((w) => `[${w[0]!.toUpperCase()}${w[0]}]${w.slice(1)}`).join('|')})(?![\p{L}\p{N}]|[-‐‑–][\p{L}\[])|\p{Lu}\.(?=\s|\p{Lu}\.))`;
+const CAPITALISED = String.raw`\p{Lu}[\p{L}\p{M}'’-]*`;
+const ENTRY_OPENS = String.raw`${CAPITALISED}(?:[ \t]+${CAPITALISED}){0,5}(?:[,.](?=\s)|[ \t]+(?:and|&)[ \t]+\p{Lu})`;
 const NUMERIC_MARKER = new RegExp(
-  String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])(?![-‐‑–]?(?!${WORD_AFTER_MARKER})${NAME_CHARACTER})`,
-  'gu',
+  String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])(?:(?![-‐‑–]?(?!${WORD_AFTER_MARKER})${NAME_CHARACTER})|(?<=^ {0,3}\[[^\]\n]{1,40}\])(?=${ENTRY_OPENS}))`,
+  'gmu',
 );
 
 /**
