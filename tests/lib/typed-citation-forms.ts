@@ -185,6 +185,9 @@ export const PART_WORKS: ReadonlyArray<readonly [string, string]> = [
   ['[@k, on Smith 2019, **45**]', 'Smith 2019'],
   ['[@k, on Smith 2019~a~]', 'Smith 2019'],
   ['[@k, *p. 3* of Doe 2019]', 'Doe 2019'],
+  ['[@k, Table A.1 of Doe 2019]', 'Doe 2019'],
+  ['[@k, sec. III.B of Doe 2019]', 'Doe 2019'],
+  ['[@k, on Smith 2019 -- p. 4]', 'Smith 2019'],
   // A part after the year, as before `of`.
   ['[@k, on Smith 2019, Theorem 2]', 'Smith 2019'],
   ['[@k, on Smith 2019, Appendix A]', 'Smith 2019'],

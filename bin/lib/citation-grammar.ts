@@ -2899,9 +2899,9 @@ const LOCATOR_WORD = String.raw`(?<![\p{L}\p{N}])(?:${[
 // set apart from its value (`Theorem 2`, `App. A`), where a year is no value
 // (`Japan 2018`).
 const NAMED_PART = String.raw`(?<![\p{L}\p{N}])(?:\p{Lu}\p{Ll}+(?=\s)|\p{Lu}?\p{Ll}+\.)(?!\s*(?:1[5-9]|20)\d\d(?![\p{N}.]))`;
-// A part's value: a number or a letter, maybe in brackets (`(3)`), or a roman
-// numeral.
-const PART_VALUE = String.raw`(?:[A-Z]?\d+(?:\.\d+)*(?:ff|[a-z]|\([a-z\d]{1,4}\))?|\((?:\d+(?:\.\d+)*|[a-z]|[ivxl]+)\)|[ivxlcdm]+(?![\p{L}])|[IVXL]+(?![\p{L}])|[A-Z](?![\p{L}]))\.?`;
+// A part's value: a number or a letter, maybe in brackets (`(3)`) or with a
+// part of its own (`A.1`, `III.B`), or a roman numeral.
+const PART_VALUE = String.raw`(?:(?:[A-Z]\.?)?\d+(?:\.\d+)*(?:ff|[a-z]|\([a-z\d]{1,4}\))?|\((?:\d+(?:\.\d+)*|[a-z]|[ivxl]+)\)|(?:[ivxlcdm]+|[IVXL]+)(?![\p{L}])(?:\.[A-Z\d](?![\p{L}\p{N}]))*|[A-Z](?![\p{L}]))\.?`;
 // The marks of emphasis and subscripts, which Pandoc does not print. They are
 // left out of what stands before a name and after its year, around a part
 // (`*p. 4*`), and not out of the name (`*Walden*, 1854`).
@@ -2910,10 +2910,10 @@ const MARKS = /[*_~]/g;
 // neither a mark nor white space, however many of those stand among them.
 const AFTER_REACH = /(?:[*_~\s]*[^*_~\s]){0,40}/uy;
 // What may follow the name's year and marks it as a work, each read where the
-// match ends: a part with its value, with a comma, a bracket or neither before
-// it (`p. 4`, `esp. ch. 2`, `Theorem 2`), a Harvard page, and a second year of
-// the same name.
-const PART_LEAD = String.raw`\s*(?:,\s*)?(?:(?:esp\.|at|see)\s+)?(?:[(\[]\s*)?`;
+// match ends: a part with its value, with a comma or a dash, a bracket or none
+// of them before it (`p. 4`, `esp. ch. 2`, `Theorem 2`), a Harvard page, and a
+// second year of the same name.
+const PART_LEAD = String.raw`\s*(?:[,–—]\s*)?(?:(?:esp\.|at|see)\s+)?(?:[(\[]\s*)?`;
 const AFTER_YEAR: readonly RegExp[] = [
   new RegExp(String.raw`${PART_LEAD}${LOCATOR_WORD}\s*(?=\(?\d|(?:${ROMAN})(?![\p{L}\p{N}]))`, 'iuy'),
   new RegExp(String.raw`${PART_LEAD}${NAMED_PART}\s*(?=${PART_VALUE}(?![\p{L}\p{N}]))`, 'uy'),
