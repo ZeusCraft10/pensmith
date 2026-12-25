@@ -179,6 +179,13 @@ const DEFINITION_LINES: ReadonlyArray<readonly [string, string, boolean]> = [
   ['under a bullet whose text a tab indents on the next line', 'A.[^a]\n\n-\n\ttext\n[^a]: x [@k].\n', false],
   ['under an indented bullet text that runs over two lines', 'A.[^a]\n\n-\n    text\nmore\n[^a]: x [@k].\n', false],
   ['under an indented bullet text, with another definition under it', 'A.[^a]\n\n-\n    text\n[^b]: y\n[^a]: x [@k].\n', false],
+  // A reference definition prints nothing, so an item that holds only one is empty.
+  ['under a bullet that holds a reference label over two lines', 'A.[^a]\n\n-\n    [x\n    y]: u\n[^a]: x [@k].\n', true],
+  ['under a number that holds a reference label over two lines, its address on a third',
+    'A.[^a]\n\n1.\n    [x\n    y]:\n    u\n[^a]: x [@k].\n', true],
+  ['under a bullet that holds a reference label with a line separator', 'A.[^a]\n\n-\n    [x\u2028y]: u\n[^a]: x [@k].\n', true],
+  ['under a marker that holds a reference label with a paragraph separator', 'A.[^a]\n\n(@)\n\t[x\u2029y]: u\n[^a]: x [@k].\n', true],
+  ['under a bullet\'s text that opens with a bracket', 'A.[^a]\n\n-\n    [x] y\n[^a]: x [@k].\n', false],
   // An ordinal marker over a line of equals signs is a heading.
   ['under a number over equals signs', 'A.[^a]\n\n1.\n===\n[^a]: x [@k].\n', true],
   ['under a number and parenthesis over equals signs', 'A.[^a]\n\n1)\n===\n[^a]: x [@k].\n', true],

@@ -2008,9 +2008,11 @@ const isOrdinalMarker = (t: string): boolean => EMPTY_ITEM.test(t) && !/^[-*+]/.
 const BARE_LABEL = new RegExp(String.raw`^${DEFINITION_LABEL_SRC}$`);
 const TAGGED_WORD = /^<(a|abbr|b|cite|code|del|em|i|ins|kbd|mark|q|s|small|span|strong|sub|sup|u)>[\p{L}\p{N}][^\s<]*(?:<\/\1>)?$/u;
 const LISTED_BLOCKS: ReadonlyArray<{ note: boolean; matches: (head: string[]) => boolean }> = [
-  // An empty list marker and its text on the lines under it.
+  // An empty list marker and its text on the lines under it. A reference definition's label may run over lines
+  // and prints nothing, which leaves the item empty.
   { note: false, matches: ([marker, ...text]) => EMPTY_ITEM.test(marker!) && expandTabs(marker!).length <= 4
-    && /^(?: {4}|\t)(?![ \t])/.test(text[0] ?? '') && text.every((l) => isPlain(l.trimStart())) },
+    && /^(?: {4}|\t)(?![ \t])/.test(text[0] ?? '') && text.every((l) => isPlain(l.trimStart()))
+    && !text.some((l, i) => l.trimStart().startsWith('[') && text.slice(i).some((m) => m.includes(']:'))) },
   // An ordinal marker over a line of equals signs, which is a heading.
   { note: true, matches: ([marker, under, ...more]) => isOrdinalMarker(marker!) && /^=+[ \t]*$/.test(under ?? '') && more.length === 0 },
   // A div with a fence that stands in from the margin, which is text.
