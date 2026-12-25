@@ -305,18 +305,17 @@ for (const [name, draft] of Object.entries({ ...TWO_WORK_DRAFTS, ...DEFINITION_A
   });
 }
 
-test('Chicago notes: a `[^a]:` line under a paragraph\'s text is text, and its citation is a note of the body', async () => {
-  const md = readFileSync(await exportNoteDraft(TWO_WORK_DRAFTS.runsOn, 'md', MULTI_BIB), 'utf8');
-  assert.match(md, /^\[\^a\]: See\.\[\^2\]$/m, md);
-  assert.match(md, /^\[\^1\]: Zed Zeta, “Tidal Sediment Transport,” \*Estuarine Science\*, 2020, https:\/\/doi\.org\/10\.1000\/zeta\.$/m, md);
-  assert.match(md, /^\[\^2\]: Al Alpha, “Barrage Effects,” \*K\*, 2019, https:\/\/doi\.org\/10\.1000\/alpha\.$/m, md);
-});
-
-test('Chicago notes: a `[^a]:` line under an item\'s indented text is text, and its citation is not written into it', async () => {
-  const md = readFileSync(await exportNoteDraft(DEFINITION_AS_TEXT.itemCode, 'md', MULTI_BIB), 'utf8');
-  assert.match(md, /^\[\^a\]: See\.\[\^2\]$/m, md);
-  assert.match(md, /^\[\^2\]: Al Alpha, “Barrage Effects,” \*K\*, 2019, https:\/\/doi\.org\/10\.1000\/alpha\.$/m, md);
-});
+for (const [title, draft] of [
+  ['under a paragraph\'s text is text, and its citation is a note of the body', TWO_WORK_DRAFTS.runsOn],
+  ['under an item\'s indented text is text, and its citation is not written into it', DEFINITION_AS_TEXT.itemCode],
+] as const) {
+  test(`Chicago notes: a \`[^a]:\` line ${title}`, async () => {
+    const md = readFileSync(await exportNoteDraft(draft, 'md', MULTI_BIB), 'utf8');
+    assert.match(md, /^\[\^a\]: See\.\[\^2\]$/m, md);
+    assert.match(md, /^\[\^1\]: Zed Zeta, “Tidal Sediment Transport,” \*Estuarine Science\*, 2020, https:\/\/doi\.org\/10\.1000\/zeta\.$/m, md);
+    assert.match(md, /^\[\^2\]: Al Alpha, “Barrage Effects,” \*K\*, 2019, https:\/\/doi\.org\/10\.1000\/alpha\.$/m, md);
+  });
+}
 
 test('Chicago notes: a `[^a]:` line right under a block that ends with its last line is a note, and its citation is written in it', async () => {
   for (const [name, draft] of Object.entries(DEFINITION_AFTER_BLOCK)) {

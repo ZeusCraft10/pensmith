@@ -17,6 +17,11 @@ function read(md: string): Array<[string | null, string, number]> {
   return noteBodies(md).map((n) => [n.label, md.slice(n.start, n.end), n.at]);
 }
 
+/** Pandoc's reading of `md` as JSON text, a plain word standing for each citation. */
+const pandocJson = (md: string): string => JSON.stringify(pandocAst(md.replace('[@k]', 'k').replace('[@j]', 'j')));
+/** How many notes Pandoc reads in `md`. */
+const pandocNotes = (md: string): number => (pandocJson(md).match(/"t":"Note"/g) ?? []).length;
+
 test('noteBodies: a definition runs over its indented lines, blank lines inside it and lines that run on, and no further', () => {
   const md = [
     'Text.[^a]',
@@ -287,7 +292,7 @@ for (const [where, md] of DEFINED_AFTER) {
     assert.ok(noteBodies(md).some((n) => n.label === 'a'), md);
   });
   test(`Pandoc prints the indented definition after ${where} as that label's note`, needsTool('pandoc'), () => {
-    assert.match(JSON.stringify(pandocAst(md.replace('[@k]', 'k'))), /"t":"Note".*"c":"real"/, md);
+    assert.match(pandocJson(md), /"t":"Note".*"c":"real"/, md);
   });
 }
 
@@ -300,15 +305,14 @@ test('noteBodies: a definition line that is text puts nothing in the notes and l
 // definition, so the notes noteBodies reads and refers to must be as many.
 for (const [where, md] of DEFINITION_LINES) {
   test(`noteBodies reads a definition ${where} as Pandoc does`, needsTool('pandoc'), () => {
-    const notes = (JSON.stringify(pandocAst(md.replace('[@k]', 'k').replace('[@j]', 'j'))).match(/"t":"Note"/g) ?? []).length;
+    const notes = pandocNotes(md);
     assert.equal(notes, noteBodies(md).filter((n) => n.at >= 0).length, md);
   });
 }
 
 for (const [where, md, isNote] of READ_OTHERWISE) {
   test(`noteBodies reads a definition ${where} otherwise than Pandoc`, needsTool('pandoc'), () => {
-    const notes = (JSON.stringify(pandocAst(md.replace('[@k]', 'k'))).match(/"t":"Note"/g) ?? []).length;
-    assert.equal(notes > 0, isNote, md);
+    assert.equal(pandocNotes(md) > 0, isNote, md);
     assert.equal(noteBodies(md).some((n) => n.label === 'a'), !isNote, md);
   });
 }
