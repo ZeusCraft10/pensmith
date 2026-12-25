@@ -385,6 +385,8 @@ interface OfflineDoc {
   printed: readonly string[];
   /** For each citation, where it stands. */
   standing: readonly Standing[];
+  /** The first code point of the characters that hold escaped marks (holdEscapes). */
+  holders: number;
 }
 
 /**
@@ -432,10 +434,61 @@ function readingOrder(md: string, cites: readonly Citation[]): { order: number[]
 /** `html` without the full stop that ends it (and the closing tags and quotation marks after it): a citation's text in a note has none. */
 const withoutFinalStop = (html: string): string => html.replace(/\.((?:<\/[a-z]+>|[”’])*)$/i, '$1');
 
+// A `$…$` formula, which holds its own backslashes, or a backslash escape of punctuation.
+const FORMULA_OR_ESCAPE = new RegExp(`(\\$(?![\\s$])(?:[^$\\\\]|\\\\.)*?(?<!\\s)\\$(?!\\d))|${ESCAPED_PUNCT.source}`, 'g');
+// An escaped mark is held as one private-use character while the text is laid
+// out, so that `\#` opens no heading and no writer escapes its backslash. The
+// characters come from a block of 128 that the paper does not use: one the
+// draft or a title holds itself (an icon font's) stays what it is.
+const FIRST_HOLDER_BLOCK = 0xe100;
+
+/** The first code point of a block of 128, from the private use area on, that `text` holds nothing of. */
+function freeHolderBlock(text: string): number {
+  const taken = new Set<number>();
+  for (const ch of text) taken.add(ch.codePointAt(0)! >> 7);
+  let block = FIRST_HOLDER_BLOCK >> 7;
+  while (taken.has(block)) block += 1;
+  return block << 7;
+}
+
+/** `md` with each escaped punctuation mark outside code and formulas held as one character of the block at `base`. */
+function holdEscapes(md: string, base: number): string {
+  const hold = (text: string): string =>
+    text.replace(FORMULA_OR_ESCAPE, (_all, formula: string | undefined, mark: string) => formula ?? String.fromCodePoint(base + mark.charCodeAt(0)));
+  let out = '';
+  let at = 0;
+  for (const [a, b] of codeRanges(md)) {
+    out += hold(md.slice(at, a)) + md.slice(a, b);
+    at = b;
+  }
+  return out + hold(md.slice(at));
+}
+
+/** `text` with each mark held in the block at `base` written by `write`. */
+function printMarks(text: string, base: number, write: (mark: string) => string): string {
+  const held = new RegExp(`[\\u{${base.toString(16)}}-\\u{${(base + 127).toString(16)}}]`, 'gu');
+  return text.replace(held, (c) => write(String.fromCharCode(c.codePointAt(0)! - base)));
+}
+
+// The marks that start no markup in Markdown inside a citation's text; any
+// other keeps its backslash.
+const PLAIN_IN_MARKDOWN: ReadonlySet<string> = new Set([',', ';', ':', '(', ')', '%', '?', '/', '=', '+', '#', '}']);
+const markdownMark = (mark: string): string => (PLAIN_IN_MARKDOWN.has(mark) ? mark : `\\${mark}`);
+
 function prepareOffline(md: string, cites: readonly Citation[], entries: CslEntry[], style: string): OfflineDoc {
-  if (cites.length === 0) return { marked: md, rendered: null, printed: [], standing: [] };
+  const holders = freeHolderBlock(md + JSON.stringify(entries));
+  if (cites.length === 0) return { marked: md, rendered: null, printed: [], standing: [], holders };
+  // An escaped mark in a citation's own prefix or suffix prints as the mark, as Pandoc prints it.
+  const held = cites.map((c) => ({
+    ...c,
+    items: c.items.map((it) => ({
+      ...it,
+      ...(it.prefix !== undefined && { prefix: holdEscapes(it.prefix, holders) }),
+      ...(it.suffix !== undefined && { suffix: holdEscapes(it.suffix, holders) }),
+    })),
+  }));
   const { order, standing, noteOf } = readingOrder(md, cites);
-  const rendered = renderCitationsInDocument(entries, style, cites, { order, noteOf });
+  const rendered = renderCitationsInDocument(entries, style, held, { order, noteOf });
   const printed = cites.map((c, i) => {
     const html = rendered.citations[i]!;
     if (!rendered.noteStyle) return html;
@@ -449,7 +502,7 @@ function prepareOffline(md: string, cites: readonly Citation[], entries: CslEntr
   if (rendered.bibliography.length > 0) {
     marked += `\n\n## ${referencesHeading(style)}\n\n${rendered.bibliography.map((_, j) => REF(j)).join('\n\n')}`;
   }
-  return { marked: `${marked}\n`, rendered, printed, standing };
+  return { marked: `${marked}\n`, rendered, printed, standing, holders };
 }
 
 /**
@@ -493,33 +546,12 @@ function renderMarkdown(doc: OfflineDoc): string {
   const noted = r.noteStyle ? r.citations.flatMap((_, i) => (doc.standing[i] === 'body' ? [i] : [])) : [];
   const labels = freeNoteLabels(doc.marked, noted.length);
   const label = new Map(noted.map((cite, k) => [cite, labels[k]!]));
-  const body = fillMarkers(doc.marked, doc.printed, r.bibliography, cslHtmlToMarkdown, (i) => `[^${label.get(i)}]`);
+  const markdown = (html: string): string => printMarks(cslHtmlToMarkdown(html), doc.holders, markdownMark);
+  const body = fillMarkers(doc.marked, doc.printed, r.bibliography, markdown, (i) => `[^${label.get(i)}]`);
   if (noted.length === 0) return body;
-  const notes = noted.map((i) => `[^${label.get(i)}]: ${cslHtmlToMarkdown(capitalize(r.citations[i]!))}`);
+  const notes = noted.map((i) => `[^${label.get(i)}]: ${markdown(capitalize(r.citations[i]!))}`);
   return `${body.replace(/\s+$/, '')}\n\n${notes.join('\n\n')}\n`;
 }
-
-// A `$…$` formula, which holds its own backslashes, or a backslash escape of punctuation.
-const FORMULA_OR_ESCAPE = new RegExp(`(\\$(?![\\s$])(?:[^$\\\\]|\\\\.)*?(?<!\\s)\\$(?!\\d))|${ESCAPED_PUNCT.source}`, 'g');
-// Stands for an escaped mark while the lines are read, so that `\#` opens no heading.
-const ESCAPED_MARK = 0xe100;
-
-/** `md` with each escaped punctuation mark outside code and formulas held as one private-use character. */
-function holdEscapes(md: string): string {
-  const hold = (text: string): string =>
-    text.replace(FORMULA_OR_ESCAPE, (_all, formula: string | undefined, mark: string) => formula ?? String.fromCharCode(ESCAPED_MARK + mark.charCodeAt(0)));
-  let out = '';
-  let at = 0;
-  for (const [a, b] of codeRanges(md)) {
-    out += hold(md.slice(at, a)) + md.slice(a, b);
-    at = b;
-  }
-  return out + hold(md.slice(at));
-}
-
-/** `latex` with each held mark printed as the mark it is. */
-const printMarks = (latex: string): string =>
-  latex.replace(/[\ue100-\ue17f]/g, (c) => escapeLatexText(String.fromCharCode(c.charCodeAt(0) - ESCAPED_MARK)));
 
 /**
  * The offline Markdown→LaTeX writer, used when Pandoc is not installed. It
@@ -528,7 +560,7 @@ const printMarks = (latex: string): string =>
  * citations, notes and references arrive already formatted.
  */
 function renderLatex(doc: OfflineDoc): string {
-  const lines = holdEscapes(doc.marked).split(/\r?\n/);
+  const lines = holdEscapes(doc.marked, doc.holders).split(/\r?\n/);
   let title = '';
   const body: string[] = [];
   let para: string[] = [];
@@ -556,17 +588,19 @@ function renderLatex(doc: OfflineDoc): string {
   flush();
 
   const r = doc.rendered;
-  const latex = (html: string): string => cslHtmlToLatex(html, escapeLatexText);
-  const joined = body.join('\n\n');
+  const latexMarks = (text: string): string => printMarks(text, doc.holders, escapeLatexText);
+  const latex = (html: string): string => latexMarks(cslHtmlToLatex(html, escapeLatexText));
+  // The body's marks are printed before the citations and references are filled in.
+  const joined = latexMarks(body.join('\n\n'));
   const text = r
     ? fillMarkers(joined, doc.printed, r.bibliography, latex, (i) => `\\footnote{${latex(capitalize(r.citations[i] ?? ''))}}`)
     : joined.replace(SENTINEL_RE, '');
 
   const preamble = ['\\documentclass{article}', '\\usepackage[utf8]{inputenc}', '\\usepackage[T1]{fontenc}'];
-  if (title) preamble.push(`\\title{${title}}`, '\\author{}', '\\date{}');
+  if (title) preamble.push(`\\title{${latexMarks(title)}}`, '\\author{}', '\\date{}');
   preamble.push('\\begin{document}');
   if (title) preamble.push('\\maketitle');
-  return printMarks(`${preamble.join('\n')}\n\n${text}\n\n\\end{document}\n`);
+  return `${preamble.join('\n')}\n\n${text}\n\n\\end{document}\n`;
 }
 
 // ---------------------------------------------------------------------------

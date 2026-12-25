@@ -960,3 +960,37 @@ test('export: a Markdown or offline LaTeX export of a manuscript with a note com
     await (await exportOf('# Tidal Barrages\n\nBarrages trap sediment [@zeta2020, p. 5]. A note is typed so:\n\n```\n[^2-1]: The text of the note.\n```\n', format)).run;
   }
 });
+
+// The verifier's reasons advise `\,` inside a citation's own words, so an
+// escaped mark there prints as the mark without Pandoc too. A mark that would
+// start markup in Markdown keeps its backslash.
+test("export: an escaped mark in a citation's own prefix and suffix prints as the mark without Pandoc", async () => {
+  const draft = 'Sediment moves [see also\\, @zeta2020, figures for Japan\\, 2018 \\(sic\\) at 50\\% \\*not\\* \\_so\\_ \\@home \\\\ here].';
+  for (const style of ['apa', 'chicago-notes-bib']) {
+    const exportOf = async (format: 'md' | 'latex'): Promise<string> => {
+      const root = await compiledPaper({ title: 'Cities', bib: BIB, sections: [{ slug: 'intro', title: 'Introduction', draft }] });
+      const out = await exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format, paperRoot: root, pandocPresent: false, style });
+      return readFileSync(out.outputPath, 'utf8');
+    };
+    const md = await exportOf('md');
+    assert.match(md, /[Ss]ee also, /);
+    assert.ok(md.includes('figures for Japan, 2018 (sic) at 50% \\*not\\* \\_so\\_ \\@home \\\\ here'), md);
+    const tex = await exportOf('latex');
+    assert.match(tex, /[Ss]ee also, /);
+    assert.ok(tex.includes('figures for Japan, 2018 (sic) at 50\\% *not* \\_so\\_ @home \\textbackslash{} here'), tex);
+  }
+});
+
+// Text copied from a PDF with an icon font can hold private-use characters.
+test('export: offline LaTeX leaves a private-use character of the draft or of a title as it is', async () => {
+  const icon = '\ue12c';
+  const bib = `@article{zeta2020, author = {Zeta, Zed}, title = {Sediment ${icon} Transport}, journal = {Estuarine Science}, year = {2020}, doi = {10.1000/zeta}}\n`;
+  const draft = `An icon ${icon} stays, and WHO\\, 2021 [@zeta2020, p. 5${icon}] too.`;
+  const root = await compiledPaper({ title: `Cities ${icon}`, bib, sections: [{ slug: 'intro', title: `Introduction ${icon}`, draft }] });
+  const out = await exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format: 'latex', paperRoot: root, pandocPresent: false, style: 'apa' });
+  const tex = readFileSync(out.outputPath, 'utf8');
+  assert.ok(tex.includes(`An icon ${icon} stays, and WHO, 2021`), tex);
+  assert.ok(tex.includes(`\\section{Introduction ${icon}}`), tex);
+  assert.ok(tex.includes(`Sediment ${icon} Transport`), tex);
+  assert.equal(tex.split(icon).length - 1, 5, tex);
+});
