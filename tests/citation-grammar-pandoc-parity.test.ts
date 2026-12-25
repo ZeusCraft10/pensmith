@@ -32,8 +32,8 @@ import { decodeEntities } from '../bin/lib/csl-html.js';
 import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
 import {
-  EXAMPLE_LISTS, EXAMPLE_LISTS_READ_AS_CITATIONS, FAILED_FENCES, FAILED_FENCES_OF_TEXT, FAILED_FENCES_READ_AS_TEXT, KEYS_CUT_SHORT, KEYS_THAT_ONLY_LOOK_DEFINED,
-  MARKERS_UNDER_A_QUOTE_LINE, NOTE_MARKS_KEPT, NOTE_MARKS_LEFT_OUT, NOTE_MARKS_PRINTED,
+  ADDRESSES_AFTER_A_CARET, CLOSED_ATTRIBUTE_FENCES, EXAMPLE_LISTS, EXAMPLE_LISTS_READ_AS_CITATIONS, FAILED_FENCES, FAILED_FENCES_OF_TEXT, FAILED_FENCES_READ_AS_TEXT, KEYS_AFTER_A_NOTE, KEYS_CUT_SHORT, KEYS_THAT_ONLY_LOOK_DEFINED,
+  MARKERS_UNDER_A_QUOTE_LINE, NOTE_MARKS_KEPT, NOTE_MARKS_LEFT_OUT, NOTE_MARKS_PRINTED, UNCLOSED_ATTRIBUTE_FENCES,
 } from './lib/citation-text-forms.js';
 import { mapPool } from './lib/map-pool.js';
 import {
@@ -915,6 +915,11 @@ test('pandoc parity: each form of an example list, a chunk and a marker under a 
     assert.ok(p.every((k) => grammarKeys(draft).includes(k)), `${name}: ${p.join()}`);
   }
   for (const [name, draft, cut] of KEYS_CUT_SHORT) assert.deepEqual(cites(draft), [cut], name);
+  // Code to both readers, or a citation to both.
+  for (const [name, draft] of CLOSED_ATTRIBUTE_FENCES) assert.deepEqual([pandocKeys(draft), grammarKeys(draft)], [['islands'], ['islands']], name);
+  for (const [name, draft] of UNCLOSED_ATTRIBUTE_FENCES) assert.deepEqual([pandocKeys(draft), grammarKeys(draft)], [['islands', 'ghost'], ['islands', 'ghost']], name);
+  for (const [name, draft] of ADDRESSES_AFTER_A_CARET) assert.deepEqual([pandocKeys(draft), grammarKeys(draft)], [['islands'], ['islands']], name);
+  for (const [name, draft] of KEYS_AFTER_A_NOTE) assert.deepEqual([pandocKeys(draft), grammarKeys(draft)], [['islands', 'ghost'], ['islands', 'ghost']], name);
 });
 
 /** How many notes Pandoc reads in `md`, and whether it prints the mark `[^not]` as typed anywhere. */

@@ -17,8 +17,8 @@ import { needsTool, pandocLegs } from './lib/export-fixture.js';
 import { mapPool } from './lib/map-pool.js';
 import { citationRow, citationVerdicts, rawKeys, verificationMd, verifySection, verifySectionAsync, VISIBLE_ISLANDS_BIB } from './lib/verify-cli.js';
 import {
-  EXAMPLE_LISTS, EXAMPLE_LISTS_READ_AS_CITATIONS, FAILED_FENCES, FAILED_FENCES_OF_TEXT, FAILED_FENCES_READ_AS_TEXT, KEYS_CUT_SHORT,
-  KEYS_THAT_ONLY_LOOK_DEFINED, MARKERS_UNDER_A_QUOTE_LINE, type Form,
+  ADDRESSES_AFTER_A_CARET, CLOSED_ATTRIBUTE_FENCES, EXAMPLE_LISTS, EXAMPLE_LISTS_READ_AS_CITATIONS, FAILED_FENCES, FAILED_FENCES_OF_TEXT, FAILED_FENCES_READ_AS_TEXT, KEYS_AFTER_A_NOTE, KEYS_CUT_SHORT,
+  KEYS_THAT_ONLY_LOOK_DEFINED, MARKERS_UNDER_A_QUOTE_LINE, TYPED_AFTER_A_NOTE, UNCLOSED_ATTRIBUTE_FENCES, type Form,
 } from './lib/citation-text-forms.js';
 
 const BIB = VISIBLE_ISLANDS_BIB('islands');
@@ -85,9 +85,25 @@ test('a numeric marker after a line that only looks like a block quote is a cita
   }
 });
 
+test('the body of a fence is code only where Pandoc closes its attributes', () => {
+  for (const [name, draft] of UNCLOSED_ATTRIBUTE_FENCES) assert.deepEqual(keysOf(draft), ['islands', 'ghost'], name);
+  for (const [name, draft] of CLOSED_ATTRIBUTE_FENCES) assert.deepEqual(keysOf(draft), ['islands'], name);
+});
+
+const typedAfter = (typed: string): string => `Text [@islands].\n\nMany.${typed}\n`;
+
+test('parentheses after a note are read as text, and after a link as its address', () => {
+  for (const [name, draft] of KEYS_AFTER_A_NOTE) assert.deepEqual(keysOf(draft), ['islands', 'ghost'], name);
+  for (const [name, draft] of ADDRESSES_AFTER_A_CARET) {
+    assert.deepEqual(keysOf(draft), ['islands'], name);
+    assert.deepEqual(rawsOf(draft), [], name);
+  }
+  for (const [typed, row] of TYPED_AFTER_A_NOTE) assert.deepEqual(rawsOf(typedAfter(typed)), [row], typed);
+});
+
 for (const [leg, env, tool] of LEGS) {
   test(`verify ${leg}: a section with example lists and code chunks passes`, tool, async () => {
-    const forms = [...EXAMPLE_LISTS, ...FAILED_FENCES];
+    const forms = [...EXAMPLE_LISTS, ...FAILED_FENCES, ...CLOSED_ATTRIBUTE_FENCES, ...ADDRESSES_AFTER_A_CARET];
     await verifyEach(forms, env(), (v, name) => {
       assert.equal(v.status, 0, `${name}: ${v.out}`);
       assert.deepEqual(citationVerdicts(v.record), { islands: 'OK' }, name);
@@ -110,6 +126,24 @@ for (const [leg, env, tool] of LEGS) {
     await verifyEach(KEYS_CUT_SHORT.map(([name, draft]): Form => [name, draft]), env(), (v, name) => {
       assert.equal(v.status, 2, `${name}: ${v.out}`);
       assert.ok(v.record.citations.some((c) => /^ex1?$/.test(c.citekey) && c.verdict === 'FABRICATED'), name);
+    });
+  });
+
+  test(`verify ${leg}: a key below a blank line in a fence whose attributes never close has no entry`, tool, async () => {
+    await verifyEach(UNCLOSED_ATTRIBUTE_FENCES, env(), (v, name) => {
+      assert.equal(v.status, 2, `${name}: ${v.out}`);
+      assert.equal(citationRow(v.record, 'ghost').verdict, 'FABRICATED', name);
+    });
+  });
+
+  test(`verify ${leg}: a key or a typed citation in parentheses after a note has its own row`, tool, async () => {
+    await verifyEach(KEYS_AFTER_A_NOTE, env(), (v, name) => {
+      assert.equal(v.status, 2, `${name}: ${v.out}`);
+      assert.equal(citationRow(v.record, 'ghost').verdict, 'FABRICATED', name);
+    });
+    await verifyEach(TYPED_AFTER_A_NOTE.map(([typed]): Form => [typed, typedAfter(typed)]), env(), (v, name) => {
+      assert.equal(v.status, 2, `${name}: ${v.out}`);
+      assert.deepEqual(rawKeys(v), [TYPED_AFTER_A_NOTE.find(([typed]) => typed === name)![1]], name);
     });
   });
 

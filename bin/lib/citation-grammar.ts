@@ -322,7 +322,17 @@ function indentWidth(text: string): number {
 // sureFence), and a fence that never closes is text.
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const ATTR_ID = String.raw`\p{L}[\p{L}\p{N}_:.\-]*`;
-const FENCE_ATTRS = String.raw`\{[ \t]*(?:(?:[#.]${ATTR_ID}|${ATTR_ID}=(?:"[^"\n]*"|'[^'\n]*'|[^\s"'{}]*)|-)[ \t]*)*\}`;
+// The attributes close only where Pandoc closes them. In a value a backslash
+// takes the next character with it, so `{k=v\}` closes nothing; not a tab,
+// which Pandoc reads as spaces and so takes one of. A value in quotation marks
+// does not open on white space, and a name or a bare value is read whole.
+const ATTR_ESCAPE = String.raw`\\[^\n\t]`;
+const ATTR_VALUE = [
+  String.raw`"(?!\s)(?:${ATTR_ESCAPE}|[^"\\\n])*"`,
+  String.raw`'(?!\s)(?:${ATTR_ESCAPE}|[^'\\\n])*'`,
+  String.raw`(?:${ATTR_ESCAPE}|[^\s"'{}\\])*(?=[ \t}])`,
+].join('|');
+const FENCE_ATTRS = String.raw`\{[ \t]*(?:(?:[#.]${ATTR_ID}(?![\p{L}\p{N}_:.\-])|${ATTR_ID}=(?:${ATTR_VALUE})|-)[ \t]*)*\}`;
 const FENCE_INFO = new RegExp(String.raw`^[ \t]*[^\s\x60{}]*[ \t]*(?:${FENCE_ATTRS})?[ \t]*$`, 'u');
 const RAW_FORMAT = /^[ \t]*\{=[\w+-]+\}[ \t]*$/;
 
@@ -421,6 +431,31 @@ const LINK_TARGET_AT = /\(\s*(?:<[^<>\n]*>|(?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*
 export function linkTargetAt(md: string, i: number): boolean {
   LINK_TARGET_AT.lastIndex = i;
   return LINK_TARGET_AT.test(md);
+}
+
+// A `^` right before a bracket makes it an inline note's, except where that `^`
+// closes a superscript (`x^2^[a](u)`), or where one runs from it to a `^` right
+// after a link (`^[a](u)^`). Either is sure only where the word before holds
+// nothing that could take a `^` with it.
+const SUPERSCRIPT_CHAR = String.raw`[\p{L}\p{N}.,;:!?()-]`;
+const WORD_START = String.raw`(?<!\S)(?<!\\\s)`;
+const SUPERSCRIPT_OPEN = String.raw`${WORD_START}${SUPERSCRIPT_CHAR}*\^${SUPERSCRIPT_CHAR}+`;
+const CLOSING_CARET = new RegExp(String.raw`(?<=${SUPERSCRIPT_OPEN})\^`, 'uy');
+const OPENING_CARET = new RegExp(String.raw`(?<=${WORD_START}${SUPERSCRIPT_CHAR}*)\^`, 'uy');
+
+/**
+ * Whether the bracket at `open` is no link's text, whatever stands after it:
+ * its text opens with `^` (a footnote's mark, `[^1](u)`), or it is an inline
+ * note's (`^[...]`). Pandoc prints the parentheses after either as text, so
+ * what they hold is read as any other. `end` is where the link would end.
+ */
+function opensNoLink(md: string, open: number, end: number): boolean {
+  if (md[open + 1] === '^') return true;
+  if (md[open - 1] !== '^' || escapedAt(md, open - 1)) return false;
+  CLOSING_CARET.lastIndex = open - 1;
+  if (CLOSING_CARET.test(md)) return false;
+  OPENING_CARET.lastIndex = open - 1;
+  return !(md[end] === '^' && OPENING_CARET.test(md) && !/\s/.test(md.slice(open, end)));
 }
 
 // The ASCII punctuation, as a character class's ranges.
@@ -1372,12 +1407,13 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
       if (open !== undefined && md[open - 1] !== ']') {
         if (md[p + 1] === '(') {
           const { link: target, broke } = readLinkTarget(md, p + 1, false);
-          if (target && target.end <= blockEnd) {
+          const link = target && target.end <= blockEnd ? target : null;
+          if (link && !opensNoLink(md, open, link.end)) {
             LINK_TARGET_AT.lastIndex = p + 1;
             const strict = LINK_TARGET_AT.exec(md);
-            if (strict && p + 1 + strict[0].length === target.end) out.markup.push([p + 1, target.end]);
-            out.links.push(target.address);
-            advanceTo(target.end);
+            if (strict && p + 1 + strict[0].length === link.end) out.markup.push([p + 1, link.end]);
+            out.links.push(link.address);
+            advanceTo(link.end);
             continue;
           }
           // The lines of a link that runs over a line break may be read with
@@ -1387,8 +1423,8 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
           // markup and the scan does not go past it, so what it holds is
           // read as any other text (an over-read of the address, never of
           // what is prose).
-          const loose = broke ? readLinkTarget(md, p + 1, true).link : null;
-          if (loose && loose.end <= blockEnd) out.links.push(loose.address);
+          const loose = !link && broke ? readLinkTarget(md, p + 1, true).link : null;
+          if (loose && loose.end <= blockEnd && !opensNoLink(md, open, loose.end)) out.links.push(loose.address);
         }
       }
     }
@@ -1413,8 +1449,8 @@ const FENCE_LANGUAGE = /[\p{L}][\p{L}\p{N}_+#-]*/u;
  * open one. `mayOpen` marks one Pandoc may read a code block under after all
  * (FENCE_INFO is the grammar's own rule, and SURELY_NO_INFO the part of
  * Pandoc's it is sure of). A closing
- * brace with a backslash before it is part of the last value, so the braces
- * never close, though FENCE_INFO reads them as closed.
+ * brace with a backslash before it is part of the last value, so such a line
+ * is never marked `mayOpen`.
  */
 export function findFailedFences(md: string): Array<{ line: number; typed: string; write: string; mayOpen?: true }> {
   const { blockCode } = structureOf(md);
@@ -1424,7 +1460,7 @@ export function findFailedFences(md: string): Array<{ line: number; typed: strin
     const info = fence[2]!.trimEnd();
     const escapedBrace = info.endsWith('}') && escapedAt(info, info.length - 1);
     // A line inside a block that opened above it is that block's code.
-    if (escapedBrace ? blockCode.some(([a, b]) => a < start && start < b) : FENCE_INFO.test(info) || inSorted(blockCode, start)) return [];
+    if (FENCE_INFO.test(info) || inSorted(blockCode, start)) return [];
     // Attributes are written in braces, so an info string with none is read as it stands.
     const sure = escapedBrace || !info.includes('{') || RAW_FORMAT.test(info) || SURELY_NO_INFO.test(info);
     return [{ line: i + 1, typed: `${fence[1]}${info}`.trim(), write: `${fence[1]}${FENCE_LANGUAGE.exec(info)?.[0] ?? ''}`, ...(sure ? {} : { mayOpen: true as const }) }];
@@ -1479,8 +1515,8 @@ const EMPTY_NOTE = /(?<!\S)(?:(?!\[\^)\S)*\[\^\S+\]:[ \t]*$/;
 // A line of a fence, whatever stands above it or after its run.
 const FENCE_RUN_LINE = /^[ \t]*(?:`{3}|~{3})/;
 // What after a fence's run surely makes it a code block, and what surely makes
-// it none. FENCE_INFO is not Pandoc's own rule: Pandoc reads `{#1}` and
-// attributes that go on on the next line, and not `{k=v\}` or `{k=" v"}`. So a
+// it none. FENCE_INFO is not Pandoc's own rule: Pandoc reads `{#1}`, `{k=a"b}`
+// and attributes that go on on the next line. So a
 // line counts only where all of it is plain: a language, then classes, an
 // identifier and values with nothing in them to escape; or, for none, a second
 // word (`python title="x"`), or braces that open with a word that is no
@@ -3816,7 +3852,13 @@ const CAPITALISED = String.raw`\p{Lu}[\p{L}\p{M}'’-]*`;
 const ENTRY_SPACE = String.raw`(?:[ \t\u00a0]|&(?:nbsp|#160|#[xX]0*[aA]0);)`;
 const NAME_AND_YEAR = String.raw`${PARTICLE}${CAPITALISED}(?:${ENTRY_SPACE}+(?:and|&|et${ENTRY_SPACE}+al\.?|${PARTICLE}${CAPITALISED})){0,4}(?:,${ENTRY_SPACE}*|${ENTRY_SPACE}+)\(?(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`;
 const ENTRY_OPENS = String.raw`${CAPITALISED}(?:[ \t]+${CAPITALISED}){0,5}(?:[,.](?=\s)|[ \t]+(?:and|&)[ \t]+\p{Lu})`;
-const NUMBERS_IN_BRACKETS = String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])`;
+// What stands after a citation typed in brackets: no `(`, `[` or `:`, which
+// make it a link or a definition. An inline note's brackets (`^[7](u)`) are
+// neither, as opensNoLink reads them.
+const AN_INLINE_NOTE = String.raw`(?<=(?<!(?<!\\)\\)(?<!${SUPERSCRIPT_OPEN})\^\[[^\[\]]*\])`;
+const A_LINK_IN_A_SUPERSCRIPT = String.raw`(?<=${WORD_START}${SUPERSCRIPT_CHAR}*\^\[[^\s\[\]]*\])\([^\s()]*\)\^`;
+const NO_LINK_AFTER = String.raw`(?:(?![(\[:])|${AN_INLINE_NOTE}(?!${A_LINK_IN_A_SUPERSCRIPT}))`;
+const NUMBERS_IN_BRACKETS = String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\]${NO_LINK_AFTER}`;
 // A marker glued to a pasted entry's name and year. It is read after the lines
 // of a reference list, whose own row stands where one holds it.
 const PASTED_MARKER = new RegExp(`${NUMBERS_IN_BRACKETS}(?=${NAME_AND_YEAR})`, 'gu');
@@ -3947,7 +3989,7 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'reference', re: new RegExp(CHICAGO_ENTRY, 'gu'), insideCitation: 'author-year' },
       { kind: 'author-year', re: new RegExp(String.raw`\(\s*${ONE_WORK}(?:\s*;\s*${ONE_WORK})*\s*\)`, 'gu') },
       // `[Smith, 2020]`, but not a link (`[Smith, 2020](url)`, `[...][ref]`, `[...]: url`).
-      { kind: 'author-year', re: new RegExp(String.raw`\[\s*${ONE_WORK}(?:\s*;\s*${ONE_WORK})*\s*\](?![(\[:])`, 'gu') },
+      { kind: 'author-year', re: new RegExp(String.raw`\[\s*${ONE_WORK}(?:\s*;\s*${ONE_WORK})*\s*\]${NO_LINK_AFTER}`, 'gu') },
       { kind: 'author-year', re: new RegExp(String.raw`(?<![\p{L}\p{N}])(?=\p{L})${NOT_AFTER}${authors(SURNAME_PROSE, SOME_MORE_NAMES)}\s+\(\s*${PROSE_YEARS}${PAGES}\s*\)`, 'gu') },
       { kind: 'numeric', re: NUMERIC_MARKER },
     ],
