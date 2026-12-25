@@ -140,11 +140,12 @@ for (const [leg, env, tool] of LEGS) {
       ['| a | b |\n|---|---|\n| (@good) | x |\n', 'As (@good) shows.\n'],
       ['  a      b\n  -----  -----\n  @good  x\n', 'As (@good) shows.\n'],
       ['As @good [p. 4] shows.\n', 'As @good shows, p. 4.\n'],
+      ['As (@good) shows | here.\n', 'As (@good) shows here.\n'],
     ] as const) {
       const list = `(@good) The cat sat [@islands].\n\n`;
       const read = verifySection(section(`${list}${typed}`), BIB, env());
       assert.equal(read.status, 2, `${typed}: ${read.out}`);
-      assert.match(citationRow(read.record, 'good').reason, /right after it/, typed);
+      assert.match(citationRow(read.record, 'good').reason, /right after it.*paragraph with a \| or a line that ends in dashes/, typed);
       const followed = verifySection(section(`${list}${fixed}`), BIB, env());
       assert.equal(followed.status, 0, `${fixed}: ${followed.out}`);
     }

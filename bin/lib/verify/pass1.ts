@@ -819,7 +819,7 @@ export async function runPass1(
     if (r.verdict === 'FABRICATED' && !bib.entries.has(ck) && writtenAsExample(draftMd, ck)) {
       r.reason += ` — if (@${ck}) labels an example list, start the list at the margin after a blank line, ` +
         'give it a label of letters and digits, refer to it outside square brackets (a reference in a table, or with a [ right after it, ' +
-        'is read as a citation), and keep out of the section ' +
+        'is read as a citation, and so is one in a paragraph with a | or a line that ends in dashes), and keep out of the section ' +
         'what Pandoc may read on past a blank line (raw HTML, a TeX command, an unclosed table, fence or rule line, ' +
         'a fence with more than a language after it or with a line in it that starts with [^ or with backticks, ' +
         'a footnote definition with no text on its line) and any key in indented code' +
