@@ -288,20 +288,34 @@ const DEFINITION_AFTER_BLOCK = {
   html: 'A.[^a] B [@zeta2020].\n\n<p>x</p>\n[^a]: See [@alpha2019].\n',
   title: 'A.[^a] B [@zeta2020].\n\n[j]: http://example.org\n  "A title"\n[^a]: See [@alpha2019].\n',
   emptyItem: 'A.[^a] B [@zeta2020].\n\n-\n[^a]: See [@alpha2019].\n',
+  numberHeading: 'A.[^a] B [@zeta2020].\n\ni.\n===\n[^a]: See [@alpha2019].\n',
 };
 
-for (const [name, draft] of Object.entries({ ...TWO_WORK_DRAFTS, ...DEFINITION_AFTER_BLOCK })) {
+// A `[^a]:` line with no blank line above it that is text: its citation is a note of its own, after the body's.
+const DEFINITION_AS_TEXT = {
+  itemText: 'A.[^a] B [@zeta2020].\n\n-\n    text\n[^a]: See [@alpha2019].\n',
+  itemCode: 'A.[^a] B [@zeta2020].\n\n-\n    code\n[^a]: See [@alpha2019].\n',
+  indentedFence: 'A.[^a] B [@zeta2020].\n\n::: note\nx\n  :::\n[^a]: See [@alpha2019].\n',
+  tagUnderLabel: 'A.[^a] B [@zeta2020].\n\n[j]:\n<b>x</b>\n[^a]: See [@alpha2019].\n',
+};
+
+for (const [name, draft] of Object.entries({ ...TWO_WORK_DRAFTS, ...DEFINITION_AFTER_BLOCK, ...DEFINITION_AS_TEXT })) {
   test(`Chicago notes (${name}): the Markdown export's notes read the way the docx's notes of the same paper read`, needsTool('pandoc'), async () => {
     await notesAsDocx(draft, MULTI_BIB);
   });
 }
 
-test('Chicago notes: a `[^a]:` line under a paragraph\'s text is text, and its citation is a note of the body', async () => {
-  const md = readFileSync(await exportNoteDraft(TWO_WORK_DRAFTS.runsOn, 'md', MULTI_BIB), 'utf8');
-  assert.match(md, /^\[\^a\]: See\.\[\^2\]$/m, md);
-  assert.match(md, /^\[\^1\]: Zed Zeta, “Tidal Sediment Transport,” \*Estuarine Science\*, 2020, https:\/\/doi\.org\/10\.1000\/zeta\.$/m, md);
-  assert.match(md, /^\[\^2\]: Al Alpha, “Barrage Effects,” \*K\*, 2019, https:\/\/doi\.org\/10\.1000\/alpha\.$/m, md);
-});
+for (const [title, draft] of [
+  ['under a paragraph\'s text is text, and its citation is a note of the body', TWO_WORK_DRAFTS.runsOn],
+  ['under an item\'s indented text is text, and its citation is not written into it', DEFINITION_AS_TEXT.itemCode],
+] as const) {
+  test(`Chicago notes: a \`[^a]:\` line ${title}`, async () => {
+    const md = readFileSync(await exportNoteDraft(draft, 'md', MULTI_BIB), 'utf8');
+    assert.match(md, /^\[\^a\]: See\.\[\^2\]$/m, md);
+    assert.match(md, /^\[\^1\]: Zed Zeta, “Tidal Sediment Transport,” \*Estuarine Science\*, 2020, https:\/\/doi\.org\/10\.1000\/zeta\.$/m, md);
+    assert.match(md, /^\[\^2\]: Al Alpha, “Barrage Effects,” \*K\*, 2019, https:\/\/doi\.org\/10\.1000\/alpha\.$/m, md);
+  });
+}
 
 test('Chicago notes: a `[^a]:` line right under a block that ends with its last line is a note, and its citation is written in it', async () => {
   for (const [name, draft] of Object.entries(DEFINITION_AFTER_BLOCK)) {
@@ -352,8 +366,11 @@ function printedBody(path: string): string {
 // The notes the author wrote that are only a citation, a `[^a]:` line that is text, and one under a block that
 // ends with its last line, in the numbered and the author-date style. An empty list item is left out: the
 // Markdown prints its bullet and the docx does not.
-const { pipeTable, div, html, title } = DEFINITION_AFTER_BLOCK;
-const NUMBERED_DRAFTS = { ...STOPPED_NOTES, runsOn: TWO_WORK_DRAFTS.runsOn, pipeTable, div, html, title };
+const { pipeTable, div, html, title, numberHeading } = DEFINITION_AFTER_BLOCK;
+const { itemText, indentedFence, tagUnderLabel } = DEFINITION_AS_TEXT;
+const NUMBERED_DRAFTS = {
+  ...STOPPED_NOTES, runsOn: TWO_WORK_DRAFTS.runsOn, pipeTable, div, html, title, numberHeading, itemText, indentedFence, tagUnderLabel,
+};
 for (const style of ['ieee', 'apa']) {
   for (const [name, draft] of Object.entries(NUMBERED_DRAFTS)) {
     test(`${style} (${name}): the Markdown export reads the way the docx of the same paper reads`, needsTool('pandoc'), async () => {

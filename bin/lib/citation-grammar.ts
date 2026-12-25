@@ -689,6 +689,9 @@ const DEFINITION_OPENS = /^[:~](?: |$)/;
 const NOTE_LABEL_PATTERN = String.raw`\[\^[^\]\s]+\]`;
 const NOTE_LABEL = new RegExp(`^${NOTE_LABEL_PATTERN}`);
 const NOTE_OPENS = new RegExp(`${NOTE_LABEL.source}:`);
+// A `[^label]:` wherever it stands in a line. No `[` in the label, so that the innermost of nested `[^` marks is
+// found, and a long run of them is scanned once.
+const NOTE_DEFINED_ANYWHERE = /\[\^[^\]\s[]+\]:/g;
 const LINE_OPENS = /^\|(?: |$)/;
 
 /** `text` with each tab widened to the next multiple of four columns, as Pandoc counts them. */
@@ -2297,6 +2300,95 @@ function closingBracket(md: string, open: number, skip: readonly Range[]): numbe
   return -1;
 }
 
+// startsNote reads some `[^label]:` lines with no blank line above them
+// otherwise than Pandoc does. Rather than nest blocks as Pandoc does, these
+// exact layouts, each measured against it, are read its way. `head` is a
+// block's lines above its first `[^label]:` line, and `note` what that line is
+// under them.
+const PLAIN_TEXT = /^["'“‘([*_]{0,3}[\p{L}\p{N}]/u;
+// Pandoc numbers an item with a run of digits or roman letters of any length, longer than ITEM_MARKER knows.
+const LONG_MARKER = /^\(?(?:\d+|[ivxlcdm]+|[IVXLCDM]+)[.)](?: |$)/;
+const isPlain = (t: string): boolean =>
+  PLAIN_TEXT.test(t) && !ITEM_MARKER.test(expandTabs(t)) && !LONG_MARKER.test(expandTabs(t)) && !/<|^\[.*\]:/.test(t);
+const isOrdinalMarker = (t: string): boolean => EMPTY_ITEM.test(t) && !/^[-*+]/.test(t);
+const BARE_LABEL = new RegExp(String.raw`^${DEFINITION_LABEL_SRC}$`);
+const TAGGED_WORD = /^<(a|abbr|b|cite|code|del|em|i|ins|kbd|mark|q|s|small|span|strong|sub|sup|u)>[\p{L}\p{N}][^\s<]*(?:<\/\1>)?$/u;
+/** Whether a line of `text` opens with `[`, and it or a line after it holds `]:`. */
+const mayHoldDefinition = (text: readonly string[]): boolean => {
+  const from = text.findIndex((l) => l.trimStart().startsWith('['));
+  return from >= 0 && text.slice(from).some((l) => l.includes(']:'));
+};
+const LISTED_BLOCKS: ReadonlyArray<{ note: boolean; matches: (head: string[]) => boolean }> = [
+  // An empty list marker and its text on the lines under it. A reference definition's label may run over lines
+  // and prints nothing, which leaves the item empty.
+  { note: false, matches: ([marker, ...text]) => EMPTY_ITEM.test(marker!) && expandTabs(marker!).length <= 4
+    && /^(?: {4}|\t)(?![ \t])/.test(text[0] ?? '') && text.every((l) => isPlain(l.trimStart()))
+    && !mayHoldDefinition(text) },
+  // An ordinal marker over a line of equals signs, which is a heading.
+  { note: true, matches: (head) => head.length === 2 && isOrdinalMarker(head[0]!) && /^=+[ \t]*$/.test(head[1]!) },
+  // A div with a fence that stands in from the margin, which is text.
+  { note: false, matches: (head) => head.length > 2 && DIV_OPEN.test(head[0]!) && DIV_CLOSE.test(head.at(-1)!)
+    && (head[0]!.startsWith(' ') || head.at(-1)!.startsWith(' ')) && head.slice(1, -1).every(isPlain) },
+  // A tag under a bare label, which is not the label's address.
+  { note: false, matches: (head) => head.length === 2 && BARE_LABEL.test(head[0]!) && TAGGED_WORD.test(head[1]!) },
+];
+// What may leave raw HTML, a div, code or a multiline table open over the lines under it.
+const MAY_STAY_OPEN = /<|:::|```|~~~|^[ \t]*-[ \t-]*$/;
+
+/**
+ * For each `[^label]:` line of a listed block, whether it opens a note. The
+ * block is read so only where it opens the draft or stands under a block of
+ * plain text and headings, with nothing above that may still be open.
+ */
+function listedReadings(lines: readonly MdLine[]): Map<number, boolean> {
+  const out = new Map<number, boolean>();
+  // Pandoc drops a stray carriage return, so a line that holds one is not the line read here.
+  if (lines.some((l) => l.text.includes('\r'))) return out;
+  // The label of a line that may open a note at the margin.
+  const labelOf = (l: string): string | undefined => {
+    const open = NOTE_DEFINITION_LINE.exec(l);
+    return open?.[1] === '' && !l.includes('<') && !BLANK_TEXT.test(l.slice(open[0].length)) ? open[2] : undefined;
+  };
+  // A label defined again, wherever Pandoc reads that, keeps its note whatever this line is. Counted when first asked.
+  let counts: Map<string, number> | undefined;
+  const countDefinitions = (): Map<string, number> => {
+    const found = new Map<string, number>();
+    for (const line of lines) {
+      for (const [mark] of line.text.toLowerCase().matchAll(NOTE_DEFINED_ANYWHERE)) found.set(mark, (found.get(mark) ?? 0) + 1);
+    }
+    return found;
+  };
+  let above: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (BLANK_TEXT.test(lines[i]!.text)) continue;
+    let end = i + 1;
+    while (end < lines.length && !BLANK_TEXT.test(lines[end]!.text)) end += 1;
+    const block = lines.slice(i, end).map((l) => l.text);
+    const at = block.findIndex((l) => labelOf(l) !== undefined);
+    const listed = at > 0 && above.every((l) => ATX_LINE.test(l) || (/^\S/.test(l) && isPlain(l)))
+      && block.slice(at).every((l) => {
+        const label = labelOf(l);
+        return label === undefined ? isPlain(l.trimStart()) : (counts ??= countDefinitions()).get(`[^${label}]:`.toLowerCase()) === 1;
+      })
+      ? LISTED_BLOCKS.find((b) => b.matches(block.slice(0, at)))
+      : undefined;
+    if (listed) {
+      // Under the block, a `:` or `~` line makes the note's line a term. Under
+      // text the block may go on into an indented line: startsNote's reading is kept.
+      let next = end;
+      while (next < lines.length && BLANK_TEXT.test(lines[next]!.text)) next += 1;
+      const rejects = listed.note ? /^[ \t]*[:~]/ : /^(?:[ \t]*[:~]| {4}| {0,3}\t)/;
+      if (!rejects.test(lines[next]?.text ?? '')) {
+        for (let j = at; j < block.length; j += 1) if (labelOf(block[j]!) !== undefined) out.set(i + j, listed.note);
+      }
+    }
+    if (block.some((l) => MAY_STAY_OPEN.test(l))) break;
+    above = block;
+    i = end;
+  }
+  return out;
+}
+
 /**
  * The notes of `md` in the order they stand: each footnote's definition, with
  * the lines that continue it, and each inline note, with the offset where
@@ -2304,8 +2396,9 @@ function closingBracket(md: string, open: number, skip: readonly Range[]): numbe
  * indented four columns or more, on after blank lines too, and the lines that
  * run on from its paragraph with no blank line between; in a block quote the
  * lines carry its marks. A `[^label]:` line opens one only where a block can
- * start (startsNote): under a paragraph's text it is a line of that
- * paragraph, as it is in Pandoc, and so it is under a pipe table's row. A
+ * start (startsNote, and listedReadings where that reads a block wrongly):
+ * under a paragraph's text it is a line of that paragraph, as it is in
+ * Pandoc, and so it is under a pipe table's row. A
  * note in code, math or markup is none, nor is a superscript around brackets
  * (opensInlineNote). The text of a note is read as the rest of the draft is:
  * a citation in it stands where `findCitations` finds it.
@@ -2322,6 +2415,7 @@ export function noteBodies(md: string): NoteBody[] {
   const divs = md.includes(':::') ? divFences(lines, skip) : new Map<number, number>();
   const closers = new Set(divs.values());
   const commentEnd = md.includes('<!--') ? commentEnds(lines) : [];
+  const listed = md.includes('[^') ? listedReadings(lines) : new Map<number, boolean>();
   // What the lines above the one read leave open.
   let above = CLOSED;
   for (let i = 0; i < lines.length; i += 1) {
@@ -2330,7 +2424,7 @@ export function noteBodies(md: string): NoteBody[] {
     const label = open ? lines[i]!.start + open[0].indexOf('[') : -1;
     // A div opens only where a block can start: under a paragraph's text its opening line is text and its closing line none.
     if (above.lines > 0 && divs.has(i)) closers.delete(divs.get(i)!);
-    if (!open || !startsNote(above, text) || inSorted(skip, label)) {
+    if (!open || !(listed.get(i) ?? startsNote(above, text)) || inSorted(skip, label)) {
       // A comment that runs over lines is one block: what stands in it is no note.
       const end = above.lines === 0 && COMMENT_OPEN.test(text) ? commentEnd[i]! : -1;
       if (end > i) {
