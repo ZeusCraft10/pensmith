@@ -205,6 +205,12 @@ bothReadings('chemistry names pass verify and a marker glued to a word blocks', 
   assert.deepEqual(rawKeys(bad), ['[1]'], bad.out);
 });
 
+test('a pasted marker adds a row and takes none from the reference list around it', () => {
+  const md = '## Sources\n\n1. Müller, J. (in press). A title. MIT Press. Then [1]Smith 2019.\n';
+  assert.deepEqual(findRawCitations(md).map((r) => r.kind), ['reference', 'reference'], JSON.stringify(raws(md)));
+  assert.deepEqual(raws('## Notes\n\n1. See [1]Smith 2019.\n'), ['[1]']);
+});
+
 test('an outline title that holds a pasted entry reads as a citation, and the escape clears it', () => {
   assert.match(citationIn('Results [1]Smith 2019') ?? '', /write its bracket as `\\\[`/);
   assert.equal(citationIn('Results \\[1]Smith 2019'), null);

@@ -3821,8 +3821,12 @@ const WORD_AFTER_MARKER = String.raw`(?:(?:${FUNCTION_WORDS.split(' ').map((w) =
 const CAPITALISED = String.raw`\p{Lu}[\p{L}\p{M}'’-]*`;
 const NAME_AND_YEAR = String.raw`${PARTICLE}${CAPITALISED}(?:[ \t]+(?:and|&|et[ \t]+al\.?|${PARTICLE}${CAPITALISED})){0,4}(?:,[ \t]*|[ \t]+)\(?(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`;
 const ENTRY_OPENS = String.raw`${CAPITALISED}(?:[ \t]+${CAPITALISED}){0,5}(?:[,.](?=\s)|[ \t]+(?:and|&)[ \t]+\p{Lu})`;
+const NUMBERS_IN_BRACKETS = String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])`;
+// A marker glued to a pasted entry's name and year. It is read after the lines
+// of a reference list, whose own row stands where one holds it.
+const PASTED_MARKER = new RegExp(`${NUMBERS_IN_BRACKETS}(?=${NAME_AND_YEAR})`, 'gu');
 const NUMERIC_MARKER = new RegExp(
-  String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])(?:(?!(?!${WORD_AFTER_MARKER})${NAME_CHARACTER}|[-‐‑–](?!${WORD_AFTER_MARKER})(?!${UNSPACED_SCRIPT})\p{L})|(?<=^ {0,3}\[[^\]\n]{1,40}\])(?=${ENTRY_OPENS})|(?=${NAME_AND_YEAR}))`,
+  String.raw`${NUMBERS_IN_BRACKETS}(?:(?!(?!${WORD_AFTER_MARKER})${NAME_CHARACTER}|[-‐‑–](?!${WORD_AFTER_MARKER})(?!${UNSPACED_SCRIPT})\p{L})|(?<=^ {0,3}\[[^\]\n]{1,40}\])(?=${ENTRY_OPENS}))`,
   'gmu',
 );
 
@@ -4708,6 +4712,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     if (!isReferenceItem(patterns.authorUnit, m.groups!['authors']!, m.groups!['rest']!)) continue;
     add('reference', m.index + m[0].indexOf(entry), entry, { whole: true });
   }
+  for (const m of text.matchAll(PASTED_MARKER)) add('numeric', m.index, m[0]);
   // An author and year written in a citation's own text, between its keys.
   const bare = patterns.bareWork;
   for (const t of r.texts()) {
