@@ -17,6 +17,7 @@ import {
   CHEMISTRY_NAMES, CITING_TITLES, ENDED_LEADS, ESCAPED_TOPICS, ESCAPED_WORKS, MARKERS, NAMED_WORK_NOTES, PART_WORKS,
   TOPIC_NOTES, WORK_NOTES, WORK_WORD_NOTES,
 } from './lib/typed-citation-forms.js';
+import { cpuMs } from './lib/cpu-ms.js';
 import { compiledPaper, inBothReadings, needsTool, projectWith, runCli } from './lib/export-fixture.js';
 import { outlineTable } from './lib/outline-fixture.js';
 import { rawKeys, verifySection, VISIBLE_ISLANDS_BIB, type VerifiedSection } from './lib/verify-cli.js';
@@ -321,15 +322,11 @@ const LONG_NOTES: ReadonlyArray<readonly [string, (n: number) => string]> = [
 
 test('a long note is read in time that grows with its length, not its square', () => {
   findRawCitations('warm [@k, on Smith 2019].');
-  // The process's own CPU time: a busy machine makes a read wait, and waiting is not counted.
-  const timed = (md: string): number => {
-    const start = process.cpuUsage();
-    findRawCitations(md);
-    const used = process.cpuUsage(start);
-    return (used.user + used.system) / 1000;
-  };
   for (const [name, note] of LONG_NOTES) {
-    const read = (n: number): number => timed(`A claim [@k, ${note(n)}].`);
+    const read = (n: number): number => {
+      const md = `A claim [@k, ${note(n)}].`;
+      return cpuMs(() => findRawCitations(md));
+    };
     // A read under a second needs no comparison; the fastest of three.
     let large = read(200_000);
     for (let again = 0; again < 2 && large >= 1000; again += 1) large = Math.min(large, read(200_000));

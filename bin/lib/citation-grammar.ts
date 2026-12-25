@@ -458,6 +458,15 @@ function opensNoLink(md: string, open: number, end: number): boolean {
   return !(md[end] === '^' && OPENING_CARET.test(md) && !/\s/.test(md.slice(open, end)));
 }
 
+// The same rule as a pattern, for a citation typed in brackets: no `(`, `[` or
+// `:` stands after it, which make it a link or a definition, except after an
+// inline note's brackets (`^[7](u)`). Narrower than opensNoLink: the note's
+// brackets hold no other, and escapedAt's count of backslashes is not made
+// (after `\\\^` this still reads a note, where the `^` is escaped).
+const AN_INLINE_NOTE = String.raw`(?<=(?<!(?<!\\)\\)(?<!${SUPERSCRIPT_OPEN})\^\[[^\[\]]*\])`;
+const A_LINK_IN_A_SUPERSCRIPT = String.raw`(?<=${WORD_START}${SUPERSCRIPT_CHAR}*\^\[[^\s\[\]]*\])\([^\s()]*\)\^`;
+const NO_LINK_AFTER = String.raw`(?:(?![(\[:])|${AN_INLINE_NOTE}(?!${A_LINK_IN_A_SUPERSCRIPT}))`;
+
 // The ASCII punctuation, as a character class's ranges.
 const ASCII_PUNCT = '!-/:-@[-`{-~';
 // `\` before any ASCII punctuation or a space escapes it.
@@ -3852,12 +3861,6 @@ const CAPITALISED = String.raw`\p{Lu}[\p{L}\p{M}'’-]*`;
 const ENTRY_SPACE = String.raw`(?:[ \t\u00a0]|&(?:nbsp|#160|#[xX]0*[aA]0);)`;
 const NAME_AND_YEAR = String.raw`${PARTICLE}${CAPITALISED}(?:${ENTRY_SPACE}+(?:and|&|et${ENTRY_SPACE}+al\.?|${PARTICLE}${CAPITALISED})){0,4}(?:,${ENTRY_SPACE}*|${ENTRY_SPACE}+)\(?(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`;
 const ENTRY_OPENS = String.raw`${CAPITALISED}(?:[ \t]+${CAPITALISED}){0,5}(?:[,.](?=\s)|[ \t]+(?:and|&)[ \t]+\p{Lu})`;
-// What stands after a citation typed in brackets: no `(`, `[` or `:`, which
-// make it a link or a definition. An inline note's brackets (`^[7](u)`) are
-// neither, as opensNoLink reads them.
-const AN_INLINE_NOTE = String.raw`(?<=(?<!(?<!\\)\\)(?<!${SUPERSCRIPT_OPEN})\^\[[^\[\]]*\])`;
-const A_LINK_IN_A_SUPERSCRIPT = String.raw`(?<=${WORD_START}${SUPERSCRIPT_CHAR}*\^\[[^\s\[\]]*\])\([^\s()]*\)\^`;
-const NO_LINK_AFTER = String.raw`(?:(?![(\[:])|${AN_INLINE_NOTE}(?!${A_LINK_IN_A_SUPERSCRIPT}))`;
 const NUMBERS_IN_BRACKETS = String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\]${NO_LINK_AFTER}`;
 // A marker glued to a pasted entry's name and year. It is read after the lines
 // of a reference list, whose own row stands where one holds it.

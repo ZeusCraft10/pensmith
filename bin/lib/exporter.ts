@@ -588,19 +588,17 @@ function renderLatex(doc: OfflineDoc): string {
   flush();
 
   const r = doc.rendered;
-  const latexMarks = (text: string): string => printMarks(text, doc.holders, escapeLatexText);
-  const latex = (html: string): string => latexMarks(cslHtmlToLatex(html, escapeLatexText));
-  // The body's marks are printed before the citations and references are filled in.
-  const joined = latexMarks(body.join('\n\n'));
+  const latex = (html: string): string => cslHtmlToLatex(html, escapeLatexText);
+  const joined = body.join('\n\n');
   const text = r
     ? fillMarkers(joined, doc.printed, r.bibliography, latex, (i) => `\\footnote{${latex(capitalize(r.citations[i] ?? ''))}}`)
     : joined.replace(SENTINEL_RE, '');
 
   const preamble = ['\\documentclass{article}', '\\usepackage[utf8]{inputenc}', '\\usepackage[T1]{fontenc}'];
-  if (title) preamble.push(`\\title{${latexMarks(title)}}`, '\\author{}', '\\date{}');
+  if (title) preamble.push(`\\title{${title}}`, '\\author{}', '\\date{}');
   preamble.push('\\begin{document}');
   if (title) preamble.push('\\maketitle');
-  return `${preamble.join('\n')}\n\n${text}\n\n\\end{document}\n`;
+  return printMarks(`${preamble.join('\n')}\n\n${text}\n\n\\end{document}\n`, doc.holders, escapeLatexText);
 }
 
 // ---------------------------------------------------------------------------

@@ -20,6 +20,7 @@ import {
   type Quote,
 } from '../bin/lib/citation-grammar.js';
 import { extractQuotes } from '../bin/lib/quote-extractor.js';
+import { cpuMs } from './lib/cpu-ms.js';
 import { IDENTIFIER_LINKS, type IdentifierKind } from './lib/identifier-links.js';
 
 const raws = (md: string): Array<[string, string]> => findRawCitations(md).map((r) => [r.kind, r.raw]);
@@ -731,11 +732,9 @@ test('raw identifiers: in a formula an address with a DOI in it is a typed citat
 });
 
 test('a line of list markers or quote marks set apart by spaces is read in time that grows with its length', () => {
-  const read = (read: (md: string) => unknown, unit: string, n: number, tail: string): number => {
+  const timed = (fn: (md: string) => unknown, unit: string, n: number, tail: string): number => {
     const md = `Text [@a].\n\n${unit.repeat(n)}${tail}\n\nMore.\n`;
-    const t = performance.now();
-    read(md);
-    return performance.now() - t;
+    return cpuMs(() => fn(md));
   };
   // A few repeats first, as many as show a reading that doubles with each one: it
   // fails there, before a long line could hold the run for hours.
@@ -746,8 +745,8 @@ test('a line of list markers or quote marks set apart by spaces is read in time 
   ];
   for (const [fn, unit, tail, few] of cases) {
     for (const [small, large] of [[few / 2, few], [2_000, 16_000]] as const) {
-      const first = read(fn, unit, small, tail);
-      const then = read(fn, unit, large, tail);
+      const first = timed(fn, unit, small, tail);
+      const then = timed(fn, unit, large, tail);
       assert.ok(then < Math.max(1500, first * 24), `${fn.name} ${JSON.stringify(unit)} x${large}: ${Math.round(first)} ms, then ${Math.round(then)} ms`);
     }
   }
