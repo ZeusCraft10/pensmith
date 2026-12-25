@@ -2870,8 +2870,9 @@ const TOPIC_WORD = /(?:^|[\s(\["'“‘—])(?:[Ff]or|[Oo]n|[Oo]f|[Aa]bout|[Cc]o
 // `of`, `for` and `on` are part of a name after a capitalised word (`Bank of
 // England`, `Friends of the Earth`). Before `for` and `on` that word must not
 // open a sentence (`Figures for Japan`), which a stop after an initial or a
-// short title (`U.S.`, `St.`) does not end.
-const NAMED_WITH = /(?<![\p{L}\p{N}'’-])(?:\p{Lu}[\p{L}'’-]*\p{Ll}[\p{L}'’-]*\.? [Oo]f|(?<!(?:^|\p{Ll}\p{Ll}|[\p{N})\]"”’])[.!?]["”’)\]]* )\p{Lu}[\p{L}'’-]*\p{Ll}[\p{L}'’-]*\.? (?:[Ff]or|[Oo]n))(?: [Tt]he)? $/u;
+// short title (`U.S.`, `St.`) does not end; a body's own name may
+// (`Department for Education`).
+const NAMED_WITH = /(?<![\p{L}\p{N}'’-])(?:\p{Lu}[\p{L}'’-]*\p{Ll}[\p{L}'’-]*\.? [Oo]f|(?<!(?:^|\p{Ll}\p{Ll}|[\p{N})\]"”’])[.!?]["”’)\]]* )\p{Lu}[\p{L}'’-]*\p{Ll}[\p{L}'’-]*\.? (?:[Ff]or|[Oo]n)|(?:Department|Office|Centre|Center|Institute|Council|Agency|Ministry|Bureau) (?:[Ff]or|[Oo]n))(?: [Tt]he)? $/u;
 const JOINED_BY_AND = /^\s*(?:,\s*)?and\s+$/u;
 // The name is a work all the same where its own words say so: `et al.`, `&` or
 // `and` between names, a list of names, a page or another locator, a year with
@@ -2902,42 +2903,48 @@ const NAMED_PART = String.raw`(?<![\p{L}\p{N}])(?:\p{Lu}\p{Ll}+(?=\s)|\p{Lu}?\p{
 // A part's value: a number or a letter, maybe in brackets (`(3)`) or with a
 // part of its own (`A.1`, `III.B`), or a roman numeral.
 const PART_VALUE = String.raw`(?:(?:[A-Z]\.?)?\d+(?:\.\d+)*(?:ff|[a-z]|\([a-z\d]{1,4}\))?|\((?:\d+(?:\.\d+)*|[a-z]|[ivxl]+)\)|(?:[ivxlcdm]+|[IVXL]+)(?![\p{L}])(?:\.[A-Z\d](?![\p{L}\p{N}]))*|[A-Z](?![\p{L}]))\.?`;
-// The marks of emphasis and subscripts, which Pandoc does not print. They are
-// left out of what stands before a name and after its year, around a part
-// (`*p. 4*`), and not out of the name (`*Walden*, 1854`).
-const MARKS = /[*_~]/g;
-// The text after a year that a part is read in: its first characters that are
-// neither a mark nor white space, however many of those stand among them.
-const AFTER_REACH = /(?:[*_~\s]*[^*_~\s]){0,40}/uy;
-// What may follow the name's year and marks it as a work, each read where the
-// match ends: a part with its value, with a comma or a dash, a bracket or none
-// of them before it (`p. 4`, `esp. ch. 2`, `Theorem 2`), a Harvard page, and a
-// second year of the same name.
-const PART_LEAD = String.raw`\s*(?:[,–—]\s*)?(?:(?:esp\.|at|see)\s+)?(?:[(\[]\s*)?`;
-const AFTER_YEAR: readonly RegExp[] = [
-  new RegExp(String.raw`${PART_LEAD}${LOCATOR_WORD}\s*(?=\(?\d|(?:${ROMAN})(?![\p{L}\p{N}]))`, 'iuy'),
-  new RegExp(String.raw`${PART_LEAD}${NAMED_PART}\s*(?=${PART_VALUE}(?![\p{L}\p{N}]))`, 'uy'),
-  new RegExp([
-    String.raw`\s*:\s*(?:\d|(?:${ROMAN})(?![\p{L}\p{N}]))`,
-    String.raw`\s*,\s*(?:\d|(?:[ivxl]+|[IVXL]{2,})(?![\p{L}\p{N}]))`,
-    String.raw`\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*|\/\s*)(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`,
-    // A short abbreviation and its number (`pg. 4`).
-    String.raw`\s*,?\s*\p{Ll}{1,5}\.\s*\(?\d`,
-    // The year's letter set apart by marks (`2019~a~`).
-    String.raw`[a-z](?![\p{L}\p{N}])`,
-  ].join('|'), 'uy'),
+// What Pandoc prints no character of: the marks of emphasis, subscripts and
+// superscripts, and inline HTML tags. They are left out of what stands before a
+// name and after its year (`*p. 4*`), and not out of the name (`*Walden*,
+// 1854`).
+const MARKS = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>|[*_~^]/g;
+// A locator or a named part with its value, read where it starts.
+const LOCATOR_HERE = String.raw`${LOCATOR_WORD}\s*(?=\(?\d|(?:${ROMAN})(?![\p{L}\p{N}]))`;
+const PART_HERE = String.raw`${NAMED_PART}\s*(?=${PART_VALUE}(?![\p{L}\p{N}]))`;
+// What marks a name and year as a work when it stands anywhere after them in
+// their clause: a number not run into a word, a locator or a named part.
+const VALUES_LATER: readonly RegExp[] = [
+  /(?<![\p{L}\p{N}])\p{N}/gu,
+  new RegExp(LOCATOR_HERE, 'giu'),
+  new RegExp(PART_HERE, 'gu'),
 ];
+// A `;` with one of them right after it ends no clause (`2019; p. 4`).
+const GOES_ON: readonly RegExp[] = [
+  new RegExp(String.raw`;\s*(?:[(\[]\s*)?${LOCATOR_HERE}`, 'iuy'),
+  new RegExp(String.raw`;\s*(?:[(\[]\s*)?${PART_HERE}`, 'uy'),
+];
+// What marks it only right after the year: a roman page or a year's letter set
+// apart by marks (`2019: xii`, `2019, iv`, `2019~a~`).
+const RIGHT_AFTER_YEAR = new RegExp([
+  String.raw`\s*:\s*(?:${ROMAN})(?![\p{L}\p{N}])`,
+  String.raw`\s*,\s*(?:[ivxl]+|[IVXL]{2,})(?![\p{L}\p{N}])`,
+  String.raw`[a-z](?![\p{L}\p{N}])`,
+].join('|'), 'uy');
 // `of` and `on`, with an article or without, are no topic words after a noun or
 // participle that takes a work as its object (`a critique of Doe 2019`; this
-// list is closed and short), after a part of a work with its value (`p. 3 of`,
-// `Theorem II of`, `chapter 3 (pp. 40-60) of`), or after a page alone that
-// opens the text (`, 45 of`).
+// list is closed and short), or after a value, whatever word stands before it
+// (`p. 3 of`, `appendix B of`, `chapter 3 (pp. 40-60) of`). A year is no value
+// (`for Japan 2018 on Korea 2019`), save after a locator's term (`p. 1990 of`),
+// and neither are the last letters of a word (`Council of Trent`).
 const OF_OR_ON = /(?<=^|[\s(\["'“‘—])(?:of|on)(?: (?:the|a|an))? $/iu;
 const TAKES_A_WORK = /(?<![\p{L}\p{N}])(?:critiques?|reviews?|readings?|accounts?|discussions?|analys[ei]s|summar(?:y|ies)|criticisms?|reanalys[ei]s|replications?|extensions?|building|drawing|based|relying|following) (?:\p{Ll}+ly )?(?:\()?$/iu;
 const PART_VALUES = String.raw`\s*${PART_VALUE}(?:\s*(?:[-–—,&]|and|to)\s*${PART_VALUE})*(?:\s*ff?\.)?(?:\s*\([^()\n]{0,40}\))?,? $`;
+const A_YEAR = String.raw`(?:1[5-9]|20)\d\d[a-z]?(?!\p{N}|\.\d)`;
 const PARTS_BEFORE_OF: readonly RegExp[] = [
   new RegExp(`${LOCATOR_WORD}${PART_VALUES}`, 'iu'),
-  new RegExp(`${NAMED_PART}${PART_VALUES}`, 'u'),
+  // Set apart by white space or a comma, or run on to an abbreviation or a
+  // sign (`Thm.II`, `§3`).
+  new RegExp(String.raw`(?<=^|[\s,§¶]|\p{Ll}\.)(?!\s*\(?${A_YEAR})${PART_VALUES}`, 'u'),
   /^\s*(?:,\s*)?\d{1,4}(?:\s*[-–—]\s*\d{1,4})?,? $/u,
 ];
 // `and of` or `and on` after a work carries on to the next name.
@@ -2974,14 +2981,57 @@ function takesAWork(before: string): boolean {
   return TAKES_A_WORK.test(head) || PARTS_BEFORE_OF.some((re) => re.test(head));
 }
 
-/** Whether what follows a name and year from `at` makes it a work. */
-function locatorFollows(text: string, at: number): boolean {
-  AFTER_REACH.lastIndex = at;
-  const after = (AFTER_REACH.exec(text)?.[0] ?? '').replace(MARKS, '');
-  return AFTER_YEAR.some((re) => {
-    re.lastIndex = 0;
-    return re.test(after);
+/** The ends of the sentences of `text` that end a clause: those before a capitalised word. */
+function sentenceClauseEnds(text: string): number[] {
+  return sentenceEnds(text).filter((i) => {
+    ENDS_CLAUSE.lastIndex = i;
+    // `esp.` abbreviates a word inside its sentence.
+    return ENDS_CLAUSE.test(text) && !/(?<![\p{L}])esp$/iu.test(text.slice(Math.max(0, i - 4), i));
   });
+}
+
+/**
+ * Whether what follows a name and year of `text` that ends at `end` makes it a
+ * work: a roman page or a year's letter right after it, or a number, a locator
+ * or a named part before its clause ends that is no part of another of `works`,
+ * the names and years of the text, in order. The text is read once, when the
+ * first of them is asked about.
+ */
+function valuesAfter(text: string, works: readonly Range[]): (end: number) => boolean {
+  const matches = (re: RegExp, at: number): boolean => {
+    re.lastIndex = at;
+    return re.test(clean);
+  };
+  let clean = '';
+  let place: ((i: number) => number) | undefined;
+  let values: number[] = [];
+  let stops: number[] = [];
+  return (end) => {
+    if (place === undefined) {
+      // Where each mark left out starts, and how much is left out before it.
+      const starts: number[] = [];
+      const gone = [0];
+      clean = text.replace(MARKS, (mark: string, at: number) => {
+        starts.push(at);
+        gone.push(gone[gone.length - 1]! + mark.length);
+        return '';
+      });
+      place = (i) => i - gone[upperBound(starts, i - 1)]!;
+      const spans = works.map(([a, b]): Range => [place!(a), place!(b)]);
+      const froms = spans.map(([a]) => a);
+      values = VALUES_LATER.flatMap((re) => [...clean.matchAll(re)].map((m) => m.index))
+        .filter((i) => i >= (spans[upperBound(froms, i) - 1]?.[1] ?? 0))
+        .sort((a, b) => a - b);
+      stops = [
+        ...sentenceClauseEnds(clean),
+        ...[...clean.matchAll(/;/g)].map((m) => m.index).filter((i) => !GOES_ON.some((re) => matches(re, i))),
+      ].sort((a, b) => a - b);
+    }
+    const from = place(end);
+    if (matches(RIGHT_AFTER_YEAR, from)) return true;
+    const value = values[upperBound(values, from - 1)];
+    return value !== undefined && value < (stops[upperBound(stops, from - 1)] ?? Infinity);
+  };
 }
 
 /**
@@ -2996,12 +3046,8 @@ function ledPlaces(text: string, carried: boolean): (at: number) => boolean {
   return (at) => {
     if (read === undefined) {
       const leads = [...(carried ? [0] : []), ...[...text.matchAll(CITING_LEAD)].map((m) => m.index + m[0].length)];
-      // `esp.` abbreviates a word inside its sentence.
       const ends = leads.length === 0 ? [] : [
-        ...sentenceEnds(text).filter((i) => {
-          ENDS_CLAUSE.lastIndex = i;
-          return ENDS_CLAUSE.test(text) && !/(?<![\p{L}])esp$/iu.test(text.slice(Math.max(0, i - 4), i));
-        }),
+        ...sentenceClauseEnds(text),
         ...[...text.matchAll(/;/g)].map((m) => m.index),
       ].sort((a, b) => a - b);
       read = { leads, ends };
@@ -3081,12 +3127,13 @@ function bareWorks(gap: string, bare: RegExp, typed: boolean, carried: boolean):
   const joins = (last: number, start: number, by: RegExp): boolean =>
     last >= 0 && start - last < WORDS_BEFORE && by.test(read.slice(last, start));
   // exec on the one regex: matchAll would copy its long pattern for each gap.
+  const found: Range[] = [];
   bare.lastIndex = 0;
-  for (let m = bare.exec(read); m; m = bare.exec(read)) {
-    const start = m.index;
-    const end = start + m[0].length;
+  for (let m = bare.exec(read); m; m = bare.exec(read)) found.push([m.index, m.index + m[0].length]);
+  const valueFollows = valuesAfter(read, found);
+  for (const [start, end] of found) {
     const before = wordsBefore(read, start);
-    const namesWork = WORK_SHAPED.test(m[0]) || locatorFollows(read, end) || takesAWork(before)
+    const namesWork = WORK_SHAPED.test(read.slice(start, end)) || takesAWork(before) || valueFollows(end)
       || joins(workEnd, start, AND_OF) || led(start);
     if (!namesWork && (joins(topicEnd, start, JOINED_BY_AND) || (TOPIC_WORD.test(before) && !NAMED_WITH.test(before)))) {
       topicEnd = end;
@@ -3187,8 +3234,8 @@ const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}
 // starts at 1, so an interval `[0, 1]` is not one; a reference link
 // `[text][1]`, a definition `[1]: url` and a link `[1](url)` are not either.
 // Nor is a bracketed number that runs on into a chemistry name (`[2]rotaxane`,
-// `[3,3]-sigmatropic`): a letter or a digit follows it, at once or after a
-// hyphen or an en dash. A marker is still one there before a script that
+// `[3,3]-sigmatropic`): a letter or a digit follows it at once, or a letter
+// after a hyphen or an en dash. A marker is still one there before a script that
 // writes no spaces between words, before an English function word (`[1]and`,
 // `[1]The`), which starts no name, and before an initial (`[1]J. Smith`), as a
 // pasted reference entry opens. One that opens a line is still one before what
@@ -3196,12 +3243,12 @@ const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}
 // Smith, Title`, `[1]Smith and Lee`).
 const UNSPACED_SCRIPT = String.raw`[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]`;
 const NAME_CHARACTER = String.raw`(?!${UNSPACED_SCRIPT})[\p{L}\p{Nd}]`;
-const FUNCTION_WORDS = 'and or as in to the of for on is are was were be that this these which who by with from at but also has have had it not than can may see';
+const FUNCTION_WORDS = 'and or as in to the of for on is are was were be that this these which who by with from at but also has have had it not than can may see a an we its if so when where while though although however';
 const WORD_AFTER_MARKER = String.raw`(?:(?:${FUNCTION_WORDS.split(' ').map((w) => `[${w[0]!.toUpperCase()}${w[0]}]${w.slice(1)}`).join('|')})(?![\p{L}\p{N}]|[-‐‑–][\p{L}\[])|\p{Lu}\.(?=\s|\p{Lu}\.))`;
 const CAPITALISED = String.raw`\p{Lu}[\p{L}\p{M}'’-]*`;
 const ENTRY_OPENS = String.raw`${CAPITALISED}(?:[ \t]+${CAPITALISED}){0,5}(?:[,.](?=\s)|[ \t]+(?:and|&)[ \t]+\p{Lu})`;
 const NUMERIC_MARKER = new RegExp(
-  String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])(?:(?![-‐‑–]?(?!${WORD_AFTER_MARKER})${NAME_CHARACTER})|(?<=^ {0,3}\[[^\]\n]{1,40}\])(?=${ENTRY_OPENS}))`,
+  String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])(?:(?!(?!${WORD_AFTER_MARKER})${NAME_CHARACTER}|[-‐‑–](?!${WORD_AFTER_MARKER})(?!${UNSPACED_SCRIPT})\p{L})|(?<=^ {0,3}\[[^\]\n]{1,40}\])(?=${ENTRY_OPENS}))`,
   'gmu',
 );
 

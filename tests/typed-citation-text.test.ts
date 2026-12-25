@@ -117,6 +117,24 @@ inBothReadings('an abbreviation, an entity, an organisation, a named part or a l
   assert.equal(fixed.status, 0, fixed.out);
 });
 
+inBothReadings('a value before `of`, a value later in the clause or a hidden mark keeps a work, and the advice clears it', (env) => {
+  const notes = [
+    '[@k, appendix B of Card 1995]', '[@k, on Sen 1999, especially pp. 87-110]', '[@k, on Smith 2019; p. 4]',
+    '[@k, on Doe 2019 at 45]', '[@k, on Roe 2019, ^p. 4^]', '[@k, a <i>critique</i> of Moe 2019]',
+    '[@k, p. 4. Department for Education, 2019]',
+  ];
+  const v = run(notes, env);
+  assert.equal(v.status, 2, v.out);
+  // Pandoc's printed text may spell a row's locator otherwise, as a second row.
+  for (const name of ['Card', 'Sen', 'Smith', 'Doe', 'Roe', 'Moe', 'Education']) {
+    assert.ok(rawKeys(v).some((k) => k.startsWith(name)), `${name}: ${v.out}`);
+  }
+  // The advice printed: a word between the name and the year.
+  const fixed = run(notes.map((n) => n.replace(/(Card|Sen|Smith|Doe|Roe|Moe|Education)(,?) (?=\d)/, '$1 in ')), env);
+  assert.deepEqual(rawKeys(fixed), [], fixed.out);
+  assert.equal(fixed.status, 0, fixed.out);
+});
+
 inBothReadings('a lead before a citation in a footnote leads the names inside it', (env) => {
   const v = verifySection(`# Introduction\n\nA claim.[^n]\n\n[^n]: See [@${KEY}, on Smith 2019].\n`, BIB, env);
   assert.equal(v.status, 2, v.out);
@@ -248,6 +266,15 @@ const LONG_NOTES: ReadonlyArray<readonly [string, (n: number) => string]> = [
   ['one run of marks', (n) => `on ${'*'.repeat(n)}Smith 2019`],
   ['capitalised parts after years', (n) => 'on Smith 2019, Theorem II '.repeat(n / 26)],
   ['markers before names', (n) => '[1]Jane Smith Ann Lee Bo Cy Di\n'.repeat(n / 31)],
+  ['topics and dashes', (n) => 'on Smith 2019 – '.repeat(n / 16)],
+  ['topics, then a value', (n) => `${'on Smith 2019 '.repeat(n / 14)}p. 4`],
+  ['topics, then numbers', (n) => `${'on Smith 2019 '.repeat(n / 28)}${'x 4 '.repeat(n / 8)}`],
+  ['semicolons before parts', (n) => `on Smith 2019${'; p. 4'.repeat(n / 6)}`],
+  ['semicolons before spaces', (n) => `on Smith 2019;${' '.repeat(n)}x`],
+  ['marks and tags', (n) => 'on Smith 2019 <i>x</i> ^y^ '.repeat(n / 27)],
+  ['unclosed tags', (n) => `on Smith 2019 ${'<a '.repeat(n / 3)}`],
+  ['a tag with a run of spaces', (n) => `on Smith 2019 <a${' '.repeat(n)}`],
+  ['values before of', (n) => `${'1, '.repeat(60)}of Doe 2019 `.repeat(n / 192)],
 ];
 
 test('a long note is read in under a second', () => {

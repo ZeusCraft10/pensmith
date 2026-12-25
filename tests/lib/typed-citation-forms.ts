@@ -26,6 +26,12 @@ export const TOPIC_NOTES: readonly string[] = [
   '[@k, on Japan 2018; on China 2019]',
   '[@k, for Japan 2018 on Korea 2019]',
   '[@k, reprinted from *Walden*, 1854]',
+  // A further name and year is its own, and a later clause is not read.
+  '[@k, for Japan, 2018 and Korea, 2019]',
+  '[@k, for Japan, 2018, with GDP rising]',
+  '[@k, on Japan 2018; see the appendix]',
+  '[@k, for Japan, 2018. The 3 islands]',
+  '[@k, for Japan, 2018, during COVID-like years]',
 ];
 
 /** Each a work typed as text in a citation's own text, with the rows' text: none is a topic. */
@@ -148,6 +154,38 @@ export const WORK_NOTES: ReadonlyArray<readonly [string, string]> = [
   ['[@k; Doe, 2019]', 'Doe, 2019'],
   ['[@k, CPI 2022]', 'CPI 2022'],
   ['[@k, a response to Doe, 2019]', 'Doe, 2019'],
+  // A value before `of` or `on`, whatever word stands before the value.
+  ['[@k, appendix B of Card 1995]', 'Card 1995'],
+  ['[@k, theorem 2 of Doe 2019]', 'Doe 2019'],
+  ['[@k, lemma 3 of Doe 2019]', 'Doe 2019'],
+  ['[@k, proposition 4 on Doe 2019]', 'Doe 2019'],
+  ['[@k, panel B of Doe 2019]', 'Doe 2019'],
+  ['[@k, exhibit 4 of the Doe 2019]', 'Doe 2019'],
+  ['[@k, Table 3, panel B of Doe 2019]', 'Doe 2019'],
+  ['[@k, box iv of Doe 2019]', 'Doe 2019'],
+  ['[@k, scheme (2) of Doe 2019]', 'Doe 2019'],
+  ['[@k, Thm.II of Doe 2019]', 'Doe 2019'],
+  // A locator or a further number later in the same clause after the year.
+  ['[@k, on Sen 1999, especially pp. 87-110]', 'Sen 1999'],
+  ['[@k, on Smith 2019, in particular ch. 2]', 'Smith 2019'],
+  ['[@k, on Smith 2019, particularly Appendix A]', 'Smith 2019'],
+  ['[@k, on Smith 2019 and p. 4]', 'Smith 2019'],
+  ['[@k, on Smith 2019; p. 4]', 'Smith 2019'],
+  ['[@k, on Smith 2019 at 45]', 'Smith 2019'],
+  ['[@k, on Smith 2019, the table on p. 4]', 'Smith 2019'],
+  ['[@k, on Smith 2019, e.g. p. 4]', 'Smith 2019'],
+  ['[@k, on Smith 2019 or 2020]', 'Smith 2019'],
+  // Superscript marks and inline HTML tags are not printed.
+  ['[@k, on Smith 2019^a^]', 'Smith 2019'],
+  ['[@k, on Smith 2019, ^p. 4^]', 'Smith 2019'],
+  ['[@k, on Smith 2019, <span>p. 4</span>]', 'Smith 2019'],
+  ['[@k, a <i>critique</i> of Doe 2019]', 'Doe 2019'],
+  // A body named with `for` or `on` that opens a sentence.
+  ['[@k, p. 4. Department for Education, 2019]', 'Education, 2019'],
+  ['[@k, 2019. Office for Students, 2021]', 'Students, 2021'],
+  ['[@k, emphasis added. Office for Students, 2021]', 'Students, 2021'],
+  ['[@k, p. 4. Council on Tribunals, 2019]', 'Tribunals, 2019'],
+  ['[@k, p. 4. Centre for Cities, 2019]', 'Cities, 2019'],
 ];
 
 /**
@@ -282,6 +320,21 @@ export const MARKERS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Shown [1]and[13] so.', ['[1]', '[13]']],
   ['Shown [1]’s way.', ['[1]']],
   ['Shown [3]–and more.', ['[3]']],
+  ['Rates fell [3]–though not always–and rose.', ['[3]']],
+  ['Shown [1]a result.', ['[1]']],
+  ['Shown [1]an effect.', ['[1]']],
+  ['Shown [1]we find.', ['[1]']],
+  ['Shown [1]when asked.', ['[1]']],
+  ['Shown [1]its way.', ['[1]']],
+  ['Shown [1]if so.', ['[1]']],
+  ['Shown [1]so far.', ['[1]']],
+  ['Shown [1]where it was.', ['[1]']],
+  ['Shown [1]while it was.', ['[1]']],
+  ['Shown [1]though late.', ['[1]']],
+  ['Shown [1]although late.', ['[1]']],
+  ['Shown.[1]However, this held.', ['[1]']],
+  ['Pages [12]–14 show it.', ['[12]']],
+  ['Pages [1]-3 show it.', ['[1]']],
   ['Shown earlier[1]The second claim follows.', ['[1]']],
   ['Shown here[2]In a trial.', ['[2]']],
   ['[3]J. Smith and A. Lee wrote a book.', ['[3]']],
