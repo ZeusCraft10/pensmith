@@ -2547,29 +2547,28 @@ export function citationsInFragment(text: string): Citation[] {
   return citationsIn(text, () => new Set());
 }
 
+/**
+ * The bracketed clusters of `md`: the groups each of whose `;`-separated parts
+ * cites a key. A bracket left open at a blank line is text to Pandoc, and the
+ * keys after it are narrative citations; `leftOpen` gives those groups alone,
+ * each as the cluster it was typed for. The keys of a note's or a span's text
+ * are narrative citations too.
+ */
+function clustersOf(md: string, skip: readonly Range[], leftOpen = false): Citation[] {
+  const out: Citation[] = [];
+  for (const { start, end, inner } of bracketGroups(md, skip)) {
+    if ((inner.search(BLANK_LINE) !== -1) !== leftOpen || holdsRunningText(md, start, end, skip)) continue;
+    const items = inner.split(';').map(parseItem);
+    if (items.every((item) => item !== null)) out.push({ start, end, raw: md.slice(start, end), narrative: false, items });
+  }
+  return out;
+}
+
 /** findCitations, but for the narrative keys whose `@` stands where `except` says. */
 function citationsIn(md: string, except: (md: string, keys: ReturnType<typeof keysAt>) => ReadonlySet<number>): Citation[] {
   const skip = structureOf(md).notProse;
-  const out: Citation[] = [];
-  const claimed: Array<[number, number]> = [];
-
-  for (const { start, end, inner } of bracketGroups(md, skip)) {
-    // The keys of a note's or a span's text are narrative citations, read
-    // below, and so are those after a bracket left open at a blank line, which is text.
-    if (inner.search(BLANK_LINE) !== -1 || holdsRunningText(md, start, end, skip)) continue;
-    // `@key [p. 4]` is a narrative citation's locator, handled below.
-    const parts = inner.split(';');
-    const items: CiteItem[] = [];
-    let ok = true;
-    for (const p of parts) {
-      const it = parseItem(p);
-      if (!it) { ok = false; break; }
-      items.push(it);
-    }
-    if (!ok || items.length === 0) continue;
-    out.push({ start, end, raw: md.slice(start, end), narrative: false, items });
-    claimed.push([start, end]);
-  }
+  const out = clustersOf(md, skip);
+  const claimed = out.map(({ start, end }): Range => [start, end]);
 
   // Narrative citations: `@key`, optionally followed by ` [locator]`.
   const keys = keysAt(md, skip);
@@ -4670,7 +4669,8 @@ export interface Quote {
    * which of the two the quotation is from, so neither is its source (see
    * ambiguousCredit). Which works of each citation count as sources, a work a
    * bracket adds with a signal not among them, is the extractor's rule
-   * (sourceKeys in quote-extractor.ts), not this reader's.
+   * (sourceKeys in quote-extractor.ts), not this reader's. Set as well when a
+   * bracket left open at a blank line cites another work than the sentence.
    */
   rival?: Citation;
 }
@@ -5323,24 +5323,27 @@ export function findQuotes(md: string, cites: readonly Citation[] = findCitation
     .filter(([a, b]) => (a === 0 || CLEAN_BEFORE.test(md[a - 1]!)) && !/\n|\$\$/.test(md.slice(a, b)))
     .map(([, b]) => b));
   const breaks = paragraphBreaks(md);
-  const first = quotesIn(md, cites, notProse, mathEnds, tables, breaks);
-  const seen = new Set<string>();
-  const out: Quote[] = [];
-  for (const q of [...first, ...quotesIn(md, cites, pandocNotProse, mathEnds, tables, breaks, first)]) {
-    if (!seen.has(quoteId(q))) { seen.add(quoteId(q)); out.push(q); }
-  }
-  // A bracket left open at a blank line is text (citationsIn), and the
-  // citation it was typed for stands in a later paragraph. A quotation with no
-  // other source is checked against that one, as if the bracket held it.
-  const leftOpen = [...bracketGroups(md, notProse)].flatMap(({ start, end, inner }): Citation[] => {
-    const held = inner.search(BLANK_LINE) === -1 ? undefined : cites.find((c) => c.start > start && c.end < end);
-    return held ? [{ ...held, start, end }] : [];
-  });
+  const found = new Map<string, Quote>();
+  const readings = (sources: readonly Citation[]): Quote[] => {
+    const first = quotesIn(md, sources, notProse, mathEnds, tables, breaks);
+    return [...first, ...quotesIn(md, sources, pandocNotProse, mathEnds, tables, breaks, first)];
+  };
+  for (const q of readings(cites)) if (!found.has(quoteId(q))) found.set(quoteId(q), q);
+  // A bracket left open at a blank line is no citation (clustersOf), but was
+  // typed for one. So the quotations are also read as if it were: one with no
+  // other source is checked against its works, and one that the two readings
+  // credit to different works is from neither for sure.
+  const leftOpen = clustersOf(md, notProse, true);
   if (leftOpen.length > 0) {
-    const credited = new Map(quotesIn(md, leftOpen, notProse, mathEnds, tables, breaks).map((q) => [quoteId(q), q.citation?.items]));
-    for (const q of out) q.citation ??= cites.find((c) => c.items === credited.get(quoteId(q))) ?? null;
+    const outside = cites.filter((c) => !leftOpen.some((o) => c.start >= o.start && c.end <= o.end));
+    for (const q of readings([...outside, ...leftOpen].sort((a, b) => a.start - b.start))) {
+      const known = found.get(quoteId(q));
+      if (!known) found.set(quoteId(q), q);
+      else if (known.citation === null) known.citation = q.citation;
+      else if (q.citation && q.citation !== known.citation) known.rival ??= q.citation;
+    }
   }
-  return out.sort((a, b) => a.start - b.start);
+  return [...found.values()].sort((a, b) => a.start - b.start);
 }
 
 // What may stand right before an opening emphasis delimiter, or before math,
