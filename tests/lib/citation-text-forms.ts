@@ -171,6 +171,28 @@ export const KEYS_CUT_SHORT: ReadonlyArray<readonly [name: string, draft: string
 /** A chunk of code whose body holds what looks like a key, a marker and an author and year. */
 const CHUNK = 'x[1] (Doe, 2001) [7]\n@lru_cache [@ghost]';
 
+/** A section whose fence has `info` after its run, and `[@ghost]` in its body after a blank line. */
+const fenced = (info: string, run = FENCE): Form => [`${run}${JSON.stringify(info)}`, `Text [@islands].\n\n${run}${info}\nx\n\n[@ghost]\n${run}\n`];
+
+/**
+ * Fences whose attributes Pandoc never closes, so there is no code block and
+ * it cites `ghost`. A backslash takes the next character with it (a closing
+ * brace, a quotation mark, or the first space a tab stands for), a quoted
+ * value does not open on white space, and a name is never cut in two.
+ */
+export const UNCLOSED_ATTRIBUTE_FENCES: readonly Form[] = [
+  ...['{k=v\\}', '{.r k=v\\}', '{k=v\\\\\\}', '{k="a b\\"}', "{k='a b\\'}", '{#id k="a b\\"}', 'r {k=v\\}'].map((info) => fenced(info)),
+  fenced('{k=v\\}', '~~~'),
+  fenced('{k="a b\\"}', '~~~'),
+  ...['{k=a\\\tb}', '{k=" v"}', "{k=' v'}", '{k=" \\" "}', '{.rk=x}', '{.rk=a\\ b}'].map((info) => fenced(info)),
+];
+
+/** Fences whose attributes Pandoc closes: the body is code, and nothing in it is a citation. */
+export const CLOSED_ATTRIBUTE_FENCES: readonly Form[] = [
+  ...['{.python k="a b"}', '{#id .r k=v}', '{.r k="C:\\\\dir\\\\x"}', '{k="C:\\dir\\x"}', '{k=v\\\\}', '{k="a\\\\"}', '{k=v\\}}', '{k="a\\"b"}', '{k=a\\ b}', '{k=\\ }', '{.a#b}'].map((info) => fenced(info)),
+  fenced('{.python k="a b"}', '~~~'),
+];
+
 /** Drafts whose fence Pandoc reads as an inline code span: nothing in it is a citation. */
 export const FAILED_FENCES: readonly Form[] = [
   ...['{r}', '{r setup, include=FALSE}', '{python}', 'python title="islands.py"', 'python linenums="1"', 'js filename', ' {r}'].map((info): Form =>
@@ -226,6 +248,8 @@ export const FAILED_FENCES_OF_TEXT: readonly Form[] = [
 
 /** Drafts with a chunk that Pandoc reads as code and the grammar as text, since something above may take its line. */
 export const FAILED_FENCES_READ_AS_TEXT: readonly Form[] = [
+  // Pandoc reads such a value bare, quotation marks and all, when the quotation never closes.
+  ...['{k="a\\"}', "{k='a\\'}"].map((info) => fenced(info)),
   ['a chunk under a line of text', `Text\n${FENCE}{r}\nx [@ghost]\n${FENCE}\n`],
   ['a chunk in a list item', `- An item.\n\n  ${FENCE}{r}\n  x [@ghost]\n  ${FENCE}\n`],
   ["a chunk in a pipe table", `a | b\n---|---\n${FENCE}{r} |\n[@ghost] |\n${FENCE} |\n`],

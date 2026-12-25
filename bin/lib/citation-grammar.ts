@@ -322,7 +322,17 @@ function indentWidth(text: string): number {
 // sureFence), and a fence that never closes is text.
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const ATTR_ID = String.raw`\p{L}[\p{L}\p{N}_:.\-]*`;
-const FENCE_ATTRS = String.raw`\{[ \t]*(?:(?:[#.]${ATTR_ID}|${ATTR_ID}=(?:"[^"\n]*"|'[^'\n]*'|[^\s"'{}]*)|-)[ \t]*)*\}`;
+// The attributes close only where Pandoc closes them. In a value a backslash
+// takes the next character with it, so `{k=v\}` closes nothing; not a tab,
+// which Pandoc reads as spaces and so takes one of. A value in quotation marks
+// does not open on white space, and a name or a bare value is read whole.
+const ATTR_ESCAPE = String.raw`\\[^\n\t]`;
+const ATTR_VALUE = [
+  String.raw`"(?!\s)(?:${ATTR_ESCAPE}|[^"\\\n])*"`,
+  String.raw`'(?!\s)(?:${ATTR_ESCAPE}|[^'\\\n])*'`,
+  String.raw`(?:${ATTR_ESCAPE}|[^\s"'{}\\])*(?=[ \t}])`,
+].join('|');
+const FENCE_ATTRS = String.raw`\{[ \t]*(?:(?:[#.]${ATTR_ID}(?![\p{L}\p{N}_:.\-])|${ATTR_ID}=(?:${ATTR_VALUE})|-)[ \t]*)*\}`;
 const FENCE_INFO = new RegExp(String.raw`^[ \t]*[^\s\x60{}]*[ \t]*(?:${FENCE_ATTRS})?[ \t]*$`, 'u');
 const RAW_FORMAT = /^[ \t]*\{=[\w+-]+\}[ \t]*$/;
 
@@ -1413,8 +1423,8 @@ const FENCE_LANGUAGE = /[\p{L}][\p{L}\p{N}_+#-]*/u;
  * open one. `mayOpen` marks one Pandoc may read a code block under after all
  * (FENCE_INFO is the grammar's own rule, and SURELY_NO_INFO the part of
  * Pandoc's it is sure of). A closing
- * brace with a backslash before it is part of the last value, so the braces
- * never close, though FENCE_INFO reads them as closed.
+ * brace with a backslash before it is part of the last value, so such a line
+ * is never marked `mayOpen`.
  */
 export function findFailedFences(md: string): Array<{ line: number; typed: string; write: string; mayOpen?: true }> {
   const { blockCode } = structureOf(md);
@@ -1424,7 +1434,7 @@ export function findFailedFences(md: string): Array<{ line: number; typed: strin
     const info = fence[2]!.trimEnd();
     const escapedBrace = info.endsWith('}') && escapedAt(info, info.length - 1);
     // A line inside a block that opened above it is that block's code.
-    if (escapedBrace ? blockCode.some(([a, b]) => a < start && start < b) : FENCE_INFO.test(info) || inSorted(blockCode, start)) return [];
+    if (FENCE_INFO.test(info) || inSorted(blockCode, start)) return [];
     // Attributes are written in braces, so an info string with none is read as it stands.
     const sure = escapedBrace || !info.includes('{') || RAW_FORMAT.test(info) || SURELY_NO_INFO.test(info);
     return [{ line: i + 1, typed: `${fence[1]}${info}`.trim(), write: `${fence[1]}${FENCE_LANGUAGE.exec(info)?.[0] ?? ''}`, ...(sure ? {} : { mayOpen: true as const }) }];
@@ -1479,8 +1489,8 @@ const EMPTY_NOTE = /(?<!\S)(?:(?!\[\^)\S)*\[\^\S+\]:[ \t]*$/;
 // A line of a fence, whatever stands above it or after its run.
 const FENCE_RUN_LINE = /^[ \t]*(?:`{3}|~{3})/;
 // What after a fence's run surely makes it a code block, and what surely makes
-// it none. FENCE_INFO is not Pandoc's own rule: Pandoc reads `{#1}` and
-// attributes that go on on the next line, and not `{k=v\}` or `{k=" v"}`. So a
+// it none. FENCE_INFO is not Pandoc's own rule: Pandoc reads `{#1}`, `{k=a"b}`
+// and attributes that go on on the next line. So a
 // line counts only where all of it is plain: a language, then classes, an
 // identifier and values with nothing in them to escape; or, for none, a second
 // word (`python title="x"`), or braces that open with a word that is no

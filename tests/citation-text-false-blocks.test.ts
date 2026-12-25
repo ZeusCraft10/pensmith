@@ -17,8 +17,8 @@ import { needsTool, pandocLegs } from './lib/export-fixture.js';
 import { mapPool } from './lib/map-pool.js';
 import { citationRow, citationVerdicts, rawKeys, verificationMd, verifySection, verifySectionAsync, VISIBLE_ISLANDS_BIB } from './lib/verify-cli.js';
 import {
-  EXAMPLE_LISTS, EXAMPLE_LISTS_READ_AS_CITATIONS, FAILED_FENCES, FAILED_FENCES_OF_TEXT, FAILED_FENCES_READ_AS_TEXT, KEYS_CUT_SHORT,
-  KEYS_THAT_ONLY_LOOK_DEFINED, MARKERS_UNDER_A_QUOTE_LINE, type Form,
+  CLOSED_ATTRIBUTE_FENCES, EXAMPLE_LISTS, EXAMPLE_LISTS_READ_AS_CITATIONS, FAILED_FENCES, FAILED_FENCES_OF_TEXT, FAILED_FENCES_READ_AS_TEXT, KEYS_CUT_SHORT,
+  KEYS_THAT_ONLY_LOOK_DEFINED, MARKERS_UNDER_A_QUOTE_LINE, UNCLOSED_ATTRIBUTE_FENCES, type Form,
 } from './lib/citation-text-forms.js';
 
 const BIB = VISIBLE_ISLANDS_BIB('islands');
@@ -85,9 +85,14 @@ test('a numeric marker after a line that only looks like a block quote is a cita
   }
 });
 
+test('the body of a fence is code only where Pandoc closes its attributes', () => {
+  for (const [name, draft] of UNCLOSED_ATTRIBUTE_FENCES) assert.deepEqual(keysOf(draft), ['islands', 'ghost'], name);
+  for (const [name, draft] of CLOSED_ATTRIBUTE_FENCES) assert.deepEqual(keysOf(draft), ['islands'], name);
+});
+
 for (const [leg, env, tool] of LEGS) {
   test(`verify ${leg}: a section with example lists and code chunks passes`, tool, async () => {
-    const forms = [...EXAMPLE_LISTS, ...FAILED_FENCES];
+    const forms = [...EXAMPLE_LISTS, ...FAILED_FENCES, ...CLOSED_ATTRIBUTE_FENCES];
     await verifyEach(forms, env(), (v, name) => {
       assert.equal(v.status, 0, `${name}: ${v.out}`);
       assert.deepEqual(citationVerdicts(v.record), { islands: 'OK' }, name);
@@ -110,6 +115,13 @@ for (const [leg, env, tool] of LEGS) {
     await verifyEach(KEYS_CUT_SHORT.map(([name, draft]): Form => [name, draft]), env(), (v, name) => {
       assert.equal(v.status, 2, `${name}: ${v.out}`);
       assert.ok(v.record.citations.some((c) => /^ex1?$/.test(c.citekey) && c.verdict === 'FABRICATED'), name);
+    });
+  });
+
+  test(`verify ${leg}: a key below a blank line in a fence whose attributes never close has no entry`, tool, async () => {
+    await verifyEach(UNCLOSED_ATTRIBUTE_FENCES, env(), (v, name) => {
+      assert.equal(v.status, 2, `${name}: ${v.out}`);
+      assert.equal(citationRow(v.record, 'ghost').verdict, 'FABRICATED', name);
     });
   });
 
