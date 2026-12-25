@@ -690,9 +690,10 @@ for (const [label, legEnv, tool] of LEGS) {
   });
 }
 
-// A bare `-@key` cites a work with its author left out, and the `-` is part of
-// the citation: right after a quotation it takes the quotation, as `[-@key]`
-// does, from a work the sentence or the paragraph before names.
+// Pandoc reads a bare `-@key` as a hyphen and a narrative citation, and prints
+// `-Author (year)` (only `[-@key]` leaves the author out). Right after a
+// quotation it takes the quotation, as `@key` does, from a work the sentence or
+// the paragraph before names.
 
 /** Drafts that print `words` right before a `-@wrochna2022`, `[-@wrochna2022]` among them, under another work's name. */
 const beforeDashAt = (words: string): ReadonlyArray<readonly [string, string]> => [
@@ -701,7 +702,7 @@ const beforeDashAt = (words: string): ReadonlyArray<readonly [string, string]> =
   ['after a locator in parentheses', `See @islands words "${words}" (p. 1) -@wrochna2022.`],
   ['in brackets', `See @islands words "${words}" [-@wrochna2022].`],
   ['in an inline note', `See the note.[^x](@islands) words^["${words}" -@wrochna2022]`],
-  ['opening the paragraph after a block quotation', `As @islands argues:\n\n> ${words}\n\n-@wrochna2022 records this.`],
+  ['opening the paragraph after a block quotation', `As @islands argues:\n\n> ${words}\n\n-@wrochna2022.`],
 ];
 
 test('a -@key right after a quotation is the work it is attributed to', () => {
@@ -735,7 +736,7 @@ const beforeParenthesis = (words: string): ReadonlyArray<readonly [string, strin
   ['(@key, p. 1)', `See @islands words "${words}" (@wrochna2022, p. 1).`],
   ['(@key [p. 1])', `See @islands words "${words}" (@wrochna2022 [p. 1]).`],
   ['([@key])', `See @islands words "${words}" ([@wrochna2022]).`],
-  ['a long parenthesis', `See @islands words "${words}" (@wrochna2022, in the remarks that close the first section of the note).`],
+  ['several works', `See @islands words "${words}" (@wrochna2022, pp. 1-2; @wrochna2022 [p. 3]).`],
   ['after a page in parentheses', `See @islands words "${words}" (p. 1) (@wrochna2022).`],
   ['after a stop inside the marks', `See @islands words "${words}." (@wrochna2022)`],
   ['in an inline note', `See the note.[^x](@islands) words^["${words}" (@wrochna2022)]`],
@@ -765,3 +766,94 @@ for (const [leg, env, tool] of pandocLegs(needsTool('pandoc'))) {
     }
   });
 }
+
+// A parenthesis takes the quotation before it only where it holds nothing but
+// citations and their locators: one that goes on in words is the writer's own
+// remark about the work it opens with.
+
+// A bare `@key` right after a quotation is not the quotation's where a full
+// stop or a blank line ended the quoted sentence, the sentence goes on after
+// the key with a word, and the sentence names an earlier work: the key is the
+// subject of the next sentence. English prose read by signs, no parse.
+
+/** Drafts that print `words` under Leuchtner's name, then turn to Wrochna's work. */
+const thenTurnsTo = (words: string): ReadonlyArray<readonly [string, string]> => [
+  ['(@key disagrees.)', `@islands [p. 1] wrote "${words}" (@wrochna2022 disagrees.)`],
+  ['(@key, however, …)', `@islands wrote "${words}" (@wrochna2022, however, disagrees.)`],
+  ['(@key\'s reply …)', `@islands wrote "${words}" (@wrochna2022's reply is short.)`],
+  ['(@key …) as the next paragraph', `@islands wrote "${words}"\n\n(@wrochna2022 shows otherwise.)`],
+  ['(@key …) after a block quotation', `As @islands argues:\n\n> ${words}\n\n(@wrochna2022 disagrees.)`],
+  ['a stop inside the marks', `As @islands [p. 1] wrote, "${words}." @wrochna2022 disagrees.`],
+  ['a stop after the marks', `As @islands [p. 1] wrote, "${words}". @wrochna2022 disagrees.`],
+  ['a -@key that starts the next sentence', `As @islands wrote, "${words}." -@wrochna2022 disagrees.`],
+  ['a next paragraph', `As @islands [p. 1] wrote, "${words}."\n\n@wrochna2022 disagrees.`],
+  ['a next paragraph after a block quotation', `As @islands argues:\n\n> ${words}\n\n@wrochna2022 disagrees.`],
+];
+
+for (const [leg, env, tool] of pandocLegs(needsTool('pandoc'))) {
+  test(`verify ${leg}: a remark or a new sentence about another work leaves the quotation to the work credited`, tool, async () => {
+    for (const [words, verdict, status] of [[WROCHNA_SAYS, 'NOT_FOUND', 2], [ISLANDS_SAYS, 'OK', 0]] as const) {
+      await mapPool(thenTurnsTo(words), 3, async ([name, draft]) => {
+        const v = await verifySectionAsync(`# Introduction\n\n${draft}\n`, BIB, env());
+        assert.equal(v.status, status, `${name}: ${v.out}`);
+        assert.deepEqual(rows(v), [['islands', verdict]], `${name}: ${v.out}`);
+      });
+    }
+  });
+}
+
+/** Whose each quotation of `md` is: its keys, and `or` the key it is ambiguous with. */
+const read = (md: string): string =>
+  findQuotes(md).map((q) => {
+    const keys = q.citation?.items.map((i) => i.key) ?? [];
+    const rivals = q.rival?.items.map((i) => i.key).filter((k) => !keys.includes(k)) ?? [];
+    return [keys.join('+'), ...rivals.map((k) => `or ${k}`)].join(' ');
+  }).join(', ');
+
+test('a parenthesis takes a quotation only where it holds nothing but citations and their locators', () => {
+  const after = (paren: string): string => read(`@a wrote "${WROCHNA_SAYS}" ${paren}`);
+  for (const paren of ['(@b).', '(-@b; @c).', '(@b [p. 1]; @c, p. 2).', '(@b, pp. 4-5).', '(@b, chap. 2)', '( @b , p. 4 ).']) {
+    assert.match(after(paren), /^b\b/, paren);
+  }
+  for (const paren of [
+    '(@b disagrees.)', '(@b, however, disagrees.)', '(@b\'s reply)', '(@b, p. 4, disagreeing)', '(@b; see @c).', '(@b and others).',
+  ]) {
+    assert.equal(after(paren), 'a', paren);
+  }
+});
+
+test('a bare @key that goes on into a new sentence is not the quotation before the stop', () => {
+  const W = WROCHNA_SAYS;
+  for (const [draft, expect] of [
+    // Stays with the key right after the quotation.
+    [`As @a wrote, "${W}," @b wrote.`, 'b'],
+    [`As @a wrote, "${W}" @b agrees.`, 'b'],
+    [`As @a wrote, "${W}." @b.`, 'b'],
+    [`As @a wrote, "${W}." @b [p. 4].`, 'b'],
+    [`As @a wrote, "${W}." -@b, p. 4.`, 'b'],
+    [`As @a wrote, "${W}." [@b] disagrees.`, 'b'],
+    [`"${W}." @b argued.`, 'b'],
+    [`"${W}?" @b asked.`, 'b'],
+    // The next sentence's subject.
+    [`As @a wrote, "${W}." @b, however, disagrees.`, 'a'],
+    [`As @a wrote, "${W}." @b's reply is short.`, 'a'],
+    [`As @a wrote, "${W}." @b [p. 4] disagrees.`, 'a'],
+    [`As @a wrote, "${W}." (p. 4) @b disagrees.`, 'a'],
+    [`As @a wrote, "${W}" (p. 4). @b disagrees.`, 'a'],
+    [`Some agree [@a]: "${W}." @b disagrees.`, 'a'],
+    [`As @a wrote, "${W}." @b disagrees [@c].`, 'a'],
+    // A `?` or `!` of the quoted words may not end the writer's sentence.
+    [`As @a wrote, "${W}?" @b disagrees.`, 'a or b'],
+    [`As @a wrote, "${W}!" @b disagrees.`, 'a or b'],
+    [`As @a wrote, "${W}?" @a adds.`, 'a'],
+    // A block quotation and the paragraph after it.
+    [`As @a argues:\n\n> ${W}\n\n@b [p. 4] records this.`, 'a'],
+    [`As @a argues:\n\n> ${W}\n\n@b [p. 4]`, 'b'],
+    [`As @a argues:\n\n> ${W}\n\n[@c, p. 4]`, 'c'],
+    [`As @a argues:\n\n> ${W}\n\n[@c] records this.`, 'c'],
+    [`As @a argues.\n\n> ${W}\n\n@b records this.`, 'b'],
+    [`The point is plain:\n\n> ${W}\n\n@b records this.`, 'b'],
+  ] as const) {
+    assert.equal(read(draft), expect, draft);
+  }
+});

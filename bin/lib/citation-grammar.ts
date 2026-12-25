@@ -5787,8 +5787,9 @@ function blockQuoteSpans(md: string, notProse: (i: number) => boolean): Array<{ 
 
 /**
  * The citation typed at `at`, right where a quotation's work may stand. A bare
- * `-@key` begins at its `@` here: the `-` is its own, and leaves the author out,
- * as in `[-@key]`. A dash of another kind is no part of one.
+ * `-@key` begins at its `@` here: Pandoc reads a hyphen and a narrative
+ * citation and prints `-Author (year)` (only in `[-@key]` does the `-` leave
+ * the author out). A dash of another kind is not passed over.
  */
 function citationAt(md: string, cites: readonly Citation[], at: number): Citation | undefined {
   const bare = md[at] === '-' && md[at + 1] === '@';
@@ -5796,16 +5797,54 @@ function citationAt(md: string, cites: readonly Citation[], at: number): Citatio
 }
 
 /**
- * The citation that opens the parenthesis at `at`: `(@b)`, `(-@b, p. 4)`,
- * `(@b [p. 4])`. Pandoc prints it where the parenthesis stands, so it is the
- * work named there, however short or long the parenthesis is. `(see @b)` opens
- * with words, and none opens it.
+ * The citation that opens the parenthesis at `at`, where the parenthesis holds
+ * nothing but citations and their locators: `(@b)`, `(-@b, p. 4)`,
+ * `(@b [p. 4]; @c)`. It is the work named there, however long the parenthesis
+ * is. One that goes on in words (`(@b disagrees)`) is a remark about that
+ * work, and `(see @b)` opens with words: neither names the quotation's source.
  */
 function openingParenthesis(md: string, cites: readonly Citation[], at: number): Citation | undefined {
   if (md[at] !== '(') return undefined;
-  let i = at + 1;
-  while (/\s/.test(md[i] ?? '')) i += 1;
-  return citationAt(md, cites, i);
+  const past = (re: RegExp, from: number): number => {
+    re.lastIndex = from;
+    return from + (re.exec(md)?.[0].length ?? 0);
+  };
+  const first = citationAt(md, cites, past(/\s*/y, at + 1));
+  for (let c = first; c !== undefined;) {
+    let i = past(/\s*/y, c.end);
+    // A comma and a locator, with nothing after it.
+    const typed = /,([^();]*)(?=[);])/y;
+    typed.lastIndex = i;
+    const m = typed.exec(md);
+    if (m) {
+      const { locator, suffix } = parseLocator(m[0]);
+      if (locator !== undefined && suffix === undefined) i += m[0].length;
+    }
+    if (md[i] === ')') return first;
+    c = md[i] === ';' ? citationAt(md, cites, past(/\s*/y, i + 1)) : undefined;
+  }
+  return undefined;
+}
+
+// The sentence goes on after a citation with a word: `@b disagrees`,
+// `@b, however,`, `@b's reply`.
+const SENTENCE_GOES_ON = /^(?:['’]s)?[ \t\r]*,?[ \t\r]*\n?[ \t]*[*_~]*\p{L}/u;
+
+/**
+ * Whether the bare citation `c` (`@b`, `-@b [p. 4]`) is followed by words of
+ * its sentence, as its subject is. A locator typed there (`@b, p. 4`) is none.
+ */
+function goesOn(md: string, c: Citation): boolean {
+  const rest = md.slice(c.end, c.end + 80);
+  return c.narrative && SENTENCE_GOES_ON.test(rest) && splitLabel(rest.replace(/^\s*,?\s*/, '')).label === undefined;
+}
+
+/**
+ * The mark that ends the quoted words of the inline quotation at [start, end):
+ * the last character Pandoc prints inside its closing mark.
+ */
+function lastQuoted(md: string, start: number, end: number): string {
+  return printedBetween(md, Math.max(start, end - 80), end).replace(/(?:\[\^[^\]]*\]|[\s*_~)\]"'“”‘’«»‹›])+$/u, '').slice(-1);
 }
 
 /** The citation a block quotation is attributed to. */
@@ -5819,18 +5858,21 @@ function blockAttribution(
   // A citation inside the block, usually on its last line.
   const inside = cites.filter((c) => c.start >= start && c.start < end);
   if (inside.length > 0) return inside.at(-1)!;
-  // A citation that opens the next paragraph: `[@key, p. 4]` on its own line.
-  const next = end + (/^\s*/.exec(md.slice(end))?.[0].length ?? 0);
-  const opening = citationAt(md, cites, next) ?? openingParenthesis(md, cites, next);
-  if (opening) return opening;
   // The paragraph before introduces it: `As @key argues:`.
   const before = md.slice(0, start).replace(/\s+$/, '');
+  let intro: Citation | undefined;
   if (before.endsWith(':')) {
     const from = paragraphStart(breaks, before.length);
-    const intro = cites.filter((c) => c.start >= from && c.end <= before.length);
-    if (intro.length > 0) return intro.at(-1)!;
+    intro = cites.filter((c) => c.start >= from && c.end <= before.length).at(-1);
   }
-  return null;
+  // A citation that opens the next paragraph: `[@key, p. 4]` on its own line.
+  // A bare one that is the subject of a sentence there (`@b disagrees`) leaves
+  // an introduced quotation to its introduction.
+  const next = end + (/^\s*/.exec(md.slice(end))?.[0].length ?? 0);
+  const bare = citationAt(md, cites, next);
+  const opening = bare ?? openingParenthesis(md, cites, next);
+  if (opening && !(intro && bare && goesOn(md, bare))) return opening;
+  return intro ?? null;
 }
 
 // A parenthesis short enough to be a page note or an aside (`(p. 4)`,
@@ -5863,14 +5905,30 @@ function inlineAttribution(
   // after it: `"..." (@key)`, `"..." (p. 4) (@key, ch. 2)`.
   const rest = md.slice(end);
   const after = end + (AFTER_MARK.exec(rest)?.[0].length ?? 0);
-  const direct = citationAt(md, cites, after)
+  const bare = citationAt(md, cites, after);
+  const direct = bare
     ?? openingParenthesis(md, cites, end + (BEFORE_PAREN.exec(rest)?.[0].length ?? 0))
     ?? openingParenthesis(md, cites, after);
-  if (direct) return { citation: direct };
+  // A bare `@b` that goes on as a sentence's subject is not this quotation's
+  // where the quoted sentence ended before it and the writer's sentence names
+  // an earlier work. After a `?` or `!` of the quoted words the sentence may
+  // run on, so the two are ambiguous.
+  const subject = bare !== undefined && goesOn(md, bare);
+  const between = subject ? md.slice(end, bare.start).replace(SHORT_PARENS, ' ') : '';
+  const last = subject ? lastQuoted(md, start, end) : '';
+  const stopped = subject && (/\.|\n[ \t\r]*\n/.test(between) || last === '.' || last === '\u2026');
+  const asked = !stopped && (last === '?' || last === '!');
+  if (direct && !stopped && !asked) return { citation: direct };
   const inner = cites.filter((c) => c.start > start && c.end <= end);
-  if (inner.length > 0) return { citation: inner.at(-1)! };
   const [s, e] = sentenceSpan(md, start, end, cites, breaks, quotes);
   const preceding = cites.filter((c) => c.start >= s && c.end <= start);
+  if (direct) {
+    const earlier = inner.at(-1) ?? preceding.at(-1);
+    if (!earlier) return { citation: direct };
+    const named = new Set(earlier.items.map((i) => i.key));
+    return asked && direct.items.some((i) => !named.has(i.key)) ? { citation: earlier, rival: direct } : { citation: earlier };
+  }
+  if (inner.length > 0) return { citation: inner.at(-1)! };
   const following = cites.find((c) => c.start >= end && c.start < e);
   // A work the sentence names before the quotation as its author (`@key`,
   // `[-@key]`: the prose says who wrote the words) keeps it over a citation
