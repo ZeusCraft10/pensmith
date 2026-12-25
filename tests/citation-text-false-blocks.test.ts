@@ -123,6 +123,13 @@ for (const [leg, env, tool] of LEGS) {
     assert.match(citationRow(stray.record, 'good').reason, /holds a carriage return that ends no line, and no example list is read until it is taken out/);
     const without = verifySection(section(list.replace('\r', ' ')), BIB, env());
     assert.equal(without.status, 0, without.out);
+    // So is one below a code block that Pandoc could end at a line of its own.
+    const code = (line: string): string => section(`See [@islands].\n\n\`\`\`text\n${line}\n\`\`\`\n\n(@good) The cat sat.\n`);
+    const cut = verifySection(code('[^a]: x'), BIB, env());
+    assert.equal(cut.status, 2, cut.out);
+    assert.match(citationRow(cut.record, 'good').reason, /a line in it that starts with \[\^ or with backticks/);
+    const uncut = verifySection(code('a: x'), BIB, env());
+    assert.equal(uncut.status, 0, uncut.out);
     // A key in running text is told nothing of lists.
     const ghost = verifySection(section('As (@ghost) and [@islands] say.\n'), BIB, env());
     assert.equal(ghost.status, 2, ghost.out);
