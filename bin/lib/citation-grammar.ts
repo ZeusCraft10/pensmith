@@ -1458,7 +1458,7 @@ const FENCE_RUN_LINE = /^[ \t]*(?:`{3}|~{3})/;
 // no attribute (`{r}`, `{r, echo=FALSE}`).
 const PLAIN_NAME = String.raw`[A-Za-z][\w:.-]*`;
 const PLAIN_ATTRIBUTE = String.raw`(?:[#.]${PLAIN_NAME}|${PLAIN_NAME}=(?:[\w.-]+|"\w[\w ,.:+-]*"))(?=[ \t}])[ \t]*`;
-const SURE_INFO = new RegExp(String.raw`^[ \t]*[!-_a-z|~]*[ \t]*(?:\{[ \t]*(?:${PLAIN_ATTRIBUTE})*\})?[ \t]*$`);
+const SURE_INFO = new RegExp(String.raw`^[ \t]*(?:[!-_a-z|~]+[ \t]*)?(?:\{[ \t]*(?:${PLAIN_ATTRIBUTE})*\}[ \t]*)?$`);
 const SURELY_NO_INFO = new RegExp(String.raw`^[ \t]*(?:[^\s\x60{}]+[ \t]+[^\s{]|[^\s\x60{}]*(?:[\x60}]|[ \t]*\{[ \t]*${PLAIN_NAME}(?:[ \t,}]|$)))`);
 // A line right under another that makes that one a heading, a table's header
 // or a term, and one that makes it a term over a blank line.
