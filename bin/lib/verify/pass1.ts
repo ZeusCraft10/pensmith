@@ -768,8 +768,10 @@ export async function runPass1(
     // as one, since that is what the author can change.
     if (r.verdict === 'FABRICATED' && !bib.entries.has(ck) && writtenAsExample(draftMd, ck)) {
       r.reason += ` — if (@${ck}) labels an example list, start the list at the margin after a blank line, ` +
-        'with no raw HTML, TeX command, or unclosed table, fence or rule line above it, give it a label of letters and digits, ' +
-        'and refer to it outside square brackets';
+        'give it a label of letters and digits, refer to it outside square brackets, and keep out of the section ' +
+        'what Pandoc may read on past a blank line (raw HTML, a TeX command, an unclosed table, fence or rule line, ' +
+        'a fence with more than a language after it, a footnote definition with no text on its line) and any key in indented code' +
+        (/\r(?!\n|$)/.test(draftMd) ? '; the section also holds a carriage return that ends no line, and no example list is read until it is taken out' : '');
     }
     if (i >= keys.length) r.reason += ' (Pandoc reads this citation where the verifier did not, so it was checked from Pandoc\'s reading)';
     results.push(r);

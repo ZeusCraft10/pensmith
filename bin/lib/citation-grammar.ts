@@ -1449,10 +1449,24 @@ const SURE_NOTE = new RegExp(String.raw`^\[\^(${PLAIN_NOTE_LABEL})\]:[ \t]*\S`);
 const PLAIN_HEADING = /^#{1,6}[ \t]+[\p{L}\p{N} \t,.:;?!()-]+$/u;
 // A line of a fence, whatever stands above it or after its run.
 const FENCE_RUN_LINE = /^[ \t]*(?:`{3}|~{3})/;
+// What after a fence's run surely makes it a code block, and what surely makes
+// it none. FENCE_INFO is not Pandoc's own rule: Pandoc reads `{#1}` and an
+// attribute on the next line, and not `{k=v\}` or `{k=" v"}`. So only plain
+// words count: a language, classes, an identifier and values with nothing in
+// them to escape; and, for none, a second word (`python title="x"`), a brace
+// or a backtick at the language's end, or a word that opens the braces and is
+// no attribute (`{r}`, `{r, echo=FALSE}`).
+const PLAIN_NAME = String.raw`[A-Za-z][\w:.-]*`;
+const PLAIN_ATTRIBUTE = String.raw`(?:[#.]${PLAIN_NAME}|${PLAIN_NAME}=(?:[\w.-]+|"\w[\w ,.:+-]*"))(?=[ \t}])[ \t]*`;
+const SURE_INFO = new RegExp(String.raw`^[ \t]*[\w:.+#-]*[ \t]*(?:\{[ \t]*(?:${PLAIN_ATTRIBUTE})*\})?[ \t]*$`);
+const SURELY_NO_INFO = new RegExp(String.raw`^[ \t]*(?:[^\s\x60{}]+[ \t]+[^\s{]|[^\s\x60{}]*(?:[\x60}]|[ \t]*\{[ \t]*${PLAIN_NAME}(?:[ \t,}]|$)))`);
 // A line right under another that makes that one a heading, a table's header
 // or a term, and one that makes it a term over a blank line.
 const TAKES_LINE_ABOVE = /^(?:[-=|:+ \t]+$|[ \t]*[:~])/;
 const DEFINES_LINE_ABOVE = /^[ \t]*[:~](?:[ \t]|$)/;
+// A footnote's definition with no text on its line: the block after a blank
+// line is the note's, and ends where another note's definition starts.
+const EMPTY_NOTE = /\[\^\S+\]:[ \t]*$/;
 // A line that ends in a run of dashes, as a table's rule and the opening of a
 // metadata block do, inside a list item or a quote too: where text follows
 // right under it, the rows may run on over blank lines. A line that starts
@@ -1493,13 +1507,14 @@ function bracketsPair(text: string): boolean {
 
 /**
  * Whether line `i` may open something Pandoc reads on past a blank line: raw
- * HTML or a comment, a TeX command, a table or a metadata block, or a line
- * break escaped before a blank line.
+ * HTML or a comment, a TeX command, a table or a metadata block, a footnote's
+ * empty definition, or a line break escaped before a blank line.
  */
 function mayRunOn(ls: readonly MdLine[], i: number): boolean {
   const { text } = ls[i]!;
   const next = ls[i + 1]?.text;
-  if (next !== undefined && (BLANK_TEXT.test(next) ? /\\[ \t]*$/.test(text) : DASHES_END.test(text) && !text.includes('|') && !STARTS_WITH_WORD.test(text))) return true;
+  if (next !== undefined && BLANK_TEXT.test(next) && /\\[ \t]*$/.test(text)) return true;
+  if (!STARTS_WITH_WORD.test(text) && (EMPTY_NOTE.test(text) || (next !== undefined && !BLANK_TEXT.test(next) && DASHES_END.test(text) && !text.includes('|')))) return true;
   if (text.includes('<')) {
     const rest = text.replace(WHOLE_MARKUP, '\uFFFF');
     if (MAY_OPEN_MARKUP.test(rest) || (rest !== text && MAY_OPEN_AFTER_MARKUP.test(rest))) return true;
@@ -1510,19 +1525,23 @@ function mayRunOn(ls: readonly MdLine[], i: number): boolean {
 /**
  * The line and the offset past which the code span of the fence line `i`
  * ends, where Pandoc surely reads one: the line opens a paragraph, its info
- * string is none Pandoc reads (FENCE_INFO), and the next run of exactly as
- * many backticks in the paragraph ends its line. Null where that is not so.
+ * string is surely none Pandoc reads, and the next run of exactly as many
+ * backticks in the paragraph ends its line. A raw format's fence opens a
+ * block unless Pandoc is told not to read one (RAW_FORMAT), so it counts only
+ * where the block would close there too. Null where that is not so.
  */
 function failedFenceEnd(ls: readonly MdLine[], i: number): { line: number; end: number } | null {
   const fence = /^(`{3,})(.*)$/.exec(ls[i]!.text);
-  if (!fence || FENCE_INFO.test(fence[2]!)) return null;
+  const rawFormat = fence !== null && RAW_FORMAT.test(fence[2]!);
+  if (!fence || !(rawFormat || SURELY_NO_INFO.test(fence[2]!))) return null;
   const run = new RegExp(String.raw`(?<!\x60)\x60{${fence[1]!.length}}(?!\x60)`);
   for (let j = i, from = fence[1]!.length; j < ls.length && !BLANK_TEXT.test(ls[j]!.text); j += 1, from = 0) {
     const rest = ls[j]!.text.slice(from);
     const close = run.exec(rest);
     if (!close) continue;
     const end = close.index + close[0].length;
-    return BLANK_TEXT.test(rest.slice(end)) ? { line: j, end: ls[j]!.start + from + end } : null;
+    const ends = BLANK_TEXT.test(rest.slice(end)) && (!rawFormat || fenceCloser(ls, i, j, false, true) === j);
+    return ends ? { line: j, end: ls[j]!.start + from + end } : null;
   }
   return null;
 }
@@ -1556,7 +1575,7 @@ function sureBlocks(ls: readonly MdLine[]): SureBlocks {
       !(below < ls.length && DEFINES_LINE_ABOVE.test(ls[below]!.text));
     if (FENCE_RUN_LINE.test(text)) {
       const failed = opens && alone ? failedFenceEnd(ls, i) : null;
-      const closer = failed || !opens || indentWidth(text) > 0 ? -1 : fenceCloser(ls, i, ls.length - 1);
+      const closer = failed || !opens || !SURE_INFO.test(text.replace(/^(?:`+|~+)/, '')) ? -1 : fenceCloser(ls, i, ls.length - 1);
       const last = failed?.line ?? closer;
       if (last < 0 || (!failed && indentWidth(ls[last]!.text) > 0)) { limit = start; break; }
       code.push([start, failed?.end ?? ls[last]!.end]);
@@ -1582,6 +1601,29 @@ function sureBlocks(ls: readonly MdLine[]): SureBlocks {
     opens = heading;
   }
   return { limit, examples, markers, notes, failedFences, code };
+}
+
+/**
+ * What surely opens in the draft `md` of lines `ls` (sureBlocks), where
+ * `notProse` is what the grammar passes over as code or markup. A key it
+ * passes over where that is not sure (in indented code, or anywhere from
+ * `limit` on) may be a citation: of an example's label, or of the work a
+ * failed fence's body names. Then the draft defines no label and has no such
+ * fence, so that the key is reported from where it is read.
+ */
+function sureIn(md: string, ls: readonly MdLine[], notProse: readonly Range[]): SureBlocks {
+  const sure = sureBlocks(ls);
+  if (sure.examples.size === 0 && sure.failedFences.length === 0) return sure;
+  let line = 0; // the line of the key read last
+  for (const [a, b] of notProse) {
+    for (const m of md.slice(a, b).matchAll(KEY_AFTER_AT)) {
+      const at = a + m.index;
+      while (line + 1 < ls.length && ls[line + 1]!.start <= at) line += 1;
+      if (inSorted(sure.code, at) || escapedAt(md, at) || WORD_BEFORE_AT.test(md[at - 1] ?? '')) continue;
+      if (at >= sure.limit || indentWidth(md.slice(ls[line]!.start, at)) >= 4) return { ...sure, examples: new Set(), markers: new Set(), failedFences: [] };
+    }
+  }
+  return sure;
 }
 
 /** What some readings of a draft's blocks agree is no prose. */
@@ -1624,7 +1666,7 @@ interface Structure extends Agreed {
   headings: Heading[];
   /** What the readings in which a raw format's fence opens a block (RAW_FORMAT_READINGS) agree on, in a draft that may hold one. */
   rawFormats: Agreed | null;
-  /** Where a block surely opens (sureBlocks). */
+  /** Where a block surely opens (sureIn). */
   sure: SureBlocks;
 }
 
@@ -1973,7 +2015,6 @@ function structureOf(md: string): Structure {
   const own = readings.map(read);
   const rawFormats = md.includes('{=') ? RAW_FORMAT_READINGS.map(read) : [];
   const tables = tableRanges(md);
-  const sure = sureBlocks(ls);
   const agreed = (rs: ReadonlyArray<ReturnType<typeof read>>): Agreed => {
     const [first, ...rest] = rs;
     // Math outside anything that may be a table (Structure.math).
@@ -1985,19 +2026,24 @@ function structureOf(md: string): Structure {
       markup = intersectRanges(markup, r.markup);
       math = intersectRanges(math, r.math);
     }
-    code = mergeRanges([...code, ...sure.failedFences]);
     return {
       code, math,
       notProse: mergeRanges([...code, ...markup, ...math]),
-      pandocNotProse: mergeRanges([...first!.pandocCode, ...first!.markup, ...firstMath, ...sure.failedFences]),
+      pandocNotProse: mergeRanges([...first!.pandocCode, ...first!.markup, ...firstMath]),
     };
   };
-  const all = agreed([...own, ...rawFormats]);
+  const asRead = agreed([...own, ...rawFormats]);
+  const sure = sureIn(md, ls, asRead.notProse);
+  const withFailedFences = (a: Agreed): Agreed => sure.failedFences.length === 0 ? a : {
+    code: mergeRanges([...a.code, ...sure.failedFences]), math: a.math,
+    notProse: mergeRanges([...a.notProse, ...sure.failedFences]), pandocNotProse: mergeRanges([...a.pandocNotProse, ...sure.failedFences]),
+  };
+  const all = withFailedFences(asRead);
   // Unlike the rest, an address is kept when any reading finds it.
   const links = [...own, ...rawFormats].flatMap((r) => r.links).filter(([a]) => !inSorted(all.code, a));
   const blockCode = mergeRanges(own.flatMap((r) => r.blockCode));
   const s: Structure = {
-    ...all, tables, links, blockCode, headings: own[0]!.headings, rawFormats: rawFormats.length > 0 ? agreed(rawFormats) : null, sure,
+    ...all, tables, links, blockCode, headings: own[0]!.headings, rawFormats: rawFormats.length > 0 ? withFailedFences(agreed(rawFormats)) : null, sure,
   };
   lastStructure = { md, s };
   return s;
@@ -2511,26 +2557,11 @@ const KEY_ENDS = new RegExp(String.raw`^${KEY_PUNCT}?(?:$|[\x00-\x7F\p{P}\p{S}\s
  * reference counts only where Pandoc surely reads the whole key, outside any
  * bracket (`[@good]` is always a citation) and with none after it: `@good
  * [p. 4]` before the marker is one. A draft in which the grammar passes over
- * a key as code or markup where that is not sure (indented code, and anything
- * from `limit` on) defines none: the key it passed over may be a citation of
- * the label.
+ * a key where that is not sure defines none (sureIn).
  */
 function exampleLabelsAt(md: string, keys: ReturnType<typeof keysAt>): ReadonlySet<number> {
-  const { sure, notProse } = structureOf(md);
+  const { sure } = structureOf(md);
   if (sure.examples.size === 0) return new Set();
-  let line = 0; // where the line of the key read last starts, and where it ends
-  let lineEnd = md.indexOf('\n');
-  for (const [a, b] of notProse) {
-    for (const m of md.slice(a, b).matchAll(KEY_AFTER_AT)) {
-      const at = a + m.index;
-      while (lineEnd !== -1 && lineEnd < at) {
-        line = lineEnd + 1;
-        lineEnd = md.indexOf('\n', line);
-      }
-      if (inSorted(sure.code, at) || escapedAt(md, at) || WORD_BEFORE_AT.test(md[at - 1] ?? '')) continue;
-      if (at >= sure.limit || indentWidth(md.slice(line, at)) >= 4) return new Set();
-    }
-  }
   const paragraph = paragraphsOf(md);
   return new Set(keys.filter(({ start, end, key }) => {
     if (sure.markers.has(start)) return true;

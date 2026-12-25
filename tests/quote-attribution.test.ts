@@ -20,7 +20,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FABRICATED_QUOTE, JSLIS_BIB, verifySection, verifySectionAsync, VISIBLE_ISLANDS_BIB, WROCHNA_NOTE_BIB, type VerifiedSection } from './lib/verify-cli.js';
 import { needsTool, pathWithoutPandoc } from './lib/export-fixture.js';
-import { NOTE_MARKS_KEPT, NOTE_MARKS_LEFT_OUT, NOTE_MARKS_PRINTED, type Form } from './lib/citation-text-forms.js';
+import { bodiesOfText, NOTE_MARKS_KEPT, NOTE_MARKS_LEFT_OUT, NOTE_MARKS_PRINTED, type Form } from './lib/citation-text-forms.js';
 import { mapPool } from './lib/map-pool.js';
 
 const BIB = VISIBLE_ISLANDS_BIB('islands') + WROCHNA_NOTE_BIB;
@@ -646,6 +646,13 @@ for (const [label, env] of LEGS) {
     const v = verifySection(`# Introduction\n\n> ${FABRICATED_QUOTE} [@islands]\n\`\`\`{=latex}\n[@wrochna2022]\n\`\`\`\n`, BIB, env);
     assert.equal(v.status, 2, v.out);
     assert.ok(rows(v).some(([key, verdict]) => key === 'islands' && verdict === 'NOT_FOUND'), v.out);
+  });
+
+  test(`verify ${label}: a made-up quotation under a fence that only looks like a chunk is checked`, tool, async () => {
+    await quotationsOf(bodiesOfText(`They write "${FABRICATED_QUOTE}" [@islands].`), (v, name) => {
+      assert.equal(v.status, 2, `${name}: ${v.out}`);
+      assert.deepEqual(rows(v), [['islands', 'NOT_FOUND']], name);
+    });
   });
 
   test(`verify ${label}: a footnote mark is no word of the quotation it stands in where Pandoc surely reads the note`, tool, async () => {

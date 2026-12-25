@@ -974,3 +974,32 @@ test('pandoc parity: no key Pandoc cites is taken for an example label or code, 
   // The drafts hold what the test is about.
   assert.ok(labels > 100 && marks > 15, `${labels} drafts with a label left out, ${marks} with a mark left out`);
 });
+
+// What stands after a fence's run decides whether Pandoc reads a code block, a
+// code span or a line of text: generated language names and attributes, most
+// of them no plain ones, over a comment that a list's marker stands in and
+// over a longer run with a citation after it.
+const infoArb = fc.tuple(
+  fc.constantFrom('', '', ' ', 'r', 'r ', '\u00a0'),
+  fc.constantFrom('{', '{', '{', '{ ', ''),
+  fc.array(fc.constantFrom(
+    'r', '.r', '.r', '#a', '#1', '#_x', '.1', 'k=v', 'k=1', 'k=', 'k="v"', 'k=" v"', "k='v'", "k=' v'", "k=v's", 'k=a"b', 'k=v\\', 'k=\\ ', 'k="a\\"b"', 'k="a', 'b"',
+    ',', ' ', ' ', ' ', '\n', '=', '-', '{', 'é', '`', '\\', 'x=TRUE',
+  ), { maxLength: 5 }),
+  fc.constantFrom('}', '}', '}', '}', '}}', '', '} x', '\\}'),
+).map(([language, open, attributes, close]) => `${language}${open}${attributes.join('')}${close}`);
+
+test('pandoc parity: a fence with generated attributes hides no key Pandoc cites below it or after it', needsTool('pandoc'), async () => {
+  const docs = fc.sample(infoArb, { numRuns: 150, seed: 20261225 }).flatMap((info) => ['```', '~~~'].flatMap((fence) => [
+    `${fence}${info}\nx <!--\n${fence}\n\n(@g) The cat sat.\n\n-->\n\nAs @g shows.\n`,
+    `${fence}${info}\nx\n${fence}${fence[0]}\nAs @ghost shows.\n${fence}\n`,
+  ]));
+  let cited = 0;
+  await mapPool([...new Set(docs)], 4, async (md) => {
+    const reading = await readWithPandoc(md);
+    assert.ok(reading.status === 'read', md);
+    if (reading.keys.length > 0) cited += 1;
+    assert.deepEqual(compareReadings(md, reading).pandocOnlyKeys, [], JSON.stringify(md));
+  });
+  assert.ok(cited > 150, `${cited} drafts Pandoc cites a key in`);
+});

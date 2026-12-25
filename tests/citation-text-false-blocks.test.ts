@@ -115,6 +115,14 @@ for (const [leg, env, tool] of LEGS) {
     assert.ok(verificationMd(nested).includes('example list'));
     const moved = verifySection(section('- An item [@islands].\n\n(@good) The cat sat.\n\nAs (@good) shows.\n'), BIB, env());
     assert.equal(moved.status, 0, moved.out);
+    assert.doesNotMatch(row.reason, /carriage return/);
+    // A list that is where it should be, in a section with a carriage return that ends no line, is told of that.
+    const list = '(@good) The cat sat [@islands].\n\nAs (@good) shows.\rMore.\n';
+    const stray = verifySection(section(list), BIB, env());
+    assert.equal(stray.status, 2, stray.out);
+    assert.match(citationRow(stray.record, 'good').reason, /holds a carriage return that ends no line, and no example list is read until it is taken out/);
+    const without = verifySection(section(list.replace('\r', ' ')), BIB, env());
+    assert.equal(without.status, 0, without.out);
     // A key in running text is told nothing of lists.
     const ghost = verifySection(section('As (@ghost) and [@islands] say.\n'), BIB, env());
     assert.equal(ghost.status, 2, ghost.out);

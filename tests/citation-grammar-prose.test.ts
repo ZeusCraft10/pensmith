@@ -65,6 +65,8 @@ test('code: an unclosed fence is text, and an opening fence needs a valid info s
   assert.deepEqual(keys('```{r, echo=FALSE}\nfoo [@a]\n```\n'), []);
   assert.deepEqual(keys('Some text.\n```{r, echo=FALSE}\nfoo [@a]\n```\n'), ['a']);
   assert.deepEqual(keys('```{r, echo=FALSE}\nfoo\n\nbar [@a]\n```\n'), ['a']);
+  // Plain Pandoc reads a raw block, which the longer run closes, and the export's reader a code span up to the next run of three.
+  assert.deepEqual(keys('```{=html}\nx\n````\nfoo [@a]\n```\n'), ['a']);
   for (const open of ['```', '``` python', '```python {.x}', '```{.python}', '``` {.python .num}', '~~~R~~~', '```{=latex}', '```\tpython']) {
     const close = open.startsWith('~') ? '~~~' : '```';
     assert.deepEqual(keys(`${open}\nfoo [@a]\n${close}\n`), [], open);

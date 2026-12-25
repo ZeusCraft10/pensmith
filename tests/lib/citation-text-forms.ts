@@ -79,8 +79,23 @@ const AFTER_A_BRACKET_THAT_GOES_ON = [
 const OVER_A_STRAY_CARRIAGE_RETURN = ['\n--\r-\n', '\n==\r=\n', '\n\r---\n', '\r\n---\r\r\n'].map((under): Form =>
   [`a line over ${JSON.stringify(under)}`, `(@g) The cat sat.${under}\nAnd [@islands].\n`]);
 
+/**
+ * Attributes that look like ones Pandoc reads and are none: a backslash
+ * escapes the brace that closes them, and a value in quotation marks starts
+ * with no space. A tilde fence with them is a line of text, and a comment
+ * opened under it is one.
+ */
+const NO_ATTRIBUTES = ['{k=v\\}', '{.r k=v\\}', '{k=" v"}', "{k=' v'}", 'r {k="a" l=" v"}'];
+/** `block` in a comment that opens under a fence with such attributes, and one that opens in a fence a footnote's empty definition takes. */
+const inAHiddenComment = (block: string): Form[] => [
+  ...NO_ATTRIBUTES.map((info): Form => [`under ~~~ ${info} and a comment`, `~~~ ${info}\nx <!--\n~~~\n\n${block}\n\n-->\n\n`]),
+  ...['[^zz]:', '   [^zz]: '].map((empty): Form =>
+    [`under ${JSON.stringify(empty)}, a fence and a comment`, `${empty}\n\n${FENCE}\nx\n\n<!--\n${FENCE}\n\n${block}\n\n-->\n\n`]),
+];
+
 /** Drafts that cite `g`: Pandoc reads no example list there, and the grammar must report the key. */
 export const KEYS_THAT_ONLY_LOOK_DEFINED: readonly Form[] = [
+  ...inAHiddenComment('(@g) The cat sat.').map(([name, draft]): Form => [name, `${draft}${REFERS}`]),
   ...BELOW_A_TAG_AND_MORE,
   ...AFTER_A_BRACKET_THAT_GOES_ON,
   ...OVER_A_STRAY_CARRIAGE_RETURN,
@@ -161,7 +176,24 @@ export const FAILED_FENCES: readonly Form[] = [
   ['a chunk right under a heading', `# Code\n${FENCE}{r}\n${CHUNK}\n${FENCE}\n\nMore [@islands].\n`],
   ['a longer fence around a shorter run', `Text [@islands].\n\n${FENCE}\`{r}\n${CHUNK}\n${FENCE}\nx [@ghost]\n${FENCE}\`\n\nMore.\n`],
   ['a chunk with a tag, a command and a list in it', `Text [@islands].\n\n${FENCE}{r}\n<div \\alpha\n- a\n> [@ghost]\n${FENCE}\n\nMore.\n`],
+  ['a raw format', `Text [@islands].\n\n${FENCE}{=latex}\n${CHUNK}\n${FENCE}\n\nMore.\n`],
   ['a chunk closed at the end of a line', `Text [@islands].\n\n${FENCE}{r}\nx [@ghost] ${FENCE}\n\nMore.\n`],
+];
+
+/**
+ * Drafts that print `line`, a citation or a quotation under a fence that only
+ * looks like a failed one. Below a footnote's empty definition the fence is
+ * in the note, which ends at the next line that defines one. And a fence with
+ * attributes Pandoc reads (an identifier may start with a digit or a `_`, a
+ * value may hold a quotation mark, a line may end inside the braces) is a
+ * code block, which a longer run closes.
+ */
+export const bodiesOfText = (line: string): Form[] => [
+  ...['[^zz]:', '   [^zz]: '].flatMap((empty) => [FENCE, `${FENCE}\``].map((fence): Form =>
+    [`${fence}{r} under ${JSON.stringify(empty)}`, `See the note.[^a]\n\n${empty}\n\n${fence}{r}\n[^a]: ${line}\n${fence}\n`])),
+  ["a chunk under an empty definition, with a carriage return at each line's end", `See the note.[^a]\r\n\r\n[^zz]:\r\n\r\n${FENCE}{r}\r\n[^a]: ${line}\r\n${FENCE}\r\n`],
+  ...['{#1}', '{#_x}', "{k=v's}", '{k=a"b}', '{.r #1}', '{k="a\\"b"}', '{k={}', '{.r\n  .numberLines}', '{k="a\nb"}', '{\n#a}'].map((info): Form =>
+    [`${JSON.stringify(info)} closed by a longer run`, `${FENCE}${info}\nfit <- lm(y ~ x)\n${FENCE}\`\n${line}\n${FENCE}\n`]),
 ];
 
 /** Drafts with such a fence whose body is read as text: Pandoc cites `ghost`. */
@@ -180,6 +212,10 @@ export const FAILED_FENCES_OF_TEXT: readonly Form[] = [
   // As text, its closer stands in the note and opens nothing.
   ['a raw format with a note in the body', `${FENCE}{=latex}\nx\n\n[^a]: A note.\n${FENCE}\n\ny [@ghost]\n\n${FENCE}\n`],
   ['a raw format under a bracket left open', `[@islands and @ghost\n\n${FENCE}{=latex}\nx\n\ny ] z\n${FENCE}\n`],
+  ...bodiesOfText('As [@ghost] showed.'),
+  // The chunk is code, and what looks like code below it is none: one key stands in both.
+  ...NO_ATTRIBUTES.map((info): Form => [`~~~ ${info} below a chunk`, `${FENCE}{r}\nx [@ghost]\n${FENCE}\n\n~~~ ${info}\ny [@ghost]\n~~~\n`]),
+  ['indented text above dashes, below a chunk', `${FENCE}{r}\nx [@ghost]\n${FENCE}\n\n    y [@ghost]\n---\n`],
 ];
 
 /** Drafts with a chunk that Pandoc reads as code and the grammar as text, since something above may take its line. */
@@ -224,6 +260,7 @@ export const NOTE_MARKS_LEFT_OUT: readonly Form[] = [
 
 /** Drafts whose quotation prints the mark as typed: Pandoc reads no note, and the quotation must be read with the mark in it. */
 export const NOTE_MARKS_PRINTED: readonly Form[] = [
+  ...inAHiddenComment(NOTE).map(([name, draft]): Form => [name, `${draft}${MARKED}\n`]),
   // No definition there.
   ['no definition', `${MARKED}\n`],
   ['a definition of another label', `${MARKED}\n\n[^Not]: Emphasis added.\n`],
