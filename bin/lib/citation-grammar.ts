@@ -2902,6 +2902,13 @@ const NAMED_PART = String.raw`(?<![\p{L}\p{N}])(?:\p{Lu}\p{Ll}+(?=\s)|\p{Lu}?\p{
 // A part's value: a number or a letter, maybe in brackets (`(3)`), or a roman
 // numeral.
 const PART_VALUE = String.raw`(?:[A-Z]?\d+(?:\.\d+)*(?:ff|[a-z]|\([a-z\d]{1,4}\))?|\((?:\d+(?:\.\d+)*|[a-z]|[ivxl]+)\)|[ivxlcdm]+(?![\p{L}])|[IVXL]+(?![\p{L}])|[A-Z](?![\p{L}]))\.?`;
+// The marks of emphasis and subscripts, which Pandoc does not print. They are
+// left out of what stands before a name and after its year, around a part
+// (`*p. 4*`), and not out of the name (`*Walden*, 1854`).
+const MARKS = /[*_~]/g;
+// The text after a year that a part is read in: its first characters that are
+// neither a mark nor white space, however many of those stand among them.
+const AFTER_REACH = /(?:[*_~\s]*[^*_~\s]){0,40}/uy;
 // What may follow the name's year and marks it as a work, each read where the
 // match ends: a part with its value, with a comma, a bracket or neither before
 // it (`p. 4`, `esp. ch. 2`, `Theorem 2`), a Harvard page, and a second year of
@@ -2916,6 +2923,8 @@ const AFTER_YEAR: readonly RegExp[] = [
     String.raw`\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*|\/\s*)(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`,
     // A short abbreviation and its number (`pg. 4`).
     String.raw`\s*,?\s*\p{Ll}{1,5}\.\s*\(?\d`,
+    // The year's letter set apart by marks (`2019~a~`).
+    String.raw`[a-z](?![\p{L}\p{N}])`,
   ].join('|'), 'uy'),
 ];
 // `of` and `on`, with an article or without, are no topic words after a noun or
@@ -2958,17 +2967,20 @@ function wordsBefore(text: string, at: number): string {
 
 /** Whether the words before a name make it a work after `of` or `on`. */
 function takesAWork(before: string): boolean {
-  const of = OF_OR_ON.exec(before);
+  const printed = before.replace(MARKS, '');
+  const of = OF_OR_ON.exec(printed);
   if (of === null) return false;
-  const head = before.slice(0, of.index);
+  const head = printed.slice(0, of.index);
   return TAKES_A_WORK.test(head) || PARTS_BEFORE_OF.some((re) => re.test(head));
 }
 
 /** Whether what follows a name and year from `at` makes it a work. */
 function locatorFollows(text: string, at: number): boolean {
+  AFTER_REACH.lastIndex = at;
+  const after = (AFTER_REACH.exec(text)?.[0] ?? '').replace(MARKS, '');
   return AFTER_YEAR.some((re) => {
-    re.lastIndex = at;
-    return re.test(text);
+    re.lastIndex = 0;
+    return re.test(after);
   });
 }
 
@@ -3007,9 +3019,7 @@ function ledPlaces(text: string, carried: boolean): (at: number) => boolean {
  * `text`, a stretch of a draft, as Pandoc prints its characters: each backslash
  * escape of punctuation and each character reference read as the character it
  * prints (`&nbsp;` a space, and the `;` of `&ndash;` no end of a clause), `--`
- * and `---` as dashes, a backslash before a space as a space, and the marks of
- * emphasis and subscripts left out (`*p. 4*`; an underscore inside a word is
- * text). With
+ * and `---` as dashes, and a backslash before a space as a space. With
  * it, where in `text` each character of the result starts and ends, and where
  * in the result the escaped commas stand, ascending.
  */
@@ -3031,8 +3041,6 @@ function printedGap(text: string): { read: string; from: number[]; to: number[];
         [char, width] = ['\u00a0', 2];
       } else if (char === '-' && next === '-') {
         [char, width] = text[i + 2] === '-' ? ['—', 3] : ['–', 2];
-      } else if (char === '*' || char === '~' || (char === '_' && !(LETTER_OR_DIGIT.test(text[i - 1] ?? '') && LETTER_OR_DIGIT.test(next)))) {
-        char = '';
       }
     }
     i += width;
@@ -3044,8 +3052,6 @@ function printedGap(text: string): { read: string; from: number[]; to: number[];
   }
   return { read, from, to, commas };
 }
-
-const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
 /** An author and year with no bracket in a stretch of a citation's own text. */
 interface BareWork {

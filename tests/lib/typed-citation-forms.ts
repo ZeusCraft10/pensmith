@@ -25,6 +25,7 @@ export const TOPIC_NOTES: readonly string[] = [
   '@k [on Doe, 2019]',
   '[@k, on Japan 2018; on China 2019]',
   '[@k, for Japan 2018 on Korea 2019]',
+  '[@k, reprinted from *Walden*, 1854]',
 ];
 
 /** Each a work typed as text in a citation's own text, with the rows' text: none is a topic. */
@@ -183,6 +184,7 @@ export const PART_WORKS: ReadonlyArray<readonly [string, string]> = [
   ['[@k, on Smith 2019, _p. 4_]', 'Smith 2019'],
   ['[@k, on Smith 2019, **45**]', 'Smith 2019'],
   ['[@k, on Smith 2019~a~]', 'Smith 2019'],
+  ['[@k, *p. 3* of Doe 2019]', 'Doe 2019'],
   // A part after the year, as before `of`.
   ['[@k, on Smith 2019, Theorem 2]', 'Smith 2019'],
   ['[@k, on Smith 2019, Appendix A]', 'Smith 2019'],
