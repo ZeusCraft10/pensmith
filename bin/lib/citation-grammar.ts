@@ -1471,6 +1471,11 @@ const PLAIN_NOTE_LABEL = String.raw`[^\s\[\]^\\\x60$<>@{}|"']+`;
 const SURE_NOTE = new RegExp(String.raw`^\[\^(${PLAIN_NOTE_LABEL})\]:[ \t]*\S`);
 // An ATX heading of plain words, in which nothing runs on into the next line.
 const PLAIN_HEADING = /^#{1,6}[ \t]+[\p{L}\p{N} \t,.:;?!()-]+$/u;
+// A footnote's definition with no text on its line (`[^a]:`), at the end of a
+// line: the block after a blank line is the note's, and ends where another
+// note's definition starts. It is tried once for each run of non-space, at the
+// run's first mark, so a long run of open marks is read once.
+const EMPTY_NOTE = /(?<!\S)(?:(?!\[\^)\S)*\[\^\S+\]:[ \t]*$/;
 // A line of a fence, whatever stands above it or after its run.
 const FENCE_RUN_LINE = /^[ \t]*(?:`{3}|~{3})/;
 // What after a fence's run surely makes it a code block, and what surely makes
@@ -1533,21 +1538,6 @@ function bracketsPair(text: string): boolean {
 }
 
 /**
- * Whether `text` ends in a footnote's definition with no text on its line
- * (`[^a]:`): the block after a blank line is the note's, and ends where another
- * note's definition starts. Read from the end of the line, once.
- */
-function endsInEmptyNote(text: string): boolean {
-  let end = text.length;
-  while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\t')) end -= 1;
-  if (!text.startsWith(']:', end - 2)) return false;
-  let from = end - 2;
-  while (from > 0 && !/\s/.test(text[from - 1]!)) from -= 1;
-  const mark = text.slice(from, end - 2).indexOf('[^');
-  return mark !== -1 && from + mark + 2 < end - 2;
-}
-
-/**
  * Whether line `i` may open something Pandoc reads on past a blank line: raw
  * HTML or a comment, a TeX command, a table or a metadata block, a footnote's
  * empty definition, or a line break escaped before a blank line.
@@ -1556,7 +1546,7 @@ function mayRunOn(ls: readonly MdLine[], i: number): boolean {
   const { text } = ls[i]!;
   const next = ls[i + 1]?.text;
   if (next !== undefined && BLANK_TEXT.test(next) && /\\[ \t]*$/.test(text)) return true;
-  if (!STARTS_WITH_WORD.test(text) && (endsInEmptyNote(text) || (next !== undefined && !BLANK_TEXT.test(next) && DASHES_END.test(text) && !text.includes('|')))) return true;
+  if (!STARTS_WITH_WORD.test(text) && (EMPTY_NOTE.test(text) || (next !== undefined && !BLANK_TEXT.test(next) && DASHES_END.test(text) && !text.includes('|')))) return true;
   if (text.includes('<')) {
     const rest = text.replace(WHOLE_MARKUP, '\uFFFF');
     if (MAY_OPEN_MARKUP.test(rest) || (rest !== text && MAY_OPEN_AFTER_MARKUP.test(rest))) return true;
@@ -3526,26 +3516,24 @@ function wordsBefore(text: string, at: number): string {
   }
 }
 
-/** Whether the words before a name may make it a work: after `of` or `on`, or after `replicated for`. */
-function mayTakeAWork(before: string): boolean {
-  const printed = before.replace(MARKS, '');
-  if (REPLICATED_FOR.test(printed)) return true;
-  const of = OF_OR_ON.exec(printed);
-  return of !== null && MAY_TAKE_A_WORK.test(printed.slice(0, of.index));
-}
-
 /** Whether a name between `before` and `after` is named as a work's: `the … study`. */
 function namesAStudy(before: string, after: string): boolean {
   return THE_BEFORE.test(before.replace(MARKS, '')) && WORK_AFTER_YEAR.test(after.replace(MARKS, '').replace(/\s+/gu, ' '));
 }
 
-/** Whether the words before a name make it a work after `of` or `on`. */
-function takesAWork(before: string): boolean {
+/**
+ * What the words before a name make of it: a work, after `of` or `on`; maybe
+ * one, after `of`, `on` or `replicated for`; or nothing.
+ */
+function workBefore(before: string): 'work' | 'may' | null {
   const printed = before.replace(MARKS, '');
   const of = OF_OR_ON.exec(printed);
-  if (of === null) return false;
-  const head = printed.slice(0, of.index);
-  return TAKES_A_WORK.test(head) || PARTS_BEFORE_OF.some((re) => re.test(head));
+  if (of !== null) {
+    const head = printed.slice(0, of.index);
+    if (TAKES_A_WORK.test(head) || PARTS_BEFORE_OF.some((re) => re.test(head))) return 'work';
+    if (MAY_TAKE_A_WORK.test(head)) return 'may';
+  }
+  return REPLICATED_FOR.test(printed) ? 'may' : null;
 }
 
 /** The ends of the sentences of `text` that end a clause: those before a capitalised word. */
@@ -3688,11 +3676,11 @@ function bareWorks(gap: string, bare: RegExp, typed: boolean, carried: boolean):
   const led = ledPlaces(read, carried);
   const out: BareWork[] = [];
   // Where the last topic ended, while nothing but topics has followed it, and
-  // where the last work ended, while nothing but works has: one that is plainly
-  // a work, or one that only the word before it marks.
+  // where the last work ended, while nothing but works has, with whether that
+  // one is plainly a work or one that only the word before it marks.
   let topicEnd = -1;
   let workEnd = -1;
-  let mayWorkEnd = -1;
+  let workNamed = false;
   const joins = (last: number, start: number, by: RegExp): boolean =>
     last >= 0 && start - last < WORDS_BEFORE && by.test(read.slice(last, start));
   // exec on the one regex: matchAll would copy its long pattern for each gap.
@@ -3702,18 +3690,19 @@ function bareWorks(gap: string, bare: RegExp, typed: boolean, carried: boolean):
   const valueFollows = valuesAfter(read, found);
   for (const [start, end] of found) {
     const before = wordsBefore(read, start);
-    const namesWork = WORK_SHAPED.test(read.slice(start, end)) || takesAWork(before) || valueFollows(end)
-      || joins(workEnd, start, AND_OF) || led(start) || namesAStudy(before, read.slice(end, end + WORDS_BEFORE));
-    const mayBeWork = !namesWork && (mayTakeAWork(before) || joins(mayWorkEnd, start, AND_OF));
+    const by = workBefore(before);
+    const carriesOn = joins(workEnd, start, AND_OF);
+    const namesWork: boolean = WORK_SHAPED.test(read.slice(start, end)) || by === 'work' || valueFollows(end)
+      || (carriesOn && workNamed) || led(start) || namesAStudy(before, read.slice(end, end + WORDS_BEFORE));
+    const mayBeWork = !namesWork && (by === 'may' || carriesOn);
     if (!namesWork && !mayBeWork && (joins(topicEnd, start, JOINED_BY_AND) || (TOPIC_WORD.test(before) && !NAMED_WITH.test(before)))) {
       topicEnd = end;
       workEnd = -1;
-      mayWorkEnd = -1;
       continue;
     }
     topicEnd = -1;
-    workEnd = namesWork ? end : -1;
-    mayWorkEnd = mayBeWork ? end : -1;
+    workEnd = namesWork || mayBeWork ? end : -1;
+    workNamed = namesWork;
     if (!namesWork && printed !== null && hasPointWithin(printed.commas, start, end)) continue;
     out.push({ start: printed?.from[start] ?? start, end: printed?.to[end - 1] ?? end, namesWork });
   }
