@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { VISIBLE_ISLANDS_BIB } from './lib/verify-cli.js';
-import { compiledPaper, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
+import { compiledPaper, needsTool, nothingExported, pandocLegs, refusedDone, runCli } from './lib/export-fixture.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
@@ -33,7 +33,7 @@ const CASES = [
   ['a DOI behind doubled slashes or an encoded slash', SPELLINGS, SPELLED],
 ] as const;
 
-const LEGS = [['without Pandoc', { PATH: pathWithoutPandoc() }], ['with Pandoc', {}]] as const;
+const LEGS = pandocLegs(needsTool('pandoc'));
 
 /** A compiled paper of one section holding `draft`. */
 const paperOf = (draft: string): Promise<string> =>
@@ -50,8 +50,8 @@ function assertRows(record: string, links: readonly string[]): void {
   for (const link of links) assert.ok(lines.some((line) => line.startsWith(`- ${link}: **RAW_CITATION**`)), `${link} is a row:\n${record}`);
 }
 
-for (const [label, env] of LEGS) {
-  const opts = label === 'with Pandoc' ? needsTool('pandoc') : {};
+for (const [label, legEnv, opts] of LEGS) {
+  const env = legEnv();
 
   for (const [what, links, draft] of CASES) {
     test(`${what} blocks verify, and compile then refuses the section verify blocked (${label})`, opts, async () => {

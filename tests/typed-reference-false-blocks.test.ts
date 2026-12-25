@@ -19,7 +19,7 @@ import {
   AFTER_A_RULE, CITATION_COUNTS, OPENING, PLACE_AUTHOR_ENTRIES, PLACES, PLACES_DRAFT, PROSE_LIST_ITEMS, PROSE_LISTS_DRAFT, REFERENCE_LIST_ITEMS, SOURCES_ROWS,
   SOURCES_THEN_FINDINGS, SOURCES_THEN_FINDINGS_SETEXT, STATISTICS, STATISTICS_DRAFT, VOLUME_ENTRIES,
 } from './lib/typed-reference-forms.js';
-import { needsTool, pathWithoutPandoc } from './lib/export-fixture.js';
+import { inBothReadings, needsTool } from './lib/export-fixture.js';
 import { rawKeys, verificationMd, verifySection, VISIBLE_ISLANDS_BIB } from './lib/verify-cli.js';
 
 const KEY = 'islands';
@@ -31,10 +31,7 @@ const BIB = VISIBLE_ISLANDS_BIB(KEY);
  * that passes in one and blocks in the other is a false block of the
  * second.
  */
-function inBothReadings(name: string, body: (env: Record<string, string>) => void): void {
-  test(`${name}, without Pandoc`, () => body({ PATH: pathWithoutPandoc() }));
-  test(`${name}, with Pandoc`, needsTool('pandoc'), () => body({}));
-}
+const bothReadings = inBothReadings(needsTool('pandoc'));
 
 const intro = (...blocks: string[]): string => [...OPENING(KEY), blocks.join('\n\n'), ''].join('\n');
 
@@ -210,7 +207,7 @@ test('a list item under a heading that may name something else is an entry when 
   }
 });
 
-inBothReadings('through the real verify, prose lists, statistics, places and counts of citations pass, and a Sources heading blocks only its own entries', (env) => {
+bothReadings('through the real verify, prose lists, statistics, places and counts of citations pass, and a Sources heading blocks only its own entries', (env) => {
   for (const draft of [PROSE_LISTS_DRAFT(KEY), STATISTICS_DRAFT(KEY), CITATION_COUNTS(KEY), PLACES_DRAFT(KEY)]) {
     const v = verifySection(draft, BIB, env);
     assert.deepEqual(rawKeys(v), [], v.out);
@@ -224,7 +221,7 @@ inBothReadings('through the real verify, prose lists, statistics, places and cou
   }
 });
 
-inBothReadings('through the real verify, a sole author whose initials spell a place is an entry where a block opens, and a place after a rule is read as in Pandoc', (env) => {
+bothReadings('through the real verify, a sole author whose initials spell a place is an entry where a block opens, and a place after a rule is read as in Pandoc', (env) => {
   for (const { md, row } of PLACE_AUTHOR_ENTRIES) {
     const v = verifySection(intro(md), BIB, env);
     assert.equal(v.status, 2, `${md}\n${v.out}`);
@@ -238,7 +235,7 @@ inBothReadings('through the real verify, a sole author whose initials spell a pl
   }
 });
 
-inBothReadings('through the real verify, a statistic typed in a formula and again in prose is read as each stands', (env) => {
+bothReadings('through the real verify, a statistic typed in a formula and again in prose is read as each stands', (env) => {
   // The formula's copy is the formula's; the prose copy has no title before it.
   const same = verifySection(intro('The ratio $x = 12(3), 45-67$ held, and the age was 12(3), 45-67.'), BIB, env);
   assert.deepEqual(rawKeys(same), [], same.out);
@@ -249,7 +246,7 @@ inBothReadings('through the real verify, a statistic typed in a formula and agai
   assert.equal(named.status, 2, named.out);
 });
 
-inBothReadings('through the real verify, a list item that gives its publication kind, or a volume after a name, is a typed reference list', (env) => {
+bothReadings('through the real verify, a list item that gives its publication kind, or a volume after a name, is a typed reference list', (env) => {
   const items = REFERENCE_LIST_ITEMS.filter((item) => !item.startsWith('- Doe, Jane. A study of ghosts. Ghost studies'));
   const v = verifySection(intro(items.join('\n')), BIB, env);
   assert.equal(v.status, 2, v.out);
@@ -263,7 +260,7 @@ inBothReadings('through the real verify, a list item that gives its publication 
   }
 });
 
-inBothReadings('through the real verify, the reason of a typed reference list names two escapes, and each one makes the item text', (env) => {
+bothReadings('through the real verify, the reason of a typed reference list names two escapes, and each one makes the item text', (env) => {
   const item = '- Smith, John. Ghost Title. Phantom Press, 2020.';
   const v = verifySection(intro(item), BIB, env);
   assert.equal(v.status, 2, v.out);

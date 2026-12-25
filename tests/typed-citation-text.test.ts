@@ -16,7 +16,7 @@ import { resolveSectionSlug, sectionSlugOrWhy } from '../bin/lib/section-slug.js
 import {
   CHEMISTRY_NAMES, CITING_TITLES, ENDED_LEADS, ESCAPED_TOPICS, ESCAPED_WORKS, MARKERS, PART_WORKS, TOPIC_NOTES, WORK_NOTES,
 } from './lib/typed-citation-forms.js';
-import { compiledPaper, needsTool, pathWithoutPandoc, projectWith, runCli } from './lib/export-fixture.js';
+import { compiledPaper, inBothReadings, needsTool, projectWith, runCli } from './lib/export-fixture.js';
 import { outlineTable } from './lib/outline-fixture.js';
 import { rawKeys, verifySection, VISIBLE_ISLANDS_BIB, type VerifiedSection } from './lib/verify-cli.js';
 
@@ -24,10 +24,7 @@ const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
 const raws = (md: string): string[] => findRawCitations(md).map((r) => r.raw);
 
-function inBothReadings(name: string, body: (env: Record<string, string>) => void | Promise<void>): void {
-  test(`${name}, without Pandoc`, () => body({ PATH: pathWithoutPandoc() }));
-  test(`${name}, with Pandoc`, needsTool('pandoc'), () => body({}));
-}
+const bothReadings = inBothReadings(needsTool('pandoc'));
 
 /** Each note cites the fixture's work, in a claim of its own paragraph. */
 const draftOf = (notes: readonly string[]): string =>
@@ -65,7 +62,7 @@ test('a part before `of` or after the year marks a work however it is written', 
   }
 });
 
-inBothReadings('each such work blocks', (env) => {
+bothReadings('each such work blocks', (env) => {
   const v = run(PART_WORKS.map(([note]) => note), env);
   assert.equal(v.status, 2, v.out);
   // One claim each, and a row for each: a name and year typed twice is one token.
@@ -75,13 +72,13 @@ inBothReadings('each such work blocks', (env) => {
   }
 });
 
-inBothReadings('topics pass verify', (env) => {
+bothReadings('topics pass verify', (env) => {
   const v = run([...TOPIC_NOTES, ...ENDED_LEADS, ...ESCAPED_TOPICS], env);
   assert.deepEqual(rawKeys(v), [], v.out);
   assert.equal(v.status, 0, v.out);
 });
 
-inBothReadings('a work of each rule blocks, and the advice it prints clears it', (env) => {
+bothReadings('a work of each rule blocks, and the advice it prints clears it', (env) => {
   const notes = [
     '[@k, on Smith, 2019, ch. 2]', '[@k, on Smith 2019, Table 1]', '[@k, on Smith 2019, 2020]', '[@k, a critique of Doe 2019]',
     '[@k, fig. 2 of Roe 2019]', '[@k, see on Moe, 2019]', '[@k, see Poe\\, 2019]', '[@k, CPI 2022]', '[@k, Zed, 2001]',
@@ -103,7 +100,7 @@ inBothReadings('a work of each rule blocks, and the advice it prints clears it',
   assert.equal(fixed.status, 0, fixed.out);
 });
 
-inBothReadings('an abbreviation, an entity, an organisation, a named part or a lead outside the bracket hides no work', (env) => {
+bothReadings('an abbreviation, an entity, an organisation, a named part or a lead outside the bracket hides no work', (env) => {
   const notes = [
     '[@k, see Thm. 2 of Smith 2019]', '[@k, see pp. 3&ndash;5 for Doe 2019]', '[@k, see p.&nbsp;4 for the Roe 2019]',
     '[@k; Bank of England, 2019]', '[@k; The Guardian, 2019]', '[@k, Theorem 2 of Moe 2019]', 'See [@k, on Poe 2019]',
@@ -117,7 +114,7 @@ inBothReadings('an abbreviation, an entity, an organisation, a named part or a l
   assert.equal(fixed.status, 0, fixed.out);
 });
 
-inBothReadings('a value before `of`, a value later in the clause or a hidden mark keeps a work, and the advice clears it', (env) => {
+bothReadings('a value before `of`, a value later in the clause or a hidden mark keeps a work, and the advice clears it', (env) => {
   const notes = [
     '[@k, appendix B of Card 1995]', '[@k, on Sen 1999, especially pp. 87-110]', '[@k, on Smith 2019; p. 4]',
     '[@k, on Doe 2019 at 45]', '[@k, on Roe 2019, ^p. 4^]', '[@k, a <i>critique</i> of Moe 2019]',
@@ -135,19 +132,19 @@ inBothReadings('a value before `of`, a value later in the clause or a hidden mar
   assert.equal(fixed.status, 0, fixed.out);
 });
 
-inBothReadings('a lead before a citation in a footnote leads the names inside it', (env) => {
+bothReadings('a lead before a citation in a footnote leads the names inside it', (env) => {
   const v = verifySection(`# Introduction\n\nA claim.[^n]\n\n[^n]: See [@${KEY}, on Smith 2019].\n`, BIB, env);
   assert.equal(v.status, 2, v.out);
   assert.deepEqual(rawKeys(v), ['Smith 2019'], v.out);
 });
 
-inBothReadings('an escaped comma clears no work', (env) => {
+bothReadings('an escaped comma clears no work', (env) => {
   const v = run(['[@k, as cited in Smith et al.\\, 2019, p. 4]', '[see on Doe\\, 2019; @k]', '[@k, Tversky & Kahneman\\, 1974]'], env);
   assert.equal(v.status, 2, v.out);
   assert.equal(rawKeys(v).length, 3, v.out);
 });
 
-inBothReadings('a bracketed name and year is told the bracket it has', (env) => {
+bothReadings('a bracketed name and year is told the bracket it has', (env) => {
   const v = run(['[Smith, 2019] [@k]', '(Jones, 2019) [@k]'], env);
   assert.equal(v.status, 2, v.out);
   const rows = new Map(reasons(v));
@@ -166,7 +163,7 @@ test('a citation marker counts before a space, punctuation, a lone dash, an unsp
   for (const [s, markers] of MARKERS) assert.deepEqual(raws(s), [...markers], s);
 });
 
-inBothReadings('chemistry names pass verify and a marker glued to a word blocks', (env) => {
+bothReadings('chemistry names pass verify and a marker glued to a word blocks', (env) => {
   const ok = verifySection(`# Introduction\n\n${CHEMISTRY_NAMES.join(' ')} A claim [@${KEY}].\n`, BIB, env);
   assert.deepEqual(rawKeys(ok), [], ok.out);
   assert.equal(ok.status, 0, ok.out);
@@ -220,7 +217,7 @@ test('outline, verify, write and plan on an unusable outline name the title, and
   assert.doesNotMatch(v.stdout + v.stderr, /outline cannot be used|not in the outline/);
 });
 
-inBothReadings('a title written with an escaped bracket exports as the bracket', (env) => {
+bothReadings('a title written with an escaped bracket exports as the bracket', (env) => {
   return exportedTitle(env);
 });
 
