@@ -189,6 +189,45 @@ export const WORK_NOTES: ReadonlyArray<readonly [string, string]> = [
 ];
 
 /**
+ * A word that takes a work before `of`, `on` or `for`: the name is one, though
+ * nothing of its own says so, and the escaped comma still clears it.
+ */
+export const WORK_WORD_NOTES: ReadonlyArray<readonly [string, string]> = [
+  ['[@k, the findings of Smith 2019]', 'Smith 2019'],
+  ['[@k, a study of Smith 2019]', 'Smith 2019'],
+  ['[@k, studies of Smith 2019]', 'Smith 2019'],
+  ['[@k, the model of Krugman 1991]', 'Krugman 1991'],
+  ['[@k, building on the framework of Ostrom 1990]', 'Ostrom 1990'],
+  ['[@k, replicated for Smith 2019]', 'Smith 2019'],
+  ['[@k, a replication for the Smith 2019]', 'Smith 2019'],
+  ['[@k, as reported on Smith 2019]', 'Smith 2019'],
+  ['[@k, comments on Rawls 1971]', 'Rawls 1971'],
+  ...[
+    'results', 'work', 'works', 'paper', 'papers', 'article', 'book', 'chapter', 'models', 'argument', 'arguments',
+    'framework', 'theory', 'theories', 'commentary', 'approach', 'method', 'methods',
+    'estimates', 'version', 'proposal', 'essay', 'monograph', 'thesis', 'dissertation', 'experiment', 'interpretation',
+    'treatment', 'derivation', 'proof', 'theorem', 'conjecture', 'algorithm', 'taxonomy', 'typology', 'hypothesis',
+    'overview', 'synthesis', 'rejoinder', 'conclusions', 'claim',
+  ].map((word): [string, string] => [`[@k, the ${word} of Doe 2019]`, 'Doe 2019']),
+  // A second name that `and of` carries on from such a work is one too.
+  ['[@k, a study of Doe 2019 and of Roe 2020]', 'Roe 2020'],
+  // It fails closed over a topic.
+  ['[@k, a study of Japan, 2018]', 'Japan, 2018'],
+];
+
+/** `the <Name> <year>` before a word for a work: it is that work's name. */
+export const NAMED_WORK_NOTES: ReadonlyArray<readonly [string, string]> = [
+  ['[@k, the Smith 2019 study]', 'Smith 2019'],
+  ['[@k, in the Smith, 2019 paper]', 'Smith, 2019'],
+  ['[@k, the Card 1995 article]', 'Card 1995'],
+  ['[@k, on the Doe 2019 report]', 'Doe 2019'],
+  ['[@k, the Sen 1999 book]', 'Sen 1999'],
+  ['[@k, the Krugman 1991 model]', 'Krugman 1991'],
+  ['[@k, the Milgram 1963 experiment]', 'Milgram 1963'],
+  ['[@k, the *Roe 2019* studies]', 'Roe 2019'],
+];
+
+/**
  * Works in forms where the part before `of`, or what follows the year, is
  * written otherwise: each with the name and year its row holds.
  */
@@ -345,6 +384,15 @@ export const MARKERS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['[1]World Health Organization. Report. Geneva, 2019.', ['[1]']],
   ['[1]Smith and Lee wrote it.', ['[1]']],
   ['[1]See Smith 2019.', ['[1]']],
+  // A pasted entry: a capitalised name that a year follows, wherever the marker stands.
+  ['[1]Smith 2019', ['[1]']],
+  ['[1]Smith, 2019', ['[1]']],
+  ['As listed [1]Smith 2019 has it.', ['[1]']],
+  ['Results [1]Smith 2019', ['[1]']],
+  ['See [2]Jane Smith, 2019.', ['[2]']],
+  ['See [2]Smith et al., 2019.', ['[2]']],
+  ['See [3]Smith and Lee 2019a.', ['[3]']],
+  ['See [3]Berg (2019).', ['[3]', 'Berg (2019)']],
 ];
 
 /** Each a section title that reads as a citation, with the escaped title that is accepted. */

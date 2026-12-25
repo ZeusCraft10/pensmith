@@ -51,6 +51,21 @@ test('a bracketed citation of a label a list defines stays a citation, and so do
   assert.deepEqual(keysOf('(@g) The cat sat.\n\nSee @g2, @g:1, @{g} and @G.\n'), ['g2', 'g:1', 'g', 'G']);
 });
 
+/** A defined label typed inside square brackets that hold another key, with that key. */
+const LABELS_IN_BRACKETS: ReadonlyArray<readonly [string, string]> = [
+  ['[see (@c1) and @islands]', 'islands'],
+  ['[(@c1) see @islands]', 'islands'],
+  ['[(@c1), @islands]', 'islands'],
+  ['[see (@c1) and @ghost]', 'ghost'],
+];
+const labelled = (typed: string): string => `(@c1) The bound is linear.\n\n${typed}.\n`;
+
+test('a label typed inside square brackets that hold another key is read as a citation', () => {
+  for (const [typed, other] of LABELS_IN_BRACKETS) assert.deepEqual(keysOf(labelled(typed)).sort(), ['c1', other].sort(), typed);
+  // Outside the bracket it is the list's label again.
+  assert.deepEqual(keysOf(labelled('As (@c1) shows [@islands]')), ['islands']);
+});
+
 test('the body of a chunk Pandoc reads as a code span holds no citation', () => {
   for (const [name, draft] of FAILED_FENCES) {
     assert.deepEqual(keysOf(draft), ['islands'], name);
@@ -76,6 +91,14 @@ for (const [leg, env, tool] of LEGS) {
     await verifyEach(forms, env(), (v, name) => {
       assert.equal(v.status, 0, `${name}: ${v.out}`);
       assert.deepEqual(citationVerdicts(v.record), { islands: 'OK' }, name);
+    });
+  });
+
+  test(`verify ${leg}: a label inside brackets that hold another key has its own row`, tool, async () => {
+    const forms = LABELS_IN_BRACKETS.map(([typed]): Form => [typed, labelled(typed)]);
+    await verifyEach(forms, env(), (v, name) => {
+      assert.equal(v.status, 2, `${name}: ${v.out}`);
+      assert.equal(citationRow(v.record, 'c1').verdict, 'FABRICATED', name);
     });
   });
 
@@ -112,6 +135,19 @@ for (const [leg, env, tool] of LEGS) {
     assert.match(row.reason, /raw HTML/);
     assert.match(row.reason, /table/);
     assert.match(row.reason, /square brackets/);
+    assert.match(row.reason, /a reference in a table, or with a \[ right after it, is read as a citation/);
+    for (const [typed, fixed] of [
+      ['| a | b |\n|---|---|\n| (@good) | x |\n', 'As (@good) shows.\n'],
+      ['  a      b\n  -----  -----\n  @good  x\n', 'As (@good) shows.\n'],
+      ['As @good [p. 4] shows.\n', 'As @good shows, p. 4.\n'],
+    ] as const) {
+      const list = `(@good) The cat sat [@islands].\n\n`;
+      const read = verifySection(section(`${list}${typed}`), BIB, env());
+      assert.equal(read.status, 2, `${typed}: ${read.out}`);
+      assert.match(citationRow(read.record, 'good').reason, /right after it/, typed);
+      const followed = verifySection(section(`${list}${fixed}`), BIB, env());
+      assert.equal(followed.status, 0, `${fixed}: ${followed.out}`);
+    }
     assert.ok(verificationMd(nested).includes('example list'));
     const moved = verifySection(section('- An item [@islands].\n\n(@good) The cat sat.\n\nAs (@good) shows.\n'), BIB, env());
     assert.equal(moved.status, 0, moved.out);

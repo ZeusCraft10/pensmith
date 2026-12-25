@@ -499,8 +499,27 @@ function renderMarkdown(doc: OfflineDoc): string {
   return `${body.replace(/\s+$/, '')}\n\n${notes.join('\n\n')}\n`;
 }
 
-// A code span, which holds no escape, or a backslash escape of punctuation.
-const HEADING_ESCAPE = new RegExp(`(\\x60+[^\\x60]*\\x60+)|${ESCAPED_PUNCT.source}`, 'g');
+// A `$…$` formula, which holds its own backslashes, or a backslash escape of punctuation.
+const FORMULA_OR_ESCAPE = new RegExp(`(\\$(?![\\s$])(?:[^$\\\\]|\\\\.)*?(?<!\\s)\\$(?!\\d))|${ESCAPED_PUNCT.source}`, 'g');
+// Stands for an escaped mark while the lines are read, so that `\#` opens no heading.
+const ESCAPED_MARK = 0xe100;
+
+/** `md` with each escaped punctuation mark outside code and formulas held as one private-use character. */
+function holdEscapes(md: string): string {
+  const hold = (text: string): string =>
+    text.replace(FORMULA_OR_ESCAPE, (_all, formula: string | undefined, mark: string) => formula ?? String.fromCharCode(ESCAPED_MARK + mark.charCodeAt(0)));
+  let out = '';
+  let at = 0;
+  for (const [a, b] of codeRanges(md)) {
+    out += hold(md.slice(at, a)) + md.slice(a, b);
+    at = b;
+  }
+  return out + hold(md.slice(at));
+}
+
+/** `latex` with each held mark printed as the mark it is. */
+const printMarks = (latex: string): string =>
+  latex.replace(/[\ue100-\ue17f]/g, (c) => escapeLatexText(String.fromCharCode(c.charCodeAt(0) - ESCAPED_MARK)));
 
 /**
  * The offline Markdown→LaTeX writer, used when Pandoc is not installed. It
@@ -509,7 +528,7 @@ const HEADING_ESCAPE = new RegExp(`(\\x60+[^\\x60]*\\x60+)|${ESCAPED_PUNCT.sourc
  * citations, notes and references arrive already formatted.
  */
 function renderLatex(doc: OfflineDoc): string {
-  const lines = doc.marked.split(/\r?\n/);
+  const lines = holdEscapes(doc.marked).split(/\r?\n/);
   let title = '';
   const body: string[] = [];
   let para: string[] = [];
@@ -524,8 +543,7 @@ function renderLatex(doc: OfflineDoc): string {
     const h = /^(#{1,3})\s+(.*)$/.exec(line);
     if (h) {
       flush();
-      // A title may escape a bracket (`\(1871)`) so that it is no citation: it prints the bracket.
-      const text = escapeLatexText(h[2]!.trim().replace(HEADING_ESCAPE, (_all, code: string | undefined, mark: string) => code ?? mark));
+      const text = escapeLatexText(h[2]!.trim());
       if (h[1] === '#' && !title) title = text;
       else if (h[1] === '###') body.push(`\\subsection{${text}}`);
       else body.push(`\\section{${text}}`);
@@ -548,7 +566,7 @@ function renderLatex(doc: OfflineDoc): string {
   if (title) preamble.push(`\\title{${title}}`, '\\author{}', '\\date{}');
   preamble.push('\\begin{document}');
   if (title) preamble.push('\\maketitle');
-  return `${preamble.join('\n')}\n\n${text}\n\n\\end{document}\n`;
+  return printMarks(`${preamble.join('\n')}\n\n${text}\n\n\\end{document}\n`);
 }
 
 // ---------------------------------------------------------------------------

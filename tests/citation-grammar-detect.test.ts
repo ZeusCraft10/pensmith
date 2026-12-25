@@ -641,6 +641,21 @@ test('raw identifiers: a path-shaped name that holds a DOI-like number after a h
   assert.deepEqual(raws('See `Node.js/10.1234/x` for it.'), []);
 });
 
+test('a long run of note marks left open is read in time that grows with its length', () => {
+  const read = (n: number, tail: string): number => {
+    const md = `${'[^'.repeat(n)}${tail}`;
+    const t = performance.now();
+    findRawCitations(md);
+    return performance.now() - t;
+  };
+  for (const tail of ['', ' ]:', ' x']) {
+    const small = read(10_000, tail);
+    const large = read(80_000, tail);
+    // Eight times the text: a reading that grows with its square takes 64 times as long.
+    assert.ok(large < Math.max(1500, small * 24), `${JSON.stringify(tail)}: ${Math.round(small)} ms, then ${Math.round(large)} ms`);
+  }
+});
+
 test('raw identifiers: reading an identifier in any address takes no time on a long run of dotted names or path parts', () => {
   const read = (md: string): number => {
     findRawCitations(md);

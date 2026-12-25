@@ -1407,16 +1407,27 @@ const ANY_FENCE = new RegExp(String.raw`^${CONTAINER_MARKS}(\x60{3,}(?!\x60)(?=[
 const FENCE_LANGUAGE = /[\p{L}][\p{L}\p{N}_+#-]*/u;
 
 /**
- * The fences of `md` that open no code block, for what stands after their run
- * (FENCE_INFO): Pandoc prints the lines under one as text or as a code span.
- * Each with its line, what is typed there, and the fence that would open one.
+ * The fences of `md` that open no code block, or may open none, for what
+ * stands after their run: Pandoc prints the lines under one as text or as a
+ * code span. Each with its line, what is typed there, the fence that would
+ * open one. `mayOpen` marks one Pandoc may read a code block under after all
+ * (FENCE_INFO is the grammar's own rule, and SURELY_NO_INFO the part of
+ * Pandoc's it is sure of). A closing
+ * brace with a backslash before it is part of the last value, so the braces
+ * never close, though FENCE_INFO reads them as closed.
  */
-export function findFailedFences(md: string): Array<{ line: number; typed: string; write: string }> {
+export function findFailedFences(md: string): Array<{ line: number; typed: string; write: string; mayOpen?: true }> {
   const { blockCode } = structureOf(md);
   return mdLines(md).flatMap(({ start, text }, i) => {
     const fence = ANY_FENCE.exec(text);
-    if (!fence || FENCE_INFO.test(fence[2]!) || inSorted(blockCode, start)) return [];
-    return [{ line: i + 1, typed: `${fence[1]}${fence[2]}`.trim(), write: `${fence[1]}${FENCE_LANGUAGE.exec(fence[2]!)?.[0] ?? ''}` }];
+    if (!fence) return [];
+    const info = fence[2]!.trimEnd();
+    const escapedBrace = info.endsWith('}') && escapedAt(info, info.length - 1);
+    // A line inside a block that opened above it is that block's code.
+    if (escapedBrace ? blockCode.some(([a, b]) => a < start && start < b) : FENCE_INFO.test(info) || inSorted(blockCode, start)) return [];
+    // Attributes are written in braces, so an info string with none is read as it stands.
+    const sure = escapedBrace || !info.includes('{') || RAW_FORMAT.test(info) || SURELY_NO_INFO.test(info);
+    return [{ line: i + 1, typed: `${fence[1]}${info}`.trim(), write: `${fence[1]}${FENCE_LANGUAGE.exec(info)?.[0] ?? ''}`, ...(sure ? {} : { mayOpen: true as const }) }];
   });
 }
 
@@ -1482,9 +1493,6 @@ const MAY_START_NOTE = /^[ \t]*\[\^/;
 // or a term, and one that makes it a term over a blank line.
 const TAKES_LINE_ABOVE = /^(?:[-=|:+ \t]+$|[ \t]*[:~])/;
 const DEFINES_LINE_ABOVE = /^[ \t]*[:~](?:[ \t]|$)/;
-// A footnote's definition with no text on its line: the block after a blank
-// line is the note's, and ends where another note's definition starts.
-const EMPTY_NOTE = /\[\^\S+\]:[ \t]*$/;
 // A line that ends in a run of dashes, as a table's rule and the opening of a
 // metadata block do, inside a list item or a quote too: where text follows
 // right under it, the rows may run on over blank lines. A line that starts
@@ -1525,6 +1533,21 @@ function bracketsPair(text: string): boolean {
 }
 
 /**
+ * Whether `text` ends in a footnote's definition with no text on its line
+ * (`[^a]:`): the block after a blank line is the note's, and ends where another
+ * note's definition starts. Read from the end of the line, once.
+ */
+function endsInEmptyNote(text: string): boolean {
+  let end = text.length;
+  while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\t')) end -= 1;
+  if (!text.startsWith(']:', end - 2)) return false;
+  let from = end - 2;
+  while (from > 0 && !/\s/.test(text[from - 1]!)) from -= 1;
+  const mark = text.slice(from, end - 2).indexOf('[^');
+  return mark !== -1 && from + mark + 2 < end - 2;
+}
+
+/**
  * Whether line `i` may open something Pandoc reads on past a blank line: raw
  * HTML or a comment, a TeX command, a table or a metadata block, a footnote's
  * empty definition, or a line break escaped before a blank line.
@@ -1533,7 +1556,7 @@ function mayRunOn(ls: readonly MdLine[], i: number): boolean {
   const { text } = ls[i]!;
   const next = ls[i + 1]?.text;
   if (next !== undefined && BLANK_TEXT.test(next) && /\\[ \t]*$/.test(text)) return true;
-  if (!STARTS_WITH_WORD.test(text) && (EMPTY_NOTE.test(text) || (next !== undefined && !BLANK_TEXT.test(next) && DASHES_END.test(text) && !text.includes('|')))) return true;
+  if (!STARTS_WITH_WORD.test(text) && (endsInEmptyNote(text) || (next !== undefined && !BLANK_TEXT.test(next) && DASHES_END.test(text) && !text.includes('|')))) return true;
   if (text.includes('<')) {
     const rest = text.replace(WHOLE_MARKUP, '\uFFFF');
     if (MAY_OPEN_MARKUP.test(rest) || (rest !== text && MAY_OPEN_AFTER_MARKUP.test(rest))) return true;
@@ -2673,13 +2696,24 @@ const KEY_ENDS = new RegExp(String.raw`^${KEY_PUNCT}?(?:$|[\x00-\x7F\p{P}\p{S}\s
  * reference counts only where Pandoc surely reads the whole key, outside any
  * bracket (`[@good]` is always a citation) and with none after it: `@good
  * [p. 4]` before the marker is one. A draft in which the grammar passes over
- * a key where that is not sure defines none (sureIn).
+ * a key where that is not sure defines none (sureIn). A label typed inside a
+ * cluster of `clusters` that cites other keys (`[see (@good) and @k]`) is a
+ * citation wherever the draft writes it: the cluster gives it no row.
  */
-function exampleLabelsAt(md: string, keys: ReturnType<typeof keysAt>): ReadonlySet<number> {
+function exampleLabelsAt(md: string, keys: ReturnType<typeof keysAt>, clusters: readonly Citation[]): ReadonlySet<number> {
   const { sure } = structureOf(md);
   if (sure.examples.size === 0) return new Set();
   const paragraph = paragraphsOf(md);
+  const starts = keys.map((k) => k.start);
+  const inside = new Set<string>();
+  for (const cluster of clusters) {
+    const cited = new Set(cluster.items.map((item) => item.key));
+    for (let i = upperBound(starts, cluster.start); i < keys.length && starts[i]! < cluster.end; i += 1) {
+      if (!cited.has(keys[i]!.key)) inside.add(keys[i]!.key);
+    }
+  }
   return new Set(keys.filter(({ start, end, key }) => {
+    if (inside.has(key)) return false;
     if (sure.markers.has(start)) return true;
     if (start >= sure.limit || !sure.examples.has(key) || md[start + 1] === '{' || !KEY_ENDS.test(md.slice(end, end + 3))) return false;
     const p = paragraph(start);
@@ -2734,7 +2768,7 @@ function citationsIn(md: string, examples: boolean): Citation[] {
 
   // Narrative citations: `@key`, optionally followed by ` [locator]`.
   const keys = keysAt(md, skip);
-  const labels = examples ? exampleLabelsAt(md, keys) : new Set<number>();
+  const labels = examples ? exampleLabelsAt(md, keys, out) : new Set<number>();
   for (const { start, end: keyEnd, key } of keys) {
     if (labels.has(start) || inRanges(claimed, start)) continue;
     let end = keyEnd;
@@ -3450,6 +3484,14 @@ const RIGHT_AFTER_YEAR = new RegExp([
 // and neither are the last letters of a word (`Council of Trent`).
 const OF_OR_ON = /(?<=^|[\s(\["'“‘—])(?:of|on)(?: (?:the|a|an))? $/iu;
 const TAKES_A_WORK = /(?<![\p{L}\p{N}])(?:critiques?|reviews?|readings?|accounts?|discussions?|analys[ei]s|summar(?:y|ies)|criticisms?|reanalys[ei]s|replications?|extensions?|building|drawing|based|relying|following) (?:\p{Ll}+ly )?(?:\()?$/iu;
+// More words that take a work (`a study of Doe 2019`, `replicated for Doe
+// 2019`). A place or an event follows them too (`a study of Japan, 2018`), so
+// the name is read as a work and the escaped comma still says it is none.
+const MAY_TAKE_A_WORK = /(?<![\p{L}\p{N}])(?:findings?|stud(?:y|ies)|results?|works?|papers?|articles?|essays?|books?|chapters?|monographs?|thes[ei]s|dissertations?|reports?|reported|models?|frameworks?|theor(?:y|ies|ems?)|arguments?|claims?|conclusions?|comments?|commentar(?:y|ies)|rejoinders?|overviews?|synthes[ei]s|interpretations?|treatments?|approach(?:es)?|methods?|experiments?|estimates?|versions?|proposals?|hypothes[ei]s|derivations?|proofs?|conjectures?|algorithms?|taxonom(?:y|ies)|typolog(?:y|ies)|classifications?|formulations?|specifications?|replicated) (?:\p{Ll}+ly )?(?:\()?$/iu;
+const REPLICATED_FOR = /(?<![\p{L}\p{N}])(?:replications?|replicated|reproduced) (?:\p{Ll}+ly )?for (?:(?:the|a|an) )?$/iu;
+// `the Smith 2019 study` names a work by its author and year.
+const THE_BEFORE = /(?:^|[\s(\["'“‘—])the $/iu;
+const WORK_AFTER_YEAR = /^ ?(?:stud(?:y|ies)|papers?|articles?|books?|reports?|models?|experiments?)(?![\p{L}\p{N}])/iu;
 const PART_VALUES = String.raw`\s*${PART_VALUE}(?:\s*(?:[-–—,&]|and|to)\s*${PART_VALUE})*(?:\s*ff?\.)?(?:\s*\([^()\n]{0,40}\))?,? $`;
 const A_YEAR = String.raw`(?:1[5-9]|20)\d\d[a-z]?(?!\p{N}|\.\d)`;
 const PARTS_BEFORE_OF: readonly RegExp[] = [
@@ -3482,6 +3524,19 @@ function wordsBefore(text: string, at: number): string {
     const out = text.slice(Math.max(0, at - length), at).replace(/\s+/gu, ' ');
     if (out.length >= WORDS_BEFORE || length >= at) return out.slice(-WORDS_BEFORE);
   }
+}
+
+/** Whether the words before a name may make it a work: after `of` or `on`, or after `replicated for`. */
+function mayTakeAWork(before: string): boolean {
+  const printed = before.replace(MARKS, '');
+  if (REPLICATED_FOR.test(printed)) return true;
+  const of = OF_OR_ON.exec(printed);
+  return of !== null && MAY_TAKE_A_WORK.test(printed.slice(0, of.index));
+}
+
+/** Whether a name between `before` and `after` is named as a work's: `the … study`. */
+function namesAStudy(before: string, after: string): boolean {
+  return THE_BEFORE.test(before.replace(MARKS, '')) && WORK_AFTER_YEAR.test(after.replace(MARKS, '').replace(/\s+/gu, ' '));
 }
 
 /** Whether the words before a name make it a work after `of` or `on`. */
@@ -3633,9 +3688,11 @@ function bareWorks(gap: string, bare: RegExp, typed: boolean, carried: boolean):
   const led = ledPlaces(read, carried);
   const out: BareWork[] = [];
   // Where the last topic ended, while nothing but topics has followed it, and
-  // where the last work ended, while nothing but works has.
+  // where the last work ended, while nothing but works has: one that is plainly
+  // a work, or one that only the word before it marks.
   let topicEnd = -1;
   let workEnd = -1;
+  let mayWorkEnd = -1;
   const joins = (last: number, start: number, by: RegExp): boolean =>
     last >= 0 && start - last < WORDS_BEFORE && by.test(read.slice(last, start));
   // exec on the one regex: matchAll would copy its long pattern for each gap.
@@ -3646,14 +3703,17 @@ function bareWorks(gap: string, bare: RegExp, typed: boolean, carried: boolean):
   for (const [start, end] of found) {
     const before = wordsBefore(read, start);
     const namesWork = WORK_SHAPED.test(read.slice(start, end)) || takesAWork(before) || valueFollows(end)
-      || joins(workEnd, start, AND_OF) || led(start);
-    if (!namesWork && (joins(topicEnd, start, JOINED_BY_AND) || (TOPIC_WORD.test(before) && !NAMED_WITH.test(before)))) {
+      || joins(workEnd, start, AND_OF) || led(start) || namesAStudy(before, read.slice(end, end + WORDS_BEFORE));
+    const mayBeWork = !namesWork && (mayTakeAWork(before) || joins(mayWorkEnd, start, AND_OF));
+    if (!namesWork && !mayBeWork && (joins(topicEnd, start, JOINED_BY_AND) || (TOPIC_WORD.test(before) && !NAMED_WITH.test(before)))) {
       topicEnd = end;
       workEnd = -1;
+      mayWorkEnd = -1;
       continue;
     }
     topicEnd = -1;
     workEnd = namesWork ? end : -1;
+    mayWorkEnd = mayBeWork ? end : -1;
     if (!namesWork && printed !== null && hasPointWithin(printed.commas, start, end)) continue;
     out.push({ start: printed?.from[start] ?? start, end: printed?.to[end - 1] ?? end, namesWork });
   }
@@ -3750,17 +3810,19 @@ const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}
 // after a hyphen or an en dash. A marker is still one there before a script that
 // writes no spaces between words, before an English function word (`[1]and`,
 // `[1]The`), which starts no name, and before an initial (`[1]J. Smith`), as a
-// pasted reference entry opens. One that opens a line is still one before what
-// opens such an entry: a name and a comma or a stop, or two names (`[1]Jane
-// Smith, Title`, `[1]Smith and Lee`).
+// pasted reference entry opens, and before a capitalised name that a year
+// follows (`[1]Smith 2019`, `[1]Smith et al., 2019`). One that opens a line is
+// still one before what opens such an entry: a name and a comma or a stop, or
+// two names (`[1]Jane Smith, Title`, `[1]Smith and Lee`).
 const UNSPACED_SCRIPT = String.raw`[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]`;
 const NAME_CHARACTER = String.raw`(?!${UNSPACED_SCRIPT})[\p{L}\p{Nd}]`;
 const FUNCTION_WORDS = 'and or as in to the of for on is are was were be that this these which who by with from at but also has have had it not than can may see a an we its if so when where while though although however';
 const WORD_AFTER_MARKER = String.raw`(?:(?:${FUNCTION_WORDS.split(' ').map((w) => `[${w[0]!.toUpperCase()}${w[0]}]${w.slice(1)}`).join('|')})(?![\p{L}\p{N}]|[-‐‑–][\p{L}\[])|\p{Lu}\.(?=\s|\p{Lu}\.))`;
 const CAPITALISED = String.raw`\p{Lu}[\p{L}\p{M}'’-]*`;
+const NAME_AND_YEAR = String.raw`${PARTICLE}${CAPITALISED}(?:[ \t]+(?:and|&|et[ \t]+al\.?|${PARTICLE}${CAPITALISED})){0,4}(?:,[ \t]*|[ \t]+)\(?(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`;
 const ENTRY_OPENS = String.raw`${CAPITALISED}(?:[ \t]+${CAPITALISED}){0,5}(?:[,.](?=\s)|[ \t]+(?:and|&)[ \t]+\p{Lu})`;
 const NUMERIC_MARKER = new RegExp(
-  String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])(?:(?!(?!${WORD_AFTER_MARKER})${NAME_CHARACTER}|[-‐‑–](?!${WORD_AFTER_MARKER})(?!${UNSPACED_SCRIPT})\p{L})|(?<=^ {0,3}\[[^\]\n]{1,40}\])(?=${ENTRY_OPENS}))`,
+  String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\](?![(\[:])(?:(?!(?!${WORD_AFTER_MARKER})${NAME_CHARACTER}|[-‐‑–](?!${WORD_AFTER_MARKER})(?!${UNSPACED_SCRIPT})\p{L})|(?<=^ {0,3}\[[^\]\n]{1,40}\])(?=${ENTRY_OPENS})|(?=${NAME_AND_YEAR}))`,
   'gmu',
 );
 

@@ -97,6 +97,20 @@ test('draft problems: a code fence Pandoc does not read is named, with the fence
     assert.ok(problems[0]!.includes(`write ${write}`), problems[0]);
   }
   assert.match(draftProblems(draft('~~~{r}', '~~~'), ['vaswani2017']).join(), /write ~~~r/);
+  // Pandoc reads an escaped closing brace as part of the last value, so the braces never close.
+  for (const typed of ['```{k=v\\}', '```python {k=v\\}']) {
+    const problems = draftProblems(draft(typed), ['vaswani2017']);
+    assert.equal(problems.length, 1, `${typed}: ${problems.join('\n')}`);
+    assert.ok(problems[0]!.startsWith('line 3\'s ```'), problems[0]);
+  }
+  // Where the fence may or may not open a block (Pandoc reads one for the first two), it says only that it may not.
+  for (const typed of ['```{#1}', '```{.r\n.numberLines}', '```{.1}']) {
+    const [problem] = draftProblems(draft(typed), ['vaswani2017']);
+    assert.ok(problem?.includes('may not be a code fence Pandoc reads, so the lines under it may be no code block'), `${typed}: ${problem}`);
+  }
+  // An escaped backslash before the brace closes it.
+  assert.deepEqual(draftProblems(draft('```{k=v\\\\}'), ['vaswani2017']), []);
+  assert.deepEqual(draftProblems(draft('````\n```{k=v\\}', '```\n````'), ['vaswani2017']), []);
   // What it says to write is a fence.
   for (const fence of ['```', '```r', '```{.r}', '```{.r .numberLines}', '``` python']) assert.deepEqual(draftProblems(draft(fence), ['vaswani2017']), [], fence);
   // A chunk typed inside a code block is code, and so is a span on one line.

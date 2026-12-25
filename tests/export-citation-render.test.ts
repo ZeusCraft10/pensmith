@@ -904,6 +904,27 @@ test('export: a manuscript with a note compile wrote a label for that nothing re
   await exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format: 'docx', paperRoot: root, style: 'apa' });
 });
 
+// Pandoc prints an escaped mark as the mark, so the escapes pensmith's own
+// reasons advise (`\(`, `\,`) print no backslash without Pandoc either.
+test('export: offline LaTeX prints an escaped punctuation mark as the mark, outside code and formulas', async () => {
+  const draft = [
+    'The Commune \\(1871) held, as WHO\\, 2021 \\[1] says at 50\\% and \\$5 of \\_it.',
+    'Code `a\\,b` and the formula $x\\,y$ keep theirs.',
+    '',
+    '```',
+    'printf\\(1)',
+    '```',
+  ].join('\n');
+  const root = await compiledPaper({ title: 'Cities', bib: '', sections: [{ slug: 'intro', title: 'The \\(1871) Commune\\, again', draft }] });
+  const out = await exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format: 'latex', paperRoot: root, pandocPresent: false, style: 'apa' });
+  const tex = readFileSync(out.outputPath, 'utf8');
+  assert.match(tex, /\\section\{The \(1871\) Commune, again\}/);
+  assert.match(tex, /The Commune \(1871\) held, as WHO, 2021 \[1\] says at 50\\% and \\\$5 of \\_it\./);
+  assert.match(tex, /a\\textbackslash\{\},b/);
+  assert.match(tex, /x\\textbackslash\{\},y/);
+  assert.match(tex, /printf\\textbackslash\{\}\(1\)/);
+});
+
 // An export made without Pandoc has no warning of Pandoc's to read: the text
 // itself shows a label compile wrote that stands nowhere but in its definition.
 test('export: a Markdown or offline LaTeX export of a manuscript with a note compile wrote a label for that nothing refers to is refused, with the label', async () => {

@@ -14,7 +14,8 @@ import { findRawCitations } from '../bin/lib/citation-grammar.js';
 import { citationIn } from '../bin/lib/outline-read.js';
 import { resolveSectionSlug, sectionSlugOrWhy } from '../bin/lib/section-slug.js';
 import {
-  CHEMISTRY_NAMES, CITING_TITLES, ENDED_LEADS, ESCAPED_TOPICS, ESCAPED_WORKS, MARKERS, PART_WORKS, TOPIC_NOTES, WORK_NOTES,
+  CHEMISTRY_NAMES, CITING_TITLES, ENDED_LEADS, ESCAPED_TOPICS, ESCAPED_WORKS, MARKERS, NAMED_WORK_NOTES, PART_WORKS,
+  TOPIC_NOTES, WORK_NOTES, WORK_WORD_NOTES,
 } from './lib/typed-citation-forms.js';
 import { compiledPaper, inBothReadings, needsTool, projectWith, runCli } from './lib/export-fixture.js';
 import { outlineTable } from './lib/outline-fixture.js';
@@ -41,6 +42,39 @@ test('a name and year after a topic or place word in a citation’s own text is 
 
 test('a name and year that is plainly a work, or behind a lead, is a typed citation after any word', () => {
   for (const [note, raw] of WORK_NOTES) assert.ok(raws(`A claim ${note}.`).includes(raw), `${note}: ${JSON.stringify(raws(`A claim ${note}.`))}`);
+});
+
+const escaped = (note: string): string => note.replace(/,? (?=(?:19|20)\d\d)/g, '\\, ');
+
+test('a name and year after a word that takes a work, or named before one, is a typed citation', () => {
+  for (const [note, raw] of [...WORK_WORD_NOTES, ...NAMED_WORK_NOTES]) {
+    const rows = raws(`A claim ${note}.`).map((r) => r.replaceAll('*', ''));
+    assert.ok(rows.includes(raw), `${note}: ${JSON.stringify(rows)}`);
+  }
+});
+
+test('an escaped comma still clears a name that only the word before it marks', () => {
+  for (const [note] of WORK_WORD_NOTES) {
+    const all = escaped(note);
+    assert.deepEqual(raws(`A claim ${all}.`), [], all);
+  }
+});
+
+bothReadings('a name after a work word blocks, and the advice clears it', (env) => {
+  const notes = [
+    '[@k, the findings of Smith 2019]', '[@k, a study of Jones 2019]', '[@k, the model of Krugman 1991]',
+    '[@k, building on the framework of Ostrom 1990]', '[@k, replicated for Doe 2019]', '[@k, the Roe 2019 study]',
+    '[@k, comments on Rawls 1971]', '[@k, a study of Japan, 2018]',
+  ];
+  const v = run(notes, env);
+  assert.equal(v.status, 2, v.out);
+  assert.equal(rawKeys(v).length, notes.length, v.out);
+  const fixed = run(notes.map((n) => n.replace(/(Smith|Jones|Krugman|Ostrom|Doe|Roe|Rawls|Japan)(,?) (?=\d)/, '$1 in ')), env);
+  assert.deepEqual(rawKeys(fixed), [], fixed.out);
+  assert.equal(fixed.status, 0, fixed.out);
+  const commas = run(['[@k, a study of Japan\\, 2018]', '[@k, the findings of Smith\\, 2019]'], env);
+  assert.deepEqual(rawKeys(commas), [], commas.out);
+  assert.equal(commas.status, 0, commas.out);
 });
 
 test('a lead in an earlier clause opens nothing', () => {
@@ -169,6 +203,11 @@ bothReadings('chemistry names pass verify and a marker glued to a word blocks', 
   assert.equal(ok.status, 0, ok.out);
   const bad = verifySection(`# Introduction\n\nShown before[1]and after [@${KEY}].\n`, BIB, env);
   assert.deepEqual(rawKeys(bad), ['[1]'], bad.out);
+});
+
+test('an outline title that holds a pasted entry reads as a citation, and the escape clears it', () => {
+  assert.match(citationIn('Results [1]Smith 2019') ?? '', /write its bracket as `\\\[`/);
+  assert.equal(citationIn('Results \\[1]Smith 2019'), null);
 });
 
 test('a section title that reads as a citation is told how to write it, and the advice clears it', () => {
