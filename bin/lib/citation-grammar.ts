@@ -313,7 +313,7 @@ function indentWidth(text: string): number {
 // it (```` ```R``` ````), `{r, echo=FALSE}`, `python extra words` and a raw
 // format (`{=latex}`, which the export's reader has switched off) are not info
 // strings, so such a line opens no block (it may hold inline code:
-// failedFenceEnd), and a fence that never closes is text.
+// sureFence), and a fence that never closes is text.
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const ATTR_ID = String.raw`\p{L}[\p{L}\p{N}_:.\-]*`;
 const FENCE_ATTRS = String.raw`\{[ \t]*(?:(?:[#.]${ATTR_ID}|${ATTR_ID}=(?:"[^"\n]*"|'[^'\n]*'|[^\s"'{}]*)|-)[ \t]*)*\}`;
@@ -1450,16 +1450,21 @@ const PLAIN_HEADING = /^#{1,6}[ \t]+[\p{L}\p{N} \t,.:;?!()-]+$/u;
 // A line of a fence, whatever stands above it or after its run.
 const FENCE_RUN_LINE = /^[ \t]*(?:`{3}|~{3})/;
 // What after a fence's run surely makes it a code block, and what surely makes
-// it none. FENCE_INFO is not Pandoc's own rule: Pandoc reads `{#1}` and an
-// attribute on the next line, and not `{k=v\}` or `{k=" v"}`. So only plain
-// words count: a language in ASCII, classes, an identifier and values with
-// nothing in them to escape; and, for none, a second word (`python
-// title="x"`), a brace or a backtick at the language's end, or a word that
-// opens the braces and is no attribute (`{r}`, `{r, echo=FALSE}`).
+// it none. FENCE_INFO is not Pandoc's own rule: Pandoc reads `{#1}` and
+// attributes that go on on the next line, and not `{k=v\}` or `{k=" v"}`. So a
+// line counts only where all of it is plain: a language, then classes, an
+// identifier and values with nothing in them to escape; or, for none, a second
+// word (`python title="x"`), or braces that open with a word that is no
+// attribute (`{r}`, `{r, echo=FALSE}`), with each quotation mark and brace
+// closed on the line and no backslash.
 const PLAIN_NAME = String.raw`[A-Za-z][\w:.-]*`;
+const PLAIN_LANGUAGE = String.raw`[\w.+#~-]+`;
 const PLAIN_ATTRIBUTE = String.raw`(?:[#.]${PLAIN_NAME}|${PLAIN_NAME}=(?:[\w.-]+|"\w[\w ,.:+-]*"))(?=[ \t}])[ \t]*`;
-const SURE_INFO = new RegExp(String.raw`^[ \t]*(?:[!-_a-z|~]+[ \t]*)?(?:\{[ \t]*(?:${PLAIN_ATTRIBUTE})*\}[ \t]*)?$`);
-const SURELY_NO_INFO = new RegExp(String.raw`^[ \t]*(?:[^\s\x60{}]+[ \t]+[^\s{]|[^\s\x60{}]*(?:[\x60}]|[ \t]*\{[ \t]*${PLAIN_NAME}(?:[ \t,}]|$)))`);
+const PLAIN_REST = String.raw`(?:[^\\"'{}\x60]|"[^\\"{}\x60]*"|'[^\\'{}\x60]*')*`;
+const SURE_INFO = new RegExp(String.raw`^[ \t]*(?:${PLAIN_LANGUAGE}[ \t]*)?(?:\{[ \t]*(?:${PLAIN_ATTRIBUTE})*\}[ \t]*)?$`);
+const SURELY_NO_INFO = new RegExp(String.raw`^[ \t]*(?:${PLAIN_LANGUAGE}[ \t]+[^\s\\"'{}\x60]${PLAIN_REST}|(?:${PLAIN_LANGUAGE})?[ \t]*\{[ \t]*${PLAIN_NAME}(?:[ \t,]${PLAIN_REST})?\}[ \t]*)$`);
+// A line that may start a footnote's definition.
+const MAY_START_NOTE = /^[ \t]*\[\^/;
 // A line right under another that makes that one a heading, a table's header
 // or a term, and one that makes it a term over a blank line.
 const TAKES_LINE_ABOVE = /^(?:[-=|:+ \t]+$|[ \t]*[:~])/;
@@ -1523,25 +1528,31 @@ function mayRunOn(ls: readonly MdLine[], i: number): boolean {
 }
 
 /**
- * The line and the offset past which the code span of the fence line `i`
- * ends, where Pandoc surely reads one: the line opens a paragraph, its info
- * string is surely none Pandoc reads, and the next run of exactly as many
- * backticks in the paragraph ends its line. A raw format's fence opens a
- * block unless Pandoc is told not to read one (RAW_FORMAT), so it counts only
- * where the block would close there too. Null where that is not so.
+ * The last line of the code that the fence on line `i`, at the margin where a
+ * block opens, surely holds, and the offset where the code ends; `failed` where
+ * Pandoc reads no fence there but a code span in a paragraph (which `alone`
+ * says the line may open). A raw format's fence opens a block unless Pandoc is
+ * told not to read one (RAW_FORMAT), so its span counts only where the block
+ * would end with it. Null where a line of the span could end it anywhere else:
+ * one that may start a footnote, or that holds a run that might close it.
  */
-function failedFenceEnd(ls: readonly MdLine[], i: number): { line: number; end: number } | null {
-  const fence = /^(`{3,})(.*)$/.exec(ls[i]!.text);
-  const rawFormat = fence !== null && RAW_FORMAT.test(fence[2]!);
-  if (!fence || !(rawFormat || SURELY_NO_INFO.test(fence[2]!))) return null;
-  const run = new RegExp(String.raw`(?<!\x60)\x60{${fence[1]!.length}}(?!\x60)`);
-  for (let j = i, from = fence[1]!.length; j < ls.length && !BLANK_TEXT.test(ls[j]!.text); j += 1, from = 0) {
-    const rest = ls[j]!.text.slice(from);
-    const close = run.exec(rest);
+function sureFence(ls: readonly MdLine[], i: number, alone: boolean): { line: number; end: number; failed: boolean } | null {
+  const [, run, info] = /^(`{3,}|~{3,})(.*)$/.exec(ls[i]!.text) ?? [];
+  if (!run) return null;
+  const rawFormat = RAW_FORMAT.test(info!);
+  const failed = rawFormat || SURELY_NO_INFO.test(info!);
+  if (failed ? !alone || run[0] !== '`' : !SURE_INFO.test(info!)) return null;
+  // A code span ends at a run wherever it stands, a block at a line of one.
+  const closer = new RegExp(`${failed ? '' : '^[ \\t]*'}${run[0]}{${run.length},}`);
+  for (let j = i + 1; j < ls.length; j += 1) {
+    const { start, text } = ls[j]!;
+    if (MAY_START_NOTE.test(text) || (failed && BLANK_TEXT.test(text))) return null;
+    const close = closer.exec(text);
     if (!close) continue;
-    const end = close.index + close[0].length;
-    const ends = BLANK_TEXT.test(rest.slice(end)) && (!rawFormat || fenceCloser(ls, i, j, false, true) === j);
-    return ends ? { line: j, end: ls[j]!.start + from + end } : null;
+    const after = close.index + close[0].length;
+    const atMargin = close[0][0] === run[0] && close.index === 0;
+    const closes = BLANK_TEXT.test(text.slice(after)) && (failed ? close[0] === run && (!rawFormat || atMargin) : atMargin);
+    return closes ? { line: j, end: failed ? start + after : ls[j]!.end, failed } : null;
   }
   return null;
 }
@@ -1574,14 +1585,11 @@ function sureBlocks(ls: readonly MdLine[]): SureBlocks {
     const alone = !text.includes('|') && !(i + 1 < ls.length && TAKES_LINE_ABOVE.test(ls[i + 1]!.text) && below === i + 1) &&
       !(below < ls.length && DEFINES_LINE_ABOVE.test(ls[below]!.text));
     if (FENCE_RUN_LINE.test(text)) {
-      const failed = opens && alone ? failedFenceEnd(ls, i) : null;
-      // An indented run is no info string, so a fence with one is not sure.
-      const closer = failed || !opens || !SURE_INFO.test(text.replace(/^(?:`+|~+)/, '')) ? -1 : fenceCloser(ls, i, ls.length - 1);
-      const last = failed?.line ?? closer;
-      if (last < 0 || (!failed && indentWidth(ls[last]!.text) > 0)) { limit = start; break; }
-      code.push([start, failed?.end ?? ls[last]!.end]);
-      if (failed) failedFences.push([start, failed.end]);
-      i = last;
+      const fence = opens ? sureFence(ls, i, alone) : null;
+      if (!fence) { limit = start; break; }
+      code.push([start, fence.end]);
+      if (fence.failed) failedFences.push([start, fence.end]);
+      i = fence.line;
       opens = false;
       above = '';
       continue;
