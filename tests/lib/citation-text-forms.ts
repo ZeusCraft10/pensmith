@@ -55,6 +55,9 @@ export const EXAMPLE_LISTS_READ_AS_CITATIONS: readonly Form[] = [
   ['below a tag that does not end on its line', `x <y and more\n\n(@g) The cat sat.\n\n${REFERS}`],
   ['below a TeX command', `\\begin{x}\n\n(@g) The cat sat.\n\n${REFERS}`],
   ['a reference in a link', '(@g) The cat sat.\n\nSee [the one in @g](https://x.example) and [@islands].\n'],
+  ...['r"', "r'", 'a\\b', '"', '{.r k="a\'b"}', "{k='v'}"].map((info): Form => [`below a fence typed ${info}`, `${FENCE}${info}\nx\n${FENCE}\n\n(@g) The cat sat.\n\n${REFERS}`]),
+  ...['[^a]: x', '  [^a] x', '    ```', '\t````', '``` x', '```r'].map((line): Form =>
+    [`below a code block with the line ${JSON.stringify(line)}`, `${FENCE}r\nx\n${line}\n${FENCE}\n\n(@g) The cat sat.\n\n${REFERS}`]),
 ];
 
 /** Example lists below a fence, a rule or a table that a tag or a comment stands before on its line: Pandoc reads the marker as code or a table's row. */
@@ -227,6 +230,12 @@ export const FAILED_FENCES_READ_AS_TEXT: readonly Form[] = [
   ['a chunk in a list item', `- An item.\n\n  ${FENCE}{r}\n  x [@ghost]\n  ${FENCE}\n`],
   ["a chunk in a pipe table", `a | b\n---|---\n${FENCE}{r} |\n[@ghost] |\n${FENCE} |\n`],
   ['a chunk three columns in', `   ${FENCE}{r}\nx [@ghost]\n${FENCE}\n`],
+  // What stands after the backticks, or in the lines under them, could open or close something else elsewhere.
+  ...['{r, path="a\\\\b"}', '{r, x="a}', "{r, x='a}", '{r, x={a}}', '{r', '{r, x', 'r}', '{r}}', 'python title="a', 'python a\\b', 'python {r} x'].map((info): Form =>
+    [`a chunk typed ${info}`, `${FENCE}${info}\nx [@ghost]\n${FENCE}\n`]),
+  ...['[^a]: x [@ghost]', '[^a] x [@ghost]', '  [^a]: x [@ghost]', '[^a\nb]: x [@ghost]'].map((line): Form =>
+    [`a chunk with the line ${JSON.stringify(line)}`, `${FENCE}{r}\nx\n${line}\n${FENCE}\n`]),
+  ...['````', '   ````', 'x ````', '```` x'].map((line): Form => [`a chunk with the longer run ${JSON.stringify(line)}`, `${FENCE}{r}\n${line}\nx [@ghost]\n${FENCE}\n`]),
 ];
 
 /** Drafts with a numeric marker typed after a line that only looks like a block quote's, or after a quotation mark that only code closes: Pandoc prints it as text of the paragraph. */
