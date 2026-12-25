@@ -1452,13 +1452,13 @@ const FENCE_RUN_LINE = /^[ \t]*(?:`{3}|~{3})/;
 // What after a fence's run surely makes it a code block, and what surely makes
 // it none. FENCE_INFO is not Pandoc's own rule: Pandoc reads `{#1}` and an
 // attribute on the next line, and not `{k=v\}` or `{k=" v"}`. So only plain
-// words count: a language, classes, an identifier and values with nothing in
-// them to escape; and, for none, a second word (`python title="x"`), a brace
+// words count: a language in ASCII, classes, an identifier and values with
+// nothing in them to escape; and, for none, a second word (`python title="x"`), a brace
 // or a backtick at the language's end, or a word that opens the braces and is
 // no attribute (`{r}`, `{r, echo=FALSE}`).
 const PLAIN_NAME = String.raw`[A-Za-z][\w:.-]*`;
 const PLAIN_ATTRIBUTE = String.raw`(?:[#.]${PLAIN_NAME}|${PLAIN_NAME}=(?:[\w.-]+|"\w[\w ,.:+-]*"))(?=[ \t}])[ \t]*`;
-const SURE_INFO = new RegExp(String.raw`^[ \t]*[\w:.+#-]*[ \t]*(?:\{[ \t]*(?:${PLAIN_ATTRIBUTE})*\})?[ \t]*$`);
+const SURE_INFO = new RegExp(String.raw`^[ \t]*[!-_a-z|~]*[ \t]*(?:\{[ \t]*(?:${PLAIN_ATTRIBUTE})*\})?[ \t]*$`);
 const SURELY_NO_INFO = new RegExp(String.raw`^[ \t]*(?:[^\s\x60{}]+[ \t]+[^\s{]|[^\s\x60{}]*(?:[\x60}]|[ \t]*\{[ \t]*${PLAIN_NAME}(?:[ \t,}]|$)))`);
 // A line right under another that makes that one a heading, a table's header
 // or a term, and one that makes it a term over a blank line.
