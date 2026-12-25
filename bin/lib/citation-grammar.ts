@@ -1453,9 +1453,9 @@ const FENCE_RUN_LINE = /^[ \t]*(?:`{3}|~{3})/;
 // it none. FENCE_INFO is not Pandoc's own rule: Pandoc reads `{#1}` and an
 // attribute on the next line, and not `{k=v\}` or `{k=" v"}`. So only plain
 // words count: a language in ASCII, classes, an identifier and values with
-// nothing in them to escape; and, for none, a second word (`python title="x"`), a brace
-// or a backtick at the language's end, or a word that opens the braces and is
-// no attribute (`{r}`, `{r, echo=FALSE}`).
+// nothing in them to escape; and, for none, a second word (`python
+// title="x"`), a brace or a backtick at the language's end, or a word that
+// opens the braces and is no attribute (`{r}`, `{r, echo=FALSE}`).
 const PLAIN_NAME = String.raw`[A-Za-z][\w:.-]*`;
 const PLAIN_ATTRIBUTE = String.raw`(?:[#.]${PLAIN_NAME}|${PLAIN_NAME}=(?:[\w.-]+|"\w[\w ,.:+-]*"))(?=[ \t}])[ \t]*`;
 const SURE_INFO = new RegExp(String.raw`^[ \t]*(?:[!-_a-z|~]+[ \t]*)?(?:\{[ \t]*(?:${PLAIN_ATTRIBUTE})*\}[ \t]*)?$`);
@@ -1575,6 +1575,7 @@ function sureBlocks(ls: readonly MdLine[]): SureBlocks {
       !(below < ls.length && DEFINES_LINE_ABOVE.test(ls[below]!.text));
     if (FENCE_RUN_LINE.test(text)) {
       const failed = opens && alone ? failedFenceEnd(ls, i) : null;
+      // An indented run is no info string, so a fence with one is not sure.
       const closer = failed || !opens || !SURE_INFO.test(text.replace(/^(?:`+|~+)/, '')) ? -1 : fenceCloser(ls, i, ls.length - 1);
       const last = failed?.line ?? closer;
       if (last < 0 || (!failed && indentWidth(ls[last]!.text) > 0)) { limit = start; break; }
@@ -2593,24 +2594,27 @@ export function citationsInFragment(text: string): Citation[] {
 /**
  * The bracketed clusters of `md`: the groups each of whose `;`-separated parts
  * cites a key. A bracket left open at a blank line is text to Pandoc, and the
- * keys after it are narrative citations; `leftOpen` gives those groups alone,
- * each as the cluster it was typed for. The keys of a note's or a span's text
- * are narrative citations too.
+ * keys after it are narrative citations; `leftOpen` holds those groups, each
+ * as the cluster it was typed for. The keys of a note's or a span's text are
+ * narrative citations too.
  */
-function clustersOf(md: string, skip: readonly Range[], leftOpen = false): Citation[] {
-  const out: Citation[] = [];
+function clustersOf(md: string, skip: readonly Range[]): { clusters: Citation[]; leftOpen: Citation[] } {
+  const clusters: Citation[] = [];
+  const leftOpen: Citation[] = [];
   for (const { start, end, inner } of bracketGroups(md, skip)) {
-    if ((inner.search(BLANK_LINE) !== -1) !== leftOpen || holdsRunningText(md, start, end, skip)) continue;
+    if (holdsRunningText(md, start, end, skip)) continue;
     const items = inner.split(';').map(parseItem);
-    if (items.every((item) => item !== null)) out.push({ start, end, raw: md.slice(start, end), narrative: false, items });
+    if (!items.every((item) => item !== null)) continue;
+    const into = inner.search(BLANK_LINE) === -1 ? clusters : leftOpen;
+    into.push({ start, end, raw: md.slice(start, end), narrative: false, items });
   }
-  return out;
+  return { clusters, leftOpen };
 }
 
 /** findCitations, but for the narrative keys whose `@` stands where `except` says. */
 function citationsIn(md: string, except: (md: string, keys: ReturnType<typeof keysAt>) => ReadonlySet<number>): Citation[] {
-  const skip = structureOf(md).notProse;
-  const out = clustersOf(md, skip);
+  const { notProse: skip, sure } = structureOf(md);
+  const { clusters: out, leftOpen } = clustersOf(md, skip);
   const claimed = out.map(({ start, end }): Range => [start, end]);
 
   // Narrative citations: `@key`, optionally followed by ` [locator]`.
@@ -2626,6 +2630,17 @@ function citationsIn(md: string, except: (md: string, keys: ReturnType<typeof ke
       end += loc[0].length;
     }
     out.push({ start, end, raw: md.slice(start, end), narrative: true, items: [item] });
+  }
+
+  // A key that a bracket left open at a blank line was typed for is read in
+  // code too, unless that is surely code: it may be a table's cell.
+  for (const group of leftOpen) {
+    for (const m of group.raw.matchAll(KEY_AFTER_AT)) {
+      const start = group.start + m.index;
+      const key = m[1] ?? m[2]!;
+      if (!inSorted(skip, start) || inSorted(sure.code, start) || !group.items.some((item) => item.key === key)) continue;
+      out.push({ start, end: start + m[0].length, raw: m[0], narrative: true, items: [{ key }] });
+    }
   }
 
   return out.sort((a, b) => a.start - b.start);
@@ -5378,7 +5393,7 @@ export function findQuotes(md: string, cites: readonly Citation[] = findCitation
   // quotations are read that way too, and checked against each work that one of
   // the readings credits.
   const typed = rawFormats ?? structure;
-  const leftOpen = clustersOf(md, typed.notProse, true);
+  const { leftOpen } = clustersOf(md, typed.notProse);
   if (rawFormats || leftOpen.length > 0) {
     const held = (c: Citation): boolean => inSorted(typed.notProse, c.start) || leftOpen.some((o) => c.start >= o.start && c.start < o.end);
     found.push(...readings([...cites.filter((c) => !held(c)), ...leftOpen].sort((a, b) => a.start - b.start), typed));

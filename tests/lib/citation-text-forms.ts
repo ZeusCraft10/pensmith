@@ -213,6 +213,9 @@ export const FAILED_FENCES_OF_TEXT: readonly Form[] = [
   ['a raw format with a note in the body', `${FENCE}{=latex}\nx\n\n[^a]: A note.\n${FENCE}\n\ny [@ghost]\n\n${FENCE}\n`],
   ['a raw format under a bracket left open', `[@islands and @ghost\n\n${FENCE}{=latex}\nx\n\ny ] z\n${FENCE}\n`],
   ...bodiesOfText('As [@ghost] showed.'),
+  // Each line of a table is a row, whatever it looks like.
+  ['a fence in a table and in a bracket left open', `--\n[\n\n${FENCE}{.r}\n@ghost\n-\n${FENCE}\n]\n`],
+  ['a fence in a table and in a bracket left open after a key', `--\n[@islands; see\n\n${FENCE}r\n@ghost\n-\n${FENCE}\n]\n`],
   // The chunk is code, and what looks like code below it is none: one key stands in both.
   ...NO_ATTRIBUTES.map((info): Form => [`~~~ ${info} below a chunk`, `${FENCE}{r}\nx [@ghost]\n${FENCE}\n\n~~~ ${info}\ny [@ghost]\n~~~\n`]),
   ['indented text above dashes, below a chunk', `${FENCE}{r}\nx [@ghost]\n${FENCE}\n\n    y [@ghost]\n---\n`],
