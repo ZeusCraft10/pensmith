@@ -20,6 +20,7 @@ import { readFileOrNullSync } from '../lib/atomic-write.js';
 import { join } from 'node:path';
 import { runCompile, type ReVerifyInput, type ReVerifyResult } from '../lib/compile.js';
 import { parseBibForPass1 } from '../lib/verify/pass1.js';
+import { styleForChecks } from '../lib/citation-style.js';
 import { checkCitationsAndQuotes } from '../lib/verify/check-text.js';
 import { buildVerificationRecord, decideStatus, verificationGate } from '../lib/verify/verification-record.js';
 import { sectionAcknowledgements, sectionPlan, paperDir, projectRoot } from '../lib/paths.js';
@@ -49,7 +50,7 @@ async function productionReVerify(paperRoot: string, input: ReVerifyInput): Prom
   // The section's acknowledgements apply here as they do in verify.
   const bib = await parseBibForPass1(bibText);
   const { acknowledgements } = readAcknowledgements(sectionAcknowledgements(n, slug, paperRoot));
-  const { pass1, pass3, citedKeys } = await checkCitationsAndQuotes(draft, { bib, acknowledgements, section: n });
+  const { pass1, pass3, citedKeys } = await checkCitationsAndQuotes(draft, { bib, acknowledgements, section: n, style: styleForChecks(paperRoot) });
   const decided = decideStatus({
     section: n, pass1, pass3, citedKeys, assignedSources, bibIsEmpty: bibText.trim().length === 0,
   });

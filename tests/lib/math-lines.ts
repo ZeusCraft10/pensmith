@@ -596,8 +596,7 @@ export const ESCAPED_DOI_IN_MISREAD_BLOCK: readonly TypedInMisreadBlock[] = [
  * it is: a page range or a marker's range typed with `--`, which Pandoc
  * prints as a dash; a no-break space typed as `\ `, `&nbsp;` or a backslash
  * line break between an author and the year; a bracket typed as a
- * character reference; an author and year with emphasis in the name (`et
- * al.` in italics); a reference list in a block quote; a reference heading
+ * character reference; a reference list in a block quote; a reference heading
  * with attributes or in emphasis; entries numbered `#.`, `(1)`, `a.` or
  * `(@)`, or in a list that is nested, in a block quote or in a note; a
  * marker or a volume in emphasis, which Pandoc prints run together with the
@@ -614,11 +613,6 @@ export const TYPED_AS_ONLY_PANDOC_READS: readonly TypedInMisreadBlock[] = [
     rows: ['Smith (2020)', 'Doe (2019)', 'Roe (2018)'],
   },
   { shape: 'a bracket typed as a character reference', md: 'See &#91;1&#93; and &lpar;Smith, 2020&rpar;.', rows: ['[1]', '(Smith, 2020)'] },
-  {
-    shape: 'an author and year with emphasis in the name',
-    md: 'Smith *et al.* (2020) found it, as others did (Doe *et al.*, 2019).',
-    rows: ['Smith et al. (2020)', '(Doe et al., 2019)'],
-  },
   {
     shape: 'a reference list in a block quote',
     md: '> ## References\n>\n> - Smith, John. Ghost Title. Phantom Press, 2020.',

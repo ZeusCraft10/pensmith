@@ -25,6 +25,8 @@ export interface SectionSpec {
   keys: string[];
   /** The sources its plan assigns; the outline's by default. Null: the section is not planned. */
   assigned?: string[] | null;
+  /** The slugs of the sections it depends on; none by default. */
+  depends_on?: string[];
 }
 
 export const ONE = [{ slug: 'arrays', title: 'Array Computing', keys: ['numpy-braced'] }];
@@ -37,9 +39,15 @@ export const THREE: SectionSpec[] = [
 /**
  * A researched, outlined paper in `root`: the outline and the library written
  * by their own stores, each planned section's PLAN.md by the planner's own
- * renderer, and no section drafted.
+ * renderer, and no section drafted. `abstracts` gives a source of the library,
+ * by its citekey, the abstract a drafter is shown.
  */
-export async function paperIn(root: string, sections: readonly SectionSpec[], library: readonly string[]): Promise<string> {
+export async function paperIn(
+  root: string,
+  sections: readonly SectionSpec[],
+  library: readonly string[],
+  abstracts: Readonly<Record<string, string>> = {},
+): Promise<string> {
   const paper = join(root, '.paper');
   mkdirSync(paper, { recursive: true });
   writeFileSync(join(paper, 'STATE.json'), JSON.stringify({
@@ -51,10 +59,16 @@ export async function paperIn(root: string, sections: readonly SectionSpec[], li
     title: 'Recorded Works',
     thesis: 'Each section draws on its own sources.',
     sections: sections.map((s, i) => ({
-      slug: s.slug, title: s.title, purpose: `Section ${i + 1}.`, depends_on: [], word_target: 300, assigned_sources: s.keys, counterargument: false,
+      slug: s.slug, title: s.title, purpose: `Section ${i + 1}.`, depends_on: s.depends_on ?? [], word_target: 300, assigned_sources: s.keys, counterargument: false,
     })),
   }));
-  await updateLibrary(root, (lib, at) => importBibliography(lib, corpusEntries(library), at, 'refs.bib'));
+  await updateLibrary(root, async (lib, at) => {
+    await importBibliography(lib, corpusEntries(library), at, 'refs.bib');
+    for (const item of lib.entries) {
+      const abstract = abstracts[item.id];
+      if (abstract !== undefined) item.abstract = abstract;
+    }
+  });
   for (const [i, s] of sections.entries()) {
     const assigned = s.assigned === undefined ? s.keys : s.assigned;
     if (assigned === null) continue;
@@ -97,8 +111,11 @@ export async function researchedPaperIn(
 export const researchedPaper = (library?: readonly string[], counterargument?: CounterargumentRule): Promise<string> =>
   researchedPaperIn(emptyFolder(), library, counterargument);
 
-export const newPaper = (sections: readonly SectionSpec[] = ONE, library: readonly string[] = ['numpy-braced']): Promise<string> =>
-  paperIn(mkdtempSync(join(tmpdir(), 'pensmith-planned-paper-')), sections, library);
+export const newPaper = (
+  sections: readonly SectionSpec[] = ONE,
+  library: readonly string[] = ['numpy-braced'],
+  abstracts?: Readonly<Record<string, string>>,
+): Promise<string> => paperIn(mkdtempSync(join(tmpdir(), 'pensmith-planned-paper-')), sections, library, abstracts);
 
 const folderOf = (n: number, slug: string): string => `${String(n).padStart(2, '0')}-${slug}`;
 export const sectionDir = (root: string, n: number, slug: string): string => join(root, '.paper', 'sections', folderOf(n, slug));

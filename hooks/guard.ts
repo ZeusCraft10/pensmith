@@ -16,13 +16,16 @@
 // hooks.json sets `onFailure: "block"` on the file tools' hooks, so any other
 // exit code, a crash or a timeout blocks those calls too: a guard that failed
 // open would stop guarding without anyone noticing. On the Bash hook it sets
-// `continue`, and a Bash call is answered with exit 0 whatever happens here:
-// the guard only ever spares the user a prompt there, and must never stop
-// their shell.
+// `continue`, and a Bash call that is read is answered with exit 0 whatever
+// happens here: the guard only ever spares the user a prompt there, and must
+// never stop their shell. When standard input cannot be read at all, the guard
+// cannot tell which tool it was asked about, so it neither blocks (exit 2) nor
+// passes (exit 0): it fails with exit 1, and hooks.json's `onFailure` settles
+// each case, blocking a file tool's call and letting a Bash call go on.
 //
 // Nothing printed here repeats the path or any other text from the call.
 
-import { lstatSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { readRegularFileOrNullSync } from '../bin/lib/atomic-write.js';
 import { WORK_BRIEF, findPaperRoot, paperActionsLog, paperDir } from '../bin/lib/paths.js';
@@ -83,7 +86,12 @@ const ACTIONS_LOG_MAX = 4 * 1024 * 1024;
 
 /**
  * The step the paper's ACTIONS.log ends with, for a session standing in `cwd`:
- * the paper is the one the engine would work on from there. Null when there is
+ * the paper is the one the engine would work on from there. The engine finds it
+ * from the folder as the system gives it, with every link resolved, so `cwd` is
+ * resolved first: read as written, a link inside one paper's folder that leads
+ * into another's would take the first one's log for a step the engine runs on
+ * the second. (A folder that is itself under a linked one, as a temporary
+ * folder is on macOS, resolves to the same paper.) Null when there is
  * no paper, or when its log is not a plain file of its own in a real .paper
  * folder, is too large, cannot be read, or does not end with a whole line that
  * issued a step.
@@ -91,7 +99,7 @@ const ACTIONS_LOG_MAX = 4 * 1024 * 1024;
 function lastIssuedStep(cwd: string | null): string | null {
   if (cwd === null || !isAbsoluteAsTyped(cwd, path.sep)) return null;
   try {
-    const root = findPaperRoot(cwd);
+    const root = findPaperRoot(realpathSync.native(cwd));
     if (root === null) return null;
     const file = paperActionsLog(root);
     // Both looked at before the read: Windows has no flag that refuses a link.
@@ -129,7 +137,12 @@ function readCall(raw: string): GuardInput {
 let bash = false;
 
 async function main(): Promise<never> {
-  const raw = await readStdin();
+  let raw: string;
+  try {
+    raw = await readStdin();
+  } catch {
+    return finish(1, process.stderr, 'pensmith guard: the tool call could not be read from standard input.\n');
+  }
   const call = readCall(raw);
   if (call.kind === 'skip') return finish(0);
   // A call that cannot be read is blocked when it may concern a paper or a worker agent, and left alone otherwise.

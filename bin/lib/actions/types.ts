@@ -7,7 +7,9 @@
 // line: the consumer owns the spelling, and text the engine prints must not be
 // something a session with a shell could be led to run.
 //
-// One action is printed at a time, inside an envelope:
+// The next step is printed as one action, inside an envelope whose `parallel`
+// lists further `agent` actions that may run beside it (the other sections of
+// a wave):
 //
 //   { "protocol": 1, "tier": 1, "paper": "/abs/project", "yolo": false,
 //     "action": { "type": "…" }, "parallel": [] }

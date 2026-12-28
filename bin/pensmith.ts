@@ -88,7 +88,7 @@ import { reportFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
 import { paperPassedOver, passedOverWords, projectRoot } from './lib/paths.js';
 import { YOLO_HELP_ALL_COMMANDS } from './lib/gates.js';
-import { actionFor, actionWords, checkedWork, stepOfResolved, type Resolved } from './lib/actions/resolve.js';
+import { actionFor, actionWords, checkedWork, parallelWork, stepOfResolved, type Resolved } from './lib/actions/resolve.js';
 
 // CommandDef<any> is intentional here: each real verb declares its own
 // strongly-typed ArgsDef (e.g., doctor declares { json: BooleanArgDef }),
@@ -654,7 +654,11 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: rea
     if (decision.verb !== verb) return refuseSectionVerb(verb, decision);
     if (resolved.decision === null && stepOfResolved(resolved)?.verb !== verb) resolved = await checkedWork(paperRoot, actionFor(paperRoot, decision));
   }
-  const next = describeNext(resolved, tier);
+  // What `next --json` would list beside a model's work, found without issuing any of it.
+  const beside = tier === 1 && resolved.action.type === 'pending_agent'
+    ? (await parallelWork(paperRoot, resolved.action)).map((work) => work.section!.n)
+    : [];
+  const next = describeNext(resolved, tier, beside);
   // The account of what a step reads and writes is kept for the verbs a person can type.
   const stepVerb = next.step === null ? null : canonicalVerb(next.step.verb);
   if (next.step === null || stepVerb === null || stepVerb === 'next' || stepVerb === 'resume') {

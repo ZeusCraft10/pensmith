@@ -32,6 +32,7 @@ import { runFreshnessForDraft, renderFreshnessTable, parseBibForPass1, type Bib 
 import { NO_PANDOC_WARNING } from '../lib/verify/pandoc-reading.js';
 import { runPass2, renderPass2Section } from '../lib/verify/pass2.js';
 import { runPass4, renderPass4Section } from '../lib/verify/pass4.js';
+import { styleForChecks } from '../lib/citation-style.js';
 import { checkCitationsAndQuotes } from '../lib/verify/check-text.js';
 import {
   bibEntryHashes,
@@ -195,7 +196,7 @@ export const verifyCommand = defineCommand({
       process.stderr.write(`pensmith verify: WARN — ${ackPath} could not be read, so no acknowledgement in it applies.\n`);
     }
     const { pass1, pass3, citedKeys: cited, pandoc } = await checkCitationsAndQuotes(draftMd, {
-      bib, acknowledgements: acks.acknowledgements, section: n,
+      bib, acknowledgements: acks.acknowledgements, section: n, style: styleForChecks(projectRoot()),
     });
     // The full check compares the grammar's reading with Pandoc's; without
     // Pandoc it did not run, which must not look like a full check.

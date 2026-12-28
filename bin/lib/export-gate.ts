@@ -30,6 +30,7 @@ import { isOfflineMode } from './network-mode.js';
 import { withFreshRetractionStatus } from './http.js';
 import { parseBibForPass1, pass1CitedKeys, readBibText, type Bib } from './verify/pass1.js';
 import { readAcknowledgements, type Acknowledgement } from './verify/acknowledgements.js';
+import { styleForChecks } from './citation-style.js';
 import { checkCitationsAndQuotes } from './verify/check-text.js';
 import type { CrossCheck, PandocReading } from './verify/pandoc-reading.js';
 import { blockingReasons, citationWarnings, uncheckedQuoteWarning } from './verify/verdict-rows.js';
@@ -240,7 +241,7 @@ export async function recheckExportText(
   // The last check before an export reads each work's retraction status from
   // the registry, not from an earlier run's cached answer; a retraction that
   // answer held is kept when the registry gives none.
-  const checked = await withFreshRetractionStatus(() => checkCitationsAndQuotes(text, { bib, acknowledgements, pass3: opts.pass3 !== false }));
+  const checked = await withFreshRetractionStatus(() => checkCitationsAndQuotes(text, { bib, acknowledgements, style: styleForChecks(paperRoot), pass3: opts.pass3 !== false }));
   const reasons = blockingReasons([...checked.pass1, ...checked.pass3], label);
   if (reasons.length > 0 && isOfflineMode() && checked.pass1.some((r) => r.verdict === 'UNRESOLVED')) {
     reasons.push('done checks every citation against the registries before it exports, and the network is off (offline / --dry-run) — run it with network access');

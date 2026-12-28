@@ -31,6 +31,14 @@ import {
 } from './schemas/wave-graph.js';
 
 /**
+ * How many sections of one wave are worked on at once: a terminal's `write`
+ * takes it where `--max-parallel` is not given, and the action stream hands
+ * out no more than this many model steps side by side. One number, so that
+ * both tiers ask a model for as much at once.
+ */
+export const MAX_PARALLEL = 5;
+
+/**
  * Kahn's algorithm over `depends_on`, counting only dependencies on slugs in
  * `nodes`: the slugs in topological order (roots first, in input order), and
  * the residual — every slug left in, or downstream of, a cycle, in input order.
