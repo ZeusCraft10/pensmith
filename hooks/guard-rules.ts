@@ -56,7 +56,8 @@
 
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { WORK_ANSWERS, WORK_BRIEF, isWorkOutputName, parseActionId, pensmithSessionsDir, workFolderFile } from '../bin/lib/paths.js';
+import type { RunVerb } from '../bin/lib/actions/resolve.js';
+import { WORK_ANSWERS, WORK_BRIEF, isWorkOutputName, parseActionId, pensmithSessionsDir, spellsPaperFolder, systemFoldsCase, workFolderFile } from '../bin/lib/paths.js';
 
 /**
  * Who made a call: Claude Code's main session, one of pensmith's own agents, or
@@ -187,7 +188,7 @@ function workFile(p: string, place: GuardPlace): ReturnType<typeof workFolderFil
  */
 function namesPaperFolder(p: string, place: GuardPlace): boolean {
   const name = inPaper(p)?.name;
-  return name !== undefined && (place.foldsCase ? name.toLowerCase() : name) === '.paper';
+  return name !== undefined && spellsPaperFolder(name, place.foldsCase);
 }
 
 /**
@@ -207,18 +208,16 @@ function isUnder(p: string, dir: string | null): boolean {
   return outer.length > 0 && outer.length <= inner.length && outer.every((s, i) => s === inner[i]);
 }
 
-/** `verdict` with its approval taken back when `may` says none is to be given. A refusal stands. */
-function withheld(verdict: GuardVerdict, may: boolean): GuardVerdict {
-  return may || verdict.decision !== 'allow' ? verdict : NONE;
-}
-
 /**
- * The guard's answer for one file-tool call. No call is approved in plan
- * mode, or by a path that is not absolute as it was typed: the approval could
- * not say which file it was for.
+ * The guard's answer for one file-tool call. A refusal stands as judge() gives
+ * it. An approval is taken back in plan mode, for a path that is not absolute
+ * as it was typed (it could not say which file it was for), and where the
+ * paper's folder is not spelled as this system takes it for one.
  */
 export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
-  return withheld(judge(call, place), call.plan !== true && isAbsoluteAsTyped(call.typed, place.sep));
+  const verdict = judge(call, place);
+  if (verdict.decision !== 'allow') return verdict;
+  return call.plan !== true && isAbsoluteAsTyped(call.typed, place.sep) && namesPaperFolder(call.target, place) ? verdict : NONE;
 }
 
 /** What the call gets by its path and its caller. */
@@ -243,7 +242,7 @@ function judge(call: GuardCall, place: GuardPlace): GuardVerdict {
   if ([call.target, call.entry, call.given].every((p) => inPaper(p) === null)) return NONE;
   if (work?.file !== WORK_ANSWERS) return deny(REASON.paper);
   // The engine asks the user from a work folder of the paper as a whole only, so no section's is approved.
-  const approved = call.caller === 'main' && call.tool === 'write' && call.ownFile && work.sectionFolder === null && namesPaperFolder(call.target, place);
+  const approved = call.caller === 'main' && call.tool === 'write' && call.ownFile && work.sectionFolder === null;
   return approved ? allow(REASON.answers) : NONE;
 }
 
@@ -275,7 +274,7 @@ const noArgs = (args: string[]): boolean => args.length === 0;
  * (bin/lib/actions/resolve.ts). A line that names any other verb or shape is
  * not one the engine wrote, and approves nothing.
  */
-const RUN_SHAPES: Readonly<Record<string, (args: string[]) => boolean>> = {
+const RUN_SHAPES: Readonly<Record<RunVerb, (args: string[]) => boolean>> = {
   verify: (a) => a.length === 1 && SECTION_NUMBER.test(a[0]!),
   compile: noArgs,
   done: noArgs,
@@ -287,10 +286,11 @@ const RUN_SHAPES: Readonly<Record<string, (args: string[]) => boolean>> = {
 
 /**
  * The engine step a line of ACTIONS.log (bin/lib/actions/trace.ts) says was
- * handed to this loop: an `issued` line of a `run` action, in the shape the
- * engine gives one, written inside Claude Code. Null for anything else.
+ * handed to this loop, as the words after the engine command: an `issued` line
+ * of a `run` action, in the shape the engine gives one, written inside Claude
+ * Code. Null for anything else.
  */
-export function issuedStep(line: string): { verb: string; args: string[] } | null {
+export function issuedStep(line: string): string | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
@@ -302,16 +302,15 @@ export function issuedStep(line: string): { verb: string; args: string[] } | nul
   if (event !== 'issued' || tier !== 1 || type !== 'run') return null;
   if (typeof verb !== 'string' || !Object.hasOwn(RUN_SHAPES, verb)) return null;
   if (!Array.isArray(args) || !args.every((a): a is string => typeof a === 'string')) return null;
-  return RUN_SHAPES[verb]!(args) ? { verb, args } : null;
+  return RUN_SHAPES[verb as RunVerb](args) ? [verb, ...args].join(' ') : null;
 }
 
 /** Whether `words`, after the engine command, is a command of the loop that is approved whatever the paper's log says. */
 function isLoopCommand(words: string): boolean {
   if (words === 'next --json' || words === 'status') return true;
-  const id = /^submit ([^ ]+)$/.exec(words)?.[1];
-  if (id !== undefined) return isActionId(id);
-  const ref = /^gate answer ([^ ]+)$/.exec(words)?.[1];
-  return ref !== undefined && GATE_REF.test(ref);
+  // Split at single spaces, so an extra space is a word of its own and fits no shape.
+  const [verb, ...args] = words.split(' ');
+  return (verb === 'submit' || verb === 'gate') && RUN_SHAPES[verb](args);
 }
 
 /**
@@ -324,15 +323,14 @@ export function decideBash(
   call: Extract<GuardInput, { kind: 'bash' }>,
   pluginRoot: string | undefined,
   sep: string,
-  justIssued: () => { verb: string; args: string[] } | null,
+  justIssued: () => string | null,
 ): GuardVerdict {
   if (call.caller !== 'main' || call.plan || call.command === null) return NONE;
   const start = engineCommandStart(pluginRoot, sep);
   if (start === null || !call.command.startsWith(start)) return NONE;
   const words = call.command.slice(start.length);
   if (isLoopCommand(words)) return allow(REASON.loop);
-  const step = justIssued();
-  return step !== null && words === [step.verb, ...step.args].join(' ') ? allow(REASON.step) : NONE;
+  return justIssued() === words ? allow(REASON.step) : NONE;
 }
 
 /** The strictest of several answers: a denial wins, then no answer, then an allow. */
@@ -408,7 +406,7 @@ export function guardPlace(): GuardPlace {
     // Windows with LOCALAPPDATA unset: pensmith cannot find the folder either, so nothing is kept there.
     sessions = null;
   }
-  return { sep: path.sep, sessionsDir: resolveFolder(sessions), foldsCase: process.platform === 'win32' || process.platform === 'darwin' };
+  return { sep: path.sep, sessionsDir: resolveFolder(sessions), foldsCase: systemFoldsCase() };
 }
 
 /** One hook input, read as far as the guard needs it. */

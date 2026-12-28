@@ -24,18 +24,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUN_VERBS, type RunVerb } from '../../bin/lib/actions/resolve.js';
 import { EnvelopeSchema } from '../../bin/lib/actions/types.js';
-import { actionId } from '../../bin/lib/paths.js';
+import { actionId, paperActionsLog } from '../../bin/lib/paths.js';
 import { claudeCodeClis } from '../lib/cli-env.js';
 import { runToolHook, toolDecision, type HookRun } from '../lib/hook.js';
 import { hookPayload, type HookPayload } from '../lib/hook-payload.js';
 import { makePipe, POSIX } from '../lib/named-pipe.js';
 import { JOURNEY, paper } from '../lib/paper-stages.js';
-import { allowedRules, ruleTakesArguments, ruleWords } from '../lib/skill.js';
+import { allowedRules, PLUGIN_ROOT_VARIABLE, ruleTakesArguments, ruleWords, SKILL_COMMAND } from '../lib/skill.js';
 
 const GUARD = { built: 'dist/guard.mjs' };
 const PLUGIN_ROOT = fileURLToPath(new URL('../../plugin', import.meta.url)).replace(/[\\/]+$/, '');
 /** The engine command as the skill spells it, with the plugin's folder put in. */
-const engine = (root: string = PLUGIN_ROOT): string => `node "${root}/dist/pensmith.mjs"`;
+const engine = (root: string = PLUGIN_ROOT): string => SKILL_COMMAND.replace(PLUGIN_ROOT_VARIABLE, () => root);
 const SUBMIT_ID = actionId('section-drafter', '01-intro', 'a1b2c3d4');
 const REF = 'export-0123456789ab';
 const SILENT = { status: 0, stdout: '', stderr: '' };
@@ -57,6 +57,12 @@ function answer(project: string, command: string, payload: HookPayload = bashCal
   const { decision } = toolDecision(run(payload));
   assert.notEqual(decision, 'deny', `a Bash command is never refused: ${command}`);
   return decision === 'allow' ? 'allow' : 'none';
+}
+
+/** The guard prints nothing for this input: no decision, no block, no error. */
+function silent(input: HookPayload | string, what: string, root: string | null = PLUGIN_ROOT): void {
+  const res = run(input, root);
+  assert.deepEqual({ status: res.status, stdout: res.stdout, stderr: res.stderr }, SILENT, what);
 }
 
 const approved = (project: string, command: string): void => assert.equal(answer(project, command), 'allow', command);
@@ -159,15 +165,11 @@ test('the approval is the main session\'s alone, and none is given in plan mode'
 
 test('the plugin\'s folder comes from the hook\'s own environment, and without it nothing is approved', () => {
   const project = emptyProject();
-  const silent = (command: string, root: string | null, what: string): void => {
-    const res = run(bashCall(project, command), root);
-    assert.deepEqual({ status: res.status, stdout: res.stdout, stderr: res.stderr }, SILENT, what);
-  };
-  silent(`${engine()} next --json`, null, 'the variable is not set');
-  silent('node "/dist/pensmith.mjs" next --json', '', 'the variable is empty');
-  silent('node "plugin/dist/pensmith.mjs" next --json', 'plugin', 'a relative folder');
+  silent(bashCall(project, `${engine()} next --json`), 'the variable is not set', null);
+  silent(bashCall(project, 'node "/dist/pensmith.mjs" next --json'), 'the variable is empty', '');
+  silent(bashCall(project, 'node "plugin/dist/pensmith.mjs" next --json'), 'a relative folder', 'plugin');
   // A folder a shell reads something into, inside the quotes the command puts it in.
-  for (const root of ['/tmp/$(id)', '/tmp/`id`', '/tmp/$HOME', '/tmp/a"b', '/tmp/a\nb', '/tmp/a\\$b']) silent(`${engine(root)} next --json`, root, root);
+  for (const root of ['/tmp/$(id)', '/tmp/`id`', '/tmp/$HOME', '/tmp/a"b', '/tmp/a\nb', '/tmp/a\\$b']) silent(bashCall(project, `${engine(root)} next --json`), root, root);
   // Another install's folder approves its own command and not this one's.
   const other = emptyProject();
   assert.equal(toolDecision(run(bashCall(project, `${engine(other)} next --json`), other)).decision, 'allow');
@@ -182,12 +184,10 @@ test('the plugin\'s folder comes from the hook\'s own environment, and without i
 const issuedRun = (verb: unknown, args: unknown, over: Record<string, unknown> = {}): string =>
   `${JSON.stringify({ time: '2026-12-28T09:30:00.000Z', event: 'issued', tier: 1, key_in_env: false, type: 'run', verb, args, section: null, ...over })}\n`;
 
-const logOf = (project: string): string => path.join(project, '.paper', 'ACTIONS.log');
-
 /** A paper whose log holds `lines`. */
 function paperWithLog(lines: string): string {
   const project = paper();
-  writeFileSync(logOf(project), lines);
+  writeFileSync(paperActionsLog(project), lines);
   return project;
 }
 
@@ -243,7 +243,7 @@ test('a line of the log approves only a step of a shape the engine issues', () =
   ];
   const project = paper();
   for (const [verb, args] of lines) {
-    writeFileSync(logOf(project), issuedRun(verb, args));
+    writeFileSync(paperActionsLog(project), issuedRun(verb, args));
     const step = [String(verb), ...(Array.isArray(args) ? args.map(String) : [])].join(' ');
     leftAlone(project, `${engine()} ${step}`);
     leftAlone(project, `${engine()} ${step} `);
@@ -291,7 +291,7 @@ test('a log that cannot be trusted or read approves nothing', POSIX, () => {
   const elsewhere = path.join(emptyProject(), 'log');
   writeFileSync(elsewhere, step);
   const project = paperWithLog(step);
-  const log = logOf(project);
+  const log = paperActionsLog(project);
   const replaced = (what: string, make: () => void): void => {
     rmSync(log, { recursive: true, force: true });
     make();
@@ -359,10 +359,6 @@ test('a Bash call the guard cannot read is left alone, even where it names .pape
   const project = paper();
   const recorded = bashCall(project, `cat "${project}/.paper/OUTLINE.md"`);
   const raw = JSON.stringify(recorded);
-  const silent = (input: string, what: string): void => {
-    const res = run(input);
-    assert.deepEqual({ status: res.status, stdout: res.stdout, stderr: res.stderr }, SILENT, what);
-  };
   // synthetic: cut off, without an event or a command, and with a command that is not text.
   silent(raw, 'a command that writes nowhere the engine knows');
   silent(raw.slice(0, -20), 'a cut-off call');

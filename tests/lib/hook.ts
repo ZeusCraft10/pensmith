@@ -62,14 +62,14 @@ export type HookScript = { built: string } | { source: string };
  * Code sets for a plugin's hook; without it the variable is not set, whatever
  * the shell this test runs from holds.
  */
-export function runToolHook(script: HookScript, stdin: string, opts: { cwd?: string; pluginRoot?: string; timeoutMs?: number } = {}): HookRun {
+export function runToolHook(script: HookScript, stdin: string, opts: { cwd?: string; pluginRoot?: string } = {}): HookRun {
   const args = 'built' in script
     ? [builtPluginFile(PLUGIN_DIR, script.built)]
     : ['--import', TSX_LOADER, join(HOOKS_DIR, script.source)];
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env['CLAUDE_PLUGIN_ROOT'];
   if (opts.pluginRoot !== undefined) env['CLAUDE_PLUGIN_ROOT'] = opts.pluginRoot;
-  return spawnNode(args, opts.cwd ?? tmpdir(), stdin, env, opts.timeoutMs);
+  return spawnNode(args, opts.cwd ?? tmpdir(), stdin, env);
 }
 
 /** What a PreToolUse hook answered: `none` when it left the call to Claude Code's own permissions. */

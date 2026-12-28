@@ -112,7 +112,7 @@ const ACTIONS_LOG_MAX = 4 * 1024 * 1024;
  * folder, is too large, cannot be read, or does not end with a whole line that
  * issued a step.
  */
-function lastIssuedStep(cwd: string | null): ReturnType<typeof issuedStep> {
+function lastIssuedStep(cwd: string | null): string | null {
   if (cwd === null || !isAbsoluteAsTyped(cwd, path.sep)) return null;
   try {
     const root = findPaperRoot(cwd);
@@ -131,8 +131,8 @@ function lastIssuedStep(cwd: string | null): ReturnType<typeof issuedStep> {
 
 /**
  * Whether the input's text names the Bash tool: all there is to go by when it
- * cannot be read as JSON, or when checking it failed. Inside a JSON string the
- * quotes are escaped, so a file's content cannot look like this.
+ * cannot be read as JSON. Inside a JSON string the quotes are escaped, so a
+ * file's content cannot look like this.
  */
 const mayBeBash = (raw: string): boolean => /"tool_name"\s*:\s*"Bash"/.test(raw);
 
