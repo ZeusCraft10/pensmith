@@ -30,6 +30,13 @@ test('a quotation reversed by an elided or bracketed word is not found, and the 
   }
 });
 
+test('a bracket at the edge does not reach across a number for a watched word, nor pass over one', () => {
+  const source = 'In the second arm not 12 patients improved on the treatment.';
+  for (const quote of ['[All] patients improved on the treatment', '[Not all] patients improved on the treatment']) {
+    assert.equal(matchQuote(quote, source).found, false, quote);
+  }
+});
+
 test('faithful quotations with an ellipsis or a bracket are found, but for those listed', () => {
   assert.ok(FAITHFUL.length >= 60, `${FAITHFUL.length} faithful quotations`);
   const refused = FAITHFUL.filter(([, source, quote]) => !matchQuote(quote, source).found).map(([label]) => label);

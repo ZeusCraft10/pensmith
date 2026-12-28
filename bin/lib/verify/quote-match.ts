@@ -872,7 +872,9 @@ function edgeFits(src: QuoteSource, at: number, dir: -1 | 1, held: Watched, refu
   let t = at;
   // Whether a number lies between the quoted words and the token reached.
   let numberBetween = false;
+  // The nearest negation or reversing word there, and whether a number lies before it.
   let reverser: string | undefined;
+  let pastNumber = false;
   let degree = false;
   for (let k = 0; k < MAX_BRACKET_WORDS; k += 1) {
     const next = t + dir;
@@ -880,17 +882,18 @@ function edgeFits(src: QuoteSource, at: number, dir: -1 | 1, held: Watched, refu
     const [a, b] = dir < 0 ? [tokens[next]!, tokens[t]!] : [tokens[t]!, tokens[next]!];
     if (CLAUSE_MARK.test(src.text.slice(a.end, b.start))) break;
     t = next;
-    if (reverser === undefined) {
-      if (isReverser(tokens, t, src.text) && !numberBetween) reverser = reverserText(tokens, t, src.text);
-      else if (/\p{N}/u.test(tokens[t]!.key)) numberBetween = true;
+    if (reverser === undefined && isReverser(tokens, t, src.text)) {
+      reverser = reverserText(tokens, t, src.text);
+      pastNumber = numberBetween;
     }
+    if (/\p{N}/u.test(tokens[t]!.key)) numberBetween = true;
     if (DEGREES.has(tokens[t]!.key)) degree = true;
   }
   const [from, to] = dir < 0 ? [t, at] : [at + 1, t + 1];
   const pair = opposites(held, watched(tokens, from, to, src.text));
   const why = pair ? opposed(pair)
     : held.reversers.length === 0 && reverser !== undefined ? `the bracket would stand in for "${reverser}"`
-    : held.reversers.length > 0 && reverser === undefined
+    : held.reversers.length > 0 && (reverser === undefined || pastNumber)
       ? `the bracket holds "${held.reversers[0]}", which the source words beside the quotation do not`
     : held.degrees.length > 0 && !degree
       ? `the bracket holds "${held.degrees[0]}", which the source words beside the quotation do not`
