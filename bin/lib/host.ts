@@ -5,9 +5,9 @@
 // that reads Claude Code's variables to tell, and it words the refusal a step
 // gives there in place of a model call.
 
-import { existsSync } from 'node:fs';
+import { readRegularFileOrNullSync } from './atomic-write.js';
 import { EXIT_REFUSED } from './exit-codes.js';
-import { pensmithSessionRecord } from './paths.js';
+import { isSessionId, pensmithSessionRecord } from './paths.js';
 
 /**
  * The variables that each say Claude Code started this process: CLAUDECODE is
@@ -50,20 +50,72 @@ export function typedByUser(flag: boolean): boolean {
  */
 export function claudeSessionId(): string | null {
   const id = process.env['CLAUDE_CODE_SESSION_ID'];
-  return insideClaudeCode() && id !== undefined && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id) ? id : null;
+  return insideClaudeCode() && isSessionId(id) ? id : null;
 }
 
 /**
- * Whether pensmith's hooks are running in this Claude Code session: the
- * session's start hook is to keep a record named by the session's id, which
- * only it writes. No hook writes that record yet, so inside Claude Code this
- * is false today. With no record (hooks turned off, a bare session, a plugin
- * from before the hooks kept one) nothing can vouch that an answer came from
- * the user's own dialog.
+ * What pensmith's hooks keep about one Claude Code session, in the file
+ * pensmithSessionRecord() names. Only the hooks write it
+ * (hooks/session-record.ts); the engine reads it here and never writes it.
+ * A record may hold keys this version does not know: a writer keeps them.
  */
-export function hooksRunning(): boolean {
+export interface SessionRecord {
+  $schemaVersion: 1;
+  /** The session's id, which is also the file's name. */
+  session_id: string;
+  /** The hooks keep this record: they are running in the session. */
+  hooks: true;
+  /**
+   * Whether the plugin that started the session has a hook that records the
+   * user's answers in the question dialog. No version has one yet.
+   */
+  dialog_capture: boolean;
+  /** Whether the user typed `--yolo` in this session. No hook sets it yet. */
+  yolo: boolean;
+  [key: string]: unknown;
+}
+
+/**
+ * The record of the session `id`, or null when there is none that can be
+ * believed: no file; a link, a pipe or a folder in its place (none is
+ * followed or waited on); text that is not a record; a record of another
+ * session or of a version this one does not know. Never throws.
+ */
+export function readSessionRecord(id: string): SessionRecord | null {
+  let text: string | null;
+  try {
+    text = readRegularFileOrNullSync(pensmithSessionRecord(id));
+  } catch {
+    // Not a session id, or no data folder to look in (Windows without LOCALAPPDATA).
+    return null;
+  }
+  if (text === null) return null;
+  try {
+    const value: unknown = JSON.parse(text);
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+    const record = value as Record<string, unknown>;
+    if (record['$schemaVersion'] !== 1 || record['session_id'] !== id || record['hooks'] !== true) return null;
+    return { ...record, $schemaVersion: 1, session_id: id, hooks: true, dialog_capture: record['dialog_capture'] === true, yolo: record['yolo'] === true };
+  } catch {
+    return null;
+  }
+}
+
+/** The record of the session that started this process, or null. */
+function thisSessionRecord(): SessionRecord | null {
   const id = claudeSessionId();
-  return id !== null && existsSync(pensmithSessionRecord(id));
+  return id === null ? null : readSessionRecord(id);
+}
+
+/**
+ * Whether a hook of this session records the user's answers in the question
+ * dialog, which is what a gate goes by (gates.ts). Running hooks are not
+ * enough, so a record alone does not say yes: with no hook that records an
+ * answer, a gate held for the dialog could be answered by nobody. False with
+ * the hooks turned off, in a bare session, and outside Claude Code.
+ */
+export function dialogCaptureRunning(): boolean {
+  return thisSessionRecord()?.dialog_capture === true;
 }
 
 /** Why a step that would ask a model does not, inside Claude Code: the first sentence of each such refusal. */

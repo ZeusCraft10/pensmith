@@ -58,8 +58,6 @@ import {
   readActionRecord,
   recordFile,
   sameRequest,
-  scopeRecords,
-  sectionScopeFolders,
   workDir,
   type ActionRecord,
 } from './records.js';
@@ -72,17 +70,6 @@ const randomHex = (bytes: number): string => randomBytes(bytes).toString('hex');
 
 /** A nonce for one attempt of one action. */
 export const newNonce = (): string => randomHex(16);
-
-/** Every record of the paper, of every scope: the paper's own, then each section's. */
-export function allActionRecords(paperRoot: string): ActionRecord[] {
-  return [null, ...sectionScopeFolders(paperRoot)].flatMap((folder) => scopeRecords(paperRoot, folder));
-}
-
-/** Oldest first, by when each was issued; two issued at the same moment by their ids. */
-export const byIssue = (a: ActionRecord, b: ActionRecord): number => a.issued_at.localeCompare(b.issued_at) || a.id.localeCompare(b.id);
-
-/** The records of the actions that are open, in the order they were issued. */
-export const openActionRecords = (paperRoot: string): ActionRecord[] => allActionRecords(paperRoot).filter((r) => r.status === 'open').sort(byIssue);
 
 export function writeActionRecord(paperRoot: string, record: ActionRecord): Promise<ActionRecord> {
   return writeJsonRecord(recordFile(paperRoot, record), ActionRecordSchema, record);

@@ -58,13 +58,13 @@ export type HookScript = { built: string } | { source: string };
 /**
  * Run a tool hook with `stdin`, the hook input as Claude Code gives it. The
  * process starts in `cwd` (a folder that has nothing to do with the call,
- * unless the test gives one).
+ * unless the test gives one); `env` adds further variables.
  */
-export function runToolHook(script: HookScript, stdin: string, opts: { cwd?: string } = {}): HookRun {
+export function runToolHook(script: HookScript, stdin: string, opts: { cwd?: string; env?: Record<string, string> } = {}): HookRun {
   const args = 'built' in script
     ? [builtPluginFile(PLUGIN_DIR, script.built)]
     : ['--import', TSX_LOADER, join(HOOKS_DIR, script.source)];
-  return spawnNode(args, opts.cwd ?? tmpdir(), stdin, process.env);
+  return spawnNode(args, opts.cwd ?? tmpdir(), stdin, { ...process.env, ...opts.env });
 }
 
 /** What a PreToolUse hook answered: `none` when it left the call to Claude Code's own permissions. */

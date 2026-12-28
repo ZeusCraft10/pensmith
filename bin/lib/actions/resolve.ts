@@ -87,12 +87,12 @@ import { deepEqual } from '../deep-equal.js';
 import { gateAppliesNow } from '../gate-binding.js';
 import { gateStep, insideCapture, listGates, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, insideClaudeCode } from '../host.js';
-import { checkTable, tableKind, type TableProblemKind } from '../outline-gate.js';
+import { checkTable, type TableProblemKind } from '../outline-gate.js';
 import { intakeStage } from '../intake-stage.js';
-import { lastCheckedOutline, readOutline, type OutlineRead } from '../outline-read.js';
-import { paperDir, paperOutlineFile, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
+import { lastCheckedOutline, readOutline, tableKind, unapprovedTableRead, type OutlineRead } from '../outline-read.js';
+import { paperDir, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
 import { MODEL_ROLES, modelRoleOf, researchStep } from '../research-store.js';
-import { decisionFlags, readSectionDraft, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
+import { decisionFlags, PAST_OUTLINE, readSectionDraft, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
 import { resolveSectionSlug } from '../section-slug.js';
 import type { Ux02Verb } from '../verbs.js';
 import { attentionStop, continueOn, inTerminal, retry, sectionWords, whereAmI, workWhere } from './attention.js';
@@ -106,11 +106,11 @@ import {
   guardRefusesWork,
   hasOpenAction,
   issueAgentAction,
+  lastRecord,
   openActionRecords,
   outputFile,
   recordFile,
   requestOf,
-  scopeRecords,
   type ActionRecord,
 } from './store.js';
 import type { Action, GateAction, RunAction, StopAction, UserCan } from './types.js';
@@ -337,11 +337,6 @@ function outlineSection(paperRoot: string, n: number, outline: Outline = lastChe
   return slug === null ? null : { n, slug, folder: sectionFolderName(n, slug, paperRoot) };
 }
 
-/** The record last issued for `role` in one scope (a section's folder, or null), or null. */
-function lastRecord(paperRoot: string, role: RoleName, folder: string | null): ActionRecord | null {
-  return scopeRecords(paperRoot, folder).filter((r) => r.role === role).sort(byIssue).at(-1) ?? null;
-}
-
 /**
  * A role's record the resolver can hand on: one of a role this version has,
  * for a section the outline (the paper's as it is, unless `outline` gives
@@ -566,22 +561,12 @@ function tableStep(paperRoot: string, decision: RouterDecision | null, read: Out
   };
 }
 
-/**
- * Inside Claude Code, the step for a table of sections that no one has
- * approved, which no step past the outline goes on from: one in OUTLINE.md
- * with no OUTLINE.json beside it. Null in a terminal, which takes such a
- * table in as it always has, and for any paper whose outline is in order.
- */
+/** Inside Claude Code, the step for a table of sections that no one has approved (unapprovedTableRead); else null. */
 function unapprovedTable(paperRoot: string): Resolved | null {
-  // OUTLINE.md is read as the list only where there is no OUTLINE.json, so with one there is no table to hold back. Every step that
-  // comes here has read the outline already, and been refused a link out of .paper/ in it.
-  if (!insideClaudeCode() || existsSync(paperOutlineFile(paperRoot))) return null;
-  const read = readOutline(paperRoot);
-  return tableKind(read) === 'new' ? tableStep(paperRoot, null, read) : null;
+  // Every step that comes here has read the outline already, and been refused a link out of .paper/ in it.
+  const read = unapprovedTableRead(paperRoot);
+  return read === null ? null : tableStep(paperRoot, null, read);
 }
-
-/** The router's steps that go on from the outline, which an outline not yet approved holds back. */
-const PAST_OUTLINE: ReadonlySet<RouterDecision['verb']> = new Set(['plan', 'write', 'verify', 'compile', 'done']);
 
 /**
  * The action for the router's `decision` about the paper at `paperRoot`.

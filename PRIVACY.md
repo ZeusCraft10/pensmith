@@ -3,7 +3,10 @@
 Pensmith is local-only software. There is no pensmith server, no account, and
 no telemetry: no usage analytics, crash reports or remote logging. Your paper
 lives in the `.paper/` folder of your project; the shared library index and
-logs live in your user data folder.
+logs live in your user data folder. With the Claude Code plugin enabled, its
+session-start hook also writes one small file per session there, in `sessions/`
+(the session's id and what pensmith's hooks know about the session), in every
+project, and removes it a week after it was last written.
 
 What does leave your machine is listed below: requests to scholarly
 registries, to the model provider you configure, and to the optional checks
