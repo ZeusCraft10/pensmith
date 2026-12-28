@@ -111,11 +111,14 @@ async function beforeTheDialog(input: Input, sessionId: string, toolUseId: strin
     return deny(`no question with this reference is waiting to be asked in this session. ${ASK_PENSMITH}`);
   }
   if (!isIssued(asked, record.issued)) return deny(`this is not the question pensmith issued: the words, the labels or the descriptions differ. ${ASK_PENSMITH}`);
+  // A mode outside the list is kept as none: the check after the dialog fails either
+  // way, and a value of any length would make a record the reader refuses.
+  const mode = input.permission_mode;
   const noted = {
     tool_use_id: toolUseId,
     ref,
     question_sha256: questionSha256(record.issued),
-    mode: typeof input.permission_mode === 'string' ? input.permission_mode : '',
+    mode: typeof mode === 'string' && WAITS_FOR_THE_USER.includes(mode) ? mode : '',
   };
   try {
     await mergeSessionRecord(sessionId, (r) => ({

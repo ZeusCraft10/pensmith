@@ -165,6 +165,8 @@ test('nothing is recorded for no answers, an answer that is no label, several la
   // Built from the recording: another session's id.
   nothing('another session', waiting(), `${POST}.ui.json`, (p) => ({ ...p, session_id: 'b1b2c3d4-0000-4000-8000-123456789abc' }));
   nothing('another call\'s id', waiting(), `${POST}.ui.json`, (p) => ({ ...p, tool_use_id: 'toolu_other' }));
+  // The main session's call was noted; a subagent's result for it is not the user's answer to that call.
+  nothing('a subagent\'s result', waiting(), `${POST}.ui.json`, (p) => ({ ...p, agent_id: 'a1', agent_type: 'general-purpose' }));
 
   const multi = recordedQuestion('pretooluse-askuserquestion-multiselect.ui.json');
   const m = waiting(multi);
@@ -226,6 +228,15 @@ test('the record stays small however often the user is asked, and keeps what oth
   assert.ok((record.asked?.length ?? 0) <= 8, JSON.stringify(record.asked?.length));
   assert.deepEqual([record['yolo'], record['note']], [true, 'kept']);
   assert.ok(statSync(k.session.record).size < 64 * 1024);
+});
+
+test('a permission mode of any length leaves the record small and readable, and no answer is taken for that call', () => {
+  const k = waiting();
+  assert.equal(toolDecision(feed(`${PRE}.ui.json`, k, (p) => ({ ...p, permission_mode: 'x'.repeat(400_000) }))).decision, 'none');
+  // The record's reader takes 256 KiB at most and reads a larger file as no record.
+  assert.ok(statSync(k.session.record).size < 64 * 1024, `${statSync(k.session.record).size} bytes`);
+  feed(`${POST}.ui.json`, k);
+  assert.deepEqual(answersOf(k.session), []);
 });
 
 test('input that is no call of the dialog is left alone', () => {
