@@ -852,9 +852,8 @@ test('a first description short in characters and long in lines is cut to 8 line
   // All of them are in the text shown before the question.
   const shown = readFileSync(gate.show[0]!, 'utf8');
   for (const title of titles) assert.ok(shown.includes(title), title);
-  const twelve = titles;
   // The engine counts lines the way this test does.
-  assert.deepEqual(wrappedLines(twelve.join(' ')), wrappedBy69(twelve.join(' ')));
+  assert.deepEqual(wrappedLines(titles.join(' ')), wrappedBy69(titles.join(' ')));
   assert.deepEqual(wrappedLines(`${'y'.repeat(150)} z\n\nend`), wrappedBy69(`${'y'.repeat(150)} z\n\nend`));
 });
 

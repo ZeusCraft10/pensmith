@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { initState } from '../../bin/lib/state.js';
 import { answered, ask, capture, type Question } from '../lib/dialog.js';
 import { hookPayload, type HookPayload } from '../lib/hook-payload.js';
 import { toolDecision } from '../lib/hook.js';
@@ -247,12 +248,12 @@ test('input that is no call of the dialog is left alone', () => {
   }
 });
 
-test('a session standing in a linked folder is asked about the paper the link leads into, the one the engine works on from there', { skip: process.platform === 'win32' }, () => {
+test('a session standing in a linked folder is asked about the paper the link leads into, the one the engine works on from there', { skip: process.platform === 'win32' }, async () => {
   const k = waiting();
   // Another paper, which holds no such question, with a link into the folder of the one that does.
   const around = mkdtempSync(join(tmpdir(), 'pensmith-around-'));
   mkdirSync(join(around, '.paper'));
-  writeFileSync(join(around, '.paper', 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'around', createdAt: new Date().toISOString(), sections: [] }));
+  await initState(around, { paperId: 'around' });
   mkdirSync(join(k.project, 'notes'));
   const link = join(around, 'link');
   symlinkSync(join(k.project, 'notes'), link);

@@ -172,13 +172,29 @@ function fitsFirst(text: string): boolean {
  * cap hold for a gate added later.
  */
 function cutToFirst(text: string): string {
-  let out = text;
-  for (let cap = Math.min(text.length, QUESTION_CAPS.firstDescription); !fitsFirst(out); cap--) out = cut(text, cap);
+  let cap = Math.min(text.length, QUESTION_CAPS.firstDescription);
+  let out = cut(text, cap);
+  while (!fitsFirst(out)) out = cut(text, --cap);
   return out;
 }
 
 /** `text` with a full stop, unless it already ends a sentence: what follows it is not read as part of it. */
 const sentence = (text: string): string => (/[.!?…]$/.test(text) ? text : `${text}.`);
+
+/** `facts` on one line, each ending as a sentence: no line break parts one from the next. */
+const paragraph = (facts: readonly string[]): string => facts.map(sentence).join(' ');
+
+/**
+ * `render(n)`, or `render` of the largest smaller count whose text fits a
+ * first description; when not even `render(0)` fits, that text cut.
+ */
+function fitMost(n: number, render: (shown: number) => string): string {
+  for (let shown = n; shown >= 0; shown--) {
+    const text = render(shown);
+    if (fitsFirst(text)) return text;
+  }
+  return cutToFirst(render(0));
+}
 
 /**
  * `entries` numbered and joined as a first description: as many of them, from
@@ -187,13 +203,11 @@ const sentence = (text: string): string => (/[.!?…]$/.test(text) ? text : `${t
  */
 function fitNumbered(entries: readonly string[], more: (hidden: number) => string, tail?: string): string {
   const numbered = entries.map((entry, i) => `${i + 1}. ${entry}`);
-  for (let shown = numbered.length; shown >= 0; shown--) {
+  return fitMost(numbered.length, (shown) => {
     const hidden = numbered.length - shown;
     const list = [...numbered.slice(0, shown), ...(hidden > 0 ? [more(hidden)] : [])].join('; ');
-    const text = tail === undefined ? list : `${sentence(list)} ${tail}`;
-    if (fitsFirst(text)) return text;
-  }
-  return cutToFirst([more(numbered.length), ...(tail === undefined ? [] : [tail])].join(' '));
+    return tail === undefined ? list : paragraph([list, tail]);
+  });
 }
 
 /**
@@ -202,13 +216,11 @@ function fitNumbered(entries: readonly string[], more: (hidden: number) => strin
  * out.
  */
 function fitList(before: readonly string[], lead: string, items: readonly string[], more: (hidden: number) => string, after: readonly string[]): string {
-  for (let shown = items.length; shown >= 0; shown--) {
+  return fitMost(items.length, (shown) => {
     const hidden = items.length - shown;
     const list = `${lead}${items.slice(0, shown).join(', ')}${hidden > 0 ? `${shown > 0 ? ', ' : ''}${more(hidden)}` : ''}`;
-    const text = [...before, sentence(list), ...after].join(' ');
-    if (fitsFirst(text)) return text;
-  }
-  return cutToFirst([...before, ...after].join(' '));
+    return paragraph([...before, list, ...after]);
+  });
 }
 
 /** The text of a file shown before a question: the fixed first line, then `lines`. */
@@ -386,7 +398,7 @@ function candidatesQuestion(record: GateRecord): BuiltQuestion | null {
         // The two counts and the recommended ids.
         description: recommended.length > 0
           ? fitList([counts], 'Recommended: ', recommended.map(fact), (hidden) => `and ${hidden} more (${IN_THE_TEXT_SHOWN})`, [typing])
-          : [counts, 'Keeping the recommended ones keeps none.', typing].join(' '),
+          : paragraph([counts, 'Keeping the recommended ones keeps none.', typing]),
       },
       { label: keepAll, description: 'Keep every source that was found.' },
       { label: keepNone, description: 'Keep none of them. Nothing is added to the library.' },
@@ -420,7 +432,7 @@ function repairQuestion(record: GateRecord): BuiltQuestion | null {
       {
         label: apply,
         // The old key and the new.
-        description: [`Old key: ${fact(flagged) || '(not recorded)'}`, `New key: ${replacement ? fact(replacement) : 'none (the citation is removed)'}`].map(sentence).join(' '),
+        description: paragraph([`Old key: ${fact(flagged) || '(not recorded)'}`, `New key: ${replacement ? fact(replacement) : 'none (the citation is removed)'}`]),
       },
       { label: reject, description: 'Leave the draft as it is.' },
     ],
@@ -472,7 +484,7 @@ function exportQuestion(record: GateRecord): BuiltQuestion | null {
     'Export the paper now?',
     record.ref,
     [
-      { label: doExport, description: facts.join(' ') },
+      { label: doExport, description: paragraph(facts) },
       { label: notYet, description: 'Export nothing now. The compiled draft stays as it is.' },
     ],
     shownText([
@@ -530,11 +542,11 @@ export function gptzeroConsentQuestion(facts: { ref: string; words: number }): B
     [
       {
         label: 'Do not send',
-        description: [
+        description: paragraph([
           'Nothing leaves this computer, and no score is shown.',
           `Sending would give the compiled draft, about ${words} words, to GPTZero (api.gptzero.me), a service outside this computer.`,
           'The score is shown to you only. It is never put in the paper.',
-        ].join(' '),
+        ]),
       },
       { label: 'Send', description: 'Send the text to GPTZero once and show the score it gives.' },
     ],
@@ -556,11 +568,11 @@ export function ackQuestion(facts: { ref: string; section: number; key: string; 
     [
       {
         label: 'Do not keep it',
-        description: [
-          sentence(`Citation key: ${fact(facts.key)}`),
+        description: paragraph([
+          `Citation key: ${fact(facts.key)}`,
           `The work was retracted. Its notice is ${IN_THE_TEXT_SHOWN}.`,
           'Only a reason you type keeps it. Neither option does.',
-        ].join(' '),
+        ]),
       },
       { label: 'Ask me later', description: 'Decide later. The section stays blocked until then.' },
     ],

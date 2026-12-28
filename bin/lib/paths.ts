@@ -584,6 +584,7 @@ export function paperOfHookFolder(cwd: unknown): string | null {
   if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return null;
   let real: string;
   try {
+    // Not realPathStrict: it collapses `..` as text first, and a `..` after a link goes elsewhere on disk.
     real = realpathSync.native(cwd);
   } catch {
     return null;
