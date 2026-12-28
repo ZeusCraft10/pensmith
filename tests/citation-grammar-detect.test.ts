@@ -768,3 +768,10 @@ test('a pasted entry with a no-break space is read as the one with a space', () 
     assert.deepEqual(raws(md).map(([, raw]) => raw), plain, JSON.stringify(md));
   }
 });
+
+test('a numbered goal is no author and page, under mla or right after a quotation', () => {
+  for (const md of ['Climate action is one of the seventeen (Goal 13).', 'States must “take urgent action” (Goal 13).']) {
+    for (const style of ['mla', 'apa']) assert.deepEqual(findRawCitations(md, undefined, { style }), [], `${style}: ${md}`);
+  }
+  assert.equal(findRawCitations('States must “take urgent action” (Smith 13).', undefined, { style: 'mla' }).length, 1);
+});

@@ -26,8 +26,9 @@
 //
 // Inside Claude Code an answer that nothing can show was the user's is taken
 // only where a relayed one may be (gates.ts). The export is not such a
-// decision: with pensmith's hooks not running in the session, it gives a
-// stop that sends the confirmation to a terminal.
+// decision: where no hook of the session records the answers given in the
+// dialog, and the question was not handed to a session whose hook did, it
+// gives a stop that sends the confirmation to a terminal.
 //
 // A step that is a model's work comes to an agent action (roles.ts). It is
 // not issued here: issuing writes a brief and a record and can change the
@@ -37,6 +38,7 @@
 //
 //   an open action whose answer is written     → run submit <id>
 //   an open action with no answer yet          → that action again
+//   one submit could only refuse as it stands  → last, after the rest of its wave
 //   router plan n or write n, whose last
 //     action of that role failed               → stop failed, until --retry
 //   router new, nothing kept, no file          → converse (the assignment)
@@ -90,15 +92,31 @@ import { claudeSessionId, insideClaudeCode } from '../host.js';
 import { checkTable, type TableProblemKind } from '../outline-gate.js';
 import { intakeStage } from '../intake-stage.js';
 import { lastCheckedOutline, readOutline, tableKind, unapprovedTableRead, type OutlineRead } from '../outline-read.js';
-import { paperDir, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
+import { paperDir, sectionFolderName, sectionPlan, sectionVerification, workFolderNames } from '../paths.js';
 import { MODEL_ROLES, modelRoleOf, researchStep } from '../research-store.js';
-import { decisionFlags, PAST_OUTLINE, readSectionDraft, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
+import {
+  decisionFlags,
+  needsRealPlan,
+  PAST_OUTLINE,
+  readSectionState,
+  recordedSectionDecision,
+  resolveNextAction,
+  sectionHasAuthorDraft,
+  sectionVerb,
+  type DoneCode,
+  type RouterDecision,
+  type SectionStateRead,
+} from '../router.js';
+import type { PlanFrontmatter } from '../schemas/plan-frontmatter.js';
+import { buildWaveGraph, MAX_PARALLEL } from '../scheduler.js';
 import { resolveSectionSlug } from '../section-slug.js';
 import type { Ux02Verb } from '../verbs.js';
+import { loadSectionPlan } from '../write-orchestrator.js';
 import { attentionStop, continueOn, inTerminal, retry, sectionWords, whereAmI, workWhere } from './attention.js';
 import { assertAnswersCanBeTaken, converseFor, guardRefusesAnswers } from './converse.js';
 import { roleNamed, type Refusal, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
 import { questionFor } from './show.js';
+import { heldAnswer } from './submit.js';
 import {
   allActionRecords,
   answerWritten,
@@ -309,8 +327,11 @@ function workFolderRefused(role: Role, request: RoleRequest): StopAction {
 const pendingAgent = (role: RoleName, section: SectionRef | null, force: boolean, noCounter = false): PendingAgent =>
   ({ type: 'pending_agent', role, section, force, ...(noCounter ? { noCounter } : {}) });
 
+/** A record of a role this version has. */
+type RoleRecord = ActionRecord & { role: RoleName };
+
 /** The work `record` was issued for, as it is asked again: the same request, with every option it was made under. */
-function pendingFrom(record: ActionRecord & { role: RoleName }): PendingAgent {
+function pendingFrom(record: RoleRecord): PendingAgent {
   const { section, force, noCounter } = requestOf(record);
   return pendingAgent(record.role, section, force, noCounter === true);
 }
@@ -343,14 +364,14 @@ function outlineSection(paperRoot: string, n: number, outline: Outline = lastChe
  * one) still has as it was. The outline is asked for only by a record of a
  * role this version has that is for a section.
  */
-function current(paperRoot: string, record: ActionRecord, outline: () => Outline = outlineOnce(paperRoot)): (ActionRecord & { role: RoleName }) | null {
+function current(paperRoot: string, record: ActionRecord, outline: () => Outline = outlineOnce(paperRoot)): RoleRecord | null {
   if (roleNamed(record.role) === null) return null;
   if (record.section !== null && outlineSection(paperRoot, record.section.n, outline())?.folder !== record.section.folder) return null;
-  return record as ActionRecord & { role: RoleName };
+  return record as RoleRecord;
 }
 
 /** The last record of `role` in one scope (a section's folder name) when its action failed, and is still one to hand on. */
-function failedWork(paperRoot: string, role: RoleName, folder: string | null): (ActionRecord & { role: RoleName }) | null {
+function failedWork(paperRoot: string, role: RoleName, folder: string | null): RoleRecord | null {
   const last = lastRecord(paperRoot, role, folder);
   return last?.status === 'failed' ? current(paperRoot, last) : null;
 }
@@ -360,7 +381,7 @@ function failedWork(paperRoot: string, role: RoleName, folder: string | null): (
  * refused, and nothing was saved. Nothing goes on until the user asks to try
  * again. `report` is the record, which holds the problems of each answer.
  */
-function actionFailed(paperRoot: string, record: ActionRecord & { role: RoleName }): StopAction {
+function actionFailed(paperRoot: string, record: RoleRecord): StopAction {
   return {
     type: 'stop',
     reason: 'failed',
@@ -373,31 +394,55 @@ function actionFailed(paperRoot: string, record: ActionRecord & { role: RoleName
   };
 }
 
+/** The hand-in of the answer written for the open action `record`. */
+function handIn(paperRoot: string, record: RoleRecord): Resolved {
+  const folder = record.section?.folder ?? null;
+  // Where `submit` could not keep the answer, that is refused here, by name, not handed out for the hand-in
+  // to fail on again and again.
+  roleOf(record.role).assertCanKeep?.(paperRoot, record.section);
+  return afterTable(paperRoot, withoutDecision(run('submit', [record.id], `An answer to the work for a model on ${workWhere(record.section)} is written, and is handed in next.`), folder));
+}
+
+/** A model's work as the next step, held back like any section's while the user has not approved the table. */
+const give = (paperRoot: string, work: PendingAgent): Resolved => afterTable(paperRoot, withoutDecision(work, work.section?.folder ?? null));
+
 /**
- * The open agent action that comes first, as the next step: the answer to
- * hand in when it is written, or else the same work again. Null when no
- * action is open.
+ * The open agent action that comes next, as the next step. An answer that is
+ * written is handed in first, whichever open action it is for: several can be
+ * open at once (parallelWork), and their workers finish in any order. With no
+ * answer written it is the same work again, of the action issued first.
+ *
+ * An action `submit` could only refuse as it stands (heldAnswer: stuck) would
+ * be given again on every call, and nothing behind it would ever be reached.
+ * So it comes last: after the other open actions, and after the sections of
+ * its wave that are not issued yet. Then it is given as it is, for `submit` or
+ * the step itself to say what is wrong. Null when no action is open.
  */
-function openAction(paperRoot: string): Resolved | null {
+async function openAction(paperRoot: string): Promise<Resolved | null> {
   const records = openActionRecords(paperRoot);
   if (records.length === 0) return null;
-  // The outline is read once for all of them, and the records are looked at only until one is current.
+  // The outline is read once for all of them, and the records are looked at until a current one has its answer.
   const outline = outlineOnce(paperRoot);
-  let open: ReturnType<typeof current> = null;
+  let waiting: RoleRecord | null = null;
+  const stuck: RoleRecord[] = [];
   for (const record of records) {
-    open = current(paperRoot, record, outline);
-    if (open !== null) break;
+    const one = current(paperRoot, record, outline);
+    if (one === null) continue;
+    const held = heldAnswer(paperRoot, one);
+    if (held === 'written') return handIn(paperRoot, one);
+    if (held === 'stuck') stuck.push(one);
+    else waiting ??= one;
   }
-  if (open === null) return null;
-  const folder = open.section?.folder ?? null;
-  if (answerWritten(outputFile(paperRoot, open))) {
-    // A draft is kept at the section's DRAFT.md, and `submit` cannot keep it where a folder (or a link out of
-    // `.paper/`) is: that is refused here, by name, as the write of the same section refuses it, not handed out
-    // for the hand-in to fail on again and again.
-    if (open.role === 'section-drafter' && open.section) readSectionDraft(paperRoot, open.section.n, open.section.slug);
-    return afterTable(paperRoot, withoutDecision(run('submit', [open.id], `An answer to the work for a model on ${workWhere(open.section)} is written, and is handed in next.`), folder));
+  if (waiting !== null) return give(paperRoot, pendingFrom(waiting));
+  // Several stuck records of one wave have the same sections left to issue, so each wave is looked through once.
+  const scanned = new Set<string>();
+  for (const one of stuck) {
+    const [unissued] = await parallelWork(paperRoot, pendingFrom(one), scanned);
+    if (unissued !== undefined) return give(paperRoot, unissued);
   }
-  return afterTable(paperRoot, withoutDecision(pendingFrom(open), folder));
+  const answered = stuck.find((one) => answerWritten(outputFile(paperRoot, one)));
+  if (answered !== undefined) return handIn(paperRoot, answered);
+  return stuck[0] === undefined ? null : give(paperRoot, pendingFrom(stuck[0]));
 }
 
 /**
@@ -859,7 +904,7 @@ export async function resolveAction(paperRoot: string, opts: ResolveActionOption
   if (opts.request) return checkedWork(paperRoot, await targeted(paperRoot, opts.request, opts));
   const waiting = waitingDecision(paperRoot, opts.yolo === true);
   if (waiting !== null) return waiting;
-  const open = openAction(paperRoot);
+  const open = await openAction(paperRoot);
   if (open !== null) return checkedWork(paperRoot, open);
   const decision = await routerDecision(paperRoot, opts);
   return checkedWork(paperRoot, (PAST_OUTLINE.has(decision.verb) ? unapprovedTable(paperRoot) : null) ?? actionFor(paperRoot, decision));
@@ -883,6 +928,106 @@ export async function checkedWork(paperRoot: string, resolved: Resolved): Promis
   const prepared = await role.prepare(paperRoot, action);
   // The router's reason is for the work it chose, which is not what is given now.
   return prepared.ok ? resolved : { ...resolved, action: refusedWork(role, action, prepared.code), decision: null, refused: action };
+}
+
+// ---- the rest of a wave ----
+
+/** The steps of one section that models may work on side by side, the plans of a wave's sections or their drafts, by the verb of each (sectionVerb). */
+const PARALLEL_VERB: Partial<Record<RoleName, 'plan' | 'write'>> = {
+  'section-planner': 'plan',
+  'section-drafter': 'write',
+};
+
+/**
+ * The work that may be handed to other workers while `work` (the next step) is
+ * done: the same kind of step for the other sections of its wave, in the order
+ * of their numbers, at most MAX_PARALLEL with `work` itself. None unless
+ * `work` is a plan or a draft the router would come to by itself (a redo or
+ * any other request with an option of its own is of one section).
+ *
+ * The sections of one wave do not depend on each other, a planner reads only
+ * the plans of the sections its own depends on and a drafter only its own
+ * section's sources, and each writes only its own section's files: so their
+ * answers can be taken in any order. Plans and drafts are not mixed, and a
+ * step of the engine's own (verify) is never listed.
+ *
+ * A section is left out when a section it depends on is not through
+ * verification, when its next step is another one, when its last such action
+ * failed, when it has an open action of another kind (issuing over it would
+ * close that one) or one that cannot take an answer as it stands, or when the
+ * work would be refused. With waves that cannot
+ * be told (a cycle, or a `wave:` number the dependencies rule out) none is
+ * listed.
+ *
+ * A caller that asks for several works in turn may give `scanned`: a role and
+ * wave already in it are not looked through again, and none is listed.
+ */
+export async function parallelWork(paperRoot: string, work: PendingAgent, scanned?: Set<string>): Promise<PendingAgent[]> {
+  const verb = PARALLEL_VERB[work.role];
+  if (verb === undefined || work.section === null || work.force || work.noCounter === true) return [];
+  const outline = lastCheckedOutline(paperRoot);
+  if (outline === null) return [];
+  const sections = [...outline.sections].sort((a, b) => a.n - b.n);
+  const waves = await waveNumbers(paperRoot, outline);
+  const wave = waves?.get(work.section.slug);
+  if (wave === undefined || scanned?.has(`${work.role}:${wave}`)) return [];
+  scanned?.add(`${work.role}:${wave}`);
+
+  const state = (n: number, slug: string): SectionStateRead => readSectionState(sectionPlan(n, slug, paperRoot), true);
+  // Each section is judged once: the sections of a wave mostly depend on the same ones.
+  const judged = new Map<string, boolean>();
+  const through = (slug: string): boolean => {
+    let is = judged.get(slug);
+    if (is === undefined) judged.set(slug, (is = isThrough(slug)));
+    return is;
+  };
+  const isThrough = (slug: string): boolean => {
+    const s = sections.find((o) => o.slug === slug);
+    if (s === undefined) return true;
+    const r = state(s.n, s.slug);
+    if (r.status !== 'verified' && r.status !== 'failed' && r.status !== 'unverifiable') return false;
+    return recordedSectionDecision(paperRoot, { n: s.n, slug: s.slug }, r.status, r.assignedSources) === null;
+  };
+  const open = openActionRecords(paperRoot);
+
+  /** Section `s`'s work, when it can be handed out beside `work`. */
+  const peerOf = async (s: (typeof sections)[number]): Promise<PendingAgent | null> => {
+    if (s.slug === work.section!.slug || waves!.get(s.slug) !== wave) return null;
+    const r = state(s.n, s.slug);
+    if (r.corrupt || needsRealPlan(r) || sectionVerb(r.status, sectionHasAuthorDraft(paperRoot, s.n, s.slug, r.status)) !== verb) return null;
+    const section = { n: s.n, slug: s.slug, folder: sectionFolderName(s.n, s.slug, paperRoot) };
+    if (failedWork(paperRoot, work.role, section.folder) !== null || !s.depends_on.every(through)) return null;
+    // Nor is a worker started for one whose open action cannot take an answer as it stands.
+    const bars = (o: ActionRecord): boolean => o.role !== work.role || o.force || o.no_counter === true || heldAnswer(paperRoot, o) === 'stuck';
+    if (open.some((o) => o.section?.folder === section.folder && bars(o))) return null;
+    const peer = pendingAgent(work.role, section, false);
+    return (await checkedWork(paperRoot, withoutDecision(peer, section.folder))).action.type === 'pending_agent' ? peer : null;
+  };
+
+  const peers: PendingAgent[] = [];
+  for (const s of sections) {
+    if (peers.length >= MAX_PARALLEL - 1) break;
+    // A section whose files cannot be read (a link out of `.paper/`, a folder where its draft belongs) is left
+    // out: the step that comes to it says what is wrong, and the others' work does not wait for that.
+    const peer = await peerOf(s).catch(() => null);
+    if (peer !== null) peers.push(peer);
+  }
+  return peers;
+}
+
+/** Each section's wave, by slug, as a terminal's wave write reads them; null when the waves cannot be told. */
+async function waveNumbers(paperRoot: string, outline: NonNullable<Outline>): Promise<Map<string, number> | null> {
+  const plans = new Map<string, PlanFrontmatter>();
+  for (const s of outline.sections) {
+    // A section with no plan, or one that cannot be used, has no `wave:` of its own.
+    const plan = await loadSectionPlan(paperRoot, s.n, s.slug).then((p) => p?.frontmatter, () => undefined);
+    plans.set(s.slug, plan ?? ({} as PlanFrontmatter));
+  }
+  try {
+    return new Map(buildWaveGraph(outline, plans).waves.flat().map((n) => [n.slug, n.computed_wave]));
+  } catch {
+    return null;
+  }
 }
 
 // ---- issuing a model's work ----

@@ -15,7 +15,7 @@
 // session from starting.
 
 import path from 'node:path';
-import { findPaperRoot, isSessionId } from '../bin/lib/paths.js';
+import { isSessionId, paperOfHookFolder } from '../bin/lib/paths.js';
 import { pruneSessionRecords, recordSessionStart } from './session-record.js';
 
 const STDIN_TIMEOUT_MS = 1000;
@@ -86,7 +86,7 @@ async function main(): Promise<void> {
   // session opened in a subfolder of a paper is in that paper). A .paper/
   // that holds no file of pensmith's is another tool's, or empty, and the
   // CLI there says there is no paper; the hook says nothing.
-  const root = findPaperRoot(projectDirFrom(input.cwd));
+  const root = paperOfHookFolder(projectDirFrom(input.cwd));
   if (root === null) return;
 
   // Load the router only for paper projects, and resolve paths the way the

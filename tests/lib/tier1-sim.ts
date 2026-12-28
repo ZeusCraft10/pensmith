@@ -27,7 +27,9 @@
 //     gives for it ("Approve" unless a test says otherwise). The command is
 //     written as text the way SKILL.md says to write the label (one argument, in
 //     single quotes) and split by a real shell, so a label of two words stays
-//     one argument;
+//     one argument. In a session whose hooks record the dialog (`session`),
+//     the question is put through the plugin's capture hook first, as the
+//     dialog is, the user's choice is the label, and the command names none;
 //
 //   - questions for the user (`converse`) are answered as the session relays
 //     the user's words: the recorded call of the main session's write of an
@@ -41,13 +43,18 @@
 // tests/skill-loop.test.ts holds the two equal, so the simulator cannot drift
 // from the text Claude is given.
 //
+// Where the stream lists further actions beside one (`parallel`), a worker
+// answers each of them before anything is handed in, as the skill starts them
+// together; only `action` is submitted at once, and the stream then says how
+// the others are handed in.
+//
 // The skill's bounds are played too: a question the stream hands out again
 // right after it was answered (a table the user declined) ends the turn, and
 // an action whose command failed twice running is not tried a third time.
 //
 // A step the simulator cannot yet play is an error naming it, so a task that
 // brings that step into the stream extends the simulator in the same change:
-// an `ack` (the capture hook).
+// an `ack`.
 //
 // Not a test file (the runner collects only *.test.ts).
 
@@ -56,6 +63,8 @@ import { promptSha256, readBrief, type PromptParts } from '../../bin/lib/actions
 import { readActionRecord } from '../../bin/lib/actions/store.js';
 import { EnvelopeSchema, type Action, type AgentAction, type ConverseAction, type GateAction, type RunAction, type StopAction } from '../../bin/lib/actions/types.js';
 import { claudeCodeClis, type CliStreams } from './cli-env.js';
+import { chooseInDialog } from './dialog.js';
+import type { HooksSession } from './hooks-session.js';
 import { mainWriteDecision, workerGuardDecision, type ToolDecision } from './hook.js';
 import { throughTheShell } from './skill.js';
 import { answer, answerConverse, howToAnswer } from './worker-answer.js';
@@ -151,6 +160,8 @@ export interface Tier1Options {
   say?: (action: ConverseAction) => Record<string, string | number>;
   /** Checked before each step: when it holds of the paper's folder, the run ends there. */
   until?: (root: string) => boolean;
+  /** The Claude Code session the steps run in, with hooks that record the dialog; none by default. */
+  session?: HooksSession;
   /** More than this many steps is a loop that does not end, and an error. */
   maxSteps?: number;
 }
@@ -158,13 +169,13 @@ export interface Tier1Options {
 /** A command's exit status the skill counts as a failure of the action: 0 is done, and 3 is a decision now waiting, which the next action puts to the user. */
 const failed = (r: CliStreams): boolean => r.status !== 0 && r.status !== 3;
 
-/** The action `next --json` prints in `root`, from `cli`. */
-function nextAction(cli: (args: string[]) => CliStreams): Action {
+/** The action `next --json` prints in `root`, from `cli`, and the actions it lists beside it. */
+function nextStep(cli: (args: string[]) => CliStreams): { action: Action; parallel: AgentAction[] } {
   const r = cli(['next', '--json']);
   assert.equal(r.status, 0, `next --json\n${r.stdout}${r.stderr}`);
   const envelope = EnvelopeSchema.parse(JSON.parse(r.stdout));
   assert.equal(envelope.tier, 1, 'inside Claude Code the stream is handed to tier 1');
-  return envelope.action;
+  return envelope;
 }
 
 /**
@@ -192,8 +203,8 @@ function work(root: string, action: AgentAction, model: WorkerModel): void {
  * Follow the stream of the paper in `root` as the skill does, until `until`
  * holds, a `stop` comes, or `maxSteps` steps were taken (an error).
  */
-export function playTier1(root: string, { model, answer: pick, say, until, maxSteps = 12 }: Tier1Options): Tier1Run {
-  const clis = claudeCodeClis();
+export function playTier1(root: string, { model, answer: pick, say, until, session, maxSteps = 12 }: Tier1Options): Tier1Run {
+  const clis = claudeCodeClis(session?.env);
   const steps: Tier1Step[] = [];
   const calls: Tier1Call[] = [];
   const run = (entry: Tier1Call['entry'], args: string[]): CliStreams => {
@@ -224,7 +235,7 @@ export function playTier1(root: string, { model, answer: pick, say, until, maxSt
   };
   for (let i = 0; i < maxSteps; i++) {
     if (until?.(root)) return { steps, calls, end: 'until' };
-    const action = nextAction((args) => run('bundle', args));
+    const { action, parallel } = nextStep((args) => run('bundle', args));
     switch (action.type) {
       case 'run': {
         const cli = after('source', action);
@@ -233,7 +244,7 @@ export function playTier1(root: string, { model, answer: pick, say, until, maxSt
         break;
       }
       case 'agent': {
-        work(root, action, model);
+        for (const one of [action, ...parallel]) work(root, one, model);
         asked.clear();
         const submit = after('bundle', action);
         steps.push({ action, guard: 'allow', submit });
@@ -244,6 +255,10 @@ export function playTier1(root: string, { model, answer: pick, say, until, maxSt
         if (asked.has(action.id)) return { steps, calls, end: 'repeated' };
         asked.add(action.id);
         const label = pick?.(action) ?? action.ask.options[0]!.label;
+        if (action.capture === 'hook') {
+          assert.ok(session, 'the stream holds a question for the dialog, and the run has no `session` whose hooks could record the answer');
+          chooseInDialog(action.ask, label, { project: root, session });
+        }
         steps.push({ action, label, answered: after('bundle', action, label) });
         break;
       }

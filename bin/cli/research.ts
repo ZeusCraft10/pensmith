@@ -51,10 +51,11 @@ import { PaperLinkError } from '../lib/atomic-write.js';
 import { isCostCapRefusal } from '../lib/budget.js';
 import { GenerationError, InsideClaudeCodeError } from '../lib/generator.js';
 import { insideClaudeCode, refuseInsideClaudeCode, typedByUser } from '../lib/host.js';
-import { ask, canAskInTerminal } from '../lib/prompts.js';
+import { ask } from '../lib/prompts.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
-import { closeGate, readGate, stopForAnswer, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
-import { capturedByOf, recordApproval } from '../lib/approvals.js';
+import { canAskForApproval, closeGate, readGate, stopForAnswer, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
+import { researchBinding } from '../lib/gate-binding.js';
+import { approvedResearch, approvedSources, capturedByOf, recordApproval } from '../lib/approvals.js';
 import { readIntake } from '../lib/intake-record.js';
 import { isNoLlmMode } from '../lib/placeholder.js';
 import { RegistriesUnreachableError, runResearchOrchestrator } from '../lib/research-orchestrator.js';
@@ -259,10 +260,6 @@ export const researchCommand = defineCommand({
 
     // ── The sources chosen: the merge into the library, and the end of research. ──
     const finish = async (offered: number, chosen: SourceCandidate[], how: { ref: string; capturedBy: CapturedBy } | null): Promise<Result> => {
-      // The choice goes on record, with how it was given, before the library takes it. Keeping none is no approval.
-      if (how && chosen.length > 0) {
-        await recordApproval(root, { gate: 'research-candidates', ref: how.ref, options: chosen.map((c) => c.citekey), capturedBy: how.capturedBy });
-      }
       if (chosen.length === 0) {
         process.stderr.write(
           `pensmith research: WARN — 0 candidates remain after discovery ` +
@@ -275,11 +272,17 @@ export const researchCommand = defineCommand({
       // note = {RETRACTED}.
       // The run is recorded even when it found nothing: it is how the router
       // knows research is done (`pensmith add` writes the library too).
-      const merged = await updateLibrary(root, (lib, at) => {
+      const merged = await updateLibrary(root, async (lib, at) => {
         lib.researched_at = at;
         // The orchestrator already merged each work's records under the
         // discipline's source preference, so these are one candidate per work.
-        return mergeCandidates(lib, chosen, at);
+        const result = mergeCandidates(lib, chosen, at);
+        // The choice goes on record, with how it was given and the works the library then holds, before the library
+        // is written: a line that cannot be written leaves it as it was. Keeping none is no approval.
+        if (how && chosen.length > 0) {
+          await recordApproval(root, { gate: 'research-candidates', ref: how.ref, options: chosen.map((c) => c.citekey), capturedBy: how.capturedBy, of: approvedSources(lib.entries) });
+        }
+        return result;
       });
       // The decision is closed after what it decided is kept, and research starts from the topic next time.
       await dropResearchFiles(root);
@@ -313,7 +316,7 @@ export const researchCommand = defineCommand({
         }
         keys = record.default;
         capturedBy = 'yolo';
-      } else if (canAskInTerminal(process.stdout)) {
+      } else if (canAskForApproval(process.stdout)) {
         keys = await askCandidates(kept.candidates, kept.evaluated);
         capturedBy = 'terminal';
       } else {
@@ -324,7 +327,7 @@ export const researchCommand = defineCommand({
 
     // ── The scope decision: chosen as the sources are, and written as the scope the search is made under. ──
     const settleScope = async (record: GateRecord, scopes: Scope[]): Promise<Result | typeof MOVED> => {
-      if (!record.answer && !yolo && !canAskInTerminal(process.stdout)) {
+      if (!record.answer && !yolo && !canAskForApproval(process.stdout)) {
         // Asked again under another --queries: the answer searches under the one asked last.
         return showScopes(await askedUnder(root, record, args.queries), scopes);
       }
@@ -346,7 +349,7 @@ export const researchCommand = defineCommand({
       }
       // The choice goes on record, with how it was given, before it is searched under. A
       // scope's label is a model's text, so the line names the scope by its place in the list.
-      await recordApproval(root, { gate: 'research-scope', ref: record.ref, options: [`scope ${at + 1}`], capturedBy });
+      await recordApproval(root, { gate: 'research-scope', ref: record.ref, options: [`scope ${at + 1}`], capturedBy, of: approvedResearch(researchBinding(root)) });
       await writeScopes(root, { scopes, chosen: at + 1, ...(typeof queries === 'string' ? { queries } : {}) });
       await closeGate(root, 'research-scope');
       return MOVED;

@@ -16,48 +16,27 @@
 // hooks.json sets `onFailure: "block"` on the file tools' hooks, so any other
 // exit code, a crash or a timeout blocks those calls too: a guard that failed
 // open would stop guarding without anyone noticing. On the Bash hook it sets
-// `continue`, and a Bash call is answered with exit 0 whatever happens here:
-// the guard only ever spares the user a prompt there, and must never stop
-// their shell.
+// `continue`, and a Bash call that is read is answered with exit 0 whatever
+// happens here: the guard only ever spares the user a prompt there, and must
+// never stop their shell. When standard input cannot be read at all, the guard
+// cannot tell which tool it was asked about, so it neither blocks (exit 2) nor
+// passes (exit 0): it fails with exit 1, and hooks.json's `onFailure` settles
+// each case, blocking a file tool's call and letting a Bash call go on.
 //
 // Nothing printed here repeats the path or any other text from the call.
 
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { readRegularFileOrNullSync } from '../bin/lib/atomic-write.js';
-import { WORK_BRIEF, findPaperRoot, paperActionsLog, paperDir } from '../bin/lib/paths.js';
+import { WORK_BRIEF, paperActionsLog, paperDir, paperOfHookFolder } from '../bin/lib/paths.js';
 import { decide, decideBash, guardPlace, isAbsoluteAsTyped, issuedStep, readGuardInput, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
-
-async function readStdin(): Promise<string> {
-  if (process.stdin.isTTY) return '';
-  const chunks: Buffer[] = [];
-  // No time limit of its own: a guard that judged half an input could let a
-  // call through. Claude Code's timeout for the hook ends a read that hangs,
-  // and that blocks the call.
-  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Uint8Array));
-  return Buffer.concat(chunks).toString('utf8');
-}
-
-/** Write `text` to `stream`, then exit with `code` once it has been flushed. */
-function finish(code: number, stream?: NodeJS.WriteStream, text?: string): Promise<never> {
-  return new Promise<never>(() => {
-    if (stream === undefined || text === undefined) process.exit(code);
-    stream.write(text, () => process.exit(code));
-  });
-}
+import { decidePreToolUse, finish, readStdin } from './hook-io.js';
 
 const block = (why: string): Promise<never> => finish(2, process.stderr, `pensmith guard: ${why}\n`);
 
 function answer(verdict: GuardVerdict): Promise<never> {
   if (verdict.decision === 'none') return finish(0);
-  const frame = {
-    hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      permissionDecision: verdict.decision,
-      permissionDecisionReason: verdict.reason,
-    },
-  };
-  return finish(0, process.stdout, `${JSON.stringify(frame)}\n`);
+  return decidePreToolUse(verdict.decision, verdict.reason);
 }
 
 const UNREADABLE = 'this tool call could not be read, so it is blocked. pensmith\'s files change only through its own commands.';
@@ -107,15 +86,16 @@ const ACTIONS_LOG_MAX = 4 * 1024 * 1024;
 
 /**
  * The step the paper's ACTIONS.log ends with, for a session standing in `cwd`:
- * the paper is the one the engine would work on from there. Null when there is
- * no paper, or when its log is not a plain file of its own in a real .paper
+ * the paper is the one the engine would work on from there (paperOfHookFolder),
+ * so a linked folder cannot borrow another paper's log for a step the engine
+ * runs there. Null when there is no paper, or when its log is not a plain file of its own in a real .paper
  * folder, is too large, cannot be read, or does not end with a whole line that
  * issued a step.
  */
 function lastIssuedStep(cwd: string | null): string | null {
   if (cwd === null || !isAbsoluteAsTyped(cwd, path.sep)) return null;
   try {
-    const root = findPaperRoot(cwd);
+    const root = paperOfHookFolder(cwd);
     if (root === null) return null;
     const file = paperActionsLog(root);
     // Both looked at before the read: Windows has no flag that refuses a link.
@@ -153,7 +133,12 @@ function readCall(raw: string): GuardInput {
 let bash = false;
 
 async function main(): Promise<never> {
-  const raw = await readStdin();
+  let raw: string;
+  try {
+    raw = await readStdin();
+  } catch {
+    return finish(1, process.stderr, 'pensmith guard: the tool call could not be read from standard input.\n');
+  }
   const call = readCall(raw);
   if (call.kind === 'skip') return finish(0);
   // A call that cannot be read is blocked when it may concern a paper or a worker agent, and left alone otherwise.

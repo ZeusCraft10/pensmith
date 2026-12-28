@@ -12,8 +12,12 @@
 // or the step's own prompt took it; it is null when no decision was kept (a
 // question the step asked at its prompt as it made the proposal, or --yolo).
 // `captured_by` is how the answer reached the engine (gates.ts).
-// `status` reads the last line for the outline, research's two choices and the
-// export, and says who approved what the paper rests on.
+// `of` is a hash of what was approved: the outline's sections, the intake a
+// search scope was chosen for, the works the library held once the sources
+// were kept, the compiled draft exported.
+// `status` says who approved what the paper rests on: for the outline,
+// research's two choices and the export, the last line whose `of` is that of
+// what the paper holds now.
 //
 // A line that cannot be written stops the step before it applies anything
 // (ApprovalLogError): an approval is applied with its origin on record or not
@@ -25,6 +29,7 @@ import { EXIT_ERROR } from './exit-codes.js';
 import { cut } from './actions/show.js';
 import { CAPTURED_BY, GATE_NAMES, gateId, type CapturedBy, type GateName, type GateRecord } from './gates.js';
 import { paperApprovalsLog } from './paths.js';
+import { canonicalJson, HEX64, sha256 } from './verify/verification-record.js';
 
 /** How many chosen options a line names; a longer choice (sources kept) is counted past them. */
 const OPTIONS_KEPT = 20;
@@ -41,6 +46,8 @@ const ApprovalLineSchema = z.object({
   /** How many options were chosen, when that is more than `options` names. */
   chosen: z.number().int().min(0).optional(),
   captured_by: z.enum(CAPTURED_BY),
+  /** What was approved, hashed; absent for a repair, and in a line from an earlier version. */
+  of: HEX64.optional(),
 }).strict();
 export type ApprovalLine = z.infer<typeof ApprovalLineSchema>;
 
@@ -63,6 +70,39 @@ export interface Approval {
   ref: string | null;
   options: readonly string[];
   capturedBy: CapturedBy;
+  /** The hash of what is approved (approvedOutline, approvedResearch, approvedSources, or the compiled draft's). */
+  of?: string;
+}
+
+/** What a row of an outline says of its section. */
+interface OutlineRow {
+  n: number;
+  slug: string;
+  title: string;
+  depends_on?: readonly (string | number)[];
+  word_target?: number | undefined;
+  estimated_word_count?: number | undefined;
+  assigned_sources?: readonly string[];
+}
+
+/** The hash of an outline's sections: what approving an outline approves. */
+export function approvedOutline(sections: ReadonlyArray<OutlineRow>): string {
+  // The outline as written names the length `word_target`, and as read back `estimated_word_count`.
+  return sha256(canonicalJson(sections.map((s) => [s.n, s.slug, s.title, s.depends_on ?? [], s.word_target ?? s.estimated_word_count ?? 0, s.assigned_sources ?? []])));
+}
+
+/**
+ * The hash of the works a library holds: what keeping research's sources
+ * approved. A work added, removed or changed afterwards makes it another
+ * library.
+ */
+export function approvedSources(works: ReadonlyArray<{ id: string; title: string; DOI?: string | undefined }>): string {
+  return sha256(canonicalJson(works.map((w) => [w.id, w.title, w.DOI ?? '']).sort(([a], [b]) => (a! < b! ? -1 : 1))));
+}
+
+/** The hash of the intake a search scope was chosen for (gate-binding.ts, researchBinding). */
+export function approvedResearch(binding: { intake_sha256: string | null }): string {
+  return sha256(canonicalJson(binding));
 }
 
 /**
@@ -85,6 +125,7 @@ export async function recordApproval(paperRoot: string, approval: Approval): Pro
     options: approval.options.slice(0, OPTIONS_KEPT).map((o) => cut(o, OPTION_CHARS)),
     ...(approval.options.length > OPTIONS_KEPT ? { chosen: approval.options.length } : {}),
     captured_by: approval.capturedBy,
+    ...(approval.of === undefined ? {} : { of: approval.of }),
   };
   // Each option is a gate's own word or a citation key; the cap keeps a line within one atomic append.
   const text = `${JSON.stringify(line)}\n`;

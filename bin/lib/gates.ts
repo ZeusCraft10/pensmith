@@ -16,9 +16,10 @@
 // without redoing the work. A record whose files changed since is dropped and
 // the work done afresh. Nothing here ever suggests --yolo.
 //
-// Inside Claude Code a decision that takes no answer given there (the export,
-// with pensmith's hooks not running) is kept for a terminal instead: step 1
-// ends with the words the action stream's stop uses, no JSON line naming
+// Inside Claude Code a decision that takes no answer given there is kept for
+// a terminal instead: the export, where no hook of the session records the
+// answers given in the dialog and the question was not handed to a session
+// whose hook did. Step 1 then ends with the words the action stream's stop uses, no JSON line naming
 // `gate answer`, and exit 2.
 //
 // `pensmith next --json` hands a waiting decision out as a question
@@ -35,9 +36,10 @@ import { QUESTION_OPTIONS, QuestionSchema } from './actions/types.js';
 import { readdirOrNullSync, removePath } from './atomic-write.js';
 import { deepEqual } from './deep-equal.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from './exit-codes.js';
-import { dialogCaptureRunning, insideClaudeCode } from './host.js';
+import { claudeSessionId, dialogCaptureRunning, insideClaudeCode } from './host.js';
 import { readJsonRecord, writeJsonRecord } from './json-record.js';
 import { paperDir, paperGatesDir, workFolderFile } from './paths.js';
+import { canAskInTerminal } from './prompts.js';
 import { andList } from './verify/verdict-rows.js';
 import { sha256 } from './verify/verification-record.js';
 import { writeWorkFile } from './work-file.js';
@@ -128,8 +130,12 @@ const IssuedToSchema = z.object({
 }).strict();
 export type IssuedTo = z.infer<typeof IssuedToSchema>;
 
+/** What may follow a gate's name in its id (a section's number), and what a ref adds to the id (the hash). */
+const SECTION_TAIL = '(?:-\\d{1,2})?';
+const HASH_TAIL = '-[0-9a-f]{12}';
+
 /** One gate's file name: its name, and for a per-section gate the section number. */
-const GATE_ID = /^[a-z-]+(?:-\d{1,2})?$/;
+const GATE_ID = new RegExp(`^[a-z-]+${SECTION_TAIL}$`);
 
 export const GateRecordSchema = z.object({
   $schemaVersion: z.literal(1),
@@ -137,7 +143,7 @@ export const GateRecordSchema = z.object({
   /** The file name, without `.json`: `outline`, `revise-3`. */
   id: z.string().regex(GATE_ID),
   /** What the person names in `pensmith gate answer`. */
-  ref: z.string().regex(/^[a-z-]+(?:-\d{1,2})?-[0-9a-f]{12}$/),
+  ref: z.string().regex(new RegExp(`^[a-z-]+${SECTION_TAIL}${HASH_TAIL}$`)),
   /** The arguments the owning verb runs with again once answered. */
   args: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
   summary: z.string().min(1),
@@ -213,6 +219,9 @@ export async function openGate(paperRoot: string, spec: OpenGate): Promise<GateR
     binding: spec.binding,
     payload: spec.payload,
     shown: spec.shown,
+    // Kept in a session that records the dialog's answers, it is held for the dialog from the start: a record of the
+    // session lost before the question is handed out does not let Claude's word answer it.
+    ...(dialogCaptureRunning() ? { issued_to: { session_id: claudeSessionId(), hooks: true } } : {}),
   });
 }
 
@@ -228,7 +237,7 @@ export function readGate(paperRoot: string, gate: GateName, n?: number): GateRec
 
 /** The decision whose ref is `ref` (`<id>-<12 hex>`, in `<id>.json`), or null. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
 export function readGateByRef(paperRoot: string, ref: string): GateRecord | null {
-  const id = ref.replace(/-[0-9a-f]{12}$/, '');
+  const id = ref.replace(new RegExp(`${HASH_TAIL}$`), '');
   if (id === ref || !GATE_ID.test(id)) return null;
   const record = readGateFile(gateFile(paperRoot, id));
   return record?.ref === ref ? record : null;
@@ -291,6 +300,42 @@ export async function recordIssuedQuestion(paperRoot: string, record: GateRecord
 export function insideCapture(record: GateRecord): 'hook' | 'model_attested' | 'terminal_only' {
   if (record.issued_to?.hooks === true || dialogCaptureRunning()) return 'hook';
   return RELAYED_ANSWER_TAKEN[record.gate] ? 'model_attested' : 'terminal_only';
+}
+
+/**
+ * Whether a step may ask for an approval at its own prompt on `out`: at a
+ * terminal, and never inside Claude Code. The session can give its own command
+ * a terminal and type the answer itself, and the line kept would say the user
+ * answered at one; so there every answer goes through `gate answer`, which
+ * says how it was given or refuses it.
+ */
+export function canAskForApproval(out: { readonly isTTY?: boolean }): boolean {
+  return canAskInTerminal(out) && !insideClaudeCode();
+}
+
+/** A question as it is shown, word for word, hashed: what an answer captured from the dialog is an answer to. */
+export function questionSha256(q: Pick<IssuedQuestion, 'question' | 'header' | 'options'>): string {
+  return sha256(JSON.stringify([q.question, q.header, q.options.map((o) => [o.label, o.description])]));
+}
+
+/** The reference a question of pensmith's ends in, wherever it stands in `text`; null for none. */
+export function refIn(text: string): string | null {
+  return new RegExp(`\\[ref: ((?:${GATE_NAMES.join('|')})${SECTION_TAIL}${HASH_TAIL})\\]`).exec(text)?.[1] ?? null;
+}
+
+/**
+ * The options that `answer`, as the question dialog gave it back, stands for
+ * as the user's decision on `record`; null when it is not one. A label the
+ * question offers always is. Words the user typed are one only for research's
+ * two choices, where they name a scope or candidates: typed text approves no
+ * outline, repair or export.
+ */
+export function dialogAnswer(record: GateRecord, answer: string): string[] | null {
+  const byLabel = optionsForLabel(record, answer);
+  if (byLabel !== null) return byLabel;
+  if (record.gate !== 'research-scope' && record.gate !== 'research-candidates') return null;
+  const typed = parseAnswer(record, answer);
+  return 'error' in typed ? null : typed.options;
 }
 
 /**
@@ -413,8 +458,15 @@ export function writeGateArgs(paperRoot: string, record: GateRecord, args: GateR
   return writeJsonRecord(gateFile(paperRoot, record.id), GateRecordSchema, { ...record, args });
 }
 
-/** How the person's answer comes back, for the pending JSON. */
+/**
+ * How the person's answer comes back, for the pending JSON. A decision held
+ * for the dialog takes no choice the session passes on, so the line does not
+ * ask for one.
+ */
 export function howToAnswer(record: GateRecord): string {
+  if (insideClaudeCode() && insideCapture(record) === 'hook') {
+    return `\`next --json\` prints this question; the user answers it in the question dialog, and then \`pensmith gate answer ${record.ref}\`, with no option, takes that answer. Never choose for them.`;
+  }
   const pick = record.multiple
     ? `<option>[,<option>...] (or \`all\` / \`none\`)`
     : '<option>';
@@ -457,8 +509,8 @@ export function terminalOnlyWords(record: GateRecord): string {
  * Stop the verb for the person's answer: `note` (one line, saying why) on
  * stderr, the decision line (`pendingDecision`) on stdout, exit 3.
  *
- * Inside Claude Code a decision no answer given there is taken for (the
- * export, with pensmith's hooks not running) is kept for a terminal instead:
+ * Inside Claude Code a decision no answer given there is taken for
+ * (insideCapture: `terminal_only`) is kept for a terminal instead:
  * `note` and the stream's words for it on stderr, no decision line (its
  * `how_to_answer` names `gate answer`, which would be refused there), and
  * exit 2, a refusal the session reports as it is said, not a question it asks.

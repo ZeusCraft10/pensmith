@@ -131,7 +131,7 @@ test('an accepted outline proposal opens the outline gate and `next --json` prin
   const gate = asGate(next(root));
   assert.deepEqual([gate.id, gate.ref, gate.capture, gate.yolo], ['outline', kept.ref, 'model_attested', 'may_approve']);
   assert.deepEqual(gate.ask.options.map((o) => o.label), ['Approve', 'Revise']);
-  assert.equal(gate.ask.options[0]!.description, PROPOSAL.sections.map((s) => s.title).join('\n'));
+  assert.equal(gate.ask.options[0]!.description, PROPOSAL.sections.map((s, i) => `${i + 1}. ${s.title}`).join('; '));
   const lines = actionLines(root).map((l) => [l['event'], l['type'], l['role'] ?? l['id']]);
   assert.deepEqual(lines, [['issued', 'agent', 'outline-author'], ['accepted', 'agent', 'outline-author'], ['issued', 'gate', 'outline']]);
 });
@@ -375,7 +375,7 @@ test('inside Claude Code a hand-written table gives `run outline`, which opens t
   // The stream asks the question; it does not plan, whatever the table says.
   const gate = asGate(next(root));
   assert.equal(gate.id, 'outline');
-  assert.equal(gate.ask.options[0]!.description, 'Array Computing\nComparing Genomes');
+  assert.equal(gate.ask.options[0]!.description, '1. Array Computing; 2. Comparing Genomes');
   assert.deepEqual(gate.ask.options.map((o) => o.label), ['Approve', 'Revise']);
 
   const answered = cli(root, ['gate', 'answer', gate.ref, 'Approve'], INSIDE_CLAUDE_CODE);

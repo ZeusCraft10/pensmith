@@ -28,6 +28,7 @@ import { readOutline, tableKind, unapprovedTableRead } from '../bin/lib/outline-
 import { sectionFolderName } from '../bin/lib/paths.js';
 import { PAST_OUTLINE, type RouterDecision } from '../bin/lib/router.js';
 import { closeSessionLog } from '../bin/lib/session-log.js';
+import { andList } from '../bin/lib/verify/verdict-rows.js';
 import { routeNext } from '../bin/cli/goal-config.js';
 
 // The router takes the state lock; if a long-running pensmith command holds it,
@@ -106,13 +107,17 @@ function waitingDecision(paperRoot: string): string | null {
 
 /** The open action that was issued first, by its role and section; null for none. */
 function openWork(paperRoot: string): string | null {
-  for (const record of openActionRecords(paperRoot)) {
-    if (!Object.hasOwn(WORK, record.role)) continue;
-    const where = record.section === null ? '' : ` of ${section(record.section.n, record.section.slug)}`;
-    return `Work for a model is open: ${WORK[record.role as RoleName]}${where} (an \`agent\` action, role ${record.role}).`;
-  }
-  return null;
+  // Several can be open at once: the sections of a wave are worked on side by side.
+  const open = openActionRecords(paperRoot).filter((r) => Object.hasOwn(WORK, r.role));
+  if (open.length === 0) return null;
+  const work = open.map((r) => `${WORK[r.role as RoleName]}${r.section === null ? '' : ` of ${section(r.section.n, r.section.slug)}`}`);
+  const roles = [...new Set(open.map((r) => r.role))];
+  const as = open.length === 1 ? 'an `agent` action' : '`agent` actions';
+  return `Work for a model is open: ${andList(work)} (${as}, ${roles.length === 1 ? 'role' : 'roles'} ${roles.join(' and ')}).`;
 }
+
+const WAIT_FOR_NOTICE =
+  'An agent started earlier in this session may still be running, so wait for its notice before starting one for the same `id` again.';
 
 /** The roles whose failed work stops the stream until the user asks to try again, by the router's verb. */
 const ROLE_OF_VERB = { outline: 'outline-author', plan: 'section-planner', write: 'section-drafter' } as const;
@@ -124,7 +129,7 @@ function insteadOf(paperRoot: string, d: RouterDecision): string | null {
   const takeIn = d.verb === 'outline'
     ? tableKind(readOutline(paperRoot)) === 'edited'
     : PAST_OUTLINE.has(d.verb) && unapprovedTableRead(paperRoot) !== null;
-  if (takeIn) return "Pensmith's next step is to take in the table of sections in OUTLINE.md (the `outline` step).";
+  if (takeIn) return 'OUTLINE.md holds a table of sections, which the outline step reads (the `outline` step).';
   if (d.verb !== 'outline' && d.verb !== 'plan' && d.verb !== 'write') return null;
   if (d.verb === 'plan' && d.revise) return null;
   const folder = d.verb === 'outline' ? null : sectionFolderName(d.n, d.slug, paperRoot);
@@ -147,11 +152,15 @@ async function nextStepWithin(projectDir: string, ms: number): Promise<RouterDec
 }
 
 /** Where the paper stands, in a sentence or two; a paper that cannot be read is left to `status` to describe. */
-async function whereItStands(projectDir: string): Promise<string> {
+async function whereItStands(projectDir: string, source: string): Promise<string> {
   const unknown = 'The `status` step shows the next step.';
   try {
-    const held = waitingDecision(projectDir) ?? openWork(projectDir);
-    if (held !== null) return held;
+    const decision = waitingDecision(projectDir);
+    if (decision !== null) return decision;
+    const work = openWork(projectDir);
+    // A compaction forgets which agents were started and stops none. A resume needs no wait: a background agent ends
+    // with the process that ran it, and waiting for its notice would stall the session.
+    if (work !== null) return source === 'compact' ? `${work} ${WAIT_FOR_NOTICE}` : work;
     const next = await nextStepWithin(projectDir, ROUTER_TIMEOUT_MS);
     return next === null ? unknown : (insteadOf(projectDir, next) ?? describeNextStep(next, dialogCaptureRunning()));
   } catch {
@@ -177,7 +186,7 @@ function nextActionCommand(pluginRoot: string | undefined): string | null {
  * plugin is installed in.
  */
 export async function buildSessionContext(projectDir: string, source: string, pluginRoot: string | undefined): Promise<string> {
-  const stands = await whereItStands(projectDir);
+  const stands = await whereItStands(projectDir, source);
   try {
     await closeSessionLog();
   } catch {

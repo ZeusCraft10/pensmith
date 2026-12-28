@@ -42,6 +42,7 @@ import { lastCheckedOutline, outlineListFile } from '../outline-read.js';
 import { outlineInputs, outlineRequest, type OutlineChecks, type OutlineRefusalCode } from '../outline-request.js';
 import { numberOutline, outlineProblems, ProposedOutlineSchema, type ProposedOutline } from '../outline-store.js';
 import { paperDir, paperOutlineFile, paperProjectFile, researchEvaluationFile, researchScopesFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
+import { readSectionDraft } from '../router.js';
 import { planProblems, renderPlan, SectionPlanSchema, type SectionEntry, type SectionPlan } from '../plan-store.js';
 import { updatePlanFrontmatter } from '../plan-status.js';
 import { plannerInputs, plannerRequest, type PlannerRefusalCode } from '../planner-request.js';
@@ -149,6 +150,8 @@ export interface Role<T = unknown, C = unknown> {
   undo(paperRoot: string, request: RoleRequest, restore: string | null): Promise<void>;
   /** Every reason a schema-valid `value` cannot be used; empty when it can. A reason may quote the value. */
   problems(value: T, context: C): string[];
+  /** For a role whose accepted answer has a place that can be blocked: refuse, by name, when it cannot be kept there. */
+  assertCanKeep?(paperRoot: string, section: SectionRef | null): void;
   /** Make `value` part of the paper. Returns the counts `submit` prints. */
   apply(paperRoot: string, request: RoleRequest, value: T, context: C): Promise<Record<string, number>>;
   /**
@@ -320,6 +323,11 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
     return `Drafting ${sectionWords(n, slug)}${request.force ? ' again' : ''}`;
   },
   terminal: (request) => ({ verb: 'write', args: [String(sectionOf(request).n), ...(request.force ? ['--force'] : [])] }),
+  // A draft is kept at the section's DRAFT.md: a folder there, or a link out of `.paper/`, is refused as the
+  // write of the same section refuses it.
+  assertCanKeep: (paperRoot, section) => {
+    if (section !== null) readSectionDraft(paperRoot, section.n, section.slug);
+  },
   // The model setting and the ledger row `pensmith write` has always used.
   call: (request) => ({ role: 'write', scope: 'section', scopeId: `write-${sectionOf(request).n}` }),
   maxAttempts: 2,
