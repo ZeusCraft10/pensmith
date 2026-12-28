@@ -413,7 +413,7 @@ Read the exit status of every pensmith command.
   way, and taken in only once they approve it), choosing sources, or approving a
   citation repair. The command printed it as one line of JSON, which you can
   ignore: ask for the next action, which is a `gate` action, or a stop that
-  sends the user to a terminal. Answering a `gate` asks the user to allow the
+  sends the user to a terminal. Answering a `gate` with an option asks the user to allow the
   command (see the `gate` section). Never choose for the user, and never use
   `--yolo` to get past a gate. For the export confirmation, the line's
   `warnings` and the counts under its `issues` (a quotation no source text could
