@@ -368,9 +368,9 @@ test('starting a paper in an empty folder is the same in both tiers', () => {
   assert.ok(clarifier && clarifier.action.type === 'agent' && 'submit' in clarifier && clarifier.guard === 'allow', 'the clarifier\'s answer went through the guard');
   assert.ok(second && second.action.type === 'converse' && 'written' in second, 'the second asks the six questions');
   assert.deepEqual(second.action.questions.map((q) => q.id), ['topic', 'discipline', 'length_words', 'citation_style', 'audience', 'counterargument']);
-  // The guard gives the main session's write of an answers file no decision: the user's own permissions decide it.
+  // The guard approves the main session's write of each answers file.
   for (const step of [first, second]) {
-    assert.equal(step.guard, 'none', 'the plugin\'s guard approves no write of an answers file');
+    assert.equal(step.guard, 'allow', 'the plugin\'s guard approves the main session\'s write of an answers file');
     assert.ok(step.written && step.submitted && (JSON.parse(step.submitted.stdout) as { accepted?: boolean }).accepted === true, step.submitted?.stdout);
   }
   assert.deepEqual(played.calls.map((c) => c.args.join(' ').replace(/ [a-z-]+-paper-[0-9a-f]{8}$/, ' <id>')), [

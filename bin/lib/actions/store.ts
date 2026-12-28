@@ -224,7 +224,7 @@ export function guardRefusesWork(paperRoot: string, sectionFolder: string | null
   const dir = actionWorkDir(PROBE_TOKEN, sectionFolder, path.resolve(paperRoot));
   const place = guardPlace();
   const asked = (tool: 'read' | 'write', file: string): boolean =>
-    decide({ tool, pensmithAgent: true, ...resolveToolPath(path.join(dir, file)), brief: true }, place).decision !== (tool === 'write' ? 'allow' : 'none');
+    decide({ tool, caller: 'pensmith', ...resolveToolPath(path.join(dir, file)), brief: true, ownFile: false }, place).decision !== (tool === 'write' ? 'allow' : 'none');
   return asked('read', WORK_BRIEF) || workOutputNames().some((file) => asked('write', file) || asked('read', file));
 }
 

@@ -96,10 +96,10 @@ test('in an empty folder `next --json` prints a converse action with the one ass
   }
 });
 
-test('the plugin\'s guard gives the main session\'s write of the answers file no decision, and a worker\'s write is denied', () => {
+test('the plugin\'s guard approves the main session\'s write of the answers file the engine names, and a worker\'s write is denied', () => {
   const root = emptyFolder();
   const action = asConverse(next(root));
-  assert.equal(mainWriteDecision(root, action.answers_file), 'none');
+  assert.equal(mainWriteDecision(root, action.answers_file), 'allow');
   assert.equal(workerGuardDecision(root, 'write', action.answers_file), 'deny');
 });
 

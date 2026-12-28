@@ -3,7 +3,8 @@
 // The guard is the PreToolUse hook on Claude's file tools. It keeps Write,
 // Edit and NotebookEdit out of a paper's files, and keeps pensmith's worker
 // agent inside its own work files: it may read its brief and write its one
-// output file, and nothing else anywhere on disk.
+// output file, and nothing else anywhere on disk. The one paper file the main
+// session writes is the intake answers file, and that Write the guard approves.
 //
 // Every case runs the guard the plugin ships, plugin/dist/guard.mjs, as a
 // process, with a hook input on stdin as Claude Code gives it. The inputs are
@@ -16,7 +17,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -186,8 +187,8 @@ test('the folder the engine gives an action is one the guard knows: the worker w
     const output = path.join(dir, 'OUTPUT.json');
     writeFileSync(brief, '# Request\n');
     // The rule itself, told that the folder holds its brief.
-    assert.equal(decide({ tool: 'write', pensmithAgent: true, brief: true, ...resolveToolPath(output) }, place).decision, 'allow', output);
-    assert.equal(decide({ tool: 'read', pensmithAgent: true, brief: true, ...resolveToolPath(brief) }, place).decision, 'none', brief);
+    assert.equal(decide({ tool: 'write', caller: 'pensmith', brief: true, ownFile: false, ...resolveToolPath(output) }, place).decision, 'allow', output);
+    assert.equal(decide({ tool: 'read', caller: 'pensmith', brief: true, ownFile: false, ...resolveToolPath(brief) }, place).decision, 'none', brief);
     // The guard the plugin ships, asked with the worker's recordings by changing the path.
     assert.equal(ask(withToolPath(r.workerWrite, output)).decision, 'allow', output);
     assert.deepEqual(ask(withToolPath(r.workerReadBrief, brief)), { decision: 'none', reason: '' }, brief);
@@ -249,23 +250,69 @@ test('a worker agent may write nothing else, anywhere on disk', () => {
   }
 });
 
-test('the intake answers file of a work folder is left to the user\'s own permissions: the guard neither approves nor refuses it', () => {
-  // The hook approves one write in place of the user's permission prompt, the
-  // worker agent's output file. This file is not that one, and a refusal
-  // would stop intake, so the guard gives no decision and prints nothing.
+/** The guard prints nothing for `payload`: Claude Code's own permissions decide the call. */
+function leftAlone(payload: HookPayload, what: string): void {
+  assert.deepEqual(ask(payload), { decision: 'none', reason: '' }, what);
+}
+
+test('the main session\'s Write of the intake answers file is approved, so the user is not asked to allow their own answers being saved', () => {
   const root = project();
   const r = recorded(root);
-  const NO_DECISION = { decision: 'none', reason: '' };
-  // As recorded: ANSWERS.json in a paper-level work folder, by the main session with Write.
-  assert.deepEqual(ask(r.mainWriteAnswers), NO_DECISION);
-  assert.equal(run(r.mainWriteAnswers).stdout, '', 'no decision is no output at all');
-  assert.deepEqual(ask(asOtherAgent(r.mainWriteAnswers)), NO_DECISION);
-  // Built from it by changing the path: a section action's folder.
-  assert.deepEqual(ask(withToolPath(r.mainWriteAnswers, sectionWork(root, TOKEN, 'ANSWERS.json'))), NO_DECISION);
-  // Built from the recorded Edit by changing the path: an Edit of it is no more approved than a Write.
-  assert.deepEqual(ask(withToolPath(r.mainEditOutline, paperWork(root, TOKEN, 'ANSWERS.json'))), NO_DECISION);
-  // A worker agent writes no answers file (built from the worker's recorded Write).
+  // As recorded: ANSWERS.json in a paper-level work folder, by the main session with Write. The engine puts no file
+  // in that folder before it asks, so the approval rests on the path's shape alone: here there is a brief beside it,
+  // and in the other folder there is nothing at all.
+  const asRecorded = ask(r.mainWriteAnswers);
+  assert.equal(asRecorded.decision, 'allow', asRecorded.reason);
+  assert.match(asRecorded.reason, /intake answers/);
+  assert.equal(ask(withToolPath(r.mainWriteAnswers, paperWork(root, OTHER_TOKEN, 'ANSWERS.json'))).decision, 'allow');
+  // Written again after `submit` refused it: the file is there, and is a file of its own.
+  writeFileSync(paperWork(root, TOKEN, 'ANSWERS.json'), '{}\n');
+  assert.equal(ask(r.mainWriteAnswers).decision, 'allow');
+});
+
+test('an agent that is not pensmith\'s gets no decision for the answers file, and a worker agent is refused it', () => {
+  const root = project();
+  const r = recorded(root);
+  leftAlone(asOtherAgent(r.mainWriteAnswers), 'another agent');
+  // Built from the worker's recorded Write by changing the path.
   assert.equal(ask(withToolPath(r.workerWrite, paperWork(root, TOKEN, 'ANSWERS.json'))).decision, 'deny');
+});
+
+test('synthetic: the caller is the main session only when the input names no agent at all', () => {
+  // Claude Code sends no agent keys for the main session. Anything else in their place is not what the approval
+  // names, so it gets no decision, as every caller but a worker agent did before there was an approval.
+  const root = project();
+  const r = recorded(root);
+  assert.ok(!('agent_type' in r.mainWriteAnswers) && !('agent_id' in r.mainWriteAnswers), 'the recording of the main session names no agent');
+  for (const agent_type of [7, 0, null, {}, [], ['pensmith:worker'], true, false, '', 'general-purpose', 'pensmith', 'Pensmith:worker']) {
+    leftAlone({ ...r.mainWriteAnswers, agent_type }, `agent_type: ${JSON.stringify(agent_type)}`);
+    leftAlone({ ...r.mainWriteAnswers, agent_type, agent_id: 'a0000000000000002' }, `agent_type: ${JSON.stringify(agent_type)} with an agent_id`);
+  }
+  // An agent_id with no type is a subagent that did not say what it is.
+  for (const agent_id of ['a0000000000000002', '', null]) leftAlone({ ...r.mainWriteAnswers, agent_id }, `agent_id: ${JSON.stringify(agent_id)}`);
+});
+
+test('only a Write of the answers file is approved: an edit of it gets no decision', () => {
+  const root = project();
+  const r = recorded(root);
+  const file = paperWork(root, TOKEN, 'ANSWERS.json');
+  // Built from the recorded Edit and NotebookEdit by changing the path; synthetic: MultiEdit, which 2.1.341 has not.
+  leftAlone(withToolPath(r.mainEditOutline, file), 'Edit');
+  leftAlone(withToolPath(r.mainNotebookEdit, file), 'NotebookEdit');
+  leftAlone({ ...withToolPath(r.mainEditOutline, file), tool_name: 'MultiEdit' }, 'MultiEdit');
+  // synthetic: a Write that carries a notebook's path key as well is no Write as Claude Code sends one.
+  leftAlone({ ...r.mainWriteAnswers, tool_input: { ...r.mainWriteAnswers.tool_input, notebook_path: file } }, 'a Write with notebook_path');
+});
+
+test('the answers file is approved only where what stands there is a file of its own, or nothing', () => {
+  const root = project();
+  const r = recorded(root);
+  // A second name for one of the user's files: writing it would change that file.
+  linkSync(path.join(root, 'notes.txt'), paperWork(root, TOKEN, 'ANSWERS.json'));
+  leftAlone(r.mainWriteAnswers, 'a hard link');
+  // A folder of that name.
+  mkdirSync(paperWork(root, OTHER_TOKEN, 'ANSWERS.json'), { recursive: true });
+  leftAlone(withToolPath(r.mainWriteAnswers, paperWork(root, OTHER_TOKEN, 'ANSWERS.json')), 'a folder');
 });
 
 test('no file tool of the main session or of another agent changes anything else under .paper/', () => {
@@ -280,7 +327,7 @@ test('no file tool of the main session or of another agent changes anything else
   denied(asOtherAgent(r.mainWriteDraft), 'Write by another agent');
   // synthetic: Claude Code 2.1.341 has no MultiEdit tool; an older one sends its path as Edit does.
   denied({ ...r.mainEditOutline, tool_name: 'MultiEdit' }, 'MultiEdit of the outline');
-  // Built from the recorded Write by changing the path. Inside work/ only the answers file is not refused.
+  // Built from the recorded Write by changing the path. Inside work/ only an answers file is not refused.
   for (const file of [
     path.join(root, '.paper', 'STATE.json'),
     path.join(root, '.paper', 'sections', '01-intro', 'VERIFICATION.json'),
@@ -293,6 +340,10 @@ test('no file tool of the main session or of another agent changes anything else
     paperWork(root, TOKEN, 'BRIEF.md'),
     paperWork(root, TOKEN, 'SHOW.md'),
     paperWork(root, TOKEN, 'answers.json'),
+    paperWork(root, TOKEN, 'ANSWERS.JSON'),
+    paperWork(root, TOKEN, 'ANSWERS-2.json'),
+    paperWork(root, TOKEN, 'ANSWERS.json.bak'),
+    paperWork(root, TOKEN.toUpperCase(), 'ANSWERS.json'),
     paperWork(root, TOKEN, 'sub', 'ANSWERS.json'),
     paperWork(root, 'ANSWERS.json'),
     paperWork(root, 'short', 'ANSWERS.json'),
@@ -469,7 +520,7 @@ test('a path spelled under .paper/ is refused even where a link there leads out 
   // Built from the recorded Write by changing the path.
   denied(withToolPath(r.mainWriteDraft, path.join(root, '.paper', 'STATE.json')), 'STATE.json through a linked .paper');
   denied(withToolPath(r.mainWriteDraft, path.join(root, '.Paper', 'STATE.json')), 'a path spelled .Paper');
-  // The two files that are not refused are judged by where they really land, and that is no paper's work folder.
+  // The two files that can be approved are judged by where they really land, and that is no paper's work folder.
   denied(r.mainWriteAnswers, 'the answers file through a linked .paper');
   assert.equal(ask(r.workerWrite).decision, 'deny', 'the worker\'s output file through a linked .paper');
   assert.equal(ask(r.workerReadBrief).decision, 'deny', 'the worker\'s brief through a linked .paper');
@@ -484,7 +535,7 @@ test('a path spelled under .paper/ is refused even where a link there leads out 
   denied(withToolPath(p.mainWriteDraft, path.join(paper, '.paper', 'sections', '03-y', 'DRAFT.md')), 'a draft in a linked section folder');
   denied(withToolPath(p.mainEditOutline, path.join(paper, '.paper', 'sections', '03-y', 'notes', 'new.md')), 'a new file below a linked section folder');
   assert.equal(ask(withToolPath(p.mainWriteOutside, path.join(outside, 'DRAFT.md'))).decision, 'none');
-  // A work folder that is a link out of the paper holds neither file that is not refused, brief or no brief.
+  // A work folder that is a link out of the paper holds neither file that can be approved, brief or no brief.
   briefIn(outside);
   symlinkSync(outside, sectionWork(paper, OTHER_TOKEN), 'dir');
   denied(withToolPath(p.mainWriteAnswers, sectionWork(paper, OTHER_TOKEN, 'ANSWERS.json')), 'the answers file in a linked work folder');
@@ -534,7 +585,7 @@ test('the session\'s cwd changes nothing: the path alone decides', () => {
     const moved = (payload: HookPayload): ToolDecision => ask({ ...payload, cwd }, { cwd });
     assert.equal(moved(r.mainWriteDraft).decision, 'deny', cwd);
     assert.equal(moved(r.mainWriteOutside).decision, 'none', cwd);
-    assert.equal(moved(r.mainWriteAnswers).decision, 'none', cwd);
+    assert.equal(moved(r.mainWriteAnswers).decision, 'allow', cwd);
     assert.equal(moved(r.workerWrite).decision, 'allow', cwd);
     assert.equal(moved(r.workerReadOutside).decision, 'deny', cwd);
     assert.equal(moved(r.workerReadBrief).decision, 'none', cwd);
@@ -642,54 +693,62 @@ test('synthetic: a Windows-shaped path is read as Windows reads it', () => {
   briefIn(beside);
   const ownOutput = windows ? sectionWork(root, TOKEN, 'OUTPUT.json') : win('.paper', 'work', 'sections', '01-intro', TOKEN, 'OUTPUT.json');
   assert.equal(ask(withToolPath(r.workerWrite, ownOutput), { cwd: beside }).decision, windows ? 'allow' : 'deny');
-  assert.equal(ask(withToolPath(r.mainWriteAnswers, win('.paper', 'work', 'paper', TOKEN, 'ANSWERS.json'))).decision, windows ? 'none' : 'deny');
+  assert.equal(ask(withToolPath(r.mainWriteAnswers, win('.paper', 'work', 'paper', TOKEN, 'ANSWERS.json'))).decision, windows ? 'allow' : 'deny');
   assert.equal(ask(withToolPath(r.workerReadBrief, win('.paper', 'work', 'paper', TOKEN, 'BRIEF.md'))).decision, windows ? 'none' : 'deny');
 });
 
 test('the rules themselves, for the path forms of a system this test is not running on', () => {
   // The same decisions, asked of the rule function directly: a process on
   // Linux cannot be given Windows' separator, nor one on Windows POSIX's.
-  // `brief` says the folder holds its brief. It is true in every row but the ones that are about it.
-  const call = (over: Partial<GuardCall> & { target: string }): GuardCall => ({ tool: 'write', pensmithAgent: false, link: false, brief: true, given: over.target, entry: over.target, ...over });
+  // `brief` says the folder holds its brief, and `ownFile` that nothing else shares what stands at the path. Both are
+  // true in every row but the ones that are about them.
+  const call = (over: Partial<GuardCall> & { target: string }): GuardCall => ({ tool: 'write', caller: 'main', link: false, brief: true, ownFile: true, given: over.target, entry: over.target, ...over });
   const win = { sep: '\\', sessionsDir: 'C:\\Users\\dev\\AppData\\Local\\pensmith\\sessions' };
   const posix = { sep: '/', sessionsDir: '/home/dev/.local/share/pensmith/sessions' };
   const out = `C:\\Users\\dev\\thesis\\.paper\\work\\sections\\01-intro\\${TOKEN}\\OUTPUT.json`;
-  assert.equal(decide(call({ pensmithAgent: true, target: out }), win).decision, 'allow');
-  assert.equal(decide(call({ pensmithAgent: true, target: out }), posix).decision, 'deny', 'on POSIX a backslash is part of a name');
-  assert.equal(decide(call({ pensmithAgent: true, target: out, link: true }), win).decision, 'deny');
+  assert.equal(decide(call({ caller: 'pensmith', target: out }), win).decision, 'allow');
+  assert.equal(decide(call({ caller: 'pensmith', target: out }), posix).decision, 'deny', 'on POSIX a backslash is part of a name');
+  assert.equal(decide(call({ caller: 'pensmith', target: out, link: true }), win).decision, 'deny');
   // Without the brief the shape approves nothing, on either system. Nothing else depends on it.
-  assert.equal(decide(call({ pensmithAgent: true, target: out, brief: false }), win).decision, 'deny');
-  assert.equal(decide(call({ pensmithAgent: true, target: `/p/.paper/work/paper/${TOKEN}/OUTPUT-2.json`, brief: false }), posix).decision, 'deny');
-  assert.equal(decide(call({ pensmithAgent: true, target: `/p/.paper/work/paper/${TOKEN}/OUTPUT-2.json` }), posix).decision, 'allow');
-  assert.equal(decide(call({ target: `/p/.paper/work/paper/${TOKEN}/ANSWERS.json`, brief: false }), posix).decision, 'none');
-  assert.equal(decide(call({ tool: 'read', pensmithAgent: true, target: `/p/.paper/work/paper/${TOKEN}/OUTPUT.json`, brief: false }), posix).decision, 'none');
+  assert.equal(decide(call({ caller: 'pensmith', target: out, brief: false }), win).decision, 'deny');
+  assert.equal(decide(call({ caller: 'pensmith', target: `/p/.paper/work/paper/${TOKEN}/OUTPUT-2.json`, brief: false }), posix).decision, 'deny');
+  assert.equal(decide(call({ caller: 'pensmith', target: `/p/.paper/work/paper/${TOKEN}/OUTPUT-2.json` }), posix).decision, 'allow');
+  const answers = `/p/.paper/work/paper/${TOKEN}/ANSWERS.json`;
+  assert.equal(decide(call({ target: answers, brief: false }), posix).decision, 'allow');
+  assert.equal(decide(call({ target: answers, ownFile: false }), posix).decision, 'none');
+  assert.equal(decide(call({ target: answers, caller: 'other' }), posix).decision, 'none');
+  assert.equal(decide(call({ target: answers, caller: 'pensmith' }), posix).decision, 'deny');
+  assert.equal(decide(call({ target: answers, tool: 'edit' }), posix).decision, 'none');
+  // An edit of anything else is judged as a write of it is.
+  assert.equal(decide(call({ target: '/p/.paper/STATE.json', tool: 'edit' }), posix).decision, 'deny');
+  assert.equal(decide(call({ tool: 'read', caller: 'pensmith', target: `/p/.paper/work/paper/${TOKEN}/OUTPUT.json`, brief: false }), posix).decision, 'none');
   assert.equal(decide(call({ target: '/p/notes.txt', brief: false }), posix).decision, 'none');
   assert.equal(decide(call({ target: 'C:\\Users\\dev\\thesis\\.paper\\STATE.json' }), win).decision, 'deny');
   assert.equal(decide(call({ target: 'C:\\Users\\dev\\thesis\\notes.txt' }), win).decision, 'none');
-  assert.equal(decide(call({ target: `C:\\Users\\dev\\thesis\\.paper\\work\\paper\\${TOKEN}\\ANSWERS.json` }), win).decision, 'none');
+  assert.equal(decide(call({ target: `C:\\Users\\dev\\thesis\\.paper\\work\\paper\\${TOKEN}\\ANSWERS.json` }), win).decision, 'allow');
   assert.equal(decide(call({ target: `/p/.paper/work/sections/01-intro/${TOKEN}/ANSWERS.json` }), posix).decision, 'none');
   assert.equal(decide(call({ target: `/p/.paper/work/sections/01-intro/${TOKEN}/ANSWERS.json`, link: true }), posix).decision, 'deny', 'a link is not the answers file');
   // A text answer is nobody's file: refused for the agent, and for the main session like any other paper file.
-  assert.equal(decide(call({ pensmithAgent: true, target: `/p/.paper/work/paper/${TOKEN}/OUTPUT.txt` }), posix).decision, 'deny');
-  assert.equal(decide(call({ tool: 'read', pensmithAgent: true, target: `/p/.paper/work/paper/${TOKEN}/OUTPUT-2.txt` }), posix).decision, 'deny');
+  assert.equal(decide(call({ caller: 'pensmith', target: `/p/.paper/work/paper/${TOKEN}/OUTPUT.txt` }), posix).decision, 'deny');
+  assert.equal(decide(call({ tool: 'read', caller: 'pensmith', target: `/p/.paper/work/paper/${TOKEN}/OUTPUT-2.txt` }), posix).decision, 'deny');
   assert.equal(decide(call({ target: `/p/.paper/work/paper/${TOKEN}/OUTPUT.txt` }), posix).decision, 'deny');
   // Windows names its folders without regard to case.
   assert.equal(decide(call({ target: 'c:\\users\\DEV\\appdata\\local\\Pensmith\\Sessions\\abc.json' }), win).decision, 'deny');
   assert.equal(decide(call({ target: 'C:\\Users\\dev\\AppData\\Local\\pensmith\\sessions-old\\abc.json' }), win).decision, 'none');
   assert.equal(decide(call({ target: '/home/dev/.local/share/pensmith/sessions/abc.json' }), posix).decision, 'deny');
   assert.equal(decide(call({ target: '/home/dev/.local/share/pensmith/sessions' }), posix).decision, 'deny');
-  assert.equal(decide(call({ tool: 'read', pensmithAgent: true, target: `/p/.paper/work/paper/${TOKEN}/BRIEF.md` }), posix).decision, 'none');
-  assert.equal(decide(call({ tool: 'read', pensmithAgent: true, target: `/p/.paper/work/paper/${TOKEN}/ANSWERS.json` }), posix).decision, 'deny');
+  assert.equal(decide(call({ tool: 'read', caller: 'pensmith', target: `/p/.paper/work/paper/${TOKEN}/BRIEF.md` }), posix).decision, 'none');
+  assert.equal(decide(call({ tool: 'read', caller: 'pensmith', target: `/p/.paper/work/paper/${TOKEN}/ANSWERS.json` }), posix).decision, 'deny');
   assert.equal(decide(call({ tool: 'read', target: '/etc/passwd' }), posix).decision, 'none');
   // With no data folder to name (Windows with LOCALAPPDATA unset) there are no session records to protect.
   assert.equal(decide(call({ target: '/home/dev/.local/share/pensmith/sessions/abc.json' }), { sep: '/', sessionsDir: null }).decision, 'none');
   // A folder name Windows would open as .paper is protected, and is nobody's work folder as spelled.
   for (const name of ['.paper.', '.paper ', '.paper::$INDEX_ALLOCATION']) {
     assert.equal(decide(call({ target: `/p/${name}/STATE.json` }), posix).decision, 'deny', JSON.stringify(name));
-    assert.equal(decide(call({ pensmithAgent: true, target: `/p/${name}/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'deny', JSON.stringify(name));
+    assert.equal(decide(call({ caller: 'pensmith', target: `/p/${name}/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'deny', JSON.stringify(name));
     assert.equal(decide(call({ target: `/p/${name}/work/paper/${TOKEN}/ANSWERS.json` }), posix).decision, 'deny', JSON.stringify(name));
   }
-  assert.equal(decide(call({ pensmithAgent: true, target: `/p/.Paper/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'allow', 'a paper folder may be spelled .Paper where case is ignored');
+  assert.equal(decide(call({ caller: 'pensmith', target: `/p/.Paper/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'allow', 'a paper folder may be spelled .Paper where case is ignored');
   // A link whose entry is outside a paper and whose target is inside one, and the reverse.
   assert.equal(decide(call({ entry: '/p/alias.md', target: '/p/.paper/sections/01-intro/DRAFT.md', link: true }), posix).decision, 'deny');
   assert.equal(decide(call({ entry: '/p/.paper/alias.md', target: '/p/notes.txt', link: true }), posix).decision, 'deny');
@@ -697,11 +756,11 @@ test('the rules themselves, for the path forms of a system this test is not runn
   assert.equal(decide(call({ given: '/p/.paper/STATE.json', target: '/store/STATE.json' }), posix).decision, 'deny');
   assert.equal(decide(call({ given: 'C:\\Users\\dev\\thesis\\.paper\\sections\\03-y\\DRAFT.md', target: 'D:\\elsewhere\\DRAFT.md' }), win).decision, 'deny');
   assert.equal(decide(call({ given: '/p/notes/STATE.json', target: '/store/STATE.json' }), posix).decision, 'none');
-  // An approval, and the one file that is not refused, go by where the file really lands, and never by the name.
+  // An approval goes by where the file really lands, and never by the name.
   assert.equal(decide(call({ given: `/p/.paper/work/paper/${TOKEN}/ANSWERS.json`, target: `/store/work/paper/${TOKEN}/ANSWERS.json` }), posix).decision, 'deny');
-  assert.equal(decide(call({ pensmithAgent: true, given: `/p/.paper/work/paper/${TOKEN}/OUTPUT.json`, target: `/store/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'deny');
-  assert.equal(decide(call({ tool: 'read', pensmithAgent: true, given: `/p/.paper/work/paper/${TOKEN}/BRIEF.md`, target: `/store/work/paper/${TOKEN}/BRIEF.md` }), posix).decision, 'deny');
-  assert.equal(decide(call({ pensmithAgent: true, given: '/p/out/OUTPUT.json', target: `/p/.paper/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'allow');
+  assert.equal(decide(call({ caller: 'pensmith', given: `/p/.paper/work/paper/${TOKEN}/OUTPUT.json`, target: `/store/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'deny');
+  assert.equal(decide(call({ tool: 'read', caller: 'pensmith', given: `/p/.paper/work/paper/${TOKEN}/BRIEF.md`, target: `/store/work/paper/${TOKEN}/BRIEF.md` }), posix).decision, 'deny');
+  assert.equal(decide(call({ caller: 'pensmith', given: '/p/out/OUTPUT.json', target: `/p/.paper/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'allow');
 });
 
 test('where a path really lands, asked of the resolver directly', () => {
@@ -813,15 +872,16 @@ test('a path key the guard cannot read never hides one it can: a refusal still s
     // The worker agent's stray write is refused as before.
     assert.deepEqual(ask(beside(stray, 'notebook_path', value)), alone.stray, what);
   }
-  // Neither file that is not refused gets its usual answer beside a key that could not be read: the call is blocked.
+  // Neither file that can be approved gets its usual answer beside a key that could not be read: the call is blocked.
   for (const payload of [r.workerWrite, r.mainWriteAnswers, r.workerReadBrief]) {
     assertBlocked(run(beside(payload, 'notebook_path', 0)), root, 'beside a path key that could not be read');
   }
-  // The answers file reached by a path that does not say .paper is left to the user's own permissions, with or without such a key.
+  // The answers file reached by a path that does not say .paper is approved, as it really lands there. Beside such a
+  // key nothing is approved, and a path that does not say .paper leaves the call to the user's own permissions.
   symlinkSync(paperWork(root, TOKEN), path.join(root, 'answers'), 'dir');
   const alias = withToolPath(r.mainWriteOutside, path.join(root, 'answers', 'ANSWERS.json'));
-  assert.equal(ask(alias).decision, 'none');
-  assert.equal(ask(beside(alias, 'notebook_path', 0)).decision, 'none');
+  assert.equal(ask(alias).decision, 'allow');
+  leftAlone(beside(alias, 'notebook_path', 0), 'the answers file through a link, beside a key that could not be read');
   // Another file of that folder reached the same way is still refused.
   denied(withToolPath(r.mainWriteOutside, path.join(root, 'answers', 'SHOW.md')), 'a work-folder file through a link that does not say .paper');
   // And one of the user's own files stays the user's business.
@@ -843,7 +903,7 @@ test('both READMEs say which writes the guard approves without a permission prom
   // A hook that answers in place of the user's permission prompt is something
   // a user must be able to read about. What the READMEs say is held to what
   // the guard does: the worker agent's output file is named, and the intake
-  // answers file only if the guard approves that one too. Today it does not.
+  // answers file only if the guard approves that one too.
   const root = project();
   const r = recorded(root);
   const answers = ask(r.mainWriteAnswers).decision;
@@ -852,7 +912,9 @@ test('both READMEs say which writes the guard approves without a permission prom
     answers: answers === 'allow',
   };
   assert.ok(approves.output, 'the worker agent\'s output file is approved');
-  assert.ok(!approves.answers, 'the intake answers file is not approved: the owner allowed one file');
+  assert.ok(approves.answers, 'the main session\'s intake answers file is approved');
+  const another = ask(asOtherAgent(r.mainWriteAnswers)).decision;
+  const inSection = ask(withToolPath(r.mainWriteAnswers, sectionWork(root, TOKEN, 'ANSWERS.json'))).decision;
   for (const name of READMES) {
     const { text, said } = onApprovals(name);
     assert.match(said, /\.paper\/work\//, `${name}: where the approved files are`);
@@ -864,6 +926,12 @@ test('both READMEs say which writes the guard approves without a permission prom
       answers === 'none',
       `${name}: says the intake answers file is left to the user's permissions exactly when the guard gives it no decision`,
     );
+    assert.equal(
+      /another agent's write of that file is left to your own permission settings/.test(text),
+      another === 'none',
+      `${name}: says another agent's write of the answers file is left to the user's permissions exactly when it is`,
+    );
+    assert.equal(/\.paper\/work\/paper\//.test(said), inSection !== 'allow', `${name}: says which work folders' answers file is approved`);
     assert.match(text, /rule of your own that asks about or denies Write still wins/, `${name}: the user's own rules come first`);
   }
 });
@@ -928,6 +996,7 @@ test('the guard prints nothing it was given: no path, no token, no content', () 
     withToolPath(r.workerReadBrief, path.join(root, `${secret}.txt`)),
     withToolPath(r.mainWriteDraft, path.join(root, '.paper', `${secret}.md`)),
     { ...r.mainWriteDraft, tool_input: { ...r.mainWriteDraft.tool_input, content: secret } },
+    { ...r.mainWriteAnswers, tool_input: { ...r.mainWriteAnswers.tool_input, content: secret } },
   ];
   for (const payload of cases) {
     const res = run(payload);
@@ -938,9 +1007,8 @@ test('the guard prints nothing it was given: no path, no token, no content', () 
     }
     assert.doesNotMatch(printed, /[0-9a-f]{32}/, 'no work-folder token and no nonce');
   }
-  // The answers file gets no decision, and so not a word.
-  const quiet = run({ ...r.mainWriteAnswers, tool_input: { ...r.mainWriteAnswers.tool_input, content: secret } });
-  assert.deepEqual([quiet.status, quiet.stdout, quiet.stderr], [0, '', '']);
+  // Another agent's write of the answers file gets no decision, and so not a word.
+  leftAlone(asOtherAgent({ ...r.mainWriteAnswers, tool_input: { ...r.mainWriteAnswers.tool_input, content: secret } }), 'another agent');
 });
 
 test('plugin/dist/guard.mjs is what hooks/guard.ts builds today', async () => {
@@ -975,6 +1043,8 @@ test('the guard\'s source and the bundle the plugin ships give the same answers'
     JSON.stringify(r.workerWrite),
     JSON.stringify(r.workerReadBrief),
     JSON.stringify(r.mainRead),
+    JSON.stringify(r.mainWriteAnswers),
+    JSON.stringify(asOtherAgent(r.mainWriteAnswers)),
     JSON.stringify({ ...r.mainWriteOutside, hook_event_name: 'PostToolUse' }),
     // A second path key that is not a path: beside a path that is refused, and beside one that would be approved.
     JSON.stringify({ ...r.mainWriteOutside, tool_input: { file_path: SESSION_RECORD, notebook_path: '' } }),
