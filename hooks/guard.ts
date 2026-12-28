@@ -149,12 +149,11 @@ function readCall(raw: string): GuardInput {
   return readGuardInput(input);
 }
 
-// Set once the input is read: a Bash call is never blocked, not even when the guard itself fails.
+// Set once the call is known to be Bash's: such a call is never blocked, not even when the guard itself fails.
 let bash = false;
 
 async function main(): Promise<never> {
   const raw = await readStdin();
-  bash = mayBeBash(raw);
   const call = readCall(raw);
   if (call.kind === 'skip') return finish(0);
   // A call that cannot be read is blocked when it may concern a paper or a worker agent, and left alone otherwise.
