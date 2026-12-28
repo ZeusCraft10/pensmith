@@ -36,7 +36,7 @@ const WAITS_FOR_THE_USER = ['default', 'acceptEdits', 'plan', 'bypassPermissions
 
 /** How many dialogs and answers a record keeps, and how long an answer may be: far below what the record's reader takes. */
 const ASKED_KEPT = 8;
-const ANSWERS_KEPT = 16;
+const ANSWERS_KEPT = 8;
 const ANSWER_CHARS = 4000;
 
 interface Input {

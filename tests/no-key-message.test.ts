@@ -47,6 +47,9 @@ function paper(setup: Setup): string {
   cpSync(started, root, { recursive: true });
   if (setup === 'outlined') {
     writeFileSync(join(root, '.paper', 'OUTLINE.md'), outlineTable([{ n: 1, slug: 'intro', title: 'Introduction' }]));
+    // The table is taken in, which asks no model: a table no one has approved is refused for that, before any step looks for a model.
+    const taken = runCli(['outline', '--yolo'], root, NO_KEY);
+    assert.equal(taken.status, 0, taken.stdout + taken.stderr);
   }
   return root;
 }

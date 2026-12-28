@@ -37,7 +37,8 @@ import { cli, compiledPaper } from './lib/export-fixture.js';
 import { fileHashes } from './lib/files.js';
 import { messageStream } from './lib/messages-stream.js';
 import { withNetworkEnv } from './lib/net-harness.js';
-import { citationVerdicts, citingDraft, corpusEntries, FABRICATED_BIB, verifySection, VISIBLE_ISLANDS_BIB, writtenSection } from './lib/verify-cli.js';
+import { writeApprovedOutline } from './lib/paper-stages.js';
+import { citationVerdicts, citingDraft, corpusEntries, FABRICATED_BIB, verifySection, verifyWritten, VISIBLE_ISLANDS_BIB, writtenSection } from './lib/verify-cli.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
@@ -110,7 +111,11 @@ test('in a terminal a judge\'s model request is in the log; inside Claude Code t
   const key = 'sk-ant-egress-test-key-not-logged';
   const env = { ANTHROPIC_API_KEY: key, PENSMITH_NO_LLM: '0' };
   const verified = (host: Record<string, string>): { out: string; file: string; lines: EgressLine[] } => {
-    const v = verifySection(citingDraft(['numpy-braced']), corpusEntries(['numpy-braced']), { ...env, ...host });
+    const paper = writtenSection(citingDraft(['numpy-braced']), corpusEntries(['numpy-braced']));
+    // Its outline is an approved one: inside Claude Code no section of a table no one has approved is checked.
+    const pdir = join(paper.root, '.paper');
+    writeApprovedOutline(pdir, readFileSync(join(pdir, 'OUTLINE.md'), 'utf8'));
+    const v = verifyWritten(paper, { ...env, ...host });
     assert.equal(v.status, 0, v.out);
     assert.deepEqual(citationVerdicts(v.record), { 'numpy-braced': 'OK' }, v.out);
     const file = egressLogOf(v.root);
