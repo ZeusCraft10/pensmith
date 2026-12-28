@@ -41,6 +41,11 @@
 // tests/skill-loop.test.ts holds the two equal, so the simulator cannot drift
 // from the text Claude is given.
 //
+// Where the stream lists further actions beside one (`parallel`), a worker
+// answers each of them before anything is handed in, as the skill starts them
+// together; only `action` is submitted at once, and the stream then says how
+// the others are handed in.
+//
 // The skill's bounds are played too: a question the stream hands out again
 // right after it was answered (a table the user declined) ends the turn, and
 // an action whose command failed twice running is not tried a third time.
@@ -158,13 +163,13 @@ export interface Tier1Options {
 /** A command's exit status the skill counts as a failure of the action: 0 is done, and 3 is a decision now waiting, which the next action puts to the user. */
 const failed = (r: CliStreams): boolean => r.status !== 0 && r.status !== 3;
 
-/** The action `next --json` prints in `root`, from `cli`. */
-function nextAction(cli: (args: string[]) => CliStreams): Action {
+/** The action `next --json` prints in `root`, from `cli`, and the actions it lists beside it. */
+function nextStep(cli: (args: string[]) => CliStreams): { action: Action; parallel: AgentAction[] } {
   const r = cli(['next', '--json']);
   assert.equal(r.status, 0, `next --json\n${r.stdout}${r.stderr}`);
   const envelope = EnvelopeSchema.parse(JSON.parse(r.stdout));
   assert.equal(envelope.tier, 1, 'inside Claude Code the stream is handed to tier 1');
-  return envelope.action;
+  return envelope;
 }
 
 /**
@@ -224,7 +229,7 @@ export function playTier1(root: string, { model, answer: pick, say, until, maxSt
   };
   for (let i = 0; i < maxSteps; i++) {
     if (until?.(root)) return { steps, calls, end: 'until' };
-    const action = nextAction((args) => run('bundle', args));
+    const { action, parallel } = nextStep((args) => run('bundle', args));
     switch (action.type) {
       case 'run': {
         const cli = after('source', action);
@@ -233,7 +238,7 @@ export function playTier1(root: string, { model, answer: pick, say, until, maxSt
         break;
       }
       case 'agent': {
-        work(root, action, model);
+        for (const one of [action, ...parallel]) work(root, one, model);
         asked.clear();
         const submit = after('bundle', action);
         steps.push({ action, guard: 'allow', submit });

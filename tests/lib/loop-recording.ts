@@ -50,6 +50,7 @@ export interface E2eScript {
   shellWords(command: string): string[];
   looksLikeLostSignIn(streamText: string, stderr?: string): boolean;
   parseLog(text: string | null | undefined): Line[];
+  plannedFixture(): Promise<string>;
   providerKeysSet(env: Record<string, string | undefined>): string[];
   runLoop(options: { env?: Record<string, string | undefined>; claudeBin?: string; fixture?: () => Promise<string>; outDir?: string; pluginDir?: string }): Promise<{ exitCode: number; report: string }>;
   refusal(caseName: string | undefined, env: Record<string, string | undefined>): string | null;

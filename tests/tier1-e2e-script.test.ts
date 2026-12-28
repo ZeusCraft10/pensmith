@@ -50,6 +50,9 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { asText, E2E_SCRIPT, loadE2e, loopEgress, loopRecording, readLoopRun, REAL_LOOP_DIR, REAL_PAPER, RECORDING_FILES, syntheticStream, toolResult, toolUse, type E2eScript, type Line, type LoopRecording } from './lib/loop-recording.js';
 import { PLUGIN_DIR } from './lib/built-plugin.js';
 import { withEnv } from './lib/env.js';
+import { claudeCodeClis } from './lib/cli-env.js';
+import { howToAnswer } from './lib/worker-answer.js';
+import { asAgent } from './lib/next-action.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
 import { EnvelopeSchema } from '../bin/lib/actions/types.js';
 import { FENCE_ID } from '../bin/lib/untrusted-fence.js';
@@ -617,6 +620,24 @@ test('a refused answer is followed by a repair action with the same id and a new
   }
 });
 
+test('an agent action listed in `parallel` is an issued one: an agent may be started on its task, and its two starts are its own', () => {
+  // SYNTHETIC: a simulated recording with a second action added beside the first in what `next --json` printed, and an agent started on it (no real session with two sections in a wave has been recorded).
+  const oldTask = String(calls(recording.messages).find((c) => c.name === 'Agent')!.input['prompt']);
+  const beside = agentAction(oldTask.replace(/[0-9a-f]{32}/g, 'e'.repeat(32)), 'section-drafter-02-more-1234abcd').action;
+  const withParallel = (starts: number): Recording => {
+    const r = copy();
+    const first = r.messages.flatMap(blocksOf).find((c) => c.type === 'tool_result' && String((c as unknown as { content: string }).content).includes('"parallel"'))! as unknown as { content: string };
+    first.content = JSON.stringify({ ...(JSON.parse(first.content) as object), parallel: [beside] });
+    r.messages.splice(beforeResults(r.messages), 0,
+      ...Array.from({ length: starts }, (_, i) => toolUse(`toolu_beside${i}`, 'Agent', { description: 'Draft', prompt: beside.task, subagent_type: 'pensmith:worker' })));
+    return r;
+  };
+  assert.deepEqual(verdict(withParallel(1)).failures, []);
+  const third = verdict(withParallel(3)).failures;
+  assert.equal(third.length, 1, third.join('\n'));
+  assert.match(third[0]!, /started 3 times for the action section-drafter-02-more-1234abcd/);
+});
+
 test('the bound of two starts is for one action id: a retry, a redo or a replan is a new action with a new id and a new task, and has its own two', () => {
   // The engine hands each of those out as a new action under another id and in another work folder (tests/write-action.test.ts: `--retry` gives another id, from attempt 1). SYNTHETIC: the real recording with that second action added.
   // The old action's task is the prompt of the real recording's Agent call (it passes the checker, so the two are one text); the retried one's has another work folder.
@@ -1180,6 +1201,16 @@ test('where --setting-sources loses the sign-in, the run is repeated without it 
   assert.match(r.stdout, /the user's own settings and permission rules applied/);
   assert.equal(e2e.looksLikeLostSignIn(lost), true);
   assert.equal(e2e.looksLikeLostSignIn(`${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' })}\n`), false);
+});
+
+test('the fixture\'s source has an abstract, and the drafter\'s brief holds it', async () => {
+  const root = await e2e.plannedFixture();
+  const r = claudeCodeClis().source(root, ['next', '--json']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const { action } = EnvelopeSchema.parse(JSON.parse(r.stdout));
+  const agent = asAgent(action);
+  assert.equal(agent.role, 'section-drafter', r.stdout);
+  assert.match(howToAnswer(agent).brief, /"abstract": "The article presents the NumPy array, a container/);
 });
 
 test('the host variables are removed from an environment, and nothing else', () => {

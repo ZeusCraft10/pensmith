@@ -41,7 +41,7 @@ import { evaluationAnswer, RESEARCH_INTAKE, scopesAnswer } from './lib/research-
 import { INTAKE_ANSWERS } from './lib/intake-answers.js';
 import { clarifierAnswer } from './lib/intake-script.js';
 import { emptyFolder, started } from './lib/paper-stages.js';
-import { newPaper, ONE, planOf, researchedPaper, sectionDir, statusOf } from './lib/planned-paper.js';
+import { newPaper, ONE, planOf, researchedPaper, sectionDir, statusOf, THREE } from './lib/planned-paper.js';
 import { playTier1 } from './lib/tier1-sim.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
@@ -492,3 +492,28 @@ for (const goal of ['draft', 'learning'] as const) {
     assert.deepEqual(costRows(tier2).map((row) => row['scopeId']), ['research', 'research-evaluator'], 'Tier 2 asked a model once for the scopes and once for the screening');
   });
 }
+
+test('a wave of three sections drafted side by side gives each section the same trace and the same paper in both tiers', async () => {
+  const start = await newPaper(THREE, ['numpy-braced', 'encode-doi', 'salmonella']);
+  const tier1 = mkdtempSync(join(tmpdir(), 'pensmith-tier1-'));
+  const tier2 = mkdtempSync(join(tmpdir(), 'pensmith-tier2-'));
+  cpSync(start, tier1, { recursive: true });
+  cpSync(start, tier2, { recursive: true });
+  const written = (root: string): boolean => THREE.every((s, i) => statusOf(root, i + 1, s.slug) === 'written');
+
+  const terminal = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
+  const write = terminal(tier2, ['write'], { PENSMITH_TEST_DRAFTS: JSON.stringify(ONE_DRAFT) });
+  assert.equal(write.status, 0, write.stdout + write.stderr);
+  const played = playTier1(tier1, { model: (prompt) => draftAnswer(requestOf(prompt), 0, ONE_DRAFT), until: written });
+  assert.equal(played.end, 'until');
+  assert.deepEqual(played.steps.map((s) => s.action.type), ['agent', 'run', 'run'], 'one hand-out of three drafts, then the other two hand-ins');
+
+  // The order the tiers' lines come in between sections is not fixed: a wave's answers arrive as they arrive. For each
+  // section the lines are the same, in the same order: issued, then accepted, for the same prompt.
+  const lines = (root: string, n: number): TraceLine[] => actionLines(root).filter((l) => isAgent(l) && l['section'] === `0${n}-${THREE[n - 1]!.slug}`);
+  for (const [i, s] of THREE.entries()) {
+    assert.deepEqual(lines(tier1, i + 1).map((l) => l['event']), ['issued', 'accepted'], s.slug);
+    assertSameTrace(lines(tier1, i + 1), lines(tier2, i + 1), `the drafter of ${s.slug}`);
+    assert.equal(readFileSync(join(sectionDir(tier1, i + 1, s.slug), 'DRAFT.md'), 'utf8'), readFileSync(join(sectionDir(tier2, i + 1, s.slug), 'DRAFT.md'), 'utf8'));
+  }
+});

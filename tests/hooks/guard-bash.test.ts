@@ -18,13 +18,16 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, chmodSync, closeSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { decideBash } from '../../hooks/guard-rules.js';
 import { RUN_VERBS, type RunVerb } from '../../bin/lib/actions/resolve.js';
 import { EnvelopeSchema } from '../../bin/lib/actions/types.js';
 import { actionId, paperActionsLog } from '../../bin/lib/paths.js';
+import { builtPluginFile, PLUGIN_DIR } from '../lib/built-plugin.js';
 import { claudeCodeClis } from '../lib/cli-env.js';
 import { runToolHook, toolDecision, type HookRun } from '../lib/hook.js';
 import { hookPayload, type HookPayload } from '../lib/hook-payload.js';
@@ -176,6 +179,24 @@ test('the plugin\'s folder comes from the hook\'s own environment, and without i
   assert.equal(toolDecision(run(bashCall(project, `${engine()} next --json`), other)).decision, 'none');
 });
 
+test('on Windows the plugin\'s folder is taken as the skill writes it, with forward slashes, as well as the hook\'s own spelling', () => {
+  // synthetic: a Windows place, given to the rules themselves (no Windows session was watched). The skill's text gets the
+  // install path with forward slashes; CLAUDE_PLUGIN_ROOT in the hook's environment may hold backslashes.
+  const root = 'C:\\plugins\\pensmith';
+  const call = (command: string) => ({ kind: 'bash' as const, caller: 'main' as const, plan: false, command, cwd: null });
+  const ask = (command: string, sep = '\\', pluginRoot = root): string => decideBash(call(command), pluginRoot, sep, () => null).decision;
+  assert.equal(ask('node "C:/plugins/pensmith/dist/pensmith.mjs" next --json'), 'allow');
+  assert.equal(ask('node "C:\\plugins\\pensmith/dist/pensmith.mjs" next --json'), 'allow');
+  // The whole string still: no mix of the two spellings, no other folder, nothing more.
+  for (const command of [
+    'node "C:/plugins\\pensmith/dist/pensmith.mjs" next --json', 'node "C:/plugins/pensmith2/dist/pensmith.mjs" next --json',
+    'node "c:/plugins/pensmith/dist/pensmith.mjs" next --json', 'node "C:/plugins/pensmith/dist/pensmith.mjs" next --json && x',
+    'node "C:/plugins/pensmith\\dist\\pensmith.mjs" next --json', 'node C:/plugins/pensmith/dist/pensmith.mjs next --json',
+  ]) assert.equal(ask(command), 'none', command);
+  // Where the separator is a forward slash, a backslash is part of a folder's name and no other spelling of it exists.
+  assert.equal(ask('node "/plugins/a/b/dist/pensmith.mjs" next --json', '/', '/plugins/a\\b'), 'none');
+});
+
 // ---------------------------------------------------------------------------
 // The step the engine just issued
 // ---------------------------------------------------------------------------
@@ -285,6 +306,23 @@ test('the log that is read is the one of the paper the session stands in', () =>
   for (const cwd of ['.', 'project', '', undefined, 7, null]) assert.equal(inside(cwd), 'none', `cwd: ${String(cwd)}`);
 });
 
+test('a working folder reached through a link is read as the engine reads it: the paper the link leads to', POSIX, () => {
+  // The engine finds its paper from process.cwd(), which has no link left in it. The hook's `cwd` is the folder as the
+  // session names it, so a link inside one paper's folder that leads into another's must not borrow the first one's log.
+  const command = `${engine()} compile`;
+  const issued = paperWithLog(issuedRun('compile', []));
+  const elsewhere = paperWithLog(issuedRun('done', []));
+  mkdirSync(path.join(elsewhere, 'sub'));
+  symlinkSync(path.join(elsewhere, 'sub'), path.join(issued, 'into-the-other'), 'dir');
+  const inside = (project: string, cwd: string, words = command): string => answer(project, words, { ...bashCall(project, words), cwd });
+  assert.equal(inside(issued, path.join(issued, 'into-the-other')), 'none', 'the engine would run compile on the other paper, which issued no such step');
+  assert.equal(inside(issued, path.join(issued, 'into-the-other'), `${engine()} done`), 'allow', 'and the step that paper issued is the one approved');
+  // A link that leads to the same paper takes nothing away: a temporary folder is a link on macOS.
+  const alias = path.join(emptyProject(), 'alias');
+  symlinkSync(issued, alias, 'dir');
+  assert.equal(inside(issued, alias), 'allow');
+});
+
 test('a log that cannot be trusted or read approves nothing', POSIX, () => {
   const command = `${engine()} compile`;
   const step = issuedRun('compile', []);
@@ -369,6 +407,27 @@ test('a Bash call the guard cannot read is left alone, even where it names .pape
   silent(JSON.stringify({ ...recorded, tool_input: 'rm -rf .paper' }), 'an input that is text');
   silent(JSON.stringify({ ...recorded, hook_event_name: 'PostToolUse' }), 'another event');
   silent(JSON.stringify({ ...recorded, tool_input: { command: 'x'.repeat(200_000) } }), 'a very long command');
+});
+
+test('input that cannot be read at all leaves the answer to hooks.json: neither a block of its own nor an approval', () => {
+  // With nothing read the guard cannot tell a Bash call from a file tool's. Exit 2 would block both; exit 1 is a hook
+  // failure, which the plugin's `onFailure` settles for each: the file tools are blocked and Bash goes on.
+  const scratch = emptyProject();
+  const unreadable = path.join(scratch, 'write-only');
+  writeFileSync(unreadable, '');
+  const fd = openSync(unreadable, 'w');
+  try {
+    const res = spawnSync(process.execPath, [builtPluginFile(PLUGIN_DIR, GUARD.built)], {
+      stdio: [fd, 'pipe', 'pipe'], encoding: 'utf8', timeout: 30_000, env: { ...process.env, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT },
+    });
+    assert.equal(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.equal(res.stdout, '', 'no decision');
+    assert.match(res.stderr, /^pensmith guard: [^\n]*could not be read[^\n]*\n$/);
+  } finally {
+    closeSync(fd);
+  }
+  const hooks = JSON.parse(readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'hooks.json'), 'utf8')) as { hooks: { PreToolUse: Array<{ matcher: string; hooks: Array<{ onFailure: string }> }> } };
+  for (const row of hooks.hooks.PreToolUse) assert.equal(row.hooks[0]!.onFailure, row.matcher === 'Bash' ? 'continue' : 'block', row.matcher);
 });
 
 test('the approval repeats nothing the call or the log holds', () => {
