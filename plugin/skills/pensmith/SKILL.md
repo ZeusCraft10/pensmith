@@ -131,7 +131,8 @@ in this alpha; ignore it.
 
 `<label>` is the option the user chose, and it goes only where the action's
 `capture` is `model_attested`. Where `capture` is `hook`, pensmith's hook
-records the user's own answer from the dialog and you pass no option.
+records the user's own answer from the dialog, pensmith takes no other, and you
+pass no option.
 
 ### For a `run` action
 
@@ -197,7 +198,14 @@ A decision only the user can make is waiting.
    that this session cannot ask it, so it is answered in a terminal that
    Claude Code did not start. End the turn.
 3. Otherwise ask with AskUserQuestion using exactly the action's `ask`: its
-   question, its header and its options, one choice. Never choose for them.
+   question, its header and its options, one choice, and nothing else in the
+   dialog: no other question, no preview, no answer of your own. Never choose
+   for them. pensmith's hook denies a question that differs in anything and
+   says why: then ask for the next action and ask its `ask` as it is. If it is
+   denied again, or the hook says the answer cannot be recorded, tell the user
+   that they answer in a terminal Claude Code did not start, and end the turn.
+   If they dismiss the dialog, run nothing: tell them the question is still
+   open and end the turn.
 4. Run the command of the table with the action's `ref`: with the label of the
    option they chose (their own words, if they chose another answer) where
    `capture` is `model_attested`, with no option where it is `hook`. The label
@@ -210,8 +218,11 @@ A decision only the user can make is waiting.
    option in it. Their yes there is theirs: wait for it. A session with no one
    to ask (plain `claude -p`) denies the command, and the question stays open:
    tell the user so, and end the turn.
-5. If the command exited 2 and printed `not an option here`, nothing was
-   recorded and the question is still open: the answer did not reach pensmith
+5. Where `capture` is `hook` and the command exited 2, nothing was recorded.
+   Tell the user the sentence it printed, ask the same question once more and
+   run it again. If that exits 2 as well, tell them what it printed and stop.
+   Where `capture` is `model_attested` and the command exited 2 and printed
+   `not an option here`, nothing was recorded and the question is still open: the answer did not reach pensmith
    as the option. Tell the user in one sentence that it did not, write the
    command again with the label exactly as one of the action's `ask` options
    words it, in single quotes, and run it once more. If that exits 2 as well,

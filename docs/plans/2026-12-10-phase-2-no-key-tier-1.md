@@ -1197,6 +1197,32 @@ Sizes: S is up to half a day, M about a day, L about two days, each including it
 - **Steps:** write the two handlers; make `gate answer <ref>` read the capture from the session record and apply the D6 table; keep `issued_to`'s hooks mark once set; show the origin in `status` and `gate list`.
 - **Exit:** tests pass; the simulator answers gates through the real capture script; `capture.mjs` is unminified and under 256 KiB.
 
+**As built (2026-12-28).**
+
+*What the control is.* Where a session's record says the dialog is recorded (`DIALOG_CAPTURE` in `hooks/session-record.ts`), `gate answer` takes only the answer `hooks/capture.ts` kept: the same gate reference, the hash of the question as issued (question, header, labels, descriptions), the tool-use id noted before the dialog, the session that the question was handed to, and a listed permission mode. A decision is marked `issued_to.hooks` when it is kept, not only when the stream hands it out, so a record lost between the two does not let a relayed answer in. A record that is there and cannot be read (too large, damaged, another version) counts as recording.
+
+*Ways the model could try to get an approval the user did not give, and what stops each.*
+- Answer itself with `gate answer <ref> <option>`: refused where nothing is captured; an option that differs from the captured one is refused.
+- Ask its own question with the gate's reference, a changed word, label or description, the options reordered, several choices, an option `preview`, a second question beside it, or `answers` or `annotations` in the call: PreToolUse denies the dialog, and PostToolUse records nothing for any of them.
+- Ask a question that only resembles the gate's, with no reference: no hook decision and nothing recorded.
+- Ask in a subagent or in another session: denied or not recorded.
+- Have the step ask at its own prompt under a terminal it makes (`script`): inside Claude Code a step asks at no prompt for a decision held for the dialog (`canAskForApproval`).
+- Reuse an earlier answer: each asking drops the answer kept for that reference; a changed question has another hash and reference.
+
+*What this cannot stop.* A session with a shell, once the user allows a command (none of these is among the skill's seven pre-approved rules, and plain `-p` denies them), can write the session record or the gate record, run `capture.mjs` on made-up input, set `XDG_DATA_HOME` or `HOME` or unset `CLAUDECODE` so that the engine reads another record or takes itself to be in a terminal (the line then says `command_line` or relayed, not `hook`, except where a record was forged), or type into the dialog through another program. The guard refuses Claude's file tools the record, not a shell. Another plugin's hook or a host that scripts the dialog can answer it. The words Claude writes around the dialog, and how it shows the `show` files, are not checked; what is decided is in the checked question and descriptions. The capture is therefore a guard against the model answering in the user's place in ordinary use, not against a session that sets out to forge the record with a shell command the user allows. The README says so.
+
+*What a user sees when it is not an attack.* Typed words, a dismissed dialog, a mode outside the list, a hook that failed or timed out after the dialog, or an unreadable record: `gate answer` exits 2, says nothing was approved, says to ask the same question once more with a listed option, and after that to answer in a terminal Claude Code did not start, where `status` names the command. A record that cannot be written denies the dialog before it is shown, with the terminal as the way on. A resume or a compaction keeps the session id and the record, so an answer given before stands; after `/clear` the new session asks `next --json` again, which hands the question to it. Where the CLI reads a different data folder from the hook, there is no record to read: the outline and research answers are recorded as relayed, and the export is kept for a terminal. Headless `claude -p` has no dialog, so no held decision is answered there (a typed `--yolo` is T13's); the decision waits for a terminal.
+
+*Differs from the steps.*
+- `gate list` inside Claude Code prints `{gate, ref, answered}` (and `captured_by` once answered) and no pending line, so it prints no registry or model text; outside Claude Code it is as before plus `captured_by`.
+- Each `APPROVALS.log` line now carries `of`, a hash of what was approved (the outline's rows; the intake, for research's two choices; the compiled draft, for the export), and `status` prints an origin only while it matches. A line from before this change, and a repair's, is not printed. A later change of the rows (a citation repair that swaps an assigned source among them) drops the outline's line.
+- `verify <n>`, `plan <n>` and `write` inside Claude Code refuse on a table with no OUTLINE.json, in the stream's words (`bin/pensmith.ts`).
+- `capture.mjs` is built with the CommonJS shim (it inlines the file lock) and is 229 KiB unminified.
+- `bin/lib/actions/resolve.ts` needed no change.
+- Changed assertions: `tests/hooks/session-start.test.ts` (the record now says `dialog_capture: true` and holds `asked` and `answers`; the test that pinned a relayed answer in a hook-started session now pins the refusal; the export context is the dialog's, with the terminal words pinned where no record can be kept), `tests/next-json.test.ts` (the refusal's words), `tests/approval-gates.test.ts` (the line carries `of`; the origin words are shown on a search-scope line that is bound, not on an export line with no export), `tests/docs.test.ts` (the export is said to be confirmed in the dialog, not given in a terminal), `tests/plugin-smoke.test.ts` (PostToolUse).
+
+*Left for later.* A decision's answer captured and not yet passed on is not run by the stream on its own: after a compaction the question is asked again. The GPTZero consent and the retraction question are T12b's. The real-session check `scripts/tier1-e2e.mjs --case loop` was not run: the export is now a `gate` action in a session with hooks and no longer a `needs_terminal` stop.
+
 ### P2-T12b — Questions only the user can answer: retraction and GPTZero consent (M)
 
 **Goal:** inside Claude Code neither a retraction acknowledgement nor GPTZero consent can come from a command the model typed.

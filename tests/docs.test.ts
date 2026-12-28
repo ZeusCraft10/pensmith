@@ -341,9 +341,10 @@ test('the documents say which decisions are settled inside Claude Code and which
   ];
   for (const [name, text, here] of places) {
     const runsHere = sentenceOf(name, text, here);
+    // Such a decision is the user's own in the question dialog, where the plugin's hook records it: never Claude's to give.
     for (const g of elsewhere) {
-      assert.doesNotMatch(runsHere, NAMED[g], `${name}: ${g} is not among what runs inside Claude Code`);
-      assert.ok(sentences(text).some((t) => /terminal/.test(t) && NAMED[g].test(t)), `${name}: a sentence says ${g} is given in a terminal`);
+      if (NAMED[g].test(runsHere)) assert.match(runsHere, /question dialog/, `${name}: ${g} runs inside Claude Code only once you confirm it in the dialog`);
+      assert.ok(sentences(text).some((t) => /question dialog/.test(t) && NAMED[g].test(t)), `${name}: a sentence says ${g} is confirmed in the question dialog`);
     }
   }
 });

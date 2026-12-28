@@ -33,6 +33,7 @@
 // or a model wrote is read only from the files that action shows.
 
 import { defineCommand } from 'citty';
+import { capturedByOf } from '../lib/approvals.js';
 import { deepEqual } from '../lib/deep-equal.js';
 import { answerGate, dialogAnswer, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, questionSha256, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
@@ -147,13 +148,13 @@ export const gateCommand = defineCommand({
     if (action === 'list') {
       const gates = listGates(root);
       if (insideClaudeCode()) {
-        for (const g of gates) process.stdout.write(`${JSON.stringify({ gate: g.gate, ref: g.ref, answered: g.answer !== undefined })}\n`);
+        for (const g of gates) process.stdout.write(`${JSON.stringify({ gate: g.gate, ref: g.ref, answered: g.answer !== undefined, ...(g.answer ? { captured_by: capturedByOf(g) } : {}) })}\n`);
         process.stderr.write(gates.length === 0 ? 'pensmith gate: no decision is waiting.\n' : 'pensmith gate: `next --json` prints the question of the decision that is waiting.\n');
         return { ok: true, gates: gates.map((g) => g.ref) };
       }
       // The same line the step printed when it stopped, and the answer once given.
       for (const g of gates) {
-        const extra = { ...(g.shown?.extra ?? {}), ...(g.answer ? { answered: g.answer.options } : {}) };
+        const extra = { ...(g.shown?.extra ?? {}), ...(g.answer ? { answered: g.answer.options, captured_by: capturedByOf(g) } : {}) };
         process.stdout.write(`${JSON.stringify(pendingDecision(g, g.shown?.pending ?? g.gate, extra))}\n`);
       }
       if (gates.length === 0) process.stderr.write('pensmith gate: no decision is waiting.\n');
