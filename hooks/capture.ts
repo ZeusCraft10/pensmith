@@ -27,7 +27,7 @@
 // what stands in the way of that is the user's own permission prompt.
 
 import { QuestionSchema } from '../bin/lib/actions/types.js';
-import { dialogAnswer, questionSha256, readGateByRef, refIn, type GateRecord } from '../bin/lib/gates.js';
+import { DIALOG_ANSWER_CHARS, dialogAnswer, questionSha256, readGateByRef, refIn, type GateRecord } from '../bin/lib/gates.js';
 import { isSessionId, paperOfHookFolder } from '../bin/lib/paths.js';
 import { callerOf } from './guard-rules.js';
 import { decidePreToolUse, readStdin } from './hook-io.js';
@@ -43,10 +43,9 @@ const WAITS_FOR_THE_USER = ['default', 'acceptEdits', 'plan', 'bypassPermissions
  */
 const waitingMode = (mode: unknown): string => (typeof mode === 'string' && WAITS_FOR_THE_USER.includes(mode) ? mode : '');
 
-/** How many dialogs and answers a record keeps, and how long an answer may be: far below what the record's reader takes. */
+/** How many dialogs and answers a record keeps: with the longest answer each, far below what the record's reader takes. */
 const ASKED_KEPT = 8;
 const ANSWERS_KEPT = 8;
-const ANSWER_CHARS = 4000;
 
 type Input = {
   hook_event_name?: unknown;
@@ -153,7 +152,7 @@ async function afterTheDialog(input: Input, sessionId: string, toolUseId: string
     if (noted === undefined || noted.question_sha256 !== questionSha256(issued)) return none;
     if (!waitingMode(input.permission_mode) || !waitingMode(noted.mode)) return none;
     const answer = answers?.[issued.question];
-    if (typeof answer !== 'string' || answer === '' || answer.length > ANSWER_CHARS || dialogAnswer(record, answer) === null) return none;
+    if (typeof answer !== 'string' || answer === '' || answer.length > DIALOG_ANSWER_CHARS || dialogAnswer(record, answer) === null) return none;
     const kept = { tool_use_id: toolUseId, ref, question_sha256: noted.question_sha256, answer, answered_at: new Date().toISOString() };
     return { ...none, answers: [...earlier, kept].slice(-ANSWERS_KEPT) };
   });

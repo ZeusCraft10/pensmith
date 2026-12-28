@@ -8,7 +8,7 @@
 import { join } from 'node:path';
 import { readFileOrNullSync } from './atomic-write.js';
 import { paperDir, sectionVerificationRecord } from './paths.js';
-import { parseBibForPass1 } from './verify/pass1.js';
+import { parseBibForPass1, retractionNotice } from './verify/pass1.js';
 import { workBinding, type WorkBinding } from './verify/acknowledgements.js';
 import { bibEntryHashes, readVerificationRecord, type VerificationRecord } from './verify/verification-record.js';
 
@@ -16,7 +16,7 @@ export interface RetractedCitation {
   binding: WorkBinding;
   /** The recorded verdict: RETRACTED, or RETRACTED_ACKNOWLEDGED. */
   verdict: string;
-  /** The verdict's reason, which holds what the registry said of the retraction. */
+  /** What the verdict's reason holds of the registry's words about the retraction. */
   notice: string;
   /** The entry's title; empty when it has none. */
   title: string;
@@ -65,5 +65,5 @@ export async function retractedCitation(paperRoot: string, n: number, slug: stri
     return { refused: `[@${citekey}] has no DOI, arXiv ID, PMID or ISBN to bind the acknowledgement to — add one to its CITATIONS.bib entry.` };
   }
   const title = (entry as { title?: unknown }).title;
-  return { binding, verdict: row.verdict, notice: row.reason ?? '', title: typeof title === 'string' ? title : '' };
+  return { binding, verdict: row.verdict, notice: retractionNotice(row.reason ?? ''), title: typeof title === 'string' ? title : '' };
 }

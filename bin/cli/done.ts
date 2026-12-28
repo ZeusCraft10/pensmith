@@ -790,7 +790,9 @@ async function settleConsentQuestion(
   if (held && !gateStillApplies(held, binding)) held = null;
   const inside = insideClaudeCode();
   // Inside Claude Code only what the dialog's hook recorded is the user's word.
-  if (held?.answer && (!inside || capturedByOf(held) === 'hook')) {
+  // Another answer is dropped with its record, or it would be passed on for ever.
+  if (inside && held?.answer && capturedByOf(held) !== 'hook') held = null;
+  if (held?.answer) {
     const send = held.answer.options[0] === 'send';
     if (send) await recordApproval(paperRoot, { gate: 'gptzero-consent', ref: held.ref, options: ['send'], capturedBy: capturedByOf(held) });
     await keepGptzeroConsent(paperRoot, send);
@@ -1082,7 +1084,12 @@ export const doneCommand = defineCommand({
       } else if (kept.about === 'this') {
         // With no reason kept, the audit may have had no score for want of consent.
         const skip = kept.audit.honestySkip;
-        if ((args.score === true || consentNow.given) && !keptGate.answer && (skip === undefined || CONSENT_SKIPS.has(skip))) {
+        // Consent just given to the kept question is later than any answer to the
+        // export question, so that one is asked again with the score.
+        const consented = consentNow.given === true;
+        // An audit made with no key lacks the score for that reason alone.
+        const unscored = skip === undefined || CONSENT_SKIPS.has(skip) || (consented && skip === 'no-key');
+        if ((consented || (args.score === true && !keptGate.answer)) && unscored) {
           process.stderr.write(`pensmith done: ${args.score === true ? '--score' : 'your answer'} gives the consent the kept audit had no score for; the audit runs again with it.\n`);
         } else {
           audit = {
@@ -1298,6 +1305,8 @@ export const doneCommand = defineCommand({
       return reportExportFailure(err, 'export failed — ');
     }
     await closeGate(paperRoot, 'export');
+    // A consent still unanswered has nothing left to decide: the paper is out.
+    await closeGate(paperRoot, 'gptzero-consent');
     if (result.kept) {
       process.stdout.write(
         `pensmith done: kept ${result.kept.names.join(', ')} from the earlier export in ${result.kept.dir} ` +

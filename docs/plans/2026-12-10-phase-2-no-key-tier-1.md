@@ -1260,6 +1260,16 @@ Rulings:
 - A dismissed or label-answered retraction question is not asked again unasked: an `ack` gate with no answer is left out of the action stream, the session-start text, `status` and `gate list`. `next --json --ack` asks it again.
 - A rejection keeps no line in `APPROVALS.log`. A kept reason is recorded there as `ack` with the option `acknowledge`, never the reason's text.
 - The message for a missing consent names no command, so `tests/gptzero-consent.test.ts` and `tests/next-json.test.ts` changed the assertions that expected `--score` and the `role_not_migrated` stop. `tests/dry-run-account.test.ts` changed the one that expected no consent question inside Claude Code.
+
+Added after the review of the task:
+
+- The consent question is asked before an export confirmation that is older than it (kept with no key, under `--no-score` or offline, or by an earlier build). Asked the other way round, an answered export question was passed on for ever. `Send` given after the export question was answered runs the audit again, so there is a score, and asks about the export again; `Do not send` finishes the export with the answer already given.
+- A finished export removes a consent question still unanswered.
+- Inside Claude Code a kept consent or reason that the dialog did not give is dropped with its record, not passed on for ever.
+- A reason with nothing visible in it, or with a format character other than the two joiners (a direction override among them), is not kept, in a terminal and in the dialog alike; the dialog's refusal also names the 4,000-character limit.
+- The text shown with the retraction question holds the registry's words and not the verdict's advice, which names commands.
+- `next --json --ack` typed in a terminal, and `done --dry-run` inside Claude Code with no session record, no longer speak of the session's dialog.
+- `APPROVALS.log` gets a line for a retracted source or a consent only when it was given to the kept question; `ack --reason`, `done --score` and the terminal's consent prompt write none, and PRIVACY.md says so.
 - `--yolo` answers neither question. A `--yolo` typed inside Claude Code is T13's.
 
 Left for later:

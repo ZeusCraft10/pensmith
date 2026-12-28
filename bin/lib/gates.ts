@@ -265,13 +265,23 @@ export function readGateByRef(paperRoot: string, ref: string): GateRecord | null
   return record?.ref === ref ? record : null;
 }
 
-/** Every decision kept for the paper, oldest first. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
+/**
+ * Every decision kept for the paper, oldest first, except that the GPTZero
+ * consent comes before the export confirmation: the confirmation can be older
+ * (a key set since it was kept) and cannot be finished while the consent is
+ * open, so asking it first would hand out the same step for ever. Never throws,
+ * except to refuse a link out of .paper/ (PaperLinkError).
+ */
 export function listGates(paperRoot: string): GateRecord[] {
-  return (readdirOrNullSync(paperGatesDir(paperRoot)) ?? [])
+  const gates = (readdirOrNullSync(paperGatesDir(paperRoot)) ?? [])
     .filter((f) => f.endsWith('.json'))
     .map((f) => readGateFile(join(paperGatesDir(paperRoot), f)))
     .filter((r): r is GateRecord => r !== null)
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const confirmation = gates.findIndex((g) => g.gate === 'export');
+  const consent = gates.findIndex((g) => g.gate === 'gptzero-consent');
+  if (confirmation !== -1 && consent > confirmation) gates.splice(confirmation, 0, ...gates.splice(consent, 1));
+  return gates;
 }
 
 /** Remove the files at `shown` (paths below `.paper/`), each with the work folder it is in. */
@@ -348,14 +358,19 @@ export function refIn(text: string): string | null {
   return new RegExp(`\\[ref: ((?:${GATE_NAMES.join('|')})${SECTION_TAIL}${HASH_TAIL})\\]`).exec(text)?.[1] ?? null;
 }
 
+/** How long an answer typed in the dialog may be; the hook keeps none that is longer. */
+export const DIALOG_ANSWER_CHARS = 4000;
+
 /**
  * Why `reason` is not one that acknowledges a retracted source, or null when it
- * is: the user's words, on one line. `ack` at a terminal and the answer typed
- * in the dialog are held to the same.
+ * is: the user's words, visible, on one line. `ack` at a terminal and the answer
+ * typed in the dialog are held to the same. The two joiners stay: some scripts
+ * cannot be written without them.
  */
 export function reasonProblem(reason: string): string | null {
-  if (reason.trim() === '') return 'the reason is empty';
+  if (reason.replace(/[\s\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '') === '') return 'the reason is empty';
   if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(reason)) return 'the reason holds a line break or another control character';
+  if (/\p{Cf}/u.test(reason.replace(/[\u200c\u200d]/g, ''))) return 'the reason holds an invisible or direction-changing character';
   return null;
 }
 

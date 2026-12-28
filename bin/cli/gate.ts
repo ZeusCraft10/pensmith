@@ -40,7 +40,7 @@
 import { defineCommand } from 'citty';
 import { capturedByOf } from '../lib/approvals.js';
 import { deepEqual } from '../lib/deep-equal.js';
-import { answerGate, askedUnasked, dialogAnswer, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, questionSha256, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
+import { answerGate, askedUnasked, DIALOG_ANSWER_CHARS, dialogAnswer, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, questionSha256, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { claudeSessionId, insideClaudeCode, readSessionRecord } from '../lib/host.js';
 import { canAskInTerminal } from '../lib/prompts.js';
@@ -82,8 +82,8 @@ function fromTheDialog(record: GateRecord, typed: string): Taken {
   if (options === null && record.gate === 'ack') {
     return {
       refused:
-        'no choice and no reason of the user\'s from the dialog is recorded for this question. A dismissed dialog is no answer, a reason is one line without control ' +
-        `characters, and nothing is recorded in a permission mode other than default, acceptEdits, plan, bypassPermissions or auto. ${NOT_ASKED_AGAIN}`,
+        'no choice and no reason of the user\'s from the dialog is recorded for this question. A dismissed dialog is no answer, a reason is one line of at most ' +
+        `${DIALOG_ANSWER_CHARS.toLocaleString('en-US')} characters with no control, invisible or direction-changing character, and nothing is recorded in a permission mode other than default, acceptEdits, plan, bypassPermissions or auto. ${NOT_ASKED_AGAIN}`,
     };
   }
   if (options === null) {

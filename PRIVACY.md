@@ -74,8 +74,9 @@ message is written there.
 
 Each paper also keeps a list of the approvals it was given, in
 `.paper/APPROVALS.log`: an approved outline, a chosen search scope, the
-sources kept, an applied citation repair, a confirmed export, a retracted source
-you kept and a consent to send the text to GPTZero (a refusal leaves no line).
+sources kept, an applied citation repair, a confirmed export, and, when given
+in Claude Code's question dialog, a retracted source you kept and a consent to
+send the text to GPTZero (a refusal leaves no line).
 A line also
 holds a hash of what was approved (the outline's sections, the intake a search
 scope was chosen for, the works the library held once the sources were kept,

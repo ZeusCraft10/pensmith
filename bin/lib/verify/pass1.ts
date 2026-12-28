@@ -189,6 +189,14 @@ interface CiteContext {
   section: number | undefined;
 }
 
+/** How the advice after the registry's words starts, in a RETRACTED reason. */
+const RETRACTED_ADVICE = [' — remove the citation, or add', ' — cite another source;'] as const;
+
+/** A RETRACTED reason without its advice: what the registry said, for the user to read where the commands do not run. */
+export function retractionNotice(reason: string): string {
+  return RETRACTED_ADVICE.reduce((text, advice) => text.split(advice)[0]!, reason);
+}
+
 /**
  * The verdict for a citation of a retracted work: RETRACTED, or, when the
  * author acknowledged citing it here, RETRACTED_ACKNOWLEDGED with their reason.
@@ -202,11 +210,11 @@ function retractedResult(ctx: CiteContext, what: string, titleJW = 0, authorJW: 
   // an entry with none: say what will work instead.
   if (!ctx.binding) {
     return result(ctx.ck, 'RETRACTED',
-      `${what} — remove the citation, or add the work's DOI, PMID or arXiv ID to its CITATIONS.bib entry: ` +
+      `${what}${RETRACTED_ADVICE[0]} the work's DOI, PMID or arXiv ID to its CITATIONS.bib entry: ` +
       'with none, it can be neither looked up nor acknowledged', titleJW, authorJW);
   }
   return result(ctx.ck, 'RETRACTED',
-    `${what} — cite another source; if the paper discusses the retraction, acknowledge this citation with ` +
+    `${what}${RETRACTED_ADVICE[1]} if the paper discusses the retraction, acknowledge this citation with ` +
     `\`pensmith ack ${ctx.section ?? '<N>'} ${ctx.ck} --reason "<why>"\``, titleJW, authorJW);
 }
 

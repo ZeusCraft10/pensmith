@@ -585,9 +585,10 @@ async function ackStep(paperRoot: string, n: number, key: string, yolo: boolean)
     type: 'stop',
     reason: 'needs_terminal',
     code: 'gate_needs_terminal',
-    message:
-      `Keeping a retracted source in ${sectionWords(n, section.slug)} takes your own reason, and nothing in this session can show that one came from you, ` +
-      'so none is taken here: give it with --reason in a terminal that Claude Code did not start.',
+    message: insideClaudeCode()
+      ? `Keeping a retracted source in ${sectionWords(n, section.slug)} takes your own reason, and nothing in this session can show that one came from you, ` +
+        'so none is taken here: give it with --reason in a terminal that Claude Code did not start.'
+      : `Keeping a retracted source in ${sectionWords(n, section.slug)} takes your own reason: give it with --reason, in this terminal.`,
     report: null,
     user_can: [inTerminal('ack', [String(n), key], 'keep it in a terminal, with your reason'), whereAmI()],
   }, section.folder);

@@ -313,7 +313,7 @@ test('a terminal that lacks consent says what is missing and names no command, a
 
 // ---- what a dry run says ----
 
-test('a dry run inside Claude Code says that --score and --reason are refused there, and that consent is asked in the dialog', async () => {
+test('a dry run inside Claude Code says that --score and --reason are refused there, and where consent is asked', async () => {
   const s = session(null);
   const root = await readyToExport();
   for (const args of [['done', '--score', '--dry-run'], ['ack', '1', 'wakefield1998', '--reason', 'x', '--dry-run']]) {
@@ -323,6 +323,136 @@ test('a dry run inside Claude Code says that --score and --reason are refused th
   }
   const plain = s.cli(root, ['done', '--dry-run'], WITH_KEY);
   assert.equal(plain.status, 0, `${plain.stdout}${plain.stderr}`);
-  assert.match(plain.stdout, /whether to send the paper text to GPTZero \(asked once per paper, in the question dialog\)/, plain.stdout);
+  assert.match(plain.stdout, /whether to send the paper text to GPTZero \(asked once per paper, in a terminal/, plain.stdout);
+  const held = session().cli(root, ['done', '--dry-run'], WITH_KEY);
+  assert.match(held.stdout, /whether to send the paper text to GPTZero \(asked once per paper, in the question dialog\)/, held.stdout);
   assert.equal(consented(root), null);
+});
+
+// ---- what is kept from an earlier run ----
+
+/** An export question kept while no GPTZero key was set, with the key set afterwards and Export chosen. */
+async function exportChosenBeforeTheKey(): Promise<{ s: Session; root: string }> {
+  const s = session();
+  const root = await readyToExport();
+  const stopped = s.cli(root, ['done', '--format', 'md']);
+  assert.equal(stopped.status, 3, `${stopped.stdout}${stopped.stderr}`);
+  const exportAsked = asGate(s.next(root, [], WITH_KEY));
+  assert.equal(exportAsked.id, 'export');
+  chooseInDialog(exportAsked.ask, 'Export', s.dialog(root));
+  const waits = s.cli(root, ['gate', 'answer', exportAsked.ref], WITH_KEY);
+  assert.equal(waits.status, 3, `${waits.stdout}${waits.stderr}`);
+  assert.deepEqual(gatesKept(root), ['export.json', 'gptzero-consent.json']);
+  return { s, root };
+}
+
+test('a consent question that appears after the export was answered is the next one asked, and "Do not send" finishes the export', async () => {
+  const { s, root } = await exportChosenBeforeTheKey();
+  assert.match(s.cli(root, ['status'], WITH_KEY).stdout, /GPTZero/);
+  const consent = asGate(s.next(root, [], WITH_KEY));
+  assert.equal(consent.id, 'gptzero-consent');
+  chooseInDialog(consent.ask, 'Do not send', s.dialog(root));
+  const r = s.cli(root, ['gate', 'answer', consent.ref], WITH_KEY);
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  assert.ok(exportedFiles(root).length > 0);
+  assert.equal(sentToDetector(root), 0);
+  assert.deepEqual(gatesKept(root), []);
+});
+
+test('"Send" chosen after the export was answered gets the score, and the export is asked about again', async () => {
+  const { s, root } = await exportChosenBeforeTheKey();
+  const consent = asGate(s.next(root, [], WITH_KEY));
+  chooseInDialog(consent.ask, 'Send', s.dialog(root));
+  const r = s.cli(root, ['gate', 'answer', consent.ref], WITH_KEY);
+  assert.equal(r.status, 3, `the audit ran again: ${r.stdout}${r.stderr}`);
+  assert.equal(sentToDetector(root), 1);
+  const again = asGate(s.next(root, [], WITH_KEY));
+  chooseInDialog(again.ask, 'Export', s.dialog(root));
+  const done = s.cli(root, ['gate', 'answer', again.ref], WITH_KEY);
+  assert.equal(done.status, 0, `${done.stdout}${done.stderr}`);
+  assert.equal(sentToDetector(root), 1);
+});
+
+test('a consent question left waiting is gone once the paper is exported in a terminal', async () => {
+  const s = session();
+  const root = await readyToExport();
+  assert.equal(s.cli(root, ['done'], WITH_KEY).status, 3);
+  assert.deepEqual(gatesKept(root), ['gptzero-consent.json']);
+  const r = runCli(['done', '--yolo', '--format', 'md'], root, WITH_KEY);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gatesKept(root), []);
+  assert.notEqual(s.next(root, [], WITH_KEY).type, 'gate');
+});
+
+/** Write into the decision kept in `file` an answer no dialog gave. */
+function forgeAnswer(root: string, file: string, options: string[]): void {
+  const path = join(root, '.paper', 'gates', file);
+  const record = JSON.parse(read(path)) as Record<string, unknown>;
+  writeFileSync(path, JSON.stringify({ ...record, answer: { options, answered_at: new Date().toISOString(), captured_by: 'command_line' } }));
+}
+
+test('a kept consent answer no dialog gave is not taken, and the question is put again', async () => {
+  const s = session();
+  const root = await readyToExport();
+  assert.equal(s.cli(root, ['done'], WITH_KEY).status, 3);
+  forgeAnswer(root, 'gptzero-consent.json', ['send']);
+  const run = s.next(root, [], WITH_KEY);
+  assert.equal(run.type, 'run', JSON.stringify(run));
+  const r = s.cli(root, ['gate', 'answer', (run as { args: string[] }).args[1]!], WITH_KEY);
+  assert.equal(r.status, 3, `${r.stdout}${r.stderr}`);
+  assert.equal(consented(root), null);
+  assert.equal(sentToDetector(root), 0);
+  assert.equal(asGate(s.next(root, [], WITH_KEY)).id, 'gptzero-consent');
+});
+
+test('a kept reason no dialog gave is not taken, and is dropped', () => {
+  const s = session();
+  const { root, ackFile } = retractedSection();
+  const action = asAck(s.next(root, ['--ack', '1', 'wakefield1998']));
+  forgeAnswer(root, 'ack-1.json', ['reason', REASON]);
+  const r = s.cli(root, ['gate', 'answer', action.ref]);
+  assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
+  assert.equal(existsSync(ackFile), false);
+  assert.deepEqual(gatesKept(root), []);
+  assert.notEqual(s.next(root).type, 'run', 'the refused answer is not passed on again');
+});
+
+test('a reason nobody can see, or one that reorders what is shown, is not kept', () => {
+  for (const typed of ['\u200b', '\u2060\u00ad', 'a\u200eb\u202egnp.exe']) {
+    const s = session();
+    const { root, ackFile } = retractedSection();
+    const action = asAck(s.next(root, ['--ack', '1', 'wakefield1998']));
+    chooseInDialog(action.ask, typed, s.dialog(root));
+    const r = s.cli(root, ['gate', 'answer', action.ref]);
+    assert.equal(r.status, 2, `${JSON.stringify(typed)}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /4,000 characters/);
+    assert.equal(existsSync(ackFile), false, JSON.stringify(typed));
+    const terminal = runCli(['ack', '1', 'wakefield1998', '--reason', typed], root);
+    assert.equal(terminal.status, 2, `${JSON.stringify(typed)}: ${terminal.stdout}${terminal.stderr}`);
+    assert.equal(existsSync(ackFile), false, JSON.stringify(typed));
+  }
+  // A joiner is part of how some languages are written.
+  const { root, ackFile } = retractedSection();
+  const r = runCli(['ack', '1', 'wakefield1998', '--reason', 'می\u200cشود: about the retraction'], root);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(reasonsKept(ackFile).length, 1);
+});
+
+test('the text shown with the retraction question carries the registry\'s notice and no command', () => {
+  const s = session();
+  const { root } = retractedSection();
+  const shown = read(asAck(s.next(root, ['--ack', '1', 'wakefield1998'])).show[0]!);
+  assert.match(shown, /retract/i);
+  assert.doesNotMatch(shown, /pensmith|--reason|cite another source/);
+});
+
+test('--ack typed in a terminal says to give the reason there, and speaks of no session', () => {
+  const { root } = retractedSection();
+  const r = runCli(['next', '--json', '--ack', '1', 'wakefield1998'], root);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const action = EnvelopeSchema.parse(JSON.parse(r.stdout)).action;
+  assert.equal(action.type, 'stop');
+  const said = action.type === 'stop' ? action.message : '';
+  assert.match(said, /--reason/);
+  assert.doesNotMatch(said, /session|Claude Code/);
 });

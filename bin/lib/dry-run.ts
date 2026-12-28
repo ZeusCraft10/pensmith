@@ -43,6 +43,7 @@ import { actionStep, modelWork, stepOf, stepOfResolved, type EngineStep, type Re
 import type { Envelope } from './actions/types.js';
 import { styleProfileFile } from './drafter-request.js';
 import { gptzeroConsentStage } from './honesty.js';
+import { dialogCaptureRunning } from './host.js';
 import { intakeFile } from './intake-record.js';
 import { realRunNetworkMode } from './network-mode.js';
 import { lastCheckedOutline, outlineListFile, readOutline, tableKind } from './outline-read.js';
@@ -291,22 +292,27 @@ export function describeStep(target: DryRunTarget, paperRoot: string, tier: Tier
   };
 }
 
+function consentAskedWhere(tier: Tier): string {
+  if (tier === 2) return '; --score gives it and --no-score skips the score';
+  return dialogCaptureRunning() ? ', in the question dialog' : ', in a terminal that Claude Code did not start';
+}
+
 /**
  * What `done` asks of the person: whether to send the paper text to GPTZero,
  * when a key is set and no answer is kept (a terminal asks, once per paper;
  * `--score` is the answer and `--no-score` skips the score; nothing is asked
  * offline), and then to confirm the export. A `--yolo` the user typed skips the
  * confirmation and never answers the consent question. Inside Claude Code a
- * `--yolo` is not the user's and no terminal asks anything: the consent is
- * asked in the question dialog, and the export's confirmation there or, with
- * no hook to record it, in a terminal.
+ * `--yolo` is not the user's and no terminal asks anything: the consent and the
+ * export's confirmation are asked in the question dialog or, with no hook to
+ * record it, in a terminal.
  */
 function doneAsks(args: Record<string, unknown>, paperRoot: string, tier: Tier): { asks: string } | Record<string, never> {
   const asksConsent =
     gptzeroConsentStage(paperRoot, { score: typeof args['score'] === 'boolean' ? args['score'] : undefined, offline: realRunNetworkMode() === 'offline' }) === 'ask';
   const asks = [
     ...(asksConsent
-      ? [`whether to send the paper text to GPTZero (asked once per paper${tier === 1 ? ', in the question dialog)' : '; --score gives it and --no-score skips the score)'}`]
+      ? [`whether to send the paper text to GPTZero (asked once per paper${consentAskedWhere(tier)})`]
       : []),
     ...(tier === 2 && args['yolo'] === true ? [] : ['confirm the export']),
   ];

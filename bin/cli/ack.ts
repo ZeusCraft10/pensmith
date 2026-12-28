@@ -108,13 +108,15 @@ export const ackCommand = defineCommand({
         asked = held;
         reason = answer.options[1] ?? '';
       } else if (inside) {
+        // A kept answer the dialog did not give would be passed on for ever.
+        if (held !== null && answer !== undefined) await closeGate(root, 'ack', n);
         return refuse('no reason of yours from the question dialog is kept for this citation, so nothing is acknowledged. `pensmith next --json --ack <section> <key>` asks for it.');
       }
     }
     const problem = reasonProblem(reason);
     if (problem !== null) {
       return refuse(
-        reason.trim() === ''
+        problem === 'the reason is empty'
           ? `say why the paper cites this retracted work: pensmith ack ${n} ${citekey} --reason "<why>". The reason is recorded with the acknowledgement.`
           : `${problem}; write it on one line.`,
       );
