@@ -23,6 +23,7 @@ export const BUNDLES = [
   // Runs before every file-tool call and decides what may be written, so it
   // ships as code a user can read.
   { entry: 'hooks/guard.ts', out: 'dist/guard.mjs', executable: false, readable: true },
+  { entry: 'hooks/capture.ts', out: 'dist/capture.mjs', executable: false, readable: true, commonjs: true },
 ];
 
 /**

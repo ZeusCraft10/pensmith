@@ -18,6 +18,7 @@ import { escapeTemplateTokens } from './intake-parse.js';
 import { readIntake, type IntakeRead } from './intake-record.js';
 import { readLibrarySync, type Library } from './library.js';
 import { readOutline } from './outline-read.js';
+import { styleForChecks } from './citation-style.js';
 import type { OutlineRules } from './outline-store.js';
 import { paperInputs } from './paper-inputs.js';
 import { paperProjectFile } from './paths.js';
@@ -37,8 +38,9 @@ export interface OutlineRefusal {
 export type OutlineChecks = OutlineRules & { problems: string[] };
 
 /** The checks an outline of this paper must pass, given its library (null: unreadable) and its intake. */
-export function outlineRules(library: Library | null, intake: IntakeRead | null, noCounter: boolean): OutlineChecks {
+export function outlineRules(library: Library | null, intake: IntakeRead | null, noCounter: boolean, style?: string): OutlineChecks {
   return {
+    style,
     libraryKeys: library ? new Set(library.entries.map((e) => e.id)) : null,
     counterargumentRequired: !noCounter && intake?.intake?.counterargument === 'required',
     problems: library ? [] : ['.paper/LIBRARY.json cannot be read, so the assigned sources cannot be checked'],
@@ -47,7 +49,7 @@ export function outlineRules(library: Library | null, intake: IntakeRead | null,
 
 /** The checks an outline of the paper at `root` must pass, from its library and intake as they are now. */
 export function outlineRulesAt(root: string, noCounter: boolean): OutlineChecks {
-  return outlineRules(readLibrarySync(root), readIntake(root), noCounter);
+  return outlineRules(readLibrarySync(root), readIntake(root), noCounter, styleForChecks(root));
 }
 
 /** Everything an outline is asked with. */
@@ -91,7 +93,7 @@ export function outlineRequest(paperRoot: string, force: boolean, noCounter: boo
   }
   const library = readLibrarySync(paperRoot);
   const intake = readIntake(paperRoot);
-  const rules = outlineRules(library, intake, noCounter);
+  const rules = outlineRules(library, intake, noCounter, styleForChecks(paperRoot));
   if (rules.problems.length > 0) {
     return { refused: { code: 'library_unreadable', reason: `${rules.problems.join('; ')}. Nothing was asked or written. Run \`pensmith research\`, or repair .paper/LIBRARY.json.` } };
   }

@@ -18,11 +18,12 @@ import { draftProblems } from '../bin/lib/drafter-input.js';
 import { readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
 import { cpuMs } from './lib/cpu-ms.js';
-import { inBothReadings, needsTool, runCli } from './lib/export-fixture.js';
+import { inBothReadings, needsTool, projectWith, runCli } from './lib/export-fixture.js';
 import { mapPool } from './lib/map-pool.js';
 import { asAgent, nextAction } from './lib/next-action.js';
+import { outlineTable } from './lib/outline-fixture.js';
 import { newPaper } from './lib/planned-paper.js';
-import { rawKeys, verifyWritten, VISIBLE_ISLANDS_BIB, writtenSection, type VerifiedSection } from './lib/verify-cli.js';
+import { rawKeys, verificationMd, verifyWritten, VISIBLE_ISLANDS_BIB, writtenSection, type VerifiedSection } from './lib/verify-cli.js';
 import { answer, printed } from './lib/worker-answer.js';
 
 interface Row {
@@ -121,7 +122,7 @@ test('the drafter’s reason names an escape, and typing it clears the row', () 
   assert.ok(ESCAPABLE.length >= 100, String(ESCAPABLE.length));
   for (const r of ESCAPABLE) {
     const reason = typedProblems(r.text, styleOf(r)).join('\n');
-    assert.match(reason, /write its bracket as \\[([]|put it in backticks/, r.text);
+    assert.match(reason, /write its bracket as \\[([]|write its first caret as \\\^|put it in backticks/, r.text);
     const fixed = escaped(r.text, styleOf(r));
     assert.deepEqual(typedProblems(fixed, styleOf(r)), [], fixed);
   }
@@ -152,7 +153,7 @@ bothReadings('a typed work beside a key names a word to put before the year or t
     const advice = new RegExp(`put a word between the name and the ${r.what}`);
     assert.match(typedProblems(r.text, r.style).join('\n'), advice, r.text);
     const v = verifyRows([r.text], r.style, env);
-    assert.match(readFileSync(join(v.root, '.paper', 'sections', '01-intro', 'VERIFICATION.md'), 'utf8'), advice, r.text);
+    assert.match(verificationMd(v), advice, r.text);
     assert.deepEqual(typedProblems(r.fixed, r.style), [], r.fixed);
     assert.deepEqual(rawKeys(verifyRows([r.fixed], r.style, env)), [], r.fixed);
   }
@@ -218,7 +219,7 @@ test('`compile` and `done` read a section by the paper’s style as verify does'
 
 test('a long draft full of brackets, and long runs of one character, are read in linear time', () => {
   const long = 'A sentence about (the harbour in Lyon, rebuilt after 1850) and [a note on Table 3] here.\n\n'.repeat(2300);
-  for (const draft of [long, `a ${'('.repeat(100_000)}`, `a ${'['.repeat(100_000)}`, `(${'Aa '.repeat(60_000)})`, `(${'Aa, '.repeat(60_000)}2019)`, `\\cite${'['.repeat(100_000)}`]) {
+  for (const draft of [long, `a ${'('.repeat(100_000)}`, `a ${'['.repeat(100_000)}`, `(${'Aa '.repeat(60_000)})`, `(${'Aa, '.repeat(60_000)}2019)`, `\\cite${'['.repeat(100_000)}`, `[1${`, p. 1${'&1'.repeat(13)}`.repeat(7)}xk x]`]) {
     const ms = cpuMs(() => findRawCitations(draft, undefined, { style: 'mla' }));
     assert.ok(ms < 6000, `${draft.slice(0, 20)}: ${ms}ms`);
   }
@@ -226,18 +227,109 @@ test('a long draft full of brackets, and long runs of one character, are read in
 
 // The same text cut into brackets of 490 and of 4,900 characters: a pattern
 // that rescans a run from every place in it costs ten times as much on the long
-// ones, whatever the machine's load does to both.
+// ones, whatever the machine's load does to both. The text is long enough that
+// reading it takes tens of milliseconds, so a fixed allowance for a clock's
+// jitter cannot hide that factor on a fast machine.
 test('a long run of one character inside a bracket costs no more than the same text in short brackets', () => {
-  const read = (draft: string): number =>
-    Math.min(...[0, 1, 2].map(() => cpuMs(() => findRawCitations(draft, undefined, { style: 'mla' }))));
+  const read = (draft: string): number => cpuMs(() => findRawCitations(draft, undefined, { style: 'mla' }));
+  // The better of three readings, taken again only where one looks slow.
+  const best = (draft: string, first: number): number => Math.min(first, read(draft), read(draft));
   const slow: string[] = [];
-  for (const unit of ['*', '_', '*_', ' ', '-', '–', '.', ',', ';', '(', '[', '’', '&', '1', 'A', 'a', 'é']) {
+  // The last units are a name's own characters, or a space, between capitals: a
+  // name may start at each, and a bracket of them must not be read again from every one.
+  for (const unit of ['*', '_', '*_', ' ', '\t', '\u00a0', '-', '–', '.', ',', ';', '(', '[', '’', '&', '1', 'A', 'a', 'é', 'Aa’', 'Aa-', 'Aa\t', 'Aa\u00a0']) {
     for (const bracket of [(run: string) => `(${run}2019 A)`, (run: string) => `“x” (${run}A)`, (run: string) => `[A${run}]`]) {
-      const draft = (length: number, count: number): string => Array(count).fill(bracket(unit.repeat(length / unit.length))).join('\n\n');
-      const short = read(draft(490, 200));
-      const long = read(draft(4900, 20));
-      if (long > 2.5 * short + 40) slow.push(`${JSON.stringify(unit)} ${bracket('')}: ${short.toFixed(0)} then ${long.toFixed(0)} ms`);
+      const draft = (length: number, count: number): string => Array(count).fill(bracket(unit.repeat(Math.floor(length / unit.length)))).join('\n\n');
+      const [shortDraft, longDraft] = [draft(490, 400), draft(4900, 40)];
+      let short = read(shortDraft);
+      let long = read(longDraft);
+      if (long > 2.5 * short + 25) [short, long] = [best(shortDraft, short), best(longDraft, long)];
+      if (long > 2.5 * short + 25) slow.push(`${JSON.stringify(unit)} ${bracket('')}: ${short.toFixed(0)} then ${long.toFixed(0)} ms`);
     }
   }
   assert.deepEqual(slow, []);
+});
+
+// The same markers on one line and cut into short lines: a reader that walks
+// its line from every marker costs many times as much on the one.
+test('a line made of numbers in parentheses costs no more than the same text in short lines', () => {
+  const read = (draft: string): number => cpuMs(() => findRawCitations(draft, undefined, { style: 'ieee' }));
+  const short = read('see (1) '.repeat(40).concat('\n').repeat(2500));
+  const long = read('see (1) '.repeat(100_000));
+  assert.ok(long < 3 * short + 500, `${short.toFixed(0)} then ${long.toFixed(0)} ms`);
+});
+
+// ---- titles under a numeric style ----
+
+/** A paper in `style` whose hand-written outline gives its one section the title `title`. */
+function titled(title: string, style: string): string {
+  const root = projectWith('pensmith-numbered-title-');
+  writeFileSync(join(root, '.paper', 'config.toml'), `[project]\ncitation_style = "${style}"\n`);
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), outlineTable([{ n: 1, slug: 'intro', title }]));
+  return root;
+}
+const outlined = (title: string, style: string): { status: number | null; out: string } => {
+  const r = runCli(['outline', '--yolo'], titled(title, style));
+  return { status: r.status, out: r.stdout + r.stderr };
+};
+
+test('`outline` in a numeric style refuses a title that reads as a marker, with an escape that clears it', () => {
+  const refused = outlined('Phase 2 (1)', 'ieee');
+  assert.equal(refused.status, 2, refused.out);
+  assert.match(refused.out, /"Phase 2 \(1\)" reads as a citation .*write its bracket as `\\\(`/);
+  for (const [title, style] of [['Phase 2 \\(1)', 'ieee'], ['Phase 2 (1)', 'apa'], ['CO² uptake', 'ieee'], ['CO² uptake', 'vancouver']] as const) {
+    const r = outlined(title, style);
+    assert.equal(r.status, 0, `${style} ${title}: ${r.out}`);
+  }
+});
+
+test('`outline` names the way out of a raised number in a title, and it works', () => {
+  const caret = outlined('Early trials^2^', 'ama');
+  assert.equal(caret.status, 2, caret.out);
+  assert.match(caret.out, /write its first caret as `\\\^`/);
+  assert.equal(outlined('Early trials\\^2^', 'ama').status, 0);
+  const raised = outlined('Early trials²', 'ama');
+  assert.equal(raised.status, 2, raised.out);
+  assert.match(raised.out, /write the number as an exponent in a formula/);
+  assert.equal(outlined('Early trials $x^{2}$', 'ama').status, 0);
+});
+
+// ---- the way out of a raised number ----
+
+const RAISED = ['Such islands are rare.²', 'They stay rare.<sup>4</sup>', 'So it is said^3^ here.'];
+const UNRAISED = ['Such islands are rare $x^{2}$.', 'They stay rare $x^{4}$.', 'So it is said\\^3^ here.'];
+
+bothReadings('verify passes a raised number once it is written as its reason says', (env) => {
+  const before = verifyRows(RAISED, 'ieee', env);
+  assert.equal(before.status, 2, before.out);
+  assert.equal(rawKeys(before).length, RAISED.length, before.out);
+  const verification = verificationMd(before);
+  assert.match(verification, /write the number as an exponent in a formula/);
+  assert.match(verification, /write its first caret as \\\^/);
+  const after = verifyRows(UNRAISED, 'ieee', env);
+  assert.deepEqual(rawKeys(after), [], after.out);
+});
+
+// A superscript whose digits are typed as character references holds no digit
+// in the draft: only what Pandoc prints shows the number raised.
+test('a number only Pandoc prints raised is read from its text', needsTool('pandoc'), () => {
+  const rows = ['Visible islands are rare.^&#51;^', 'They stay rare.<sup>&#52;</sup>'];
+  const numbered = verifyRows(rows, 'ieee', {});
+  assert.equal(numbered.status, 2, numbered.out);
+  assert.equal(rawKeys(numbered).length, rows.length, numbered.out);
+  const other = verifyRows(rows, 'apa', {});
+  assert.deepEqual(rawKeys(other), [], other.out);
+});
+
+// A title with two kinds of marker: each is named by its own escape, and a
+// raised number that has none by the formula it is written as.
+test('`outline` names every way out of a title with two kinds of marker', () => {
+  const both = outlined('Results (2) and trials^3^', 'ieee');
+  assert.equal(both.status, 2, both.out);
+  assert.match(both.out, /write its bracket as `\\\(` and its first caret as `\\\^`/);
+  assert.equal(outlined('Results \\(2) and trials\\^3^', 'ieee').status, 0);
+  const raised = outlined('Results (2) and trials²', 'ieee');
+  assert.equal(raised.status, 2, raised.out);
+  assert.match(raised.out, /write its bracket as `\\\(` and write the number as an exponent in a formula/);
+  assert.equal(outlined('Results \\(2) and trials $x^{2}$', 'ieee').status, 0);
 });

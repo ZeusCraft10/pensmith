@@ -14,17 +14,18 @@
 import test, { afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _setGeneratorForTest, type Generator } from '../bin/lib/anthropic.js';
 import { initState } from '../bin/lib/state.js';
-import { computeDraftHash } from '../bin/lib/draft-hash.js';
 import { EXPORT_CONFIRM_QUESTION } from '../bin/cli/done.js';
-import { writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
+import { writeVerificationFixture } from './lib/verification-fixture.js';
 import { approvalLines } from './lib/approvals-log.js';
 import { isolatedCliEnv } from './lib/cli-env.js';
+import { FAKE_TERMINAL, FAKE_TERMINAL_ALL } from './lib/fake-terminal.js';
+import { compiledUncitedPaper } from './lib/paper-stages.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -445,12 +446,6 @@ test('outline: a kept proposal is shown again as an approval would write it, not
 // The spawned CLI sees a terminal: stdin and stdout report a TTY (stdin stays
 // the pipe the test types into, so raw mode is a no-op), and outline asks
 // with its confirm prompt, as it does a person at a terminal.
-const FAKE_TERMINAL =
-  'data:text/javascript,process.stdin.isTTY=true;process.stdin.setRawMode=function(){return this;};process.stdout.isTTY=true;';
-
-/** A fake terminal on stderr too, where done asks whether to export. */
-const FAKE_TERMINAL_ALL = `${FAKE_TERMINAL}process.stderr.isTTY=true;`;
-
 /** Run the CLI at a fake terminal; when `prompt` is on stdout or stderr, run `meanwhile`, then type `answer`. */
 function cliAtTerminal(root: string, args: string[], prompt: string, meanwhile: () => void, answer: string, fake = FAKE_TERMINAL): Promise<{ status: number | null; stdout: string; stderr: string }> {
   const child = spawn(process.execPath, ['--import', fake, '--import', TSX_LOADER, PENSMITH_TS, ...args], {
@@ -813,25 +808,8 @@ test('plan --revise: a change kept for a draft edited since is not applied', () 
 // done: the export confirmation
 // ---------------------------------------------------------------------------
 
-async function compiledPaper(): Promise<string> {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-gates-done-'));
-  const pdir = join(root, '.paper');
-  const sdir = join(pdir, 'sections', '01-intro');
-  mkdirSync(sdir, { recursive: true });
-  writeFileSync(join(pdir, 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'gates-done', createdAt: new Date().toISOString(), sections: [{ n: 1, slug: 'intro' }] }));
-  writeFileSync(join(pdir, 'OUTLINE.md'), '| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n| 1 | intro | Intro | | 300 | |\n');
-  writeFileSync(join(pdir, 'CITATIONS.bib'), '');
-  const draft = 'Tidal barrages change estuary sediment over decades.\n';
-  writeFileSync(join(sdir, 'DRAFT.md'), draft);
-  writeFileSync(join(sdir, 'PLAN.md'), `---\nsection: 1\nslug: intro\nstatus: verified\nassigned_sources: []\nverified_against_draft_hash: ${computeDraftHash(Buffer.from(draft), [])}\n---\n`);
-  writeVerificationFixture(sdir, { n: 1, slug: 'intro', draft });
-  writeFileSync(join(pdir, 'DRAFT.md'), `# Intro\n\n${draft}`);
-  await writeCompileManifestFixture(root, [{ n: 1, slug: 'intro' }]);
-  return root;
-}
-
 test('done without a terminal keeps the audit with a ref; asked again it shows the same decision; `gate answer <ref> export` exports', async () => {
-  const root = await compiledPaper();
+  const root = await compiledUncitedPaper();
   const first = cli(root, ['done', '--format', 'md']);
   assert.equal(first.status, 3, `${first.stdout}\n${first.stderr}`);
   const p = lastJson(first.stdout);
@@ -855,7 +833,7 @@ test('done without a terminal keeps the audit with a ref; asked again it shows t
 });
 
 test('done: `gate answer <ref> cancel` exports nothing and exits 2', async () => {
-  const root = await compiledPaper();
+  const root = await compiledUncitedPaper();
   const p = lastJson(cli(root, ['done', '--format', 'md']).stdout);
   const r = cli(root, ['gate', 'answer', String(p['ref']), 'cancel']);
   assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
@@ -865,7 +843,7 @@ test('done: `gate answer <ref> cancel` exports nothing and exits 2', async () =>
 });
 
 test('done: an export confirmed for a draft that changed since is not exported', async () => {
-  const root = await compiledPaper();
+  const root = await compiledUncitedPaper();
   const p = lastJson(cli(root, ['done', '--format', 'md']).stdout);
   writeFileSync(join(root, '.paper', 'DRAFT.md'), '# Intro\n\nEdited after the question was asked.\n');
   const r = cli(root, ['gate', 'answer', String(p['ref']), 'export']);
@@ -876,7 +854,7 @@ test('done: an export confirmed for a draft that changed since is not exported',
 const EDIT_ON_TOUCH = fileURLToPath(new URL('./lib/edit-on-touch.ts', import.meta.url));
 
 test('done: a draft edited after the checks and before the confirmation is matched to its compile does not reuse the kept answer', async () => {
-  const root = await compiledPaper();
+  const root = await compiledUncitedPaper();
   const p = lastJson(cli(root, ['done', '--format', 'md']).stdout);
   const draft = join(root, '.paper', 'DRAFT.md');
   const edit = '# Intro\n\nEdited by the user while done runs.\n';
@@ -937,9 +915,14 @@ test('gate answer outside Claude Code: at a terminal\'s prompt the answer is rec
     assert.deepEqual(storedSlugs(root), ['introduction', 'evidence'], `${capturedBy}: the approved outline is written`);
     const [line, ...more] = approvalLines(root);
     assert.deepEqual(more, [], 'one approval, one line');
-    assert.deepEqual({ ...line, time: null }, { time: null, gate: 'outline', id: 'outline', ref, options: ['approve'], captured_by: capturedBy });
+    const { readOutline } = await import('../bin/lib/outline-read.js');
+    const { approvedOutline } = await import('../bin/lib/approvals.js');
+    const read = readOutline(root);
+    assert.ok(read.ok);
+    // The line names what was approved too: the hash of the outline now written.
+    assert.deepEqual({ ...line, time: null }, { time: null, gate: 'outline', id: 'outline', ref, options: ['approve'], captured_by: capturedBy, of: approvedOutline(read.outline.sections) });
     const status = cli(root, ['status']);
-    assert.ok(status.stdout.includes(`  approvals (the last of each):\n    ${words}\n`), `${capturedBy}:\n${status.stdout}`);
+    assert.ok(status.stdout.includes(`  approvals (how each was given):\n    ${words}\n`), `${capturedBy}:\n${status.stdout}`);
   }
 });
 
@@ -952,7 +935,7 @@ test('gate answer inside Claude Code with no session record: an outline approval
   const status = cli(root, ['status'], { CLAUDECODE: '1' });
   assert.match(status.stdout, /^ {4}outline: relayed by Claude, not confirmed$/m, status.stdout);
 
-  const done = await compiledPaper();
+  const done = await compiledUncitedPaper();
   const p = lastJson(cli(done, ['done', '--format', 'md']).stdout);
   for (const answer of ['export', 'Export']) {
     const refused = cli(done, ['gate', 'answer', String(p['ref']), answer], { CLAUDECODE: '1' });
@@ -1035,18 +1018,18 @@ test('a citation repair and an export each leave their approval line, with how i
   assert.equal(cli(repair, ['gate', 'answer', String(p['ref']), 'Apply']).status, 0);
   assert.deepEqual(approvalLines(repair).map((l) => [l['gate'], l['id'], l['ref'], l['options'], l['captured_by']]), [['revise', 'revise-1', p['ref'], ['approve'], 'command_line']]);
 
-  const done = await compiledPaper();
+  const done = await compiledUncitedPaper();
   const e = lastJson(cli(done, ['done', '--format', 'md']).stdout);
   assert.equal(cli(done, ['gate', 'answer', String(e['ref']), 'export']).status, 0);
   assert.deepEqual(approvalLines(done).map((l) => [l['gate'], l['ref'], l['captured_by']]), [['export', e['ref'], 'command_line']]);
   // An export confirmation kept earlier and confirmed at done's own prompt answers that kept decision: its line names it.
-  const atPrompt = await compiledPaper();
+  const atPrompt = await compiledUncitedPaper();
   const k = lastJson(cli(atPrompt, ['done', '--format', 'md']).stdout);
   const confirmed = await cliAtTerminal(atPrompt, ['done', '--format', 'md'], EXPORT_CONFIRM_QUESTION.label, () => {}, 'y', FAKE_TERMINAL_ALL);
   assert.equal(confirmed.status, 0, `${confirmed.stdout}\n${confirmed.stderr}`);
   assert.deepEqual(approvalLines(atPrompt).map((l) => [l['gate'], l['ref'], l['captured_by']]), [['export', k['ref'], 'terminal']]);
   // A cancelled export is no approval.
-  const cancelled = await compiledPaper();
+  const cancelled = await compiledUncitedPaper();
   const c = lastJson(cli(cancelled, ['done', '--format', 'md']).stdout);
   assert.equal(cli(cancelled, ['gate', 'answer', String(c['ref']), 'Not yet']).status, 2);
   assert.deepEqual(approvalLines(cancelled), []);
@@ -1078,7 +1061,8 @@ test('status lists the decisions waiting, with how to answer each in a terminal 
   assert.doesNotMatch(cli(answered.root, ['status'], { CLAUDECODE: '1' }).stdout, /`|\bpensmith [a-z]+\b(?!:)/, 'no command inside Claude Code');
 
   // Every origin, in the words status gives it: the last approval of each decision is the one shown.
-  const { recordApproval } = await import('../bin/lib/approvals.js');
+  const { approvedResearch, recordApproval } = await import('../bin/lib/approvals.js');
+  const { researchBinding } = await import('../bin/lib/gate-binding.js');
   const words = {
     hook: 'approved by you in the dialog',
     terminal: 'approved by you in a terminal',
@@ -1087,9 +1071,24 @@ test('status lists the decisions waiting, with how to answer each in a terminal 
     model_attested: 'relayed by Claude, not confirmed',
   } as const;
   for (const [capturedBy, said] of Object.entries(words) as Array<[keyof typeof words, string]>) {
-    await recordApproval(root, { gate: 'export', ref: null, options: ['export'], capturedBy });
+    await recordApproval(root, { gate: 'research-scope', ref: null, options: ['scope 1'], capturedBy, of: approvedResearch(researchBinding(root)) });
     for (const env of [{}, { CLAUDECODE: '1' }]) {
-      assert.match(cli(root, ['status'], env).stdout, new RegExp(`^ {4}export: ${said.replace(/[-.]/g, '\\$&')}$`, 'm'), capturedBy);
+      assert.match(cli(root, ['status'], env).stdout, new RegExp(`^ {4}search scope: ${said.replace(/[-.]/g, '\\$&')}$`, 'm'), capturedBy);
     }
   }
+});
+
+test('status refuses a compiled draft linked out of the paper where an export was approved, even with no record of an export', async () => {
+  const root = await compiledUncitedPaper();
+  const { recordApproval } = await import('../bin/lib/approvals.js');
+  const draft = join(root, '.paper', 'DRAFT.md');
+  await recordApproval(root, { gate: 'export', ref: null, options: ['export'], capturedBy: 'terminal', of: 'a'.repeat(64) });
+  const outside = join(mkdtempSync(join(tmpdir(), 'pensmith-outside-')), 'DRAFT.md');
+  writeFileSync(outside, readFileSync(draft));
+  rmSync(draft);
+  symlinkSync(outside, draft);
+  const r = cli(root, ['status'], { CLAUDECODE: '1' });
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /symbolic link that leads out of \.paper/);
 });

@@ -25,42 +25,18 @@
 //
 // Nothing printed here repeats the path or any other text from the call.
 
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { readRegularFileOrNullSync } from '../bin/lib/atomic-write.js';
-import { WORK_BRIEF, findPaperRoot, paperActionsLog, paperDir } from '../bin/lib/paths.js';
+import { WORK_BRIEF, paperActionsLog, paperDir, paperOfHookFolder } from '../bin/lib/paths.js';
 import { decide, decideBash, guardPlace, isAbsoluteAsTyped, issuedStep, readGuardInput, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
-
-async function readStdin(): Promise<string> {
-  if (process.stdin.isTTY) return '';
-  const chunks: Buffer[] = [];
-  // No time limit of its own: a guard that judged half an input could let a
-  // call through. Claude Code's timeout for the hook ends a read that hangs,
-  // and that blocks the call.
-  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Uint8Array));
-  return Buffer.concat(chunks).toString('utf8');
-}
-
-/** Write `text` to `stream`, then exit with `code` once it has been flushed. */
-function finish(code: number, stream?: NodeJS.WriteStream, text?: string): Promise<never> {
-  return new Promise<never>(() => {
-    if (stream === undefined || text === undefined) process.exit(code);
-    stream.write(text, () => process.exit(code));
-  });
-}
+import { decidePreToolUse, finish, readStdin } from './hook-io.js';
 
 const block = (why: string): Promise<never> => finish(2, process.stderr, `pensmith guard: ${why}\n`);
 
 function answer(verdict: GuardVerdict): Promise<never> {
   if (verdict.decision === 'none') return finish(0);
-  const frame = {
-    hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      permissionDecision: verdict.decision,
-      permissionDecisionReason: verdict.reason,
-    },
-  };
-  return finish(0, process.stdout, `${JSON.stringify(frame)}\n`);
+  return decidePreToolUse(verdict.decision, verdict.reason);
 }
 
 const UNREADABLE = 'this tool call could not be read, so it is blocked. pensmith\'s files change only through its own commands.';
@@ -110,20 +86,16 @@ const ACTIONS_LOG_MAX = 4 * 1024 * 1024;
 
 /**
  * The step the paper's ACTIONS.log ends with, for a session standing in `cwd`:
- * the paper is the one the engine would work on from there. The engine finds it
- * from the folder as the system gives it, with every link resolved, so `cwd` is
- * resolved first: read as written, a link inside one paper's folder that leads
- * into another's would take the first one's log for a step the engine runs on
- * the second. (A folder that is itself under a linked one, as a temporary
- * folder is on macOS, resolves to the same paper.) Null when there is
- * no paper, or when its log is not a plain file of its own in a real .paper
+ * the paper is the one the engine would work on from there (paperOfHookFolder),
+ * so a linked folder cannot borrow another paper's log for a step the engine
+ * runs there. Null when there is no paper, or when its log is not a plain file of its own in a real .paper
  * folder, is too large, cannot be read, or does not end with a whole line that
  * issued a step.
  */
 function lastIssuedStep(cwd: string | null): string | null {
   if (cwd === null || !isAbsoluteAsTyped(cwd, path.sep)) return null;
   try {
-    const root = findPaperRoot(realpathSync.native(cwd));
+    const root = paperOfHookFolder(cwd);
     if (root === null) return null;
     const file = paperActionsLog(root);
     // Both looked at before the read: Windows has no flag that refuses a link.

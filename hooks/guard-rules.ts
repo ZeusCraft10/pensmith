@@ -433,7 +433,7 @@ export type GuardInput =
   | { kind: 'call'; tool: GuardTool; caller: GuardCaller; plan: boolean; paths: string[]; partial: boolean };
 
 /** Claude Code names an agent in `agent_type`, and a subagent in `agent_id` too; the main session has neither key. */
-function callerOf(input: Record<string, unknown>): GuardCaller {
+export function callerOf(input: Record<string, unknown>): GuardCaller {
   const agent = input['agent_type'];
   if (typeof agent === 'string' && agent.startsWith('pensmith:')) return 'pensmith';
   return 'agent_type' in input || 'agent_id' in input ? 'other' : 'main';

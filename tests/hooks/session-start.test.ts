@@ -211,6 +211,32 @@ test('the session cwd comes from the hook input, not the hook process cwd', asyn
   assert.equal(r2.stdout, '');
 });
 
+test('a session opened through a link is told about the paper the link leads into, not the one it sits in', { skip: process.platform === 'win32' }, async () => {
+  // The engine stands in the real folder, so the text has to be about the paper it finds from there.
+  const around = await paperWorkspace(1);
+  const other = tmp('linked-to');
+  mkdirSync(join(other, '.paper', 'sections'), { recursive: true });
+  writeFileSync(join(other, '.paper', 'INTAKE.pending.json'), '{}');
+  mkdirSync(join(other, 'notes'));
+  const link = join(around, 'link');
+  symlinkSync(join(other, 'notes'), link);
+
+  const context = (cwd: string): string => {
+    const r = runHook({ processCwd: tmp('elsewhere'), stdin: hookInput(cwd), env: { PENSMITH_NO_LLM: '1' } });
+    assert.equal(r.status, 0, `stderr: ${r.stderr}`);
+    return parseContext(r.stdout);
+  };
+  const linkedTo = context(other);
+  assert.notEqual(linkedTo, context(around), 'the two papers must read differently');
+  assert.equal(context(link), linkedTo);
+});
+
+test('a folder that cannot be resolved is in no paper, whatever stands above the path as written', async () => {
+  const root = await paperWorkspace(1);
+  const r = runHook({ processCwd: tmp('elsewhere'), stdin: hookInput(join(root, 'gone', 'deeper')) });
+  assert.deepEqual([r.status, r.stdout], [0, ''], r.stderr);
+});
+
 test('compact is handled like startup, so context survives /compact', async () => {
   const root = await paperWorkspace(1);
   const r = runHook({ processCwd: root, stdin: hookInput(root, 'compact') });
@@ -338,7 +364,7 @@ test('every source writes the session record, also in a folder with no paper, wh
     assert.equal(r.status, 0, `${fixture}: ${r.stderr}`);
     assert.equal(r.stdout, '', `${source}: nothing is printed with no paper`);
     assert.deepEqual(readdirSync(project), [], `${source}: nothing is written in the project`);
-    assert.deepEqual(s.kept(), { $schemaVersion: 1, session_id: s.id, hooks: true, dialog_capture: false, yolo: false }, fixture);
+    assert.deepEqual(s.kept(), { $schemaVersion: 1, session_id: s.id, hooks: true, dialog_capture: true, yolo: false, asked: [], answers: [] }, fixture);
   }
 });
 
@@ -356,7 +382,7 @@ test('a record\'s hooks mark and keys another hook wrote survive every source, a
   const s = session();
   s.keep({ yolo: true });
   const project = tmp('plain');
-  const r = s.run({ ...hookPayload('sessionstart-startup.json', { project, sessionId: s.id }), source: 'fork' }, project);
+  const r = s.run({ ...hookPayload('sessionstart-startup.json', { project, sessionId: s.id }), source: 'a-source-not-yet-known' }, project);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(s.kept()['yolo'], false);
 });
@@ -437,9 +463,9 @@ test('with open work for a model, only a session that may still have an agent ru
   const root = await newPaper(five, ['numpy-braced']);
   assert.equal(s.next(root).type, 'agent');
   const mayRun = /An agent started earlier in this session may still be running, so wait for its notice before starting one for the same `id` again\./;
-  // Compaction keeps the session and its agents, and so does a fork (/branch). A resume has lost them: Claude
+  // Compaction keeps the session and its agents. A resume has lost them: Claude
   // Code's docs say a background agent ends with the process that ran it. A new start and /clear have none.
-  const bySource: Array<[string, boolean]> = [['startup', false], ['resume', false], ['clear', false], ['compact', true], ['fork', true]];
+  const bySource: Array<[string, boolean]> = [['startup', false], ['resume', false], ['clear', false], ['compact', true]];
   for (const [source, told] of bySource) {
     const r = s.run({ ...hookPayload('sessionstart-compact.json', { project: root, sessionId: s.id }), source }, root);
     assert.equal(r.status, 0, `${source}: ${r.stderr}`);
@@ -501,7 +527,7 @@ test('the context says what the stream hands out: a failed draft, a table to tak
   await initState(table, { paperId: 'hook-table' });
   writeFileSync(join(table, '.paper', 'RESEARCH.md'), '# Research\n');
   writeFileSync(join(table, '.paper', 'OUTLINE.md'), TABLE_MD);
-  assert.match(s.context('sessionstart-compact.json', table), /take in the table of sections in OUTLINE\.md/);
+  assert.match(s.context('sessionstart-compact.json', table), /OUTLINE\.md holds a table of sections, which the outline step reads/);
 
   const { root: outline } = await outlineWaiting();
   assert.match(s.context('sessionstart-compact.json', outline), /A decision only the user can make is waiting \(outline\)/);
@@ -510,23 +536,34 @@ test('the context says what the stream hands out: a failed draft, a table to tak
 test('a paper path in a finished or waiting export is described without promising an answer here', async () => {
   const s = session();
   const { root } = await exportWaiting('md');
-  const ctx = s.context('sessionstart-compact.json', root);
+  // With the dialog's answers recorded the export is asked there, in pensmith's words.
+  const asked = s.context('sessionstart-compact.json', root);
+  assert.match(asked, /A decision only the user can make is waiting \(export\): it is asked as pensmith words it, and an answer is never chosen for the user/, asked);
+  assert.ok(Buffer.byteLength(asked, 'utf8') < 1500, `context is ${Buffer.byteLength(asked, 'utf8')} bytes`);
+
+  // Where no record of the session can be kept, no answer given here can be shown to be the user's.
+  const unkept = session();
+  mkdirSync(dirname(unkept.sessions), { recursive: true });
+  writeFileSync(unkept.sessions, 'a file where the folder of the records belongs');
+  const other = (await exportWaiting('md')).root;
+  const run = unkept.hook('sessionstart-compact.json', other);
+  assert.equal(run.status, 0, run.stderr);
+  const ctx = parseContext(run.stdout);
   assert.match(ctx, /only you can confirm is waiting \(export\).*terminal that Claude Code did not start/, ctx);
   assert.ok(Buffer.byteLength(ctx, 'utf8') < 1500, `context is ${Buffer.byteLength(ctx, 'utf8')} bytes`);
 });
 
-test('the hook\'s record holds no gate for a dialog nothing records: a decision is still answered inside Claude Code', async () => {
+test('a session the hook started holds a decision for the dialog: Claude\'s word for the answer is not taken', async () => {
   const s = session();
   const { root, record } = await outlineWaiting();
   s.context('sessionstart-startup.json', root);
-  assert.equal(s.kept()['hooks'], true, 'the hooks keep a record of this session');
+  assert.equal(s.kept()['dialog_capture'], true, 'the record says that answers given in the dialog are recorded');
 
   const gate = s.next(root);
-  assert.equal(gate.type === 'gate' && gate.capture, 'model_attested', JSON.stringify(gate));
-  const stored = (): { issued_to?: { hooks: boolean }; answer?: { captured_by?: string } } =>
-    JSON.parse(readFileSync(join(root, '.paper', 'gates', 'outline.json'), 'utf8'));
-  assert.equal(stored().issued_to?.hooks, false);
-  const answered = s.cli.source(root, ['gate', 'answer', record.ref, 'Approve']);
-  assert.equal(answered.status, 0, answered.stdout + answered.stderr);
-  assert.ok(existsSync(join(root, '.paper', 'OUTLINE.json')), 'the outline is approved');
+  assert.equal(gate.type === 'gate' && gate.capture, 'hook', JSON.stringify(gate));
+  const stored = JSON.parse(readFileSync(join(root, '.paper', 'gates', 'outline.json'), 'utf8')) as { issued_to?: { hooks: boolean } };
+  assert.equal(stored.issued_to?.hooks, true);
+  const relayed = s.cli.source(root, ['gate', 'answer', record.ref, 'Approve']);
+  assert.equal(relayed.status, 2, relayed.stdout + relayed.stderr);
+  assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.json')), 'the outline is not approved');
 });

@@ -74,13 +74,20 @@ message is written there.
 
 Each paper also keeps a list of the approvals it was given, in
 `.paper/APPROVALS.log`: an approved outline, a chosen search scope, the
-sources kept, an applied citation repair and a confirmed export. A line holds
+sources kept, an applied citation repair and a confirmed export. A line also
+holds a hash of what was approved (the outline's sections, the intake a search
+scope was chosen for, the works the library held once the sources were kept,
+or the exported draft). Inside Claude Code the plugin's capture hook keeps the
+question's reference, a hash of the question and your answer (the option you
+chose, or what you typed to name a scope, by its number or label, or the
+sources, by their ids or `all` or `none`) in the session's file in pensmith's
+data folder, which is removed a week after it was last written. A line holds
 the time, which decision it was, the options chosen (the engine's own words
-for them, such as `approve`, `scope 2` or a source's citation key) and how the answer
-was given: in the question's dialog, at a terminal's prompt, on a command
-line, by a `--yolo` you typed, or relayed by Claude when nothing could confirm
-it. No text of the paper and no message is written there. An approval whose
-line cannot be written is not applied.
+for them, such as `approve`, `scope 2` or a source's citation key) and how the
+answer was given: in the question's dialog, at a terminal's prompt, on a
+command line, by a `--yolo` you typed, or relayed by Claude when nothing could
+confirm it. No text of the paper and no message is written there. An approval
+whose line cannot be written is not applied.
 
 When `PENSMITH_CONTACT_EMAIL` is set, it goes only to the registries whose
 polite-use policies ask for a contact address: `api.crossref.org`,

@@ -3341,6 +3341,8 @@ export interface RawCitation {
    * work: an escaped comma does not make it text.
    */
   namesWork?: true;
+  /** A superscript Pandoc reads, whose carets or tags its printed text holds no character of. */
+  raised?: true;
   /** A LaTeX command in a formula Pandoc prints as typed, where backticks break the formula. */
   inFormula?: true;
   /**
@@ -3364,7 +3366,7 @@ export interface RawCitationOptions {
    * page in parentheses (`(Smith 45)`) is a typed citation wherever it
    * stands; under any other style only after a closing quotation mark.
    */
-  style?: string;
+  style?: string | undefined;
 }
 
 /**
@@ -3373,9 +3375,10 @@ export interface RawCitationOptions {
  * `\(` or `\[` for a row with a bracket, and null for the rows whose advice
  * is of another kind (an entry, or a name with no bracket).
  */
-export function typedEscape(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'inFormula'>): '`' | '\\(' | '\\[' | null {
-  if (row.kind === 'reference' || row.bare || row.inFormula) return null;
+export function typedEscape(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'inFormula' | 'raised'>): '`' | '\\(' | '\\[' | '\\^' | null {
+  if (row.kind === 'reference' || row.bare || row.inFormula || unescapableRaised(row)) return null;
   if (isIdentifierKind(row.kind) || row.kind === 'latex') return '`';
+  if (row.raw.startsWith('^')) return '\\^';
   return bracketEscape(row.raw);
 }
 
@@ -3383,11 +3386,30 @@ export function typedEscape(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'in
  * How to write `row` so that it is read as text, in words, where typedEscape
  * gives a way; null where it gives none.
  */
-export function escapeAdvice(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'inFormula'>): string | null {
+export function escapeAdvice(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'inFormula' | 'raised'>): string | null {
   const escape = typedEscape(row);
-  if (escape === null) return null;
+  if (escape === null) return unescapableRaised(row) ? RAISED_ESCAPE : null;
+  if (escape === '\\^') return `write its first caret as \\^, which prints the carets as typed, or, for a power, ${RAISED_ESCAPE}`;
   if (escape !== '`') return `write its bracket as ${escape}`;
   return row.kind === 'latex' ? LATEX_ESCAPE : 'put it in backticks';
+}
+
+/**
+ * The way out of superscript digits or a `<sup>` tag that is no citation: no
+ * backslash escapes either, so the number is written as an exponent.
+ */
+const RAISED_ESCAPE = 'write the number as an exponent in a formula, such as $x^{2}$';
+
+// The superscript digits, for a character class.
+const SUPERSCRIPT_DIGIT_CHARS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const OPENS_RAISED = new RegExp(`^[⁽${SUPERSCRIPT_DIGIT_CHARS}]`, 'u');
+
+/**
+ * Whether `row` is a raised number with no character a backslash can escape: a
+ * superscript Pandoc reads, or one typed as superscript digits or a tag.
+ */
+function unescapableRaised(row: Pick<RawCitation, 'kind' | 'raw' | 'raised'>): boolean {
+  return row.raised === true || (row.kind === 'numeric' && (row.raw.startsWith('<') || OPENS_RAISED.test(row.raw)));
 }
 
 /**
@@ -3438,10 +3460,14 @@ const NOT_A_NAME = String.raw`(?!(?:${[
 // A storm is named after its kind: `Hurricane Katrina (2005)` is not a citation.
 const NOT_AFTER = String.raw`(?<!\b(?:Hurricane|Typhoon|Cyclone|Storm)\s+)`;
 const PARTICLE = String.raw`(?:(?:van|von|der|den|de|del|della|di|da|du|dos|das|le|la|ten|ter)\s+){0,3}`;
+// What a word of a name goes on with. The bound is far past any real name, and
+// keeps a long run such as `Aa’Aa’Aa’` from being read again to its end from
+// every capital in it, which a pattern may start at.
+const NAME_REST = String.raw`[\p{L}\p{M}'’-]{0,60}`;
 // A surname in brackets may be an acronym (`WHO`); in running text it must
 // have a lower-case letter, so `World War II (1939)` is not a citation.
-const SURNAME_ANY = String.raw`${PARTICLE}${NOT_A_NAME}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}]`;
-const SURNAME_PROSE = String.raw`${PARTICLE}${NOT_A_NAME}\p{Lu}(?=[\p{L}\p{M}'’-]*\p{Ll})[\p{L}\p{M}'’-]*[\p{L}\p{M}]`;
+const SURNAME_ANY = String.raw`${PARTICLE}${NOT_A_NAME}\p{Lu}${NAME_REST}[\p{L}\p{M}]`;
+const SURNAME_PROSE = String.raw`${PARTICLE}${NOT_A_NAME}\p{Lu}(?=${NAME_REST}\p{Ll})${NAME_REST}[\p{L}\p{M}]`;
 // `et al.`, in emphasis or not (`Smith *et al.*`).
 const ET_AL = String.raw`\s+[*_]{0,2}et\s+al[*_]{0,2}\.?[*_]{0,2}`;
 const authors = (name: string, more = '*'): string =>
@@ -3532,6 +3558,9 @@ const PART_VALUE = String.raw`(?:(?:[A-Z]\.?)?\d+(?:\.\d+)*(?:ff|[a-z]|\([a-z\d]
 // name and after its year (`*p. 4*`), and not out of the name (`*Walden*,
 // 1854`).
 const MARKS = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>|[*_~^]/g;
+// What is left out of the words before a raised or parenthesised number: the
+// same, a caret kept (a power) and a tag's length bounded.
+const MARKS_BEFORE_NUMBER = /<\/?[A-Za-z][^<>]{0,100}>|[*_~]/g;
 // A locator or a named part with its value, read where it starts.
 const LOCATOR_HERE = String.raw`${LOCATOR_WORD}\s*(?=\(?\d|(?:${ROMAN})(?![\p{L}\p{N}]))`;
 const PART_HERE = String.raw`${NAMED_PART}\s*(?=${PART_VALUE}(?![\p{L}\p{N}]))`;
@@ -3833,12 +3862,12 @@ const MAYBE_REFERENCE_HEADING = new RegExp(headingLine(MAYBE_REFERENCE_HEADING_N
 // Initials; `more` bounds how many follow the first.
 const initials = (more: string): string => String.raw`\p{Lu}\.(?:[ -]?\p{Lu}\.)${more}`;
 const INITIALS = initials('*');
-const INITIALED = String.raw`${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s*${INITIALS}`;
+const INITIALED = String.raw`${PARTICLE}\p{Lu}${NAME_REST}[\p{L}\p{M}],\s*${INITIALS}`;
 // A place and the abbreviation that follows it (`Washington, D.C.`, `Albany,
 // N.Y.`) reads as a surname and its initials too: placeIsAuthor says which.
 const PLACES = String.raw`D\.C|N\.Y|L\.A|U\.K|U\.S(?:\.A)?`;
 const PLACE_ABBREVIATION = String.raw`(?:${PLACES})\.(?![ \t-]?\p{Lu}\.)`;
-const PLACE_AS_AUTHOR = String.raw`^${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s*${PLACE_ABBREVIATION}\s*\(`;
+const PLACE_AS_AUTHOR = String.raw`^${PARTICLE}\p{Lu}${NAME_REST}[\p{L}\p{M}],\s*${PLACE_ABBREVIATION}\s*\(`;
 const APA_ENTRY = String.raw`(?<![\p{L}\p{N}])${INITIALED}(?:,?\s*(?:&|and)\s+${INITIALED}|,\s*${INITIALED}|,?\s*(?:\.\.\.|…)\s*${INITIALED}|,?\s+et\s+al\.)*,?\s*\(\s*(?:(?:1[5-9]\d\d|20\d\d)[a-z]?|n\.\s?d\.)(?:,\s*[^()\n]{1,30})?\s*\)`;
 //  - Vancouver year;volume(issue):pages: `2020;4(1):11-20`;
 const VANCOUVER_ENTRY = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)(?:\s+\p{Lu}\p{Ll}{2}(?:\s+\d{1,2})?)?;\s*\d{1,4}(?:\s*\(\s*[\w-]{1,8}\s*\))?:\s*[A-Za-z]?\d+(?:\s*[-–]\s*[A-Za-z]?\d+)?/gu;
@@ -3853,12 +3882,12 @@ const VOLUME_PAGES = /(?=[Vv]ol\.)(?<=(?:^|[,.;:(])[ \t]*)\b[Vv]ol\.\s*\d+[^\n]{
 const YEAR_AFTER_PAGES = /^[,.]?[ \t]*(?:\p{Lu}\p{Ll}{2,8}\.?[ \t]+)?(?:\d{1,2},?[ \t]+)?(?:1[5-9]\d\d|20\d\d)(?![\p{L}\p{N}])/u;
 const QUOTED_TITLE = /["“][^"“”\n]{2,}["”]/u;
 //  - Chicago author-date names before the year: `Ghost, Gerald, and Paul Phantom. 2019.`
-const GIVEN = String.raw`\p{Lu}(?:\p{Ll}[\p{L}\p{M}'’-]*|\.)`;
-const CHICAGO_ENTRY = String.raw`(?<![\p{L}\p{N}])${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s+${GIVEN}(?:\s+${GIVEN})*(?:,?\s+(?:and|&)\s+${GIVEN}(?:\s+${GIVEN})*\s+\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}])*\.\s+(?:1[5-9]\d\d|20\d\d)[a-z]?\.`;
+const GIVEN = String.raw`\p{Lu}(?:\p{Ll}${NAME_REST}|\.)`;
+const CHICAGO_ENTRY = String.raw`(?<![\p{L}\p{N}])${PARTICLE}\p{Lu}${NAME_REST}[\p{L}\p{M}],\s+${GIVEN}(?:\s+${GIVEN})*(?:,?\s+(?:and|&)\s+${GIVEN}(?:\s+${GIVEN})*\s+\p{Lu}${NAME_REST}[\p{L}\p{M}])*\.\s+(?:1[5-9]\d\d|20\d\d)[a-z]?\.`;
 //  - a list item that leads with its authors (`Smith, John.`, `Smith, J. A.`,
 //    Vancouver `Smith JA, Doe A.`), then a title and a year:
 //    `- Smith, John. Ghost Title. Phantom Press, 2020.`
-const GIVEN_NAMES = String.raw`(?:\p{Lu}\p{Ll}[\p{L}\p{M}'’-]*|\p{Lu}\.)(?:[ \t-]+(?:\p{Lu}\p{Ll}[\p{L}\p{M}'’-]*|\p{Lu}\.))*`;
+const GIVEN_NAMES = String.raw`(?:\p{Lu}\p{Ll}${NAME_REST}|\p{Lu}\.)(?:[ \t-]+(?:\p{Lu}\p{Ll}${NAME_REST}|\p{Lu}\.))*`;
 const NAME_FIRST = String.raw`${SURNAME_ANY},[ \t]+${GIVEN_NAMES}`;
 const GIVEN_FIRST = String.raw`${GIVEN_NAMES}[ \t]+${SURNAME_ANY}`;
 const VANCOUVER_NAME = String.raw`${SURNAME_ANY}[ \t]+\p{Lu}{1,3}`;
@@ -3885,7 +3914,9 @@ const NOTE_BODY = String.raw`${NAMES_FIRST},[ \t]+(?:[*_]{1,2}|["“])[^\n]*?(?<
 const LIST_ITEM_LINE = new RegExp(LIST_MARKER, 'u');
 const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])|\bn\.\s?d\./u;
 
-// A numeric citation marker: `[1]`, `[2-4]`, `[1, 4]`, `[8–10; 12]`. Numbering
+// A numeric citation marker: `[1]`, `[2-4]`, `[1, 4]`, `[8–10; 12]`, and with
+// a lead, a locator, a lettered entry or an `and` list (`[see 1]`,
+// `[2, p. 4]`, `[1a]`, `[1, 2, and 5]`: isNumberList). Numbering
 // starts at 1, so an interval `[0, 1]` is not one; a reference link
 // `[text][1]`, a definition `[1]: url` and a link `[1](url)` are not either.
 // Nor is a bracketed number that runs on into a chemistry name (`[2]rotaxane`,
@@ -3901,13 +3932,15 @@ const UNSPACED_SCRIPT = String.raw`[\p{Script=Han}\p{Script=Hiragana}\p{Script=K
 const NAME_CHARACTER = String.raw`(?!${UNSPACED_SCRIPT})[\p{L}\p{Nd}]`;
 const FUNCTION_WORDS = 'and or as in to the of for on is are was were be that this these which who by with from at but also has have had it not than can may see a an we its if so when where while though although however';
 const WORD_AFTER_MARKER = String.raw`(?:(?:${FUNCTION_WORDS.split(' ').map((w) => `[${w[0]!.toUpperCase()}${w[0]}]${w.slice(1)}`).join('|')})(?![\p{L}\p{N}]|[-‐‑–][\p{L}\[])|\p{Lu}\.(?=\s|\p{Lu}\.))`;
-const CAPITALISED = String.raw`\p{Lu}[\p{L}\p{M}'’-]*`;
+const CAPITALISED = String.raw`\p{Lu}${NAME_REST}`;
 // The space between the words of such an entry, a no-break one included, as
 // text pasted from a web page has.
 const ENTRY_SPACE = String.raw`(?:[ \t\u00a0]|&(?:nbsp|#160|#[xX]0*[aA]0);)`;
 const NAME_AND_YEAR = String.raw`${PARTICLE}${CAPITALISED}(?:${ENTRY_SPACE}+(?:and|&|et${ENTRY_SPACE}+al\.?|${PARTICLE}${CAPITALISED})){0,4}(?:,${ENTRY_SPACE}*|${ENTRY_SPACE}+)\(?(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`;
 const ENTRY_OPENS = String.raw`${CAPITALISED}(?:[ \t]+${CAPITALISED}){0,5}(?:[,.](?=\s)|[ \t]+(?:and|&)[ \t]+\p{Lu})`;
-const NUMBERS_IN_BRACKETS = String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\]${NO_LINK_AFTER}`;
+// A bracket that may be a marker; isNumberList reads what it holds. It holds
+// no other bracket, so a long run of them is read once.
+const NUMBERS_IN_BRACKETS = String.raw`(?<!\])\[(?!\^)[^[\]]{1,2000}\]${NO_LINK_AFTER}`;
 // A marker glued to a pasted entry's name and year. It is read after the lines
 // of a reference list, whose own row stands where one holds it.
 const PASTED_MARKER = new RegExp(`${NUMBERS_IN_BRACKETS}(?=${NAME_AND_YEAR})`, 'gu');
@@ -3915,6 +3948,255 @@ const NUMERIC_MARKER = new RegExp(
   String.raw`${NUMBERS_IN_BRACKETS}(?:(?!(?!${WORD_AFTER_MARKER})${NAME_CHARACTER}|[-‐‑–](?!${WORD_AFTER_MARKER})(?!${UNSPACED_SCRIPT})\p{L})|(?<=^ {0,3}\[[^\]\n]{1,40}\])(?=${ENTRY_OPENS}))`,
   'gmu',
 );
+
+// ---- Superscripts and numbers in parentheses, under a numeric style ----
+//
+// AMA prints a citation as a superscript number and Vancouver as `(1)`, so one
+// typed so looks in the export like the real citation of that reference. Under
+// those styles and IEEE they are numeric markers; under any other style they
+// are exponents, counts and numbers, and are not read.
+const NUMERIC_STYLES: ReadonlySet<string> = new Set(['ama', 'vancouver', 'ieee']);
+
+// The numbers a marker lists: `3`, `1,3`, `2-5`, with a space after a
+// separator, typed or escaped (`1,\ 3`, as a superscript takes one).
+const NUMBER_RUN = String.raw`[1-9]\d{0,2}(?:(?:,|;|–|—|-{1,3})(?:\\?[ \u00a0])?[1-9]\d{0,2}){0,30}`;
+const ONE_NUMBER_RUN = new RegExp(`^${NUMBER_RUN}$`, 'u');
+// What may not follow a superscript marker: a letter, where the superscript
+// opens a word (`^14^C`, an isotope; `^3^H`), in a script that spaces its words.
+const NOT_OPENING_A_WORD = String.raw`(?!(?!${UNSPACED_SCRIPT})[\p{L}])`;
+// Pandoc's `^3^` (`^**3**^` prints the same) and the HTML tag.
+const RAISED_NUMBERS = String.raw`(?:\(${NUMBER_RUN}\)|${NUMBER_RUN})`;
+const CARET_MARKER = new RegExp(String.raw`(?<!\^)\^[*_]{0,3}${RAISED_NUMBERS}[*_]{0,3}\^${NOT_OPENING_A_WORD}`, 'gu');
+const TAG_MARKER = new RegExp(String.raw`<[Ss][Uu][Pp](?:\s[^<>]{0,100})?>\s{0,3}[*_]{0,3}${RAISED_NUMBERS}[*_]{0,3}\s{0,3}</[Ss][Uu][Pp]\s{0,3}>${NOT_OPENING_A_WORD}`, 'gu');
+// Superscript digits, joined as a list or a range (`¹,³`, `²⁻⁵`); one that runs
+// on into a charge (`Fe³⁺`) is none.
+const SUPERSCRIPT_DIGITS = `[${SUPERSCRIPT_DIGIT_CHARS}]`;
+const RAISED_MARKER = new RegExp(
+  String.raw`(?<!${SUPERSCRIPT_DIGITS}|⁽)⁽?${SUPERSCRIPT_DIGITS}+(?:(?:,[ ]?|⁻|–|-)${SUPERSCRIPT_DIGITS}+){0,30}(?![${SUPERSCRIPT_DIGIT_CHARS}⁺⁻])⁾?${NOT_OPENING_A_WORD}`,
+  'gu',
+);
+// `(2)`, `(1, 2)`, `(3-5)`, `(1 and 2)`, `(2, 3, and 5)`, `(Ref. 3)`.
+const PARENTHESISED_MARKER = /\(\s{0,3}(?:[Rr]efs?\.?\s{0,3})?[1-9]\d{0,2}(?:\s{0,3}(?:[,;]\s{0,3}(?:and|&)|,|;|–|—|-{1,3}|and|&)\s{0,3}[1-9]\d{0,2}){0,30}\s{0,3}\)/gu;
+
+// Words a number is raised after as a power or an index: units, functions and
+// the few formulas of two capitals a subscript is mistyped in (`CO²`).
+const RAISED_AFTER: ReadonlySet<string> = new Set([
+  ...'mm cm km dm nm µm μm um pm kg mg µg μg ug ng pg mol mmol µmol μmol nmol pmol mM µM μM nM pM mL ml µL μL uL dL Pa kPa MPa GPa bar mbar atm mmHg Hz kHz MHz GHz'.split(' '),
+  ...'yr yrs wk mo hr min sec ms µs μs ns eV keV MeV GeV kV mV kW MW kJ MJ cal kcal ft in mi yd ha lb oz bp kb Mb Da kDa Sv mSv Gy Bq Wb rpm ppm ppb sq cu rad sr cd lm lx au AU'.split(' '),
+  ...'sin cos tan cot sec csc sinh cosh tanh arcsin arccos arctan ln log lg exp max min det mod var std adj mc'.split(' '),
+  ...'CO NO SO PO NH CH OH'.split(' '),
+]);
+
+/** Where the bracket that closes at the end of `before` opens, or -1. */
+function opensAt(before: string): number {
+  const close = before.at(-1);
+  const open = close === ')' ? '(' : '[';
+  let depth = 0;
+  for (let i = before.length - 1; i >= 0; i -= 1) {
+    if (before[i] === close) depth += 1;
+    else if (before[i] === open && (depth -= 1) === 0) return i;
+  }
+  return -1;
+}
+
+// What a formula in brackets holds: an operator, a charge or a raised number,
+// or single letters and numbers alone.
+const HOLDS_AN_OPERATOR = /[=+×÷*/<>^|−⁺⁻²³]| [-–] /u;
+const LETTERS_AND_NUMBERS_ALONE = /^(?:(?<!\p{L})\p{L}(?!\p{L})|\d+(?:\.\d+)?|[\s,.-])+$/u;
+
+// A name that ends in a number (`COVID-19`, `GPT-4`, `SARS-CoV-2`), which is
+// a word: a number raised right after it raises nothing.
+const NUMBERED_NAME = /(?<![\p{L}\p{N}])\p{L}{2,20}(?:[-‐‑]\p{L}{1,20}){0,3}[-‐‑]\d{1,4}$/u;
+
+/**
+ * Whether the superscript number at `start` in `text` stands where a citation's
+ * does: after a word or closing punctuation. After a digit, a unit, a variable
+ * of one letter, a Greek letter, an operator or a formula in brackets it is a
+ * power, an index, an isotope or a charge.
+ */
+function raisedAsMarker(text: string, start: number, raw: string): boolean {
+  const before = text.slice(Math.max(0, start - 200), start)
+    .replace(MARKS_BEFORE_NUMBER, '')
+    .replace(/(?:[ \t]|\r?\n(?![ \t]*\r?\n))+$/, '');
+  const last = before.at(-1);
+  if (last === undefined) return false;
+  if ('.,;:!?"”’\'»'.includes(last) || NUMBERED_NAME.test(before)) return true;
+  if (last === ')' || last === ']') {
+    const open = opensAt(before);
+    if (open === -1) return true;
+    // A link's address, whatever it holds.
+    if (last === ')' && before[open - 1] === ']') return true;
+    const inside = before.slice(open + 1, -1);
+    return !HOLDS_AN_OPERATOR.test(inside) && !LETTERS_AND_NUMBERS_ALONE.test(inside);
+  }
+  const word = /(?<![\p{L}\p{M}])[\p{L}\p{M}]{1,60}$/u.exec(before)?.[0];
+  if (word === undefined) return /\p{L}$/u.test(before);
+  if ([...word].length === 1 || /\p{Script=Greek}/u.test(word)) return false;
+  // One number after such a word is its power or index; a list or a range is a marker.
+  return !(RAISED_AFTER.has(word) && !/[,;–—⁻-]/u.test(raw));
+}
+
+// Words a number in parentheses names an equation after (`Eq. (3)`,
+// `Eqs. (1) and (2)`).
+const NAMES_AN_EQUATION = /(?<!\p{L})(?:[Ee]qs?\.?|[Ee]qns?\.?|[Ee]quations?|[Ff]ormula[es]?|[Ee]xpressions?|[Ii]nequalit(?:y|ies)|[Ii]dentit(?:y|ies))\s*(?:\(\d{1,3}\)\s*(?:,|and|&|to|or|[-–—]{1,2})\s*)*$/u;
+// A function or a group applied to a number with no space (`O(1)`, `SU(2)`).
+const APPLIED = /(?:(?<![\p{L}\p{M}])\p{L}|(?<!\p{L})(?:log|ln|lg|exp|sin|cos|tan|max|min|det|mod|var|std|sqrt|abs|SO|SU|GL|SL|Sp|PSL|PGL))$/u;
+// A paragraph's lines, to read an enumeration and an equation in.
+const BLANK_LINE_BREAKS = /\n[ \t]*\r?\n/g;
+// What an item opens with: no conjunction, which joins two numbers.
+const ITEM_OPENING = String.raw`(?!(?:and|or)(?!\p{L}))[\p{L}\p{N}"“‘$*_[]`;
+// What an enumeration's item opens with, after its number.
+const ITEM_FOLLOWS = new RegExp(String.raw`^[ \t\r\n]+${ITEM_OPENING}`, 'u');
+// What joins an enumeration's item to the one before it.
+const ITEM_JOINED = /(?:[,;:]|(?<!\p{L})(?:and|or|then|versus|vs\.)(?:[ \t\r\n]+(?:whether|that|to|then|finally|second(?:ly)?|third(?:ly)?|lastly|how|why|also))?)[ \t\r\n]*$/u;
+const SENTENCE_BETWEEN = /[.!?]["”’)\]]*\s+(?=[\p{Lu}(])/u;
+
+/**
+ * Where each number of an enumeration in `paragraph` stands (`we tested (1)
+ * speed and (2) range`): `(1)`, `(2)` and so on in one sentence, each with its
+ * item after it, and each after the first joined to the one before.
+ */
+function enumerators(paragraph: string): ReadonlySet<number> {
+  const out = new Set<number>();
+  let run: number[] = [];
+  let end = 0;
+  const close = (): void => {
+    if (run.length > 1) for (const at of run) out.add(at);
+    run = [];
+  };
+  for (const m of paragraph.matchAll(/\((\d{1,2})\)/g)) {
+    const n = Number(m[1]);
+    const after = m.index + m[0].length;
+    const item = ITEM_FOLLOWS.test(paragraph.slice(after, after + 20));
+    const joined = n === run.length + 1 && n > 1 && ITEM_JOINED.test(paragraph.slice(Math.max(0, m.index - 20), m.index)) &&
+      !SENTENCE_BETWEEN.test(paragraph.slice(end, m.index));
+    if (!joined) close();
+    if (item && (joined || n === 1)) {
+      run.push(m.index);
+      end = after;
+    } else if (joined) {
+      // Tested up to here, so a run of joined numbers with no item is read
+      // once. The stop of a `vs.` before this number stays to be seen: with the
+      // number's own bracket after it, it ends a sentence.
+      end = m.index - (/\.[ \t\r\n]+$/.exec(paragraph.slice(Math.max(0, m.index - 20), m.index))?.[0].length ?? 0);
+    }
+  }
+  close();
+  return out;
+}
+
+// What may stand before a number that opens its line: a quotation's, a
+// heading's or a list item's marks.
+const LINE_LEAD = String.raw`[ \t>#]*(?:(?:${BULLET_OR_NUMBER})[ \t]+)?[*_]{0,3}`;
+const ONLY_LINE_LEAD = new RegExp(`^${LINE_LEAD}$`);
+// A line that a number in parentheses opens.
+const OPENS_WITH_NUMBER = new RegExp(String.raw`^(?<marks>${LINE_LEAD})\((?<n>\d{1,3})\)`);
+// What the line of an item holds after its number.
+const ITEM_ON_ITS_LINE = new RegExp(String.raw`^[*_]{0,3}[ \t]+${ITEM_OPENING}`, 'u');
+// A line after which a block starts: a blank one, a quotation's blank one, a
+// heading, or what Pandoc's text holds in place of a block.
+const BLOCK_ENDS = /^(?:[ \t>]*|[ \t]*#{1,6}[ \t].*|[ \t]*￼)\r?$/;
+
+/**
+ * Where each number in `paragraph` stands that opens a line as an item does:
+ * its item follows on that line, and the line opens a block, or the number is
+ * `(1)`, or an earlier line of the paragraph opens with the number before it.
+ * Any other number at the start of a line is where the editor broke a
+ * sentence, which Pandoc prints as one line.
+ */
+function lineItems(paragraph: string): ReadonlySet<number> {
+  const out = new Set<number>();
+  const opened = new Set<number>();
+  let at = 0;
+  let blockStart = true;
+  for (const line of paragraph.split('\n')) {
+    const m = OPENS_WITH_NUMBER.exec(line);
+    if (m !== null) {
+      const n = Number(m.groups!['n']);
+      const item = ITEM_ON_ITS_LINE.test(line.slice(m[0].length, m[0].length + 20));
+      // A list item and a heading open their own block.
+      const opens = blockStart || /#|(?:[-+*]|\d[.)])[ \t]/.test(m.groups!['marks']!);
+      if (item && (opens || n === 1 || opened.has(n - 1))) {
+        out.add(at + m.groups!['marks']!.length);
+        opened.add(n);
+      }
+    }
+    blockStart = BLOCK_ENDS.test(line);
+    at += line.length + 1;
+  }
+  return out;
+}
+
+type ParagraphReader = (paragraph: string) => ReadonlySet<number>;
+
+// The paragraphs of the text read last, and what was read of those asked about.
+let lastParagraphs: {
+  text: string;
+  ends: number[];
+  found: Map<ParagraphReader, Map<number, ReadonlySet<number>>>;
+} | undefined;
+
+/** Whether `read` finds the number at `start` in `text`, reading its paragraph once. */
+function inParagraph(text: string, start: number, read: ParagraphReader): boolean {
+  if (lastParagraphs?.text !== text) {
+    lastParagraphs = { text, ends: [...text.matchAll(BLANK_LINE_BREAKS)].map((m) => m.index), found: new Map() };
+  }
+  const { ends } = lastParagraphs;
+  const k = upperBound(ends, start);
+  // A paragraph starts after the blank line that ends the one before.
+  const from = k === 0 ? 0 : ends[k - 1]!;
+  let paragraphs = lastParagraphs.found.get(read);
+  if (paragraphs === undefined) lastParagraphs.found.set(read, paragraphs = new Map());
+  let found = paragraphs.get(k);
+  if (found === undefined) paragraphs.set(k, found = read(text.slice(from, ends[k] ?? text.length)));
+  return found.has(start - from);
+}
+
+// What ends a display formula, whose number may stand on the next line.
+const ENDS_DISPLAY = /(?:\$\$|\\\]|\\end\{[A-Za-z]{1,20}\*?\}|￼)[ \t]*[.,;:]?$/;
+
+/**
+ * Whether the number in parentheses from `start` to `end` in `text` stands as
+ * a citation: not a function's argument or a subsection's number, not a
+ * link's address, not an equation's number, and not one that opens an item of
+ * a list or of an enumeration. A table's cell is a line of its own, so a
+ * number that opens one there opens no sentence.
+ */
+function parenthesisedAsMarker(text: string, start: number, end: number, inTable: boolean): boolean {
+  // The line is searched for only as far back as anything below reads it: a
+  // line of markers would otherwise be walked again from each of them.
+  const from = Math.max(0, start - 301);
+  const lineStart = from + text.slice(from, start).lastIndexOf('\n') + 1;
+  const before = text.slice(Math.max(lineStart, start - 200), start);
+  if (/[\p{N})}\]]$/u.test(before) || APPLIED.test(before)) return false;
+  let words = before.replace(/[*_~]+/g, '').trimEnd();
+  let formulaLine = text.slice(lineStart, start);
+  const ends = /^[ \t]*[.,;:]?[ \t]*(?:\r?\n|$)/.test(text.slice(end, end + 40));
+  // Only a list's or a quotation's marks, or a heading's, stand before it on its line.
+  if (start - lineStart <= 200 && ONLY_LINE_LEAD.test(before)) {
+    if (inTable || inParagraph(text, start, lineItems)) return false;
+    // The sentence goes on from the line before, where an equation may be
+    // named (`Eq.` and then `(3)`) or stand, its number under it.
+    const above = text.slice(Math.max(0, lineStart - 301), Math.max(0, lineStart - 1));
+    const previous = above.slice(above.lastIndexOf('\n') + 1);
+    words = BLOCK_ENDS.test(previous) && !previous.includes(OBJECT_MARK)
+      ? ''
+      : previous.replace(MARKS_BEFORE_NUMBER, '').trimEnd();
+    if (ends) {
+      if (ENDS_DISPLAY.test(words)) return false;
+      formulaLine = previous;
+    }
+  }
+  if (/[=+×÷/^<>≤≥±−~|]$/u.test(words)) return false;
+  if (NAMES_AN_EQUATION.test(words)) return false;
+  // An equation's number ends the equation's line: a formula, or a short one
+  // of symbols with an `=`.
+  if (ends) {
+    const rest = formulaLine.replace(/\${1,2}[^$]{0,300}\${1,2}/g, ` ${OBJECT_MARK} `);
+    if (formulaLine.length <= 300 && /[$=≈≤≥￼]/u.test(formulaLine) && !/\p{L}{4}/u.test(rest)) return false;
+  }
+  return !inParagraph(text, start, enumerators);
+}
 
 /**
  * How to write the bracket a typed citation has so that it is read as text:
@@ -3948,6 +4230,8 @@ interface RawPattern {
   accept?: (md: string, start: number, end: number, r: TypedReading) => boolean;
   /** Whether a match is a reference list's heading, read only where a line may be one (TypedReading's `mayHead`). */
   heading?: true;
+  /** A marker only a numeric style prints a citation as (NUMERIC_STYLES). */
+  numberedStylesOnly?: true;
 }
 
 /** The patterns findRawCitations reads a draft with. */
@@ -4065,16 +4349,30 @@ const PERSON = String.raw`(?:${PART_INITIALS}\s*)?${PART_SURNAME}(?:,?\s+(?:Jr|S
 const OTHERS = String.raw`(?:,?\s+et\s+al\.?|,?\s+and\s+(?:colleagues|others|co-?authors)(?!\p{L}))`;
 const PEOPLE = String.raw`${PERSON}(?:(?:,\s*|,?\s+(?:and|&)\s+)${PERSON}){0,12}(?:${OTHERS})?`;
 
-// A year, maybe with its first printing's (`1900/1953`), a range or letters
-// (`2020a, b`), and several of them.
-const ONE_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?(?:\s*[-–—]\s*(?:\d{4}|\d\d))?(?:[a-z](?:,\s*[a-z](?![\p{L}\p{N}]))*)?(?![\p{L}\p{N}])|n\.\s?d\.(?:-[a-z])?|in\s+press|forthcoming)`;
+// The letters that tell one year's works apart (`2020a, b, c`).
+const YEAR_LETTERS = String.raw`[a-z](?:,\s*[a-z](?![\p{L}\p{N}]))*`;
+// `n.d.`, maybe lettered (`n.d.-a`).
+const NO_DATE = String.raw`n\.\s?d\.(?:-[a-z](?![\p{L}\p{N}]))?`;
+
+// A year in one of `century`, maybe with its first printing's (`1900/1953`),
+// `range` or letters (`2020a, b`); or what stands for one.
+const yearForm = (century: string, range = ''): string =>
+  String.raw`(?:${century}\d\d(?:\s*/\s*\d{4})?${range}(?:${YEAR_LETTERS})?(?![\p{L}\p{N}])|${NO_DATE}|in\s+press|forthcoming)`;
+// A year, maybe with a range, and several of them.
+const ONE_YEAR = yearForm('(?:1[5-9]|20)', String.raw`(?:\s*[-–—]\s*(?:\d{4}|\d\d))?`);
 const PART_YEARS = String.raw`${ONE_YEAR}(?:,\s*${ONE_YEAR})*`;
 
+// Words that are a remark or a locator only where they end their part:
+// `this volume was a record` is prose.
+const ENDS_PART = String.raw`(?=\s*(?:[,;)]|$))`;
+
 // What only a citation puts after its year: a locator with its value, a page
-// list to the end of the part, or a remark about the work.
-const PART_LOCATOR = String.raw`(?:(?:(?:[Pp]p?|[Pp]aras?|[Cc]haps?|[Cc]h|[Ss]ecs?|[Ss]ect|[Ff]igs?|[Tt]ab|[Aa]pp|[Ee]qs?|[Vv]ol|n)\.|(?:[Cc]hapters?|[Ss]ections?|[Ff]igures?|[Tt]ables?|[Aa]ppendix|[Ee]quations?|[Nn]otes?|[Tt]heorem|[Ll]emma|[Bb]ox|[Pp]anel|[Ll]ines?|[Ss]tud(?:y|ies)|[Ee]xperiments?|[Ff]ootnotes?|[Ss]upplement(?:ary|al) (?:[Tt]able|[Ff]igure|[Mm]aterial)s?)(?!\p{L})|§§?|¶)\s*(?=[\p{Lu}\d(]|[ivxl]+(?!\p{L}))|[Ss]upplement(?:ary|al) [Mm]aterials?(?!\p{L}))`;
+// list to the end of the part, or a remark about the work. A part of a work
+// spelled as an ordinary word after a place and a year (`book 3`, `part 2`,
+// `volume 2`) is not one.
+const PART_LOCATOR = String.raw`(?:(?:(?:[Pp]p?|[Pp]aras?|[Cc]haps?|[Cc]h|[Ss]ecs?|[Ss]ect|[Ff]igs?|[Tt]ab|[Aa]pp|[Ee]qs?|[Vv]ols?|[Ff]ols?|[Cc]ols?|[Nn]os?|[Pp]ts?|[Bb]ks?|vv?|ll?|nn?)\.|(?:[Pp]ages?|[Pp]aragraphs?|[Ff]olios?|[Cc]hapters?|[Ss]ections?|[Ff]igures?|[Tt]ables?|[Aa]ppendix|[Ee]quations?|[Nn]otes?|[Tt]heorem|[Ll]emma|[Bb]ox|[Pp]anel|[Ll]ines?|[Ss]tud(?:y|ies)|[Ee]xperiments?|[Ff]ootnotes?|[Ss]upplement(?:ary|al) (?:[Tt]able|[Ff]igure|[Mm]aterial)s?)(?!\p{L})|§§?|¶)\s*(?=[\p{Lu}\d(]|[ivxl]+(?!\p{L}))|[Ss]upplement(?:ary|al) [Mm]aterials?${ENDS_PART})`;
 const PART_PAGES = String.raw`\d{1,4}(?:ff?\.?)?(?:\s*[-–—]\s*\d{1,4}(?:ff?\.?)?)?(?=\s*(?:,|$))`;
-const PART_REMARK = String.raw`(?:for (?:a |an |further |more )?(?:reviews?|overview|discussion|details|meta-analysis)(?!\p{L})|among others|emphasis (?:added|in (?:the )?original|mine)|italics (?:added|in (?:the )?original|mine)|my (?:translation|emphasis|italics)|translation mine|see also|as (?:cited|quoted) in|(?:cited|quoted) in|personal communication|this volume)`;
+const PART_REMARK = String.raw`(?:for (?:a |an |further |more )?(?:reviews?|overview|discussion|details|meta-analysis)(?!\p{L})|among others|emphasis (?:added|in (?:the )?original|mine)|italics (?:added|in (?:the )?original|mine)|my (?:translation|emphasis|italics)|translation mine|see also|as (?:cited|quoted) in|(?:cited|quoted) in|personal communication|this volume${ENDS_PART})`;
 const PART_END = String.raw`(?=$|\s*[,:]\s*(?:${PART_LOCATOR}|${PART_PAGES}|${PART_REMARK})|\s+${PART_LOCATOR}|\s+as (?:cited|quoted) in )`;
 
 // The words a part may open with before its first name. `after` and
@@ -4084,10 +4382,38 @@ const PART_LEADS = new RegExp(String.raw`^(?:${PART_LEAD}(?!\p{L})[ ,:]*)*`, 'iu
 // A lead further in, after a comma or a dash, which starts the names again.
 const LATER_LEAD = /(?:,|—|–| -)\s*(?=(?:see|but see|citing|cf\.|as (?:cited|quoted) in|(?:cited|quoted|reviewed) in)(?!\p{L}))/giu;
 
+// What a numeric marker holds, each run of white space one space: after its
+// leads, numbers from 1 to 999, each maybe lettered as one of a group's
+// entries (`1a`, `1a-c`; the letters stop at `c`, since `3d` and `12 h` are
+// ordinary) and maybe with locators, joined as a list or a range, then maybe
+// a remark. A number with a unit, a decimal or a word after it is none. A
+// locator's value stops before what joins the next number, so a list is read
+// one way only: an unspaced `&` too, where whole numbers follow it to such a
+// join or the end, and otherwise it is the value's own.
+const NUMBER_LEADS = new RegExp(String.raw`^(?:(?:${PART_LEAD}|(?:see )?refs?\.?)(?!\p{L})[ ,:]*){0,3}`, 'iu');
+const ENTRY_LETTER = String.raw`[a-c](?![\p{L}\p{N}])`;
+const MARKER_NUMBER = String.raw`[1-9]\d{0,2}(?![\p{N}])(?:${ENTRY_LETTER}(?: ?[-–—,] ?${ENTRY_LETTER}){0,3})?`;
+const NUMBER_ENDS = String.raw`(?=$| ?[;,&]| ?[-–—] ?\d| and )`;
+// Whole numbers joined by `&` alone, up to where the list surely goes on.
+const JOINED_BY_AMPERSAND = String.raw`(?: ?& ?(?:(?:see also|see|cf\.) )?${MARKER_NUMBER})+(?=$| ?[;,]| ?[-–—] ?\d| and )`;
+const MARKER_LOCATOR = String.raw`(?: ?, ?${PART_LOCATOR}(?:(?! and | & |[-–—] ?\d|${JOINED_BY_AMPERSAND})[^;,]){1,30}${NUMBER_ENDS})`;
+const MARKER_ITEM = String.raw`${MARKER_NUMBER}${MARKER_LOCATOR}{0,4}`;
+const MARKER_JOIN = String.raw` ?(?:[,;] ?(?:and |& )?|[-–—&] ?|and ?)(?:(?:see also|see|cf\.) )?`;
+const MARKER_REMARK = String.raw`(?:,? ?(?:and )?(?:the )?references? (?:cited )?therein| for (?:a |an )?(?:[a-z]+ )?(?:reviews?|overview|details|discussion))`;
+const NUMBER_LIST = new RegExp(String.raw`^${MARKER_ITEM}(?:${MARKER_JOIN}${MARKER_ITEM})*${MARKER_REMARK}?$`, 'u');
+
+/** Whether `bracket`, a `[...]` as typed, holds a numeric marker. */
+function isNumberList(bracket: string): boolean {
+  const inner = bracket.slice(1, -1);
+  // Every marker holds a digit, and no blank line.
+  if (!/[1-9]/.test(inner) || /\n[ \t]*\r?\n/.test(inner)) return false;
+  return NUMBER_LIST.test(inner.replace(/\s+/g, ' ').trim().replace(NUMBER_LEADS, ''));
+}
+
 // A body that signs its own work: words with one that says it is a body.
-const BODY_WORD = String.raw`\p{Lu}[\p{L}\p{M}'’.-]*`;
+const BODY_WORD = String.raw`\p{Lu}[\p{L}\p{M}'’.-]{0,60}`;
 const BODY_PART = new RegExp(
-  String.raw`^(?:[Tt]he )?(?<body>${BODY_WORD}(?:(?: (?:of|for|the|on|and|&|in)){0,3} ${BODY_WORD}){1,9})(?: ?(?:\[\p{Lu}{2,12}\]|\(\p{Lu}{2,12}\)))?(?:,\s*|\s+)(?:(?:19|20)\d\d(?:\s*/\s*\d{4})?[a-z]?(?![\p{L}\p{N}])|n\.\s?d\.|in\s+press|forthcoming)${PART_END}`,
+  String.raw`^(?:[Tt]he )?(?<body>${BODY_WORD}(?:(?: (?:of|for|the|on|and|&|in)){0,3} ${BODY_WORD}){1,9})(?: ?(?:\[\p{Lu}{2,12}\]|\(\p{Lu}{2,12}\)))?(?:,\s*|\s+)${yearForm('(?:19|20)')}${PART_END}`,
   'u',
 );
 // An event, a text or a place that a year dates, which a body's word may stand in.
@@ -4266,7 +4592,7 @@ function typedBrackets(
 // a page, and a locator or a remark as a bracket's part takes them. Single
 // years only: a range there is far more often a lifespan or a period
 // (`Darwin (1809–1882)`, `Weimar Republic (1919–1933)`) than a citation.
-const NARRATIVE_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?[a-z]?(?![\p{L}\p{N}])(?:(?<=\d[a-z]),\s*[a-z](?![\p{L}\p{N}]))*|n\.\s?d\.|in\s+press|forthcoming)`;
+const NARRATIVE_YEAR = yearForm('(?:1[5-9]|20)');
 const NARRATIVE_WORK = String.raw`${NARRATIVE_YEAR}(?:,\s*${NARRATIVE_YEAR})*${PAGES}(?:\s*,\s*(?:${PART_LOCATOR}|${PART_REMARK})[^();]{0,60})?`;
 
 // Two years on end with a slash are a season or a school year (`2019/2020`),
@@ -4274,6 +4600,10 @@ const NARRATIVE_WORK = String.raw`${NARRATIVE_YEAR}(?:,\s*${NARRATIVE_YEAR})*${P
 function notTwoSeasons(text: string, start: number, end: number): boolean {
   return [...text.slice(start, end).matchAll(/(\d{4})\s*\/\s*(\d{4})/g)].every((m) => Number(m[2]) - Number(m[1]) > 1);
 }
+
+const raisedAccept: NonNullable<RawPattern['accept']> = (text, start, end) => raisedAsMarker(text, start, text.slice(start, end));
+// A caret or a tag the draft typed: in Pandoc's text it is one the draft escaped.
+const typedMarkupAccept: NonNullable<RawPattern['accept']> = (text, start, end, r) => r.escapes && raisedAccept(text, start, end, r);
 
 function typedCitationPatterns(): TypedPatterns {
   return typedPatterns ??= {
@@ -4303,7 +4633,13 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'author-year', re: new RegExp(String.raw`(?<![\p{L}\p{N}])(?=\p{L})${NOT_AFTER}${authors(SURNAME_PROSE, SOME_MORE_NAMES)}(?:['’]s)?\s+\(\s*${NARRATIVE_WORK}(?:\s*;\s*${NARRATIVE_WORK}){0,12}\s*\)`, 'gu'), accept: notTwoSeasons },
       // In a formula `\\` is a line break, so `\\cite` there names no command.
       { kind: 'latex', re: LATEX_CITATION, mathlike: true, accept: (text, start, _end, r) => !(text.startsWith('\\\\', start) && r.numericInMath(start)) },
-      { kind: 'numeric', re: NUMERIC_MARKER },
+      { kind: 'numeric', re: NUMERIC_MARKER, accept: (text, start, end) => isNumberList(text.slice(start, end)) },
+      // Pandoc's printed text holds no caret or tag of a superscript it reads,
+      // so one there is a character the draft escaped.
+      { kind: 'numeric', re: CARET_MARKER, numberedStylesOnly: true, accept: typedMarkupAccept },
+      { kind: 'numeric', re: TAG_MARKER, numberedStylesOnly: true, accept: typedMarkupAccept },
+      { kind: 'numeric', re: RAISED_MARKER, numberedStylesOnly: true, accept: raisedAccept },
+      { kind: 'numeric', re: PARENTHESISED_MARKER, numberedStylesOnly: true, accept: (text, start, end, r) => parenthesisedAsMarker(text, start, end, r.inTable(start)) },
     ],
     listEntry: new RegExp(String.raw`${LIST_MARKER}(?<authors>${ENTRY_AUTHORS})(?<rest>${ENTRY_TAIL})`, 'gmu'),
     authorUnit: new RegExp(String.raw`${NAME_FIRST}|${VANCOUVER_NAME}`, 'gu'),
@@ -4893,6 +5229,11 @@ export interface PrintedProse {
    */
   elements: Array<[number, number]>;
   /**
+   * The spans of `text` Pandoc prints raised: each superscript, and what a
+   * `<sup>` tag and its end hold.
+   */
+  superscripts: Array<[number, number]>;
+  /**
    * The spans of `text` that stand in a table or a figure. Pandoc prints
    * each cell and caption there on a line of its own, which the draft holds
    * in a row or after a marker, so no line there is a reference list's
@@ -4921,6 +5262,8 @@ interface TypedReading {
   volumeInMath(start: number, end: number): boolean;
   /** Whether `i` stands in a table, where each cell is a line of its own in Pandoc's text. */
   inTable(i: number): boolean;
+  /** The spans of `text` a superscript of Pandoc's holds (PrintedProse's `superscripts`); none in a draft, whose own marks are read. */
+  superscripts: ReadonlyArray<readonly [number, number]>;
   /** Whether a numeric marker at `i` stands in a quotation, where it is the source's own and is passed over. */
   inQuotation(i: number): boolean;
   /** Whether `i` stands in a citation's own text. */
@@ -4963,11 +5306,11 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     kind: RawCitationKind,
     start: number,
     raw: string,
-    opts: { mathlike?: boolean; whole?: boolean; scopeEnd?: number; bare?: boolean; namesWork?: boolean } = {},
+    opts: { mathlike?: boolean; whole?: boolean; scopeEnd?: number; bare?: boolean; namesWork?: boolean; raised?: boolean } = {},
   ): void => {
     const end = start + raw.length;
     if (raw.length === 0 || overlaps(start, end) || (opts.mathlike && r.inFormula(start))) return;
-    if (r.escapes && (text[start] === '(' || text[start] === '[') && escapedAt(text, start)) return;
+    if (r.escapes && '([^<'.includes(text[start]!) && escapedAt(text, start)) return;
     if (kind === 'numeric') {
       if (r.numericInMath(start)) return;
       if (r.inQuotation(start)) {
@@ -4982,11 +5325,14 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       ...(opts.scopeEnd !== undefined ? { scopeEnd: opts.scopeEnd } : {}),
       ...(opts.bare ? { bare: true as const } : {}),
       ...(opts.namesWork ? { namesWork: true as const } : {}),
+      ...(opts.raised ? { raised: true as const } : {}),
       ...(kind === 'latex' && r.numericInMath(start) ? { inFormula: true as const } : {}),
     });
     taken.splice(firstEndingAfter(taken, start), 0, [start, end]);
   };
+  const numbered = r.style !== undefined && NUMERIC_STYLES.has(r.style);
   for (const p of patterns.raw) {
+    if (p.numberedStylesOnly && !numbered) continue;
     for (const m of text.matchAll(p.re)) {
       const within = r.inCitation(m.index);
       if (within && p.insideCitation === 'skip') continue;
@@ -5064,7 +5410,14 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     if (!isReferenceItem(patterns.authorUnit, m.groups!['authors']!, m.groups!['rest']!)) continue;
     add('reference', m.index + m[0].indexOf(entry), entry, { whole: true });
   }
-  for (const m of text.matchAll(PASTED_MARKER)) add('numeric', m.index, m[0]);
+  for (const [a, b] of numbered ? r.superscripts : []) {
+    const inner = text.slice(a, b).replaceAll(OBJECT_MARK, '').trim();
+    if (!ONE_NUMBER_RUN.test(inner) || /^\p{L}/u.test(text.slice(b, b + 2)) || !raisedAsMarker(text, a, inner)) continue;
+    add('numeric', text.indexOf(inner, a), inner, { raised: true });
+  }
+  for (const m of text.matchAll(PASTED_MARKER)) {
+    if (isNumberList(m[0])) add('numeric', m.index, m[0]);
+  }
   typedBrackets(text, r, patterns.part, overlaps, add);
   // An author and year written in a citation's own text, between its keys.
   const bare = patterns.bareWork;
@@ -5121,6 +5474,7 @@ export function rawCitationsInProse(
       && !/\p{L}/u.test(text.slice(start, Math.max(start, a)) + text.slice(Math.min(end, b), end)));
   return readTypedCitations(text, {
     taken: [],
+    superscripts: prose.superscripts,
     inFormula: () => false,
     numericInMath: () => false,
     volumeInMath: (start, end) => volumeInDraftMath?.(text.slice(start, end)) ?? false,
@@ -5172,6 +5526,7 @@ export function volumesInFormulas(md: string): Map<string, number> {
 export function rawCitationsInTypedMath(tex: string): RawCitation[] {
   return readTypedCitations(tex, {
     taken: [],
+    superscripts: [],
     inFormula: () => false,
     numericInMath: () => true,
     volumeInMath: () => true,
@@ -5459,6 +5814,7 @@ export function findRawCitations(
     });
   const typedRows = readTypedCitations(md, {
     taken,
+    superscripts: [],
     inFormula,
     numericInMath: (i) => inSorted(math, i),
     volumeInMath: (start) => inSorted(math, start),
