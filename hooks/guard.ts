@@ -22,7 +22,7 @@
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { WORK_BRIEF } from '../bin/lib/paths.js';
-import { decide, guardPlace, readGuardInput, resolveToolPath, strictest, type GuardCaller, type GuardInput, type GuardTool, type GuardVerdict } from './guard-rules.js';
+import { decide, guardPlace, readGuardInput, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
 
 async function readStdin(): Promise<string> {
   if (process.stdin.isTTY) return '';
@@ -90,18 +90,12 @@ function isOwnFile(file: string): boolean {
 
 /**
  * One path of a call, resolved, with what the rules cannot find out for
- * themselves. Each fact is looked for only where the rules read it (the brief
- * for a worker agent's write, `ownFile` for the main session's Write), and is
- * false elsewhere.
+ * themselves. The rules decide which caller and tool each fact matters to.
  */
-function judged(given: string, tool: GuardTool, caller: GuardCaller): ReturnType<typeof resolveToolPath> & { brief: boolean; ownFile: boolean } {
+function judged(given: string): ReturnType<typeof resolveToolPath> & { brief: boolean; ownFile: boolean } {
   const resolved = resolveToolPath(given);
   // Both are looked for where the path really lands: an approval rests on the real path alone.
-  return {
-    ...resolved,
-    brief: caller === 'pensmith' && tool !== 'read' && holdsBrief(resolved.target),
-    ownFile: caller === 'main' && tool === 'write' && isOwnFile(resolved.target),
-  };
+  return { ...resolved, brief: holdsBrief(resolved.target), ownFile: isOwnFile(resolved.target) };
 }
 
 /** The hook input `raw`, read as far as the guard needs it. Text that is not JSON is one more call that cannot be read. */
@@ -124,7 +118,7 @@ async function main(): Promise<never> {
   const unreadable = (): Promise<never> => (call.caller === 'pensmith' || /\.paper/i.test(raw) ? block(UNREADABLE) : finish(0));
   if (call.kind === 'unreadable') return unreadable();
   const place = guardPlace();
-  const verdict = strictest(call.paths.map((p) => decide({ tool: call.tool, caller: call.caller, ...judged(p, call.tool, call.caller) }, place)));
+  const verdict = strictest(call.paths.map((p) => decide({ tool: call.tool, caller: call.caller, ...judged(p) }, place)));
   // Beside a path key that could not be read, a refusal of the path that could still stands. Nothing is approved:
   // the call gets what an unreadable one gets.
   return call.partial && verdict.decision !== 'deny' ? unreadable() : answer(verdict);

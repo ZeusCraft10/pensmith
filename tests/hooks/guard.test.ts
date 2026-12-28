@@ -252,8 +252,7 @@ test('a worker agent may write nothing else, anywhere on disk', () => {
 
 /** The guard prints nothing for `payload`: Claude Code's own permissions decide the call. */
 function leftAlone(payload: HookPayload, what: string): void {
-  const res = run(payload);
-  assert.deepEqual([res.status, res.stdout, res.stderr], [0, '', ''], what);
+  assert.deepEqual(ask(payload), { decision: 'none', reason: '' }, what);
 }
 
 test('the main session\'s Write of the intake answers file is approved, so the user is not asked to allow their own answers being saved', () => {
@@ -714,11 +713,12 @@ test('the rules themselves, for the path forms of a system this test is not runn
   assert.equal(decide(call({ caller: 'pensmith', target: out, brief: false }), win).decision, 'deny');
   assert.equal(decide(call({ caller: 'pensmith', target: `/p/.paper/work/paper/${TOKEN}/OUTPUT-2.json`, brief: false }), posix).decision, 'deny');
   assert.equal(decide(call({ caller: 'pensmith', target: `/p/.paper/work/paper/${TOKEN}/OUTPUT-2.json` }), posix).decision, 'allow');
-  assert.equal(decide(call({ target: `/p/.paper/work/paper/${TOKEN}/ANSWERS.json`, brief: false }), posix).decision, 'allow');
-  assert.equal(decide(call({ target: `/p/.paper/work/paper/${TOKEN}/ANSWERS.json`, ownFile: false }), posix).decision, 'none');
-  assert.equal(decide(call({ target: `/p/.paper/work/paper/${TOKEN}/ANSWERS.json`, caller: 'other' }), posix).decision, 'none');
-  assert.equal(decide(call({ target: `/p/.paper/work/paper/${TOKEN}/ANSWERS.json`, caller: 'pensmith' }), posix).decision, 'deny');
-  assert.equal(decide(call({ target: `/p/.paper/work/paper/${TOKEN}/ANSWERS.json`, tool: 'edit' }), posix).decision, 'none');
+  const answers = `/p/.paper/work/paper/${TOKEN}/ANSWERS.json`;
+  assert.equal(decide(call({ target: answers, brief: false }), posix).decision, 'allow');
+  assert.equal(decide(call({ target: answers, ownFile: false }), posix).decision, 'none');
+  assert.equal(decide(call({ target: answers, caller: 'other' }), posix).decision, 'none');
+  assert.equal(decide(call({ target: answers, caller: 'pensmith' }), posix).decision, 'deny');
+  assert.equal(decide(call({ target: answers, tool: 'edit' }), posix).decision, 'none');
   // An edit of anything else is judged as a write of it is.
   assert.equal(decide(call({ target: '/p/.paper/STATE.json', tool: 'edit' }), posix).decision, 'deny');
   assert.equal(decide(call({ tool: 'read', caller: 'pensmith', target: `/p/.paper/work/paper/${TOKEN}/OUTPUT.json`, brief: false }), posix).decision, 'none');
@@ -1008,8 +1008,7 @@ test('the guard prints nothing it was given: no path, no token, no content', () 
     assert.doesNotMatch(printed, /[0-9a-f]{32}/, 'no work-folder token and no nonce');
   }
   // Another agent's write of the answers file gets no decision, and so not a word.
-  const quiet = run(asOtherAgent({ ...r.mainWriteAnswers, tool_input: { ...r.mainWriteAnswers.tool_input, content: secret } }));
-  assert.deepEqual([quiet.status, quiet.stdout, quiet.stderr], [0, '', '']);
+  leftAlone(asOtherAgent({ ...r.mainWriteAnswers, tool_input: { ...r.mainWriteAnswers.tool_input, content: secret } }), 'another agent');
 });
 
 test('plugin/dist/guard.mjs is what hooks/guard.ts builds today', async () => {

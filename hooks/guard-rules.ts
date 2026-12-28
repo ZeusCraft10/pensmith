@@ -44,7 +44,7 @@
 
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { WORK_ANSWERS, WORK_BRIEF, isWorkOutputName, pensmithSessionsDir, workFolderFile, workFolderNames } from '../bin/lib/paths.js';
+import { WORK_ANSWERS, WORK_BRIEF, isWorkOutputName, pensmithSessionsDir, workFolderFile } from '../bin/lib/paths.js';
 
 /**
  * Who made a call: Claude Code's main session, one of pensmith's own agents, or
@@ -71,14 +71,13 @@ export interface GuardCall {
   link: boolean;
   /**
    * The folder the path really lands in holds a brief: a regular file named
-   * BRIEF.md, not a link. The caller looks (hooks/guard.ts), for a worker
-   * agent's write only, where the rules read it; the rules read no file.
+   * BRIEF.md, not a link. The caller looks (hooks/guard.ts); the rules read
+   * no file.
    */
   brief: boolean;
   /**
    * Where the path really lands there is nothing yet, or a regular file that
-   * has no second name. The caller looks, for the main session's Write only,
-   * where the rules read it.
+   * has no second name. The caller looks.
    */
   ownFile: boolean;
 }
@@ -146,24 +145,17 @@ function inPaper(p: string): { below: string[]; plain: boolean } | null {
 }
 
 /**
- * The file name, when `p` is a file directly in an action's work folder:
+ * The file and its folder's scope, when `p` is a file directly in an action's work folder:
  * `.paper/work/paper/<token>/<file>` or `.paper/work/sections/<section>/<token>/<file>`.
  * Null for every other path. Exact spelling only: this is what an allow
  * rests on, so it errs towards no. The folder's shape is the engine's own
  * account of it (bin/lib/paths.ts), which is also what builds the folder.
  */
-function workFile(p: string, place: GuardPlace): string | null {
+function workFile(p: string, place: GuardPlace): ReturnType<typeof workFolderFile> {
   // On POSIX a backslash is part of a name, not a separator.
   if (place.sep === '/' && p.includes('\\')) return null;
   const where = inPaper(p);
   return where === null || !where.plain ? null : workFolderFile(where.below);
-}
-
-/** Whether the answers file at `p` is in a work folder of the paper as a whole, the only kind the engine asks the user from. */
-function inPaperScope(p: string): boolean {
-  const below = inPaper(p)?.below ?? [];
-  const names = workFolderNames(below.at(-2) ?? '', null);
-  return names !== null && below.join('/') === [...names, WORK_ANSWERS].join('/');
 }
 
 /** Whether `p` is `dir` or anything in it. Letter case is ignored, as Windows and macOS ignore it. */
@@ -179,22 +171,23 @@ export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
   if (call.tool === 'read') {
     // Only a worker agent's reads are confined.
     if (call.caller !== 'pensmith') return NONE;
-    const file = workFile(call.target, place);
-    return file !== null && (file === WORK_BRIEF || isWorkOutputName(file)) ? NONE : deny(REASON.agentRead);
+    const file = workFile(call.target, place)?.file;
+    return file !== undefined && (file === WORK_BRIEF || isWorkOutputName(file)) ? NONE : deny(REASON.agentRead);
   }
   if (isUnder(call.target, place.sessionsDir) || isUnder(call.entry, place.sessionsDir)) return deny(REASON.sessions);
   // A link is neither the worker's output file nor the answers file, wherever it leads.
-  const file = call.link ? null : workFile(call.target, place);
+  const work = call.link ? null : workFile(call.target, place);
   if (call.caller === 'pensmith') {
     // The shape of the path is not enough: without the engine's brief beside it, this is a folder anyone could name.
-    return file !== null && isWorkOutputName(file) && call.brief ? allow(REASON.output) : deny(REASON.agentWrite);
+    return work !== null && isWorkOutputName(work.file) && call.brief ? allow(REASON.output) : deny(REASON.agentWrite);
   }
   // Under a paper by where it lands, by where its name stands, or by how it
-  // was written. `file` is read off the real path only, so the last of the
+  // was written. `work` is read off the real path only, so the last of the
   // three can refuse a write and cannot spare one.
   if ([call.target, call.entry, call.given].every((p) => inPaper(p) === null)) return NONE;
-  if (file !== WORK_ANSWERS) return deny(REASON.paper);
-  const approved = call.caller === 'main' && call.tool === 'write' && call.ownFile && inPaperScope(call.target);
+  if (work?.file !== WORK_ANSWERS) return deny(REASON.paper);
+  // The engine asks the user from a work folder of the paper as a whole only, so no section's is approved.
+  const approved = call.caller === 'main' && call.tool === 'write' && call.ownFile && work.sectionFolder === null;
   return approved ? allow(REASON.answers) : NONE;
 }
 
