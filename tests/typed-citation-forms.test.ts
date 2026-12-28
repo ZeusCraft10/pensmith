@@ -18,7 +18,7 @@ import { draftProblems } from '../bin/lib/drafter-input.js';
 import { readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
 import { cpuMs } from './lib/cpu-ms.js';
-import { inBothReadings, needsTool } from './lib/export-fixture.js';
+import { inBothReadings, needsTool, runCli } from './lib/export-fixture.js';
 import { mapPool } from './lib/map-pool.js';
 import { asAgent, nextAction } from './lib/next-action.js';
 import { newPaper } from './lib/planned-paper.js';
@@ -164,6 +164,30 @@ test('`submit` refuses an author-page citation in an MLA paper, and takes it und
   assert.deepEqual([refused['accepted'], refused['problems']], [false, 1], JSON.stringify(refused));
   const apa = await submitted(await newPaper());
   assert.equal(apa['accepted'], true, JSON.stringify(apa));
+});
+
+test('`compile` and `done` read a section by the paper’s style as verify does', () => {
+  const config = (root: string, style: string): void =>
+    writeFileSync(join(root, '.paper', 'config.toml'), `[project]\ncitation_style = "${style}"\n`);
+  const verifiedUnderApa = (): { root: string; section: string } => {
+    const paper = writtenSection(draftOf(['Visible islands are rare (Smith 45).']), VISIBLE_ISLANDS_BIB(KEY));
+    config(paper.root, 'apa');
+    assert.equal(verifyWritten(paper).status, 0);
+    return paper;
+  };
+  // The style changed after compile: done reads the compiled text again.
+  const compiled = verifiedUnderApa();
+  assert.equal(runCli(['compile'], compiled.root).status, 0);
+  config(compiled.root, 'mla');
+  const done = runCli(['done'], compiled.root);
+  assert.equal(done.status, 2, done.stdout + done.stderr);
+  assert.match(done.stdout + done.stderr, /Smith 45/);
+  // The section changed after verify: compile verifies it again.
+  const changed = verifiedUnderApa();
+  config(changed.root, 'mla');
+  writeFileSync(join(changed.section, 'DRAFT.md'), draftOf(['Visible islands are rare (Smith 45). They stay rare.']));
+  const compile = runCli(['compile'], changed.root);
+  assert.equal(compile.status, 2, compile.stdout + compile.stderr);
 });
 
 // ---- speed ----
