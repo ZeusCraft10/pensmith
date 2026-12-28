@@ -160,7 +160,7 @@ const INLINE_ELEMENTS = new Set(['Emph', 'Strong', 'Strikeout', 'Superscript', '
  * is given too (`inPlain`).
  */
 function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]; inPlain: Set<unknown> } {
-  const prose: PrintedProse = { text: '', citationTexts: [], quotations: [], plainQuotations: [], elements: [], tables: [] };
+  const prose: PrintedProse = { text: '', citationTexts: [], quotations: [], plainQuotations: [], elements: [], superscripts: [], tables: [] };
   // Where each quoted span's node starts and ends, its marks and any note in it included.
   const quotedSpans = new Map<unknown, readonly [number, number]>();
   // The marker of the list item whose first block is still to come.
@@ -196,6 +196,8 @@ function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]
     read();
     quoted.push(...open.map(() => prose.text.length));
   };
+  // Where each `<sup>` tag still open stands.
+  const raisedFrom: number[] = [];
   const put = (n: unknown): void => {
     if (Array.isArray(n)) { for (const x of n) put(x); return; }
     if (!isNode(n)) return;
@@ -205,8 +207,14 @@ function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]
     if (t === 'Str') prose.text += String(n.c);
     else if (t === 'Space') prose.text += ' ';
     else if (t === 'SoftBreak' || t === 'LineBreak' || t === 'CodeBlock' || t === 'RawBlock') prose.text += '\n';
-    else if (NOT_PROSE.has(t)) prose.text += ` ${OBJECT_MARK}`;
-    else if (t === 'Cite') {
+    else if (NOT_PROSE.has(t)) {
+      const sup = t === 'RawInline' && c[0] === 'html' ? /^<(\/?)sup[\s>]/i.exec(String(c[1])) : null;
+      if (sup) {
+        if (!sup[1]) raisedFrom.push(prose.text.length);
+        else if (raisedFrom.length > 0) prose.superscripts.push([raisedFrom.pop()!, prose.text.length]);
+      }
+      prose.text += ` ${OBJECT_MARK}`;
+    } else if (t === 'Cite') {
       for (const cite of c[0] as Array<{ citationPrefix?: unknown; citationSuffix?: unknown }>) {
         for (const own of [cite.citationPrefix, cite.citationSuffix]) {
           objectLine();
@@ -227,6 +235,7 @@ function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]
       // A link's or an image's text, not its address.
       put(t === 'Link' || t === 'Image' ? c[1] : n.c);
       prose.elements.push([start, prose.text.length]);
+      if (t === 'Superscript') prose.superscripts.push([start, prose.text.length]);
     } else if (t === 'Quoted') {
       const start = prose.text.length;
       quotation(() => { prose.text += '“'; put(c[1]); prose.text += '”'; });

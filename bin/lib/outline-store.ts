@@ -73,6 +73,8 @@ export interface OutlineRules {
   libraryKeys: ReadonlySet<string> | null;
   /** True when the paper must have a counterargument and rebuttal section. */
   counterargumentRequired: boolean;
+  /** The paper's citation style, which decides what reads as a citation in a title (styleForChecks). */
+  style?: string | undefined;
 }
 
 /** A reason an outline cannot be the paper's section list, and which rule it breaks when a caller has to tell the counterargument rule from the rest. */
@@ -83,7 +85,7 @@ export interface OutlineProblem {
 
 /** Every reason `outline` cannot be the paper's section list, each with the kind of rule it breaks; empty when it can. */
 export function outlineProblemList(outline: { title: string; sections: readonly CheckedSection[] }, rules: OutlineRules): OutlineProblem[] {
-  const problems: OutlineProblem[] = listProblems(outline.title, outline.sections).map((text) => ({ kind: 'other', text }));
+  const problems: OutlineProblem[] = listProblems(outline.title, outline.sections, rules.style).map((text) => ({ kind: 'other', text }));
   if (rules.counterargumentRequired && !outline.sections.some((s) => s.counterargument === true)) {
     problems.push({ kind: 'counter', text: 'the paper needs a counterargument and rebuttal section, and no section is marked as one' });
   }
