@@ -226,17 +226,22 @@ test('a long draft full of brackets, and long runs of one character, are read in
 
 // The same text cut into brackets of 490 and of 4,900 characters: a pattern
 // that rescans a run from every place in it costs ten times as much on the long
-// ones, whatever the machine's load does to both.
+// ones, whatever the machine's load does to both. The text is long enough that
+// reading it takes tens of milliseconds, so a fixed allowance for a clock's
+// jitter cannot hide that factor on a fast machine.
 test('a long run of one character inside a bracket costs no more than the same text in short brackets', () => {
-  const read = (draft: string): number =>
-    Math.min(...[0, 1, 2].map(() => cpuMs(() => findRawCitations(draft, undefined, { style: 'mla' }))));
+  const read = (draft: string): number => cpuMs(() => findRawCitations(draft, undefined, { style: 'mla' }));
+  // The better of three readings, taken again only where one looks slow.
+  const best = (draft: string, first: number): number => Math.min(first, read(draft), read(draft));
   const slow: string[] = [];
-  for (const unit of ['*', '_', '*_', ' ', '-', '–', '.', ',', ';', '(', '[', '’', '&', '1', 'A', 'a', 'é']) {
+  for (const unit of ['*', '_', '*_', ' ', '\t', '\u00a0', '-', '–', '.', ',', ';', '(', '[', '’', '&', '1', 'A', 'a', 'é']) {
     for (const bracket of [(run: string) => `(${run}2019 A)`, (run: string) => `“x” (${run}A)`, (run: string) => `[A${run}]`]) {
-      const draft = (length: number, count: number): string => Array(count).fill(bracket(unit.repeat(length / unit.length))).join('\n\n');
-      const short = read(draft(490, 200));
-      const long = read(draft(4900, 20));
-      if (long > 2.5 * short + 40) slow.push(`${JSON.stringify(unit)} ${bracket('')}: ${short.toFixed(0)} then ${long.toFixed(0)} ms`);
+      const draft = (length: number, count: number): string => Array(count).fill(bracket(unit.repeat(Math.floor(length / unit.length)))).join('\n\n');
+      const [shortDraft, longDraft] = [draft(490, 400), draft(4900, 40)];
+      let short = read(shortDraft);
+      let long = read(longDraft);
+      if (long > 2.5 * short + 25) [short, long] = [best(shortDraft, short), best(longDraft, long)];
+      if (long > 2.5 * short + 25) slow.push(`${JSON.stringify(unit)} ${bracket('')}: ${short.toFixed(0)} then ${long.toFixed(0)} ms`);
     }
   }
   assert.deepEqual(slow, []);
