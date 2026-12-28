@@ -2,8 +2,9 @@
 //
 // One JSON file per session, `<data folder>/sessions/<session id>.json`. The
 // hooks are its only writers; the engine reads it (bin/lib/host.ts) and takes
-// from it that the hooks are running and, later, what the user typed and
-// answered. The plugin's guard keeps Claude's file tools off the folder.
+// from it that the hooks are running, what the user answered in the question
+// dialog (capture.ts) and, later, what they typed. The plugin's guard keeps
+// Claude's file tools off the folder.
 //
 // Every hook writes through mergeSessionRecord, so the merge rule is one:
 // under the record's lock, read what is kept, change only the keys the hook
@@ -24,11 +25,12 @@ import { stubFor, withLock } from '../bin/lib/lock.js';
 import { isSessionId, pensmithSessionRecord, pensmithSessionsDir } from '../bin/lib/paths.js';
 
 /**
- * Whether this plugin's hooks record the answers given in the question dialog.
- * They do not yet. The engine holds a question for the dialog only where this
- * is true: with it true and no hook to record an answer, nobody could answer.
+ * Whether this plugin's hooks record the answers given in the question dialog
+ * (capture.ts, on AskUserQuestion in hooks.json). The engine holds a question
+ * for the dialog only where this is true: with it true and no hook to record
+ * an answer, nobody could answer.
  */
-const DIALOG_CAPTURE = false;
+export const DIALOG_CAPTURE = true;
 
 /** A hook does not stall a session for another's write. */
 const LOCK_TIMEOUT_MS = 2000;
@@ -42,7 +44,7 @@ export async function mergeSessionRecord(id: string, change: (record: SessionRec
   await withLock(
     file,
     async () => {
-      const kept = readSessionRecord(id) ?? { $schemaVersion: 1, session_id: id, hooks: true, dialog_capture: DIALOG_CAPTURE, yolo: false };
+      const kept = readSessionRecord(id) ?? { $schemaVersion: 1, session_id: id, hooks: true, dialog_capture: DIALOG_CAPTURE, yolo: false, asked: [], answers: [] };
       await atomicWriteFile(file, `${JSON.stringify(change(kept))}\n`);
     },
     { timeoutMs: LOCK_TIMEOUT_MS },

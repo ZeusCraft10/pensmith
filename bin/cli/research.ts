@@ -51,10 +51,11 @@ import { PaperLinkError } from '../lib/atomic-write.js';
 import { isCostCapRefusal } from '../lib/budget.js';
 import { GenerationError, InsideClaudeCodeError } from '../lib/generator.js';
 import { insideClaudeCode, refuseInsideClaudeCode, typedByUser } from '../lib/host.js';
-import { ask, canAskInTerminal } from '../lib/prompts.js';
+import { ask } from '../lib/prompts.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
-import { closeGate, readGate, stopForAnswer, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
-import { capturedByOf, recordApproval } from '../lib/approvals.js';
+import { canAskForApproval, closeGate, readGate, stopForAnswer, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
+import { researchBinding } from '../lib/gate-binding.js';
+import { approvedResearch, capturedByOf, recordApproval } from '../lib/approvals.js';
 import { readIntake } from '../lib/intake-record.js';
 import { isNoLlmMode } from '../lib/placeholder.js';
 import { RegistriesUnreachableError, runResearchOrchestrator } from '../lib/research-orchestrator.js';
@@ -261,7 +262,7 @@ export const researchCommand = defineCommand({
     const finish = async (offered: number, chosen: SourceCandidate[], how: { ref: string; capturedBy: CapturedBy } | null): Promise<Result> => {
       // The choice goes on record, with how it was given, before the library takes it. Keeping none is no approval.
       if (how && chosen.length > 0) {
-        await recordApproval(root, { gate: 'research-candidates', ref: how.ref, options: chosen.map((c) => c.citekey), capturedBy: how.capturedBy });
+        await recordApproval(root, { gate: 'research-candidates', ref: how.ref, options: chosen.map((c) => c.citekey), capturedBy: how.capturedBy, of: approvedResearch(researchBinding(root)) });
       }
       if (chosen.length === 0) {
         process.stderr.write(
@@ -313,7 +314,7 @@ export const researchCommand = defineCommand({
         }
         keys = record.default;
         capturedBy = 'yolo';
-      } else if (canAskInTerminal(process.stdout)) {
+      } else if (canAskForApproval(record, process.stdout)) {
         keys = await askCandidates(kept.candidates, kept.evaluated);
         capturedBy = 'terminal';
       } else {
@@ -324,7 +325,7 @@ export const researchCommand = defineCommand({
 
     // ── The scope decision: chosen as the sources are, and written as the scope the search is made under. ──
     const settleScope = async (record: GateRecord, scopes: Scope[]): Promise<Result | typeof MOVED> => {
-      if (!record.answer && !yolo && !canAskInTerminal(process.stdout)) {
+      if (!record.answer && !yolo && !canAskForApproval(record, process.stdout)) {
         // Asked again under another --queries: the answer searches under the one asked last.
         return showScopes(await askedUnder(root, record, args.queries), scopes);
       }
@@ -346,7 +347,7 @@ export const researchCommand = defineCommand({
       }
       // The choice goes on record, with how it was given, before it is searched under. A
       // scope's label is a model's text, so the line names the scope by its place in the list.
-      await recordApproval(root, { gate: 'research-scope', ref: record.ref, options: [`scope ${at + 1}`], capturedBy });
+      await recordApproval(root, { gate: 'research-scope', ref: record.ref, options: [`scope ${at + 1}`], capturedBy, of: approvedResearch(researchBinding(root)) });
       await writeScopes(root, { scopes, chosen: at + 1, ...(typeof queries === 'string' ? { queries } : {}) });
       await closeGate(root, 'research-scope');
       return MOVED;

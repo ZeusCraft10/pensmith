@@ -19,8 +19,8 @@ export interface HooksSession {
 
 /**
  * A Claude Code session with a data folder of its own. Unless told otherwise,
- * its hooks keep their record and record the answers given in the dialog (no
- * shipped hook does the second yet): a question about the export or the outline
+ * its hooks keep their record and record the answers given in the dialog (the
+ * plugin's capture hook does both): a question about the export or the outline
  * is then handed to the user's own dialog, as `pensmith done` prints it and as
  * the action stream hands it out. The record is where the engine looks for it,
  * worked out as it does for `env`. `record` is what is on it at the start;

@@ -18,17 +18,25 @@
 //   outside Claude Code, from a script or a pipe    command_line
 //   with --yolo, in a terminal, and no option       yolo: what the flag approves (gates.ts)
 //   inside Claude Code, the question handed out
-//     with a hook that records dialog answers       refused: it is answered in the dialog
+//     with a hook that records dialog answers       hook: what the hook saw the user
+//                                                   choose in the dialog, and nothing
+//                                                   else; refused when it saw nothing
 //   inside Claude Code, with no such hook           model_attested, for a decision whose
 //                                                   relayed answer may be taken; refused
 //                                                   for the export
 //
-// `gate answer <ref>` with no option finishes a decision already answered.
+// `gate answer <ref>` with no option finishes a decision already answered, or,
+// inside Claude Code, takes the answer the user gave in the dialog.
+//
+// `gate list` inside Claude Code names each waiting decision and nothing of
+// what it is about: its question is the `gate` action's, and what a registry
+// or a model wrote is read only from the files that action shows.
 
 import { defineCommand } from 'citty';
-import { answerGate, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
+import { deepEqual } from '../lib/deep-equal.js';
+import { answerGate, dialogAnswer, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, questionSha256, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
-import { insideClaudeCode } from '../lib/host.js';
+import { claudeSessionId, insideClaudeCode, readSessionRecord } from '../lib/host.js';
 import { canAskInTerminal } from '../lib/prompts.js';
 import { dispatchVerb } from '../pensmith.js';
 import { projectRoot } from '../lib/paths.js';
@@ -40,21 +48,52 @@ function refuse(message: string): { ok: false } {
   return { ok: false };
 }
 
+/** What every refusal of an answer the dialog did not give ends with: the decision is kept, and a terminal always answers it. */
+const STILL_WAITING =
+  'If it is refused again, or this session has no dialog, the user answers in a terminal that Claude Code did not start, where `pensmith status` names the command. ' +
+  'The decision is still waiting.';
+
+/** An answer and how it reached the engine, or why none given here is taken. */
+type Taken = { capturedBy: CapturedBy; options: string[] } | { refused: string };
+
 /**
- * How an answer given to this command now reaches the engine, or why none
- * given here is taken for `record`. `typedYolo` is a --yolo on the command
- * line, which counts only in a terminal.
+ * The answer the user gave to `record`'s question in the dialog, as
+ * pensmith's hook kept it for this session; `typed`, when the command line
+ * names one too, has to say the same.
  */
-function captureHere(record: GateRecord, typedYolo: boolean): CapturedBy | { refused: string } {
-  if (!insideClaudeCode()) {
-    if (typedYolo) return 'yolo';
-    return canAskInTerminal(process.stdout) ? 'terminal' : 'command_line';
+function fromTheDialog(record: GateRecord, typed: string): Taken {
+  const id = claudeSessionId();
+  if (id === null || record.issued === undefined || record.issued_to?.session_id !== id) {
+    return { refused: `this question has not been handed to this session: run \`next --json\`, and ask the user the question it prints. ${STILL_WAITING}` };
   }
+  const kept = readSessionRecord(id)?.answers.filter((a) => a.ref === record.ref).at(-1);
+  const options = kept === undefined || kept.question_sha256 !== questionSha256(record.issued) ? null : dialogAnswer(record, kept.answer);
+  if (options === null) {
+    return {
+      refused:
+        'no answer from the dialog is recorded for this question, so nothing was approved. Ask it again with the question dialog, in exactly the words `next --json` prints, ' +
+        'and have the user choose one of the options. Typed words approve nothing, a dismissed dialog is no answer, and nothing is recorded in a permission mode ' +
+        `other than default, acceptEdits, plan, bypassPermissions or auto. ${STILL_WAITING}`,
+    };
+  }
+  if (typed !== '') {
+    const said = parseAnswer(record, typed);
+    if ('error' in said || !deepEqual(said.options, options)) {
+      return { refused: `the option given here is not the one chosen in the dialog, so nothing was recorded. Run \`gate answer ${record.ref}\` with no option. ${STILL_WAITING}` };
+    }
+  }
+  return { capturedBy: 'hook', options };
+}
+
+/**
+ * The answer this run of `gate answer` takes for `record`: from the command
+ * line, from a --yolo typed there, which counts only in a terminal, or, inside
+ * Claude Code where the dialog's answers are recorded, from that record.
+ */
+function answerHere(record: GateRecord, typed: string, typedYolo: boolean): Taken {
   // Inside Claude Code the session holds this command line, so what it says is Claude's word for the user's answer.
-  const inside = insideCapture(record);
-  if (inside === 'hook') {
-    return { refused: 'this question is answered in the dialog, where the user chooses an option; an answer given on the command line is not taken. The decision is still waiting.' };
-  }
+  const inside = insideClaudeCode() ? insideCapture(record) : null;
+  if (inside === 'hook') return fromTheDialog(record, typed);
   if (inside === 'terminal_only') {
     return {
       refused:
@@ -62,7 +101,15 @@ function captureHere(record: GateRecord, typedYolo: boolean): CapturedBy | { ref
         'The user confirms it in a terminal that Claude Code did not start, where the step that asked shows the question at its prompt. The decision is still waiting.',
     };
   }
-  return inside;
+  const capturedBy: CapturedBy = inside ?? (typedYolo ? 'yolo' : canAskInTerminal(process.stdout) ? 'terminal' : 'command_line');
+  if (capturedBy === 'yolo') {
+    const approved = yoloAnswer(record);
+    if (approved !== null) return { capturedBy, options: approved };
+    return { refused: `--yolo approves nothing here: the source evaluator recommended none of the sources, so the choice is the user's. The options are: ${record.options.join(', ')} (or all / none).` };
+  }
+  const answer = parseAnswer(record, typed);
+  if ('error' in answer) return { refused: `${answer.error}. The options are: ${record.options.join(', ')}${record.multiple ? ' (or all / none)' : ''}.` };
+  return { capturedBy, options: answer.options };
 }
 
 export const gateCommand = defineCommand({
@@ -99,6 +146,11 @@ export const gateCommand = defineCommand({
 
     if (action === 'list') {
       const gates = listGates(root);
+      if (insideClaudeCode()) {
+        for (const g of gates) process.stdout.write(`${JSON.stringify({ gate: g.gate, ref: g.ref, answered: g.answer !== undefined })}\n`);
+        process.stderr.write(gates.length === 0 ? 'pensmith gate: no decision is waiting.\n' : 'pensmith gate: `next --json` prints the question of the decision that is waiting.\n');
+        return { ok: true, gates: gates.map((g) => g.ref) };
+      }
       // The same line the step printed when it stopped, and the answer once given.
       for (const g of gates) {
         const extra = { ...(g.shown?.extra ?? {}), ...(g.answer ? { answered: g.answer.options } : {}) };
@@ -126,21 +178,10 @@ export const gateCommand = defineCommand({
     // An answer already recorded, and nothing new given: finish the step it decides.
     if (typed === '' && record.answer !== undefined) return finish(`finishing \`pensmith ${GATE_VERBS[record.gate]}\` with the answer recorded for ${record.ref}.`);
 
-    const capture = captureHere(record, args.yolo === true && typed === '');
-    if (typeof capture !== 'string') return refuse(capture.refused);
-    let options: string[];
-    if (capture === 'yolo') {
-      const approved = yoloAnswer(record);
-      if (approved === null) return refuse(`--yolo approves nothing here: the source evaluator recommended none of the sources, so the choice is the user's. The options are: ${record.options.join(', ')} (or all / none).`);
-      options = approved;
-    } else {
-      const answer = parseAnswer(record, typed);
-      if ('error' in answer) {
-        return refuse(`${answer.error}. The options are: ${record.options.join(', ')}${record.multiple ? ' (or all / none)' : ''}.`);
-      }
-      options = answer.options;
-    }
-    await answerGate(root, record, options, capture);
+    const taken = answerHere(record, typed, args.yolo === true && typed === '');
+    if ('refused' in taken) return refuse(taken.refused);
+    const { options } = taken;
+    await answerGate(root, record, options, taken.capturedBy);
     return finish(`recorded ${options.length > 0 ? options.join(', ') : 'none'} for ${record.ref}; finishing \`pensmith ${GATE_VERBS[record.gate]}\`.`);
   },
 });

@@ -36,9 +36,10 @@ import { QUESTION_OPTIONS, QuestionSchema } from './actions/types.js';
 import { readdirOrNullSync, removePath } from './atomic-write.js';
 import { deepEqual } from './deep-equal.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from './exit-codes.js';
-import { dialogCaptureRunning, insideClaudeCode } from './host.js';
+import { claudeSessionId, dialogCaptureRunning, insideClaudeCode } from './host.js';
 import { readJsonRecord, writeJsonRecord } from './json-record.js';
 import { paperDir, paperGatesDir, workFolderFile } from './paths.js';
+import { canAskInTerminal } from './prompts.js';
 import { andList } from './verify/verdict-rows.js';
 import { sha256 } from './verify/verification-record.js';
 import { writeWorkFile } from './work-file.js';
@@ -214,6 +215,9 @@ export async function openGate(paperRoot: string, spec: OpenGate): Promise<GateR
     binding: spec.binding,
     payload: spec.payload,
     shown: spec.shown,
+    // Kept in a session that records the dialog's answers, it is held for the dialog from the start: a record of the
+    // session lost before the question is handed out does not let Claude's word answer it.
+    ...(dialogCaptureRunning() ? { issued_to: { session_id: claudeSessionId(), hooks: true } } : {}),
   });
 }
 
@@ -292,6 +296,43 @@ export async function recordIssuedQuestion(paperRoot: string, record: GateRecord
 export function insideCapture(record: GateRecord): 'hook' | 'model_attested' | 'terminal_only' {
   if (record.issued_to?.hooks === true || dialogCaptureRunning()) return 'hook';
   return RELAYED_ANSWER_TAKEN[record.gate] ? 'model_attested' : 'terminal_only';
+}
+
+/**
+ * Whether a step may ask for an approval at its own prompt on `out`. At a
+ * terminal it does, but not inside Claude Code for a decision held for the
+ * dialog (`record`, or a question not yet kept): the session can give its own
+ * command a terminal and type the answer itself.
+ */
+export function canAskForApproval(record: GateRecord | null, out: { readonly isTTY?: boolean }): boolean {
+  if (!canAskInTerminal(out)) return false;
+  if (!insideClaudeCode()) return true;
+  return record === null ? !dialogCaptureRunning() : insideCapture(record) !== 'hook';
+}
+
+/** A question as it is shown, word for word, hashed: what an answer captured from the dialog is an answer to. */
+export function questionSha256(q: Pick<IssuedQuestion, 'question' | 'header' | 'options'>): string {
+  return sha256(JSON.stringify([q.question, q.header, q.options.map((o) => [o.label, o.description])]));
+}
+
+/** The reference a question of pensmith's ends in, wherever it stands in `text`; null for none. */
+export function refIn(text: string): string | null {
+  return new RegExp(`\\[ref: ((?:${GATE_NAMES.join('|')})(?:-\\d{1,2})?-[0-9a-f]{12})\\]`).exec(text)?.[1] ?? null;
+}
+
+/**
+ * The options that `answer`, as the question dialog gave it back, stands for
+ * as the user's decision on `record`; null when it is not one. A label the
+ * question offers always is. Words the user typed are one only for research's
+ * two choices, where they name a scope or candidates: typed text approves no
+ * outline, repair or export.
+ */
+export function dialogAnswer(record: GateRecord, answer: string): string[] | null {
+  const byLabel = optionsForLabel(record, answer);
+  if (byLabel !== null) return byLabel;
+  if (record.gate !== 'research-scope' && record.gate !== 'research-candidates') return null;
+  const typed = parseAnswer(record, answer);
+  return 'error' in typed ? null : typed.options;
 }
 
 /**

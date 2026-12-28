@@ -40,9 +40,14 @@ import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { PaperLinkError } from '../lib/atomic-write.js';
 import { insideClaudeCode } from '../lib/host.js';
 import { gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
-import { gateAppliesNow } from '../lib/gate-binding.js';
 import { isTableDecision } from '../lib/outline-gate.js';
-import { capturedByOf, readApprovals } from '../lib/approvals.js';
+import { approvedOutline, approvedResearch, capturedByOf, readApprovals, type ApprovalLine } from '../lib/approvals.js';
+import { gateAppliesNow, researchBinding } from '../lib/gate-binding.js';
+import { readExportRecord } from '../lib/export-record.js';
+import { sha256 } from '../lib/verify/verification-record.js';
+import { paperDir } from '../lib/paths.js';
+import { readFileOrNullSync } from '../lib/atomic-write.js';
+import path from 'node:path';
 import { isEngineSlug, workWhere } from '../lib/actions/attention.js';
 import { allActionRecords } from '../lib/actions/store.js';
 import { actionStep, actionWords } from '../lib/actions/resolve.js';
@@ -108,12 +113,37 @@ function openWorkLines(paperRoot: string): string[] {
   return ['  open work:', ...open.map((r) => `    ${r.role} for ${workWhere(r.section)}, attempt ${r.attempt} of ${r.max_attempts}`)];
 }
 
-/** The lines for how the last approval of the outline, the scope, the sources and the export was given; none when there is none. */
+/** Whether the paper still holds what `line` approved. An export counts only once it was written, from the draft as it now is. */
+function stillHeld(paperRoot: string, line: ApprovalLine): boolean {
+  if (line.of === undefined) return false;
+  switch (line.gate) {
+    case 'outline': {
+      const read = readOutline(paperRoot);
+      return read.ok && approvedOutline(read.outline.sections) === line.of;
+    }
+    case 'research-scope':
+    case 'research-candidates':
+      return approvedResearch(researchBinding(paperRoot)) === line.of;
+    case 'export': {
+      const exported = readExportRecord(paperRoot);
+      const draft = readFileOrNullSync(path.join(paperDir(paperRoot), 'DRAFT.md'));
+      return exported !== null && draft !== null && exported.draft_sha256 === line.of && sha256(draft) === line.of && line.time <= exported.exported_at;
+    }
+    case 'revise':
+      return false;
+  }
+}
+
+/**
+ * The lines for how what the paper rests on was approved: the outline, the
+ * scope, the sources and the export. An approval of something since replaced
+ * is not named, and there is no heading when nothing is.
+ */
 function approvalLines(paperRoot: string): string[] {
   const lines = readApprovals(paperRoot);
   const shown = APPROVALS_SHOWN.flatMap(([gate, what]) => {
-    const last = lines.filter((l) => l.gate === gate).at(-1);
-    return last ? [`    ${what}: ${ORIGIN_WORDS[last.captured_by]}`] : [];
+    const held = lines.filter((l) => l.gate === gate && stillHeld(paperRoot, l)).at(-1);
+    return held ? [`    ${what}: ${ORIGIN_WORDS[held.captured_by]}`] : [];
   });
   return shown.length === 0 ? [] : ['  approvals (the last of each):', ...shown];
 }

@@ -1158,7 +1158,8 @@ test('a gate handed out while pensmith\'s hooks keep a record of the session is 
   // In that state Claude's word is not an answer.
   const answered = cli(root, ['gate', 'answer', gate.ref, 'Approve'], env);
   assert.equal(answered.status, 2, answered.stdout + answered.stderr);
-  assert.match(answered.stderr, /this question is answered in the dialog/);
+  // The question was handed to no session since, so the answer is refused and the stream asks it again.
+  assert.match(answered.stderr, /has not been handed to this session: run `next --json`/);
   assert.equal(gateRecord(root, 'outline').answer, undefined, 'the gate stays waiting');
 });
 

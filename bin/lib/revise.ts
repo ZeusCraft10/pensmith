@@ -79,10 +79,9 @@ import { sectionDraft, sectionPlan, sectionVerification, sectionResearch, paperD
 import { assignedSourcesFrom } from './plan-status.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 import { reconcileWithRegistry } from './sources/reconcile.js';
-import { closeGate, gateStillApplies, openGate, readGate, type CapturedBy, type GateRecord } from './gates.js';
+import { canAskForApproval, closeGate, gateStillApplies, openGate, readGate, type CapturedBy, type GateRecord } from './gates.js';
 import { capturedByOf, recordApproval } from './approvals.js';
 import { reviseBinding } from './gate-binding.js';
-import { canAskInTerminal } from './prompts.js';
 import { InsideClaudeCodeError } from './generator.js';
 import { insideClaudeCode } from './host.js';
 import { clearReviseOutcome, recordReviseOutcome } from './revise-outcome.js';
@@ -931,7 +930,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
 
   // The change waits for the person's approval: an injected approver (tests)
   // or a terminal asks now; otherwise it is kept for `pensmith gate answer`.
-  const interactive = opts.approve !== undefined || canAskInTerminal(process.stdout);
+  const interactive = opts.approve !== undefined || canAskForApproval(readGate(opts.paperRoot, 'revise', opts.n), process.stdout);
   const binding = reviseBinding(draftMd, verificationMd);
 
   /** The patch for `proposal`, and what the approval gate shows for it. */

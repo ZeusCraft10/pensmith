@@ -34,9 +34,8 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFile, readFileGuardedSync, removePath } from '../lib/atomic-write.js';
 import { paperDir, paperOutlineFile, projectRoot } from '../lib/paths.js';
-import { closeGate, readGate, stopForAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
-import { capturedByOf, recordApproval } from '../lib/approvals.js';
-import { canAskInTerminal } from '../lib/prompts.js';
+import { canAskForApproval, closeGate, readGate, stopForAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
+import { approvedOutline, capturedByOf, recordApproval } from '../lib/approvals.js';
 import { modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode, refuseInsideClaudeCode, typedByUser } from '../lib/host.js';
 import { markPlaceholder, isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
@@ -300,7 +299,7 @@ async function takeInTable(root: string, flags: OutlineFlags, outlinePath: strin
  * neither it is printed again and the command stops for the answer (exit 3).
  */
 async function settle(root: string, pending: GateRecord, kept: KeptOutline, flags: OutlineFlags, yolo: boolean): Promise<Record<string, unknown>> {
-  if (!pending.answer && !yolo && !canAskInTerminal(process.stdout)) return showPending(pending, kept.md);
+  if (!pending.answer && !yolo && !canAskForApproval(pending, process.stdout)) return showPending(pending, kept.md);
   let approved: boolean;
   let capturedBy: CapturedBy;
   if (pending.answer) {
@@ -340,7 +339,7 @@ async function decide(
 ): Promise<Record<string, unknown>> {
   const problems = [...rules.problems, ...outlineProblems(kept.outline, rules)];
   if (kept.outline.sections.length === 0) problems.push(kept.table ? 'the table has no sections' : 'the outline has no sections');
-  if (approved && problems.length === 0) await recordApproval(root, { gate: 'outline', ref: how.ref, options: [APPROVE], capturedBy: how.capturedBy });
+  if (approved && problems.length === 0) await recordApproval(root, { gate: 'outline', ref: how.ref, options: [APPROVE], capturedBy: how.capturedBy, of: approvedOutline(kept.outline.sections) });
   await closeGate(root, 'outline');
   if (!approved) {
     process.stdout.write(kept.table

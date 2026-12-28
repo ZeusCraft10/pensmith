@@ -46,7 +46,7 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const pluginDir = path.join(repoRoot, 'plugin');
 const at = (...rel: string[]): string => path.join(pluginDir, ...rel);
 const built = (rel: string): string => builtPluginFile(pluginDir, rel);
-const BUNDLES = ['dist/pensmith.mjs', 'dist/hook.mjs', 'dist/guard.mjs'];
+const BUNDLES = ['dist/pensmith.mjs', 'dist/hook.mjs', 'dist/guard.mjs', 'dist/capture.mjs'];
 // Every file git tracks under plugin/. Everything else there is generated.
 const HAND_WRITTEN = [
   '.claude-plugin/plugin.json',
@@ -267,6 +267,9 @@ const HOOKS: HookRow[] = [
   { event: 'SessionStart', matcher: 'startup|resume|clear|compact', script: 'dist/hook.mjs' },
   { event: 'PreToolUse', matcher: 'Write|Edit|MultiEdit|NotebookEdit', script: 'dist/guard.mjs', onFailure: 'block' },
   { event: 'PreToolUse', matcher: 'Read', script: 'dist/guard.mjs', onFailure: 'block' },
+  // The question dialog, before it is shown and after: the hook that records the user's own answer.
+  { event: 'PreToolUse', matcher: 'AskUserQuestion', script: 'dist/capture.mjs' },
+  { event: 'PostToolUse', matcher: 'AskUserQuestion', script: 'dist/capture.mjs' },
 ];
 
 // Double quotes keep a plugin directory with a space in it one argument, in
@@ -348,6 +351,20 @@ test('the guard ships as code a user can read: not minified, under 32 KiB, and i
   assert.ok(loaded.length > 0, 'found no import statement to check');
   assert.deepEqual(loaded.filter((m) => !m.startsWith('node:')), [], 'the guard imports a module that is not Node\'s own');
   assert.doesNotMatch(guard, /\brequire\s*\(|\bimport\s*\(|createRequire/, 'the guard loads a module at run time');
+});
+
+test('the capture hook is small, not minified, and loads no network code', () => {
+  // It decides whether an answer counts as the user's approval, so it ships as
+  // code a user can read. It carries the gate reader and the file lock.
+  const capture = readFileSync(built('dist/capture.mjs'), 'utf8');
+  assert.ok(Buffer.byteLength(capture) <= 256 * 1024, `plugin/dist/capture.mjs is ${Buffer.byteLength(capture)} bytes, over its 256 KiB budget`);
+  const lines = capture.split('\n');
+  assert.equal(lines[0], '#!/usr/bin/env node');
+  assert.match(lines[1]!, /^\/\/ Built from hooks\/capture\.ts\b.*Not minified/, 'the header says where the commented source is');
+  assert.match(capture, /^async function afterTheDialog\(input, sessionId, toolUseId, ref\) \{$/m, 'the function that records an answer keeps its name');
+  const loaded = [...capture.matchAll(/^import\b[^"'\n]*["']([^"']+)["'];?$/gm)].map((m) => m[1]!);
+  assert.deepEqual(loaded.filter((m) => !m.startsWith('node:') && !['path', 'fs', 'os', 'crypto', 'util', 'url', 'module', 'process', 'events', 'stream'].includes(m)), [], 'a module that is not Node\'s own');
+  assert.doesNotMatch(capture, /node_modules\/undici|globalThis\.fetch|\bfetch\(/, 'no request can be made');
 });
 
 /**
@@ -519,6 +536,7 @@ test('no file sits in a top-level bin/, in the checkout or in the tree a release
     // The agent and the guard ship in the tree a release publishes; neither is run as a program.
     assert.equal(modes.get('agents/worker.md'), '100644');
     assert.equal(modes.get('dist/guard.mjs'), '100644');
+    assert.equal(modes.get('dist/capture.mjs'), '100644');
   } finally {
     rmSync(objects, { recursive: true, force: true });
   }

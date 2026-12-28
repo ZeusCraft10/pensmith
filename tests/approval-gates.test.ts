@@ -937,7 +937,12 @@ test('gate answer outside Claude Code: at a terminal\'s prompt the answer is rec
     assert.deepEqual(storedSlugs(root), ['introduction', 'evidence'], `${capturedBy}: the approved outline is written`);
     const [line, ...more] = approvalLines(root);
     assert.deepEqual(more, [], 'one approval, one line');
-    assert.deepEqual({ ...line, time: null }, { time: null, gate: 'outline', id: 'outline', ref, options: ['approve'], captured_by: capturedBy });
+    const { readOutline } = await import('../bin/lib/outline-read.js');
+    const { approvedOutline } = await import('../bin/lib/approvals.js');
+    const read = readOutline(root);
+    assert.ok(read.ok);
+    // The line names what was approved too: the hash of the outline now written.
+    assert.deepEqual({ ...line, time: null }, { time: null, gate: 'outline', id: 'outline', ref, options: ['approve'], captured_by: capturedBy, of: approvedOutline(read.outline.sections) });
     const status = cli(root, ['status']);
     assert.ok(status.stdout.includes(`  approvals (the last of each):\n    ${words}\n`), `${capturedBy}:\n${status.stdout}`);
   }
@@ -1078,7 +1083,8 @@ test('status lists the decisions waiting, with how to answer each in a terminal 
   assert.doesNotMatch(cli(answered.root, ['status'], { CLAUDECODE: '1' }).stdout, /`|\bpensmith [a-z]+\b(?!:)/, 'no command inside Claude Code');
 
   // Every origin, in the words status gives it: the last approval of each decision is the one shown.
-  const { recordApproval } = await import('../bin/lib/approvals.js');
+  const { approvedResearch, recordApproval } = await import('../bin/lib/approvals.js');
+  const { researchBinding } = await import('../bin/lib/gate-binding.js');
   const words = {
     hook: 'approved by you in the dialog',
     terminal: 'approved by you in a terminal',
@@ -1087,9 +1093,9 @@ test('status lists the decisions waiting, with how to answer each in a terminal 
     model_attested: 'relayed by Claude, not confirmed',
   } as const;
   for (const [capturedBy, said] of Object.entries(words) as Array<[keyof typeof words, string]>) {
-    await recordApproval(root, { gate: 'export', ref: null, options: ['export'], capturedBy });
+    await recordApproval(root, { gate: 'research-scope', ref: null, options: ['scope 1'], capturedBy, of: approvedResearch(researchBinding(root)) });
     for (const env of [{}, { CLAUDECODE: '1' }]) {
-      assert.match(cli(root, ['status'], env).stdout, new RegExp(`^ {4}export: ${said.replace(/[-.]/g, '\\$&')}$`, 'm'), capturedBy);
+      assert.match(cli(root, ['status'], env).stdout, new RegExp(`^ {4}search scope: ${said.replace(/[-.]/g, '\\$&')}$`, 'm'), capturedBy);
     }
   }
 });
