@@ -4214,24 +4214,26 @@ function cellsOf(line: string, at: number): Cell[] {
 }
 
 /** A pipe table of a draft: its heading row and the rows under the delimiter row. */
-interface PipeTable { from: number; to: number; heading: Cell[]; rows: Cell[][] }
+interface PipeTable { heading: Cell[]; rows: Cell[][] }
 
-/** The pipe tables of `text`. */
-function pipeTables(text: string): PipeTable[] {
+/** The pipe tables of `text`, and where each stands, in order. */
+function pipeTables(text: string): { at: Range[]; tables: PipeTable[] } {
   const lines = mdLines(text);
-  const out: PipeTable[] = [];
+  const at: Range[] = [];
+  const tables: PipeTable[] = [];
   for (let i = 1; i < lines.length; i += 1) {
     if (!PIPE_TABLE_RULE.test(lines[i]!.text) || !lines[i - 1]!.text.includes('|')) continue;
     const rows: Cell[][] = [];
     let j = i + 1;
     for (; j < lines.length && lines[j]!.text.includes('|'); j += 1) rows.push(cellsOf(lines[j]!.text, lines[j]!.start));
-    out.push({ from: lines[i - 1]!.start, to: rows.length > 0 ? lines[j - 1]!.end : lines[i]!.end, heading: cellsOf(lines[i - 1]!.text, lines[i - 1]!.start), rows });
+    at.push([lines[i - 1]!.start, rows.length > 0 ? lines[j - 1]!.end : lines[i]!.end]);
+    tables.push({ heading: cellsOf(lines[i - 1]!.text, lines[i - 1]!.start), rows });
     i = j;
   }
-  return out;
+  return { at, tables };
 }
 
-let lastPipeTables: { text: string; tables: PipeTable[] } | undefined;
+let lastPipeTables: ({ text: string } & ReturnType<typeof pipeTables>) | undefined;
 
 /**
  * Whether the marker from `start` to `end` in `text`, alone in a pipe table's
@@ -4242,10 +4244,10 @@ let lastPipeTables: { text: string; tables: PipeTable[] } | undefined;
  * tell by, and its number is not read.
  */
 function aloneInCell(text: string, start: number, end: number): boolean | undefined {
-  if (lastPipeTables?.text !== text) lastPipeTables = { text, tables: pipeTables(text) };
-  const { tables } = lastPipeTables;
-  const table = tables[firstEndingAfter(tables.map((t): Range => [t.from, t.to]), start)];
-  if (table === undefined || start < table.from) return undefined;
+  if (lastPipeTables?.text !== text) lastPipeTables = { text, ...pipeTables(text) };
+  const k = sortedIndex(lastPipeTables.at, start);
+  if (k < 0) return undefined;
+  const table = lastPipeTables.tables[k]!;
   const raw = text.slice(start, end);
   const holds = (c: Cell): boolean => c.from <= start && end <= c.to && c.text === raw;
   // A number in the heading row labels its column.
