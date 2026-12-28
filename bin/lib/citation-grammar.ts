@@ -4091,7 +4091,11 @@ function enumerates(text: string, start: number): boolean {
  * a list or of an enumeration.
  */
 function parenthesisedAsMarker(text: string, start: number, end: number): boolean {
-  const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+  // The line is searched for only as far back as anything below reads it: a
+  // line of markers would otherwise be walked again from each of them.
+  const from = Math.max(0, start - 301);
+  const lineBreak = text.slice(from, start).lastIndexOf('\n');
+  const lineStart = lineBreak === -1 ? from : from + lineBreak + 1;
   const before = text.slice(Math.max(lineStart, start - 200), start);
   const glued = before !== '' && !/\s$/.test(before);
   if (glued && /(?:\]|[\p{N})}]|\]\s*)$/u.test(before)) return false;
