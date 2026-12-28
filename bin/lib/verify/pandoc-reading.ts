@@ -207,12 +207,14 @@ function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]
     if (t === 'Str') prose.text += String(n.c);
     else if (t === 'Space') prose.text += ' ';
     else if (t === 'SoftBreak' || t === 'LineBreak' || t === 'CodeBlock' || t === 'RawBlock') prose.text += '\n';
-    else if (t === 'RawInline' && c[0] === 'html' && /^<\/?sup[\s>]/i.test(String(c[1]))) {
-      if (String(c[1])[1] !== '/') raisedFrom.push(prose.text.length);
-      else if (raisedFrom.length > 0) prose.superscripts.push([raisedFrom.pop()!, prose.text.length]);
+    else if (NOT_PROSE.has(t)) {
+      const sup = t === 'RawInline' && c[0] === 'html' ? /^<(\/?)sup[\s>]/i.exec(String(c[1])) : null;
+      if (sup) {
+        if (!sup[1]) raisedFrom.push(prose.text.length);
+        else if (raisedFrom.length > 0) prose.superscripts.push([raisedFrom.pop()!, prose.text.length]);
+      }
       prose.text += ` ${OBJECT_MARK}`;
-    } else if (NOT_PROSE.has(t)) prose.text += ` ${OBJECT_MARK}`;
-    else if (t === 'Cite') {
+    } else if (t === 'Cite') {
       for (const cite of c[0] as Array<{ citationPrefix?: unknown; citationSuffix?: unknown }>) {
         for (const own of [cite.citationPrefix, cite.citationSuffix]) {
           objectLine();

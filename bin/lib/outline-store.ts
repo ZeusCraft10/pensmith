@@ -74,7 +74,7 @@ export interface OutlineRules {
   /** True when the paper must have a counterargument and rebuttal section. */
   counterargumentRequired: boolean;
   /** The paper's citation style, which decides what reads as a citation in a title (styleForChecks). */
-  style?: string;
+  style?: string | undefined;
 }
 
 /** A reason an outline cannot be the paper's section list, and which rule it breaks when a caller has to tell the counterargument rule from the rest. */

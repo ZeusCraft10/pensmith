@@ -107,7 +107,7 @@ function structureProblems(sections: readonly CheckedSection[]): string[] {
  * a heading may read as a marker (RawCitationOptions).
  */
 export function citationIn(text: string, style?: string): string | null {
-  const opts = style === undefined ? {} : { style };
+  const opts = { style };
   const cites = citationsInFragment(text);
   if (cites.length > 0) return `holds the citation ${cites[0]!.raw}`;
   const raw = findRawCitations(text, cites, opts)[0];
@@ -125,7 +125,7 @@ export function citationIn(text: string, style?: string): string | null {
  * holds none, in words, or null where that cannot be said: each escaped
  * bracket or caret, and the way out of a raised number that has neither.
  */
-function wayToClear(text: string, opts: { style?: string }): string | null {
+function wayToClear(text: string, opts: { style?: string | undefined }): string | null {
   const brackets = new Set<string>();
   let caret = false;
   let raised: string | null = null;

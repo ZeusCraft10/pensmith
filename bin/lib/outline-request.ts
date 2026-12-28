@@ -40,7 +40,7 @@ export type OutlineChecks = OutlineRules & { problems: string[] };
 /** The checks an outline of this paper must pass, given its library (null: unreadable) and its intake. */
 export function outlineRules(library: Library | null, intake: IntakeRead | null, noCounter: boolean, style?: string): OutlineChecks {
   return {
-    ...(style === undefined ? {} : { style }),
+    style,
     libraryKeys: library ? new Set(library.entries.map((e) => e.id)) : null,
     counterargumentRequired: !noCounter && intake?.intake?.counterargument === 'required',
     problems: library ? [] : ['.paper/LIBRARY.json cannot be read, so the assigned sources cannot be checked'],

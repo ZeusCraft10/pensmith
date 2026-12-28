@@ -23,7 +23,7 @@ import { mapPool } from './lib/map-pool.js';
 import { asAgent, nextAction } from './lib/next-action.js';
 import { outlineTable } from './lib/outline-fixture.js';
 import { newPaper } from './lib/planned-paper.js';
-import { rawKeys, verifyWritten, VISIBLE_ISLANDS_BIB, writtenSection, type VerifiedSection } from './lib/verify-cli.js';
+import { rawKeys, verificationMd, verifyWritten, VISIBLE_ISLANDS_BIB, writtenSection, type VerifiedSection } from './lib/verify-cli.js';
 import { answer, printed } from './lib/worker-answer.js';
 
 interface Row {
@@ -153,7 +153,7 @@ bothReadings('a typed work beside a key names a word to put before the year or t
     const advice = new RegExp(`put a word between the name and the ${r.what}`);
     assert.match(typedProblems(r.text, r.style).join('\n'), advice, r.text);
     const v = verifyRows([r.text], r.style, env);
-    assert.match(readFileSync(join(v.root, '.paper', 'sections', '01-intro', 'VERIFICATION.md'), 'utf8'), advice, r.text);
+    assert.match(verificationMd(v), advice, r.text);
     assert.deepEqual(typedProblems(r.fixed, r.style), [], r.fixed);
     assert.deepEqual(rawKeys(verifyRows([r.fixed], r.style, env)), [], r.fixed);
   }
@@ -219,7 +219,7 @@ test('`compile` and `done` read a section by the paper’s style as verify does'
 
 test('a long draft full of brackets, and long runs of one character, are read in linear time', () => {
   const long = 'A sentence about (the harbour in Lyon, rebuilt after 1850) and [a note on Table 3] here.\n\n'.repeat(2300);
-  for (const draft of [long, `a ${'('.repeat(100_000)}`, `a ${'['.repeat(100_000)}`, `(${'Aa '.repeat(60_000)})`, `(${'Aa, '.repeat(60_000)}2019)`, `\\cite${'['.repeat(100_000)}`]) {
+  for (const draft of [long, `a ${'('.repeat(100_000)}`, `a ${'['.repeat(100_000)}`, `(${'Aa '.repeat(60_000)})`, `(${'Aa, '.repeat(60_000)}2019)`, `\\cite${'['.repeat(100_000)}`, `[1${`, p. 1${'&1'.repeat(13)}`.repeat(7)}xk x]`]) {
     const ms = cpuMs(() => findRawCitations(draft, undefined, { style: 'mla' }));
     assert.ok(ms < 6000, `${draft.slice(0, 20)}: ${ms}ms`);
   }
@@ -303,7 +303,7 @@ bothReadings('verify passes a raised number once it is written as its reason say
   const before = verifyRows(RAISED, 'ieee', env);
   assert.equal(before.status, 2, before.out);
   assert.equal(rawKeys(before).length, RAISED.length, before.out);
-  const verification = readFileSync(join(before.root, '.paper', 'sections', '01-intro', 'VERIFICATION.md'), 'utf8');
+  const verification = verificationMd(before);
   assert.match(verification, /write the number as an exponent in a formula/);
   assert.match(verification, /write its first caret as \\\^/);
   const after = verifyRows(UNRAISED, 'ieee', env);
