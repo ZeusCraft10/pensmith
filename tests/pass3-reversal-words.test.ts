@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { matchQuote } from '../bin/lib/verify/quote-match.js';
 import { FAITHFUL, REVERSALS } from './lib/reversal-quotations.js';
-import { verifySection, VISIBLE_ISLANDS_BIB, WROCHNA_NOTE_BIB } from './lib/verify-cli.js';
+import { verificationMd, verifySection, VISIBLE_ISLANDS_BIB, WROCHNA_NOTE_BIB } from './lib/verify-cli.js';
 
 /** The faithful quotations the matcher refuses: what each drops is in the clause it quotes. */
 const REFUSED = [
@@ -28,6 +28,10 @@ const REFUSED = [
   '"results not shown" dropped',
   // Its own predicate could not be told from the main one: more stands between.
   'a second aside after the clause with the watched word',
+  // Past verbs after the clause read as its list, or a noun list does.
+  'a "which rarely attended" clause, then two more past verbs',
+  'a "little backing" clause, then three past verbs',
+  'a "lack access" clause, then "rely on ... and"',
 ];
 
 test('a quotation reversed by an elided or bracketed word is not found, and the reason names the word', () => {
@@ -109,4 +113,6 @@ test('verify passes a faithful ellipsis and bracket, and records what was bridge
   assert.equal(v.status, 0, v.out);
   assert.deepEqual(v.record.quotes.map((q) => q.verdict), ['OK'], v.out);
   assert.match(v.record.quotes[0]!.reason, /^quote found, with an elided passage and a bracketed insertion, checked against /);
+  // The heading claims no more than the rows under it do.
+  assert.match(verificationMd(v), /^## Pass-3 \(quote integrity, deterministic\)$/m);
 });

@@ -46,14 +46,19 @@
 //   - an ellipsis, which leaves words out: the parts around it must appear in
 //     order and close together, within one sentence unless both are long. A
 //     negation or a word that turns a claim (REVERSERS: "failed", "rarely",
-//     "few" ...) may be left out only with a whole sentence, with a whole
-//     "not only ... but", or in a clause that punctuation sets off, that a
-//     linking word or a participle before the word opens, and that is the last
-//     thing left out before the quoted words go on ("which failed to
-//     replicate,"): never the quoted clause's own predicate or an adverbial of
-//     it ("has failed," "in few cases,"), nor where more stands between it and
-//     the quoted words ("which do not, on their evidence, reduce"). A "not"
-//     may also go with its aside ("not surprisingly", "not yet tested in
+//     "few" ...; not "few" or "little" right after "a") may be left out only
+//     with a whole sentence, with a whole "not only ... but" (never from
+//     before a "not only" whose "but" the quotation goes on with), or in a
+//     set-off clause that ends the left-out words, opens with a linking word
+//     or a participle, and is not followed by what may be its own list
+//     (`listGoesOn`) ("which failed to replicate,"): never the quoted
+//     clause's own predicate or an adverbial of it ("has failed," "in few
+//     cases,"), nor where more stands between it and the quoted words ("which
+//     do not, on their evidence, reduce"). The participle or relative word
+//     stands before the watched word (`opensClause`): an aside the watched
+//     word itself opens (", unable to raise capital,", ", few of which
+//     replied,") is refused, unless a participle or "as" follows at once. A
+//     "not" may also go with its aside ("not surprisingly", "not yet tested in
 //     children", "small, not large, and");
 //   - a bracketed insertion or replacement ("[the authors]", "[T]he", "[sic]"),
 //     which may stand for a few source words, never a number. It holds as many
@@ -66,10 +71,13 @@
 //     in the source words before "all", and a bracket with none may not stand
 //     where those words hold one. "rarely", "few" and the like (SOFTENERS) may
 //     not stand for a plain negation, which they would soften, nor a plain
-//     negation for one of them ("[No]" for "Few");
+//     negation for one of them ("[No]" for "Few"). "[not only]", "[not just]"
+//     and "[not merely]" are no negation, and stand only for words that hold
+//     one of them;
 //   - no quotation starts, or goes on after an ellipsis, right after the
 //     hyphen or en dash of "non-", "un-", "dis-" or a negation
-//     ("non-significant"). A watched word a PDF breaks over two lines
+//     ("non-significant"), nor after "non", "un" or "dis" where the PDF text
+//     spaces the hyphen ("non - significant"). A watched word a PDF breaks over two lines
 //     ("fai-\nled") is read whole.
 //
 // Both texts are folded to a key (the words' letters run together, a
@@ -146,6 +154,13 @@ const GOVERNING_ADVERBS: ReadonlySet<string> = new Set(['rarely', 'seldom', 'har
 const SAYS_NOTHING: ReadonlySet<string> = new Set(['to', 'ever', 'if', 'and', 'or', 'but', 'yet', 'very', 'so', 'quite', 'at', 'though', 'although', 'albeit']);
 /** The hyphen or en dash that joins a prefix to the word it turns round ("non-significant"). */
 const PREFIX_HYPHEN = /^[-\u2010\u2011\u2013]$/;
+/** That hyphen with the spaces a PDF's text puts beside it ("non - significant"). */
+const SPACED_HYPHEN = /^\s*[-\u2010\u2011\u2013]\s*$/;
+/**
+ * The prefixes cut off by a spaced hyphen too. A negation is left out: a
+ * spaced dash after "none" or "not" is punctuation between two words.
+ */
+const SPACED_PREFIXES: ReadonlySet<string> = new Set(['non', 'un', 'dis']);
 
 // What opens a set-off clause of its own (`opensClause`). "as", "if", "after"
 // and "before" are left out: each as often opens an adverbial of the clause
@@ -161,6 +176,42 @@ const AUXILIARIES: ReadonlySet<string> = new Set([
 ]);
 /** The adverbs with which "not" comments on a claim instead of negating it. */
 const COMMENT_ADVERBS: ReadonlySet<string> = new Set(['surprisingly', 'unexpectedly', 'coincidentally', 'incidentally']);
+// What `listGoesOn` reads a word's form from.
+/** The auxiliaries and contraction stems after which "not" governs a bare verb ("did not raise", "won't"). */
+const BARE_AFTER: ReadonlySet<string> = new Set([
+  'do', 'does', 'did', 'will', 'would', 'can', 'could', 'may', 'might', 'should', 'must',
+  'don', 'doesn', 'didn', 'won', 'wouldn', 'couldn', 'shouldn', 'mustn', 'needn',
+]);
+/** Words between a watched word and the word it governs ("not yet been tested"). */
+const BEFORE_GOVERNED: ReadonlySet<string> = new Set(['to', 'be', 'been', 'being', 'even', 'ever', 'yet', 'then', 'also', 'not', 'thus']);
+/** Verbs in "-ly", which are no adverb. */
+const VERBS_IN_LY: ReadonlySet<string> = new Set(['rely', 'apply', 'supply', 'reply', 'comply', 'imply', 'multiply', 'ally']);
+/** Past forms no bare verb shares: "laid" is past, "cut" may be either. */
+const IRREGULAR_PAST: ReadonlySet<string> = new Set([
+  'laid', 'sold', 'made', 'took', 'gave', 'found', 'won', 'went', 'got', 'held', 'paid', 'said', 'told', 'brought',
+  'bought', 'sought', 'thought', 'caught', 'taught', 'kept', 'built', 'sent', 'spent', 'lent', 'meant', 'met', 'led',
+  'fed', 'fled', 'sat', 'stood', 'understood', 'began', 'became', 'came', 'ran', 'saw', 'knew', 'grew', 'drew',
+  'threw', 'flew', 'wrote', 'rose', 'chose', 'spoke', 'broke', 'drove', 'rode', 'ate', 'fell', 'dealt',
+]);
+/** Words in "-ed" or "-ing" that are bare verbs. */
+const BARE_VERBS: ReadonlySet<string> = new Set([
+  'embed', 'shred', 'bring', 'string', 'spring', 'swing', 'cling', 'fling', 'sting', 'sling', 'wring',
+]);
+/** After one of these "not" denies what the subject is, so the words listed after it may be adjectives. */
+const FORMS_OF_BE: ReadonlySet<string> = new Set(['is', 'are', 'was', 'were', 'be', 'been']);
+/** Pronouns that only start a clause: after "and" no item of a list. */
+const SUBJECTS: ReadonlySet<string> = new Set(['it', 'they', 'he', 'she', 'we', 'there']);
+/** Determiners, pronouns and prepositions: no verb, and after "and" no second verb of a list. */
+const DETERMINERS: ReadonlySet<string> = new Set([
+  'a', 'an', 'the', 'this', 'that', 'these', 'those', 'its', 'their', 'our', 'his', 'her', 'my', 'your',
+  'it', 'they', 'he', 'she', 'we',
+]);
+const PREPOSITIONS: ReadonlySet<string> = new Set([
+  'in', 'on', 'at', 'for', 'by', 'with', 'from', 'to', 'of', 'into', 'over', 'under', 'through', 'as',
+]);
+/** The most source words `listGoesOn` reads, so a long run-on sentence costs no more than a short one. */
+const LIST_REACH = 100;
+
 /** Words in "-ing" that are no participle. */
 const NOT_PARTICIPLES: ReadonlySet<string> = new Set([
   'during', 'nothing', 'anything', 'something', 'everything', 'according', 'regarding', 'concerning', 'following', 'including',
@@ -356,15 +407,18 @@ interface Watched {
   reversers: string[];
   /** Degree words, as printed. */
   degrees: string[];
+  /** Phrases that hold a watched word and do not say what it says (`phraseAt`), as printed. */
+  phrases: Phrase[];
   /** Every word, folded, a hyphenated pair also as one ("un-biased" as "unbiased"). */
   forms: Array<{ key: string; shown: string }>;
 }
 
-const noWatched = (): Watched => ({ reversers: [], degrees: [], forms: [] });
+const noWatched = (): Watched => ({ reversers: [], degrees: [], phrases: [], forms: [] });
 
 const addWatched = (a: Watched, b: Watched): Watched => ({
   reversers: [...a.reversers, ...b.reversers],
   degrees: [...a.degrees, ...b.degrees],
+  phrases: [...a.phrases, ...b.phrases],
   forms: [...a.forms, ...b.forms],
 });
 
@@ -397,12 +451,47 @@ function reverserText(tokens: readonly Token[], i: number, text: string): string
   return text.slice(NEGATIONS.has(key) || REVERSERS.has(key) ? tok.start : tokens[i - 1]!.start, tok.end);
 }
 
+// The words that make a "not" one half of "not only A but (also) B".
+const NOT_ONLY = new Set(['only', 'just', 'merely', 'simply']);
+
+/** Whether `tokens[i]` is the "not" of "not only", "not just" and the like. */
+const isNotOnly = (tokens: readonly Token[], i: number): boolean =>
+  tokens[i]!.key === 'not' && NOT_ONLY.has(tokens[i + 1]?.key ?? '');
+
+interface Phrase {
+  kind: 'not only' | 'a few';
+  shown: string;
+}
+
+/**
+ * The phrase whose watched word is at `tokens[i]`: the "not" of "not only",
+ * which is half of a pair and no negation, or the "few" or "little" of "a few"
+ * and "a little", which say there is some and so the opposite of the word
+ * alone. A bracket holds such a phrase only where the source words it stands
+ * for do, and the word it holds does not count as that word.
+ */
+function phraseAt(tokens: readonly Token[], i: number, text: string): Phrase | null {
+  const t = tokens[i]!;
+  if (isNotOnly(tokens, i)) return { kind: 'not only', shown: text.slice(t.start, tokens[i + 1]!.end) };
+  const prev = tokens[i - 1];
+  if ((t.key === 'few' || t.key === 'little') && prev?.key === 'a' && /^\s+$/.test(text.slice(prev.end, t.start))) {
+    return { kind: 'a few', shown: text.slice(prev.start, t.end) };
+  }
+  return null;
+}
+
+/** The first phrase of `a` of a kind `b` has none of. */
+const unmatched = (a: readonly Phrase[], b: readonly Phrase[]): Phrase | undefined =>
+  a.find((p) => !b.some((q) => q.kind === p.kind));
+
 /** The watched words of `tokens[from..to)` of `text`. */
 function watched(tokens: readonly Token[], from: number, to: number, text: string): Watched {
   const out = noWatched();
   for (let i = from; i < to; i += 1) {
     const t = tokens[i]!;
-    if (isReverser(tokens, i, text)) out.reversers.push(reverserText(tokens, i, text));
+    const phrase = phraseAt(tokens, i, text);
+    if (phrase) out.phrases.push(phrase);
+    else if (isReverser(tokens, i, text)) out.reversers.push(reverserText(tokens, i, text));
     if (DEGREES.has(wordKey(tokens, i))) out.degrees.push(text.slice(t.start, t.end));
     if (!t.word) continue;
     out.forms.push({ key: t.key, shown: text.slice(t.start, t.end) });
@@ -927,7 +1016,11 @@ function bracketFits(src: QuoteSource, prevLast: number, first: number, held: Wa
       : `the bracket holds "${inBracket[0]}", which the source words it stands for do not`);
     return false;
   }
-  return true;
+  const dropped = unmatched(source.phrases, held.phrases);
+  const added = unmatched(held.phrases, source.phrases);
+  if (dropped) refuse(`the bracket would stand in for "${dropped.shown}"`);
+  else if (added) refuse(`the bracket holds "${added.shown}", which the source words it stands for do not`);
+  return !dropped && !added;
 }
 
 // Punctuation that sets a clause off: a comma, a semicolon, a colon, a dash, a
@@ -959,7 +1052,8 @@ function edgeFits(src: QuoteSource, at: number, dir: -1 | 1, held: Watched, refu
     const [a, b] = dir < 0 ? [tokens[next]!, tokens[t]!] : [tokens[t]!, tokens[next]!];
     if (CLAUSE_MARK.test(src.text.slice(a.end, b.start))) break;
     t = next;
-    if (reverser === undefined && isReverser(tokens, t, src.text)) {
+    const phrase = phraseAt(tokens, t, src.text);
+    if (reverser === undefined && isReverser(tokens, t, src.text) && !held.phrases.some((p) => p.kind === phrase?.kind)) {
       reverser = reverserText(tokens, t, src.text);
       pastNumber = numberBetween;
     }
@@ -973,10 +1067,13 @@ function edgeFits(src: QuoteSource, at: number, dir: -1 | 1, held: Watched, refu
   const parted = beyond >= 0 && beyond < tokens.length &&
     src.text.slice(tokens[Math.min(beyond, t)]!.end, tokens[Math.max(beyond, t)]!.start).includes(',');
   const turned = turnedRound(held, parted ? addWatched(near, watched(tokens, beyond, beyond + 1, src.text)) : near);
+  const added = unmatched(held.phrases, near.phrases);
   const why = turned ?? reweighted(held.reversers, near.reversers) ?? (
     held.reversers.length === 0 && reverser !== undefined ? `the bracket would stand in for "${reverser}"`
     : held.reversers.length > 0 && (reverser === undefined || pastNumber)
       ? `the bracket holds "${held.reversers[0]}", which the source words beside the quotation do not`
+    : added
+      ? `the bracket holds "${added.shown}", which the source words beside the quotation do not`
     : held.degrees.length > 0 && !degree
       ? `the bracket holds "${held.degrees[0]}", which the source words beside the quotation do not`
     : null);
@@ -984,12 +1081,9 @@ function edgeFits(src: QuoteSource, at: number, dir: -1 | 1, held: Watched, refu
   return why === null;
 }
 
-// The words that make a "not" one half of "not only A but (also) B".
-const NOT_ONLY = new Set(['only', 'just', 'merely', 'simply']);
-
 /** Whether `tokens[t]` is the "not" of a "not only ... but" whose "but" lies before `first`. */
 function notOnlyBut(tokens: readonly Token[], t: number, first: number): boolean {
-  if (tokens[t]!.key !== 'not' || t + 1 >= first || !NOT_ONLY.has(tokens[t + 1]!.key)) return false;
+  if (t + 1 >= first || !isNotOnly(tokens, t)) return false;
   for (let u = t + 2; u < first; u += 1) if (tokens[u]!.key === 'but') return true;
   return false;
 }
@@ -1033,6 +1127,97 @@ function opensClause(tokens: readonly Token[], from: number, to: number, t: numb
   return verb.key.endsWith('ed') && AUXILIARIES.has(tokens[resume]!.key);
 }
 
+type Form = 'aux' | 'ed' | 's' | 'ing' | 'det' | 'prep' | 'other';
+
+/** What a word's ending, or a closed list, says it is. "other" may be a bare verb, a noun or an adjective. */
+function formOf(key: string): Form {
+  if (AUXILIARIES.has(key)) return 'aux';
+  if (IRREGULAR_PAST.has(key)) return 'ed';
+  if (DETERMINERS.has(key)) return 'det';
+  if (PREPOSITIONS.has(key)) return 'prep';
+  if (BARE_VERBS.has(key) || key.length < 4) return 'other';
+  if (key.length > 4 && key.endsWith('ing') && !NOT_PARTICIPLES.has(key)) return 'ing';
+  if (key.endsWith('ed') && !key.endsWith('eed')) return 'ed';
+  return key.endsWith('s') && !/(?:ss|us|is)$/.test(key) ? 's' : 'other';
+}
+
+const isAdverb = (key: string): boolean => key.length >= 5 && key.endsWith('ly') && !VERBS_IN_LY.has(key);
+
+/**
+ * Whether the words the quotation goes on with, from `first` to the next
+ * sentence end or semicolon, may be the rest of a list the watched word
+ * `tokens[t]` governs: "which fail to create jobs, raise wages or reduce
+ * poverty" may not be quoted from "raise". An "or" or "nor" there is such a
+ * list's. An "and" is too, unless form says otherwise: an ordinary sentence
+ * also goes on with "and". The signs, each needing the first quoted word not
+ * to be a listed noun itself (followed at once by "and" or a comma):
+ *
+ *   - after a bare verb ("did not raise", "failed to cut"), a first quoted
+ *     word that is a finite form ("proved", "relied") starts the main clause,
+ *     and an "and" joins the list only before a word that may be a bare verb or
+ *     a listed object;
+ *   - after "not" or "rarely" with another word, a finite form unlike that
+ *     word starts the main clause ("hardly representative, points"), and an
+ *     "and" joins only words of the governed verb's form, or bare ones;
+ *   - after a word that governs a noun ("no", "lack", "few"), any "and" may
+ *     be the list's, unless the first quoted word is a past form before a
+ *     preposition or a determiner ("pressed for the inquiry and won").
+ *
+ * Where no sign decides, the answer is yes.
+ */
+function listGoesOn(src: QuoteSource, t: number, first: number): boolean {
+  const tokens = src.keyed.tokens;
+  const key = (i: number): string => (i < tokens.length ? wordKey(tokens, i) : '');
+  const gap = (i: number): string => src.text.slice(tokens[i - 1]!.end, tokens[i]!.start);
+  // "not surprisingly" comments on the claim and governs nothing.
+  if (COMMENT_ADVERBS.has(key(t + 1))) return false;
+  let end = first + 1;
+  while (end < tokens.length && end < first + LIST_REACH && !gap(end).includes(';') &&
+    !sentenceEndBetween(src, tokens[end - 1]!.end, tokens[end]!.start)) end += 1;
+  for (let i = first; i < end; i += 1) if (key(i) === 'or' || key(i) === 'nor') return true;
+  // ", not large," alone is one half of a contrast, which the quotation goes on from.
+  if (first === t + 2 && key(t) === 'not' && CLAUSE_MARK.test(gap(t))) return false;
+
+  let h = first;
+  while (h < end - 1 && (COORDINATORS.has(key(h)) || BEFORE_GOVERNED.has(key(h)) || isAdverb(key(h)) || key(h) === 'nevertheless')) h += 1;
+  const head = formOf(key(h));
+  if (head === 'aux') return false;
+
+  let g = t + 1;
+  while (g < first - 1 && (BEFORE_GOVERNED.has(key(g)) || isAdverb(key(g)))) g += 1;
+  const governed = formOf(key(g));
+  let to = t + 1;
+  while (isAdverb(key(to))) to += 1;
+  const negator = isNegation(tokens, t, src.text) || key(t) === 'never';
+  const bare = (TAKES_TO.has(key(t)) && key(to) === 'to') ||
+    (negator && key(t) !== 'never' && governed === 'other' && (key(t) === 'cannot' || BARE_AFTER.has(key(t - 1))));
+  const adverbial = !bare && (negator || GOVERNING_ADVERBS.has(key(t)));
+
+  const listed = h + 1 < end && (key(h + 1) === 'and' || gap(h + 1).includes(','));
+  if (!listed && (head === 'ed' || head === 's')) {
+    if (bare) return false;
+    // "is not fast, complicated and brittle": a word in "-ed" there may be a listed adjective.
+    const adjective = head === 'ed' && FORMS_OF_BE.has(key(t - 1));
+    if (adverbial && governed !== head && !adjective) return false;
+    if (!adverbial && head === 'ed' && (formOf(key(h + 1)) === 'det' || formOf(key(h + 1)) === 'prep')) return false;
+  }
+  const verbForm = governed === 'ed' || governed === 's' || governed === 'ing';
+  // From `first`: the "and" that closes a list may itself be the first quoted word.
+  for (let u = first; u < end - 1; u += 1) {
+    if (key(u) !== 'and') continue;
+    // An aside after "and" hides the word that would tell.
+    if (gap(u + 1).includes(',')) return true;
+    let v = u + 1;
+    while (v < end - 1 && (BEFORE_GOVERNED.has(key(v)) || isAdverb(key(v)))) v += 1;
+    if (SUBJECTS.has(key(v))) continue;
+    const next = formOf(key(v));
+    // After a bare verb, a second one, or one more of its objects ("and pensions").
+    const joins = adverbial && verbForm ? next === governed : next === 'other' || (bare && next === 's');
+    if (listed || (!bare && !adverbial) || joins) return true;
+  }
+  return false;
+}
+
 /**
  * Whether the negation or reversing word `tokens[t]`, left out between the
  * quoted words `prevLast` and `first`, went with a whole sentence or clause of
@@ -1043,9 +1228,10 @@ function opensClause(tokens: readonly Token[], from: number, to: number, t: numb
  * ("which do not, on their evidence, reduce poverty"). The stretch also says
  * more than the word itself, opens as a clause or a "not" aside
  * (`opensClause`), and does not end in what waits for the words after it: a
- * negation, an auxiliary, "being", "to" or an adverb such as "rarely". "which
- * failed to replicate," is such a clause; "has failed," before "to", "in few
- * cases," and ", rarely," are not.
+ * negation, an auxiliary, "being", "to" or an adverb such as "rarely". Nor may
+ * the quotation go on with what may be the clause's own list (`listGoesOn`).
+ * "which failed to replicate," is such a clause; "has failed," before "to",
+ * "in few cases," and ", rarely," are not.
  */
 function setOff(src: QuoteSource, prevLast: number, t: number, first: number): boolean {
   const tokens = src.keyed.tokens;
@@ -1079,9 +1265,21 @@ function setOff(src: QuoteSource, prevLast: number, t: number, first: number): b
     return false;
   }
   if (!saysMore(from, first) || !opensClause(tokens, from, first, t, first)) return false;
+  if (!closed(first) && listGoesOn(src, t, first)) return false;
   // "having failed, to reproduce": the "to" is the word's, and the quotation keeps what it governs.
   return !TAKES_TO.has(wordKey(tokens, t)) || closed(first) || tokens[first]!.key !== 'to' ||
     tokens.slice(t + 1, first).some((tok) => tok.key === 'to');
+}
+
+/**
+ * Whether the quotation goes on with the "but" of a "not only ... but" that
+ * the watched word `tokens[t]` stands before, and so governs both halves of:
+ * "fail not only to converge, but also to generalise".
+ */
+function governsBoth(tokens: readonly Token[], t: number, first: number): boolean {
+  if (tokens[first]!.key !== 'but') return false;
+  for (let u = t + 1; u < first - 1; u += 1) if (isNotOnly(tokens, u)) return true;
+  return false;
 }
 
 /**
@@ -1098,7 +1296,7 @@ function elidedReversers(src: QuoteSource, prevLast: number, first: number, enou
   const out: string[] = [];
   for (let t = prevLast + 1; t < first && out.length < enough; t += 1) {
     if (!isReverser(tokens, t, src.text) || notOnlyBut(tokens, t, first)) continue;
-    if (!setOff(src, prevLast, t, first)) out.push(reverserText(tokens, t, src.text));
+    if (governsBoth(tokens, t, first) || !setOff(src, prevLast, t, first)) out.push(reverserText(tokens, t, src.text));
   }
   return out;
 }
@@ -1123,6 +1321,8 @@ function ellipsisRefused(src: QuoteSource, prevLast: number, first: number, held
       ? `here the ellipsis would leave out "${taken[held.reversers.length]}", in a clause it quotes`
       : `the bracket holds "${held.reversers[taken.length]}", which the words the ellipsis leaves out do not`;
   }
+  const added = unmatched(held.phrases, left.phrases);
+  if (added) return `the bracket holds "${added.shown}", which the words the ellipsis leaves out do not`;
   if (held.degrees.length > 0 && left.degrees.length === 0) {
     return `the bracket holds "${held.degrees[0]}", which the words the ellipsis leaves out do not`;
   }
@@ -1138,10 +1338,11 @@ function ellipsisRefused(src: QuoteSource, prevLast: number, first: number, held
 function cutFromPrefix(src: QuoteSource, first: number, before: Watched | undefined): string | null {
   const prev = src.keyed.tokens[first - 1];
   const t = src.keyed.tokens[first]!;
-  if (!prev || !(NEGATIONS.has(prev.key) || prev.key === 'un' || prev.key === 'dis')) return null;
+  if (!prev || !(NEGATIONS.has(prev.key) || SPACED_PREFIXES.has(prev.key))) return null;
   if (before?.forms.some((f) => f.key === prev.key)) return null;
-  if (!PREFIX_HYPHEN.test(src.text.slice(prev.end, t.start))) return null;
-  return src.text.slice(prev.start, t.end);
+  const joint = src.text.slice(prev.end, t.start);
+  if (!PREFIX_HYPHEN.test(joint) && !(SPACED_PREFIXES.has(prev.key) && SPACED_HYPHEN.test(joint))) return null;
+  return shown(src.text, prev, t);
 }
 
 /**
@@ -1332,7 +1533,7 @@ export function matchQuote(quote: string, source: QuoteSource | string): QuoteMa
       `an ellipsis may leave out at most ${MAX_ELIDED_CHARS} characters of one sentence, or ${MAX_ELIDED_PASSAGE_CHARS} ` +
       `across sentences between parts of ${PASSAGE_PART_WORDS} or more words, and a negation or a word such as ` +
       '"failed", "rarely" or "few" only with a whole sentence, or as part of a clause of its own that is set off, such as ' +
-      '", which failed to replicate,"',
+      '", which failed to replicate,", and not where the quotation goes on with what may be that clause\'s list',
     );
   }
   if (reversal !== undefined) rules.push(reversal);

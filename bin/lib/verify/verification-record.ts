@@ -258,7 +258,7 @@ export function renderVerificationMd(r: VerificationRecord): string {
     '',
     ...r.citations.map((c) => renderPass1VerdictRow(c.citekey, c.verdict, c.title_score, c.author_score, c.reason)),
     '',
-    '## Pass-3 (quote integrity, deterministic — word for word)',
+    '## Pass-3 (quote integrity, deterministic)',
     '',
     ...r.quotes.map((q) => renderPass3VerdictRow(q.citekey, q.quote, q.verdict, q.verdict === 'OK' ? 1 : 0, q.reason)),
     '',
