@@ -161,6 +161,11 @@ export const byIssue = (a: ActionRecord, b: ActionRecord): number => a.issued_at
 /** The actions that are open, the one issued first first. */
 export const openActionRecords = (paperRoot: string): ActionRecord[] => allActionRecords(paperRoot).filter((r) => r.status === 'open').sort(byIssue);
 
+/** The record last issued for `role` in one scope (a section's folder name, or null), or null. */
+export function lastRecord(paperRoot: string, role: string, sectionFolder: string | null): ActionRecord | null {
+  return scopeRecords(paperRoot, sectionFolder).filter((r) => r.role === role).sort(byIssue).at(-1) ?? null;
+}
+
 /** The open records of one scope that are `role`'s: a section's folder name, or null for the paper's own. */
 export function openRecordsOf(paperRoot: string, role: string, sectionFolder: string | null): ActionRecord[] {
   return scopeRecords(paperRoot, sectionFolder).filter((r) => r.status === 'open' && r.role === role);

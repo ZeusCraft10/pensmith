@@ -108,19 +108,11 @@ function thisSessionRecord(): SessionRecord | null {
 }
 
 /**
- * Whether pensmith's hooks are running in this Claude Code session: its start
- * hook keeps a record named by the session's id, which only it writes. False
- * with the hooks turned off, in a bare session, and outside Claude Code.
- */
-export function hooksRunning(): boolean {
-  return thisSessionRecord() !== null;
-}
-
-/**
  * Whether a hook of this session records the user's answers in the question
  * dialog, which is what a gate goes by (gates.ts). Running hooks are not
- * enough: with none that records an answer, a gate held for the dialog could
- * be answered by nobody.
+ * enough, so a record alone does not say yes: with no hook that records an
+ * answer, a gate held for the dialog could be answered by nobody. False with
+ * the hooks turned off, in a bare session, and outside Claude Code.
  */
 export function dialogCaptureRunning(): boolean {
   return thisSessionRecord()?.dialog_capture === true;

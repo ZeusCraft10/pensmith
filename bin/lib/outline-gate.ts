@@ -75,9 +75,6 @@ export interface Table {
   prior: StoredOutline | null;
 }
 
-// How a table in OUTLINE.md is told from the outline is read in outline-read.ts; it is part of this module's interface too.
-export { tableKind };
-
 /** The marker an outline decision carries in its args when it keeps a table and not a proposal. */
 const TABLE_ARG = 'table';
 

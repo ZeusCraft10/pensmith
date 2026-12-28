@@ -154,6 +154,9 @@ export type DoneCode = 'exported' | 'stopped_after_research';
 /** A section's key in the manifest comparison: `n-slug`. */
 const sectionKey = (s: SectionRef): string => `${s.n}-${s.slug}`;
 
+/** The router's steps that go on from the outline, which an outline not yet approved holds back. */
+export const PAST_OUTLINE: ReadonlySet<RouterDecision['verb']> = new Set(['plan', 'write', 'verify', 'compile', 'done']);
+
 export type RouterDecision =
   | { verb: 'new'; why: string }
   | { verb: 'research'; why: string }

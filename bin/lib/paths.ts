@@ -207,13 +207,16 @@ export function pensmithSessionsDir(): string {
   return path.join(pensmithDataDir(), 'sessions');
 }
 
+// Names Windows keeps for devices, whatever the extension.
+const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com\d|lpt\d)$/i;
+
 /**
  * Whether `id` can name a session's record. A session id is text from
  * outside, and it becomes a file name: letters, digits, `-` and `_` only,
  * so that it can leave no folder, and no name Windows keeps for a device.
  */
 export function isSessionId(id: unknown): id is string {
-  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id) && !/^(?:con|prn|aux|nul|com\d|lpt\d)$/i.test(id);
+  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id) && !WINDOWS_DEVICE.test(id);
 }
 
 /** `<pensmithDataDir>/sessions/<id>.json`: where the hooks keep their record of the Claude Code session whose id is `id`. */
@@ -716,8 +719,6 @@ export function paperProjectFile(root: string = projectRoot()): string {
 // characters, with a hash of the key itself after an `@` (which no plain key
 // has), so two keys that spell alike keep files of their own.
 const PLAIN_FILE_KEY = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
-// Names Windows keeps for devices, whatever the extension.
-const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com\d|lpt\d)$/i;
 
 /**
  * The file under `<root>/.paper/sources/` that holds the text of the PDF added

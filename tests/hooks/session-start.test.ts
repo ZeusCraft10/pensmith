@@ -29,10 +29,11 @@ import { resolveNextAction, type RouterDecision } from '../../bin/lib/router.js'
 import { describeNextStep } from '../../hooks/session-context.js';
 import { pensmithDataDir } from '../../bin/lib/paths.js';
 import { EnvelopeSchema, type Action } from '../../bin/lib/actions/types.js';
-import { builtPluginFile, PLUGIN_DIR } from '../lib/built-plugin.js';
+import { PLUGIN_DIR } from '../lib/built-plugin.js';
 import { claudeCodeClis } from '../lib/cli-env.js';
-import { BARE_PENSMITH_COMMAND, hookInput, mainWriteDecision, runHook, type HookRun } from '../lib/hook.js';
+import { BARE_PENSMITH_COMMAND, hookInput, mainWriteDecision, runHook, runToolHook, type HookRun } from '../lib/hook.js';
 import { hookPayload } from '../lib/hook-payload.js';
+import { sessionWithHooks } from '../lib/hooks-session.js';
 import { exportWaiting, outlineWaiting, TABLE_MD } from '../lib/paper-stages.js';
 import { newPaper } from '../lib/planned-paper.js';
 import { SKILL_COMMAND, withInstallPath } from '../lib/skill.js';
@@ -293,26 +294,15 @@ test('for a paper an older pensmith laid out, the hook reads the goal where it i
 // inputs Claude Code sends (tests/fixtures/hook-payloads/).
 // ---------------------------------------------------------------------------
 
-/** One Claude Code session with a data folder of its own: its hook runs, its record and its commands. */
+/** One Claude Code session with a data folder of its own: its hook runs, its record and its commands. No record is written until a hook or `keep` writes one. */
 function session(id = '5e551011-0000-4000-8000-000000000001') {
-  const data = tmp('data');
-  const home = { HOME: data, USERPROFILE: data, XDG_DATA_HOME: data, LOCALAPPDATA: data };
-  const sessions = join(pensmithDataDir(process.platform, home), 'sessions');
-  const record = join(sessions, `${id}.json`);
-  const env = { ...home, CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: id };
+  const { env, sessions, record, keep } = sessionWithHooks({ id, record: null });
   const cli = claudeCodeClis(env);
+  /** The built hook on `input`, for a session in `project`. */
+  const run = (input: unknown, project: string): HookRun =>
+    runToolHook({ built: 'dist/hook.mjs' }, JSON.stringify(input), { cwd: project, env: { ...env, CLAUDE_PLUGIN_ROOT: PLUGIN_DIR } });
   /** The built hook on the recording `fixture`, for a session in `project`. */
-  const hook = (fixture: string, project: string, sessionId = id): HookRun => {
-    const input = hookPayload(fixture, { project, sessionId });
-    const r = spawnSync(process.execPath, [builtPluginFile(PLUGIN_DIR, 'dist/hook.mjs')], {
-      cwd: project,
-      input: JSON.stringify(input),
-      encoding: 'utf8',
-      env: { ...process.env, ...env, CLAUDE_PLUGIN_ROOT: PLUGIN_DIR },
-      timeout: 30_000,
-    });
-    return { status: r.status, stdout: r.stdout, stderr: r.stderr };
-  };
+  const hook = (fixture: string, project: string, sessionId = id): HookRun => run(hookPayload(fixture, { project, sessionId }), project);
   /** The context the hook gives for `fixture` in `project`. */
   const context = (fixture: string, project: string): string => {
     const r = hook(fixture, project);
@@ -321,17 +311,12 @@ function session(id = '5e551011-0000-4000-8000-000000000001') {
     return parseContext(r.stdout);
   };
   const kept = (): Record<string, unknown> => JSON.parse(readFileSync(record, 'utf8')) as Record<string, unknown>;
-  /** A record as a hook of this session left it, with `over` on it. */
-  const keep = (over: Record<string, unknown>): void => {
-    mkdirSync(sessions, { recursive: true });
-    writeFileSync(record, `${JSON.stringify({ $schemaVersion: 1, session_id: id, hooks: true, dialog_capture: false, yolo: false, ...over })}\n`);
-  };
   const next = (project: string): Action => {
     const r = cli.bundle(project, ['next', '--json']);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     return EnvelopeSchema.parse(JSON.parse(r.stdout)).action;
   };
-  return { id, env, sessions, record, cli, hook, context, kept, keep, next };
+  return { id, env, sessions, record, cli, run, hook, context, kept, keep, next };
 }
 
 /** Every source Claude Code starts a session for, each by a recording of it. */
@@ -371,9 +356,7 @@ test('a record\'s hooks mark and keys another hook wrote survive every source, a
   const s = session();
   s.keep({ yolo: true });
   const project = tmp('plain');
-  const r = spawnSync(process.execPath, [builtPluginFile(PLUGIN_DIR, 'dist/hook.mjs')], {
-    input: hookInput(project, 'fork').replace('test-session', s.id), env: { ...process.env, ...s.env }, encoding: 'utf8', timeout: 30_000,
-  });
+  const r = s.run({ ...hookPayload('sessionstart-startup.json', { project, sessionId: s.id }), source: 'fork' }, project);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(s.kept()['yolo'], false);
 });
@@ -433,7 +416,7 @@ test('the guard refuses a file tool\'s write of the record the hook wrote', () =
   const project = tmp('plain');
   const id = '5e551011-0000-4000-8000-0000000000aa';
   const input = JSON.stringify(hookPayload('sessionstart-startup.json', { project, sessionId: id }));
-  const r = spawnSync(process.execPath, [builtPluginFile(PLUGIN_DIR, 'dist/hook.mjs')], { input, encoding: 'utf8', env: process.env, timeout: 30_000 });
+  const r = runToolHook({ built: 'dist/hook.mjs' }, input);
   assert.equal(r.status, 0, r.stderr);
   const record = join(pensmithDataDir(), 'sessions', `${id}.json`);
   assert.ok(existsSync(record), 'the hook wrote the record there');

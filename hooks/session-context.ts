@@ -17,17 +17,16 @@
 // for approvals. After a compaction or a resume the skill's text may be gone
 // from the conversation, so the command for the next action is given too.
 
-import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { openActionRecords, scopeRecords, byIssue } from '../bin/lib/actions/records.js';
+import { lastRecord, openActionRecords } from '../bin/lib/actions/records.js';
 import { attentionStop, sectionWords } from '../bin/lib/actions/attention.js';
 import type { RoleName } from '../bin/lib/actions/roles.js';
 import { gateAppliesNow } from '../bin/lib/gate-binding.js';
-import { insideCapture, listGates, terminalOnlyWords, type GateRecord } from '../bin/lib/gates.js';
-import { dialogCaptureRunning, insideClaudeCode } from '../bin/lib/host.js';
-import { readOutline, tableKind } from '../bin/lib/outline-read.js';
-import { paperOutlineFile, sectionFolderName } from '../bin/lib/paths.js';
-import type { RouterDecision } from '../bin/lib/router.js';
+import { insideCapture, listGates, settledInsideClaudeCode, terminalOnlyWords, type GateRecord } from '../bin/lib/gates.js';
+import { dialogCaptureRunning } from '../bin/lib/host.js';
+import { readOutline, tableKind, unapprovedTableRead } from '../bin/lib/outline-read.js';
+import { sectionFolderName } from '../bin/lib/paths.js';
+import { PAST_OUTLINE, type RouterDecision } from '../bin/lib/router.js';
 import { closeSessionLog } from '../bin/lib/session-log.js';
 import { routeNext } from '../bin/cli/goal-config.js';
 
@@ -71,7 +70,7 @@ export function describeNextStep(d: RouterDecision, dialog = false): string {
       return next('compile the verified sections into one draft (the `compile` step)');
     case 'done':
       return next(
-        `run the final audit (the \`done\` step); the export is confirmed by the user${dialog ? '' : ', in a terminal that Claude Code did not start'}`,
+        `run the final audit (the \`done\` step); the export is confirmed by the user${dialog || settledInsideClaudeCode('export') ? '' : ', in a terminal that Claude Code did not start'}`,
       );
     case 'status':
       if (d.reason === 'done') {
@@ -122,17 +121,14 @@ const ROLE_OF_VERB = { outline: 'outline-author', plan: 'section-planner', write
 function insteadOf(paperRoot: string, d: RouterDecision): string | null {
   // An edited table of sections in OUTLINE.md is taken in by the outline step, and inside Claude Code a table no
   // one has approved yet is taken in before anything is planned or drafted from it.
-  const past = d.verb === 'plan' || d.verb === 'write' || d.verb === 'verify' || d.verb === 'compile' || d.verb === 'done';
-  if ((past && !existsSync(paperOutlineFile(paperRoot))) || d.verb === 'outline') {
-    const table = tableKind(readOutline(paperRoot));
-    if (table === 'edited' ? d.verb === 'outline' : past && table === 'new' && insideClaudeCode()) {
-      return "Pensmith's next step is to take in the table of sections in OUTLINE.md (the `outline` step).";
-    }
-  }
+  const takeIn = d.verb === 'outline'
+    ? tableKind(readOutline(paperRoot)) === 'edited'
+    : PAST_OUTLINE.has(d.verb) && unapprovedTableRead(paperRoot) !== null;
+  if (takeIn) return "Pensmith's next step is to take in the table of sections in OUTLINE.md (the `outline` step).";
   if (d.verb !== 'outline' && d.verb !== 'plan' && d.verb !== 'write') return null;
   if (d.verb === 'plan' && d.revise) return null;
   const folder = d.verb === 'outline' ? null : sectionFolderName(d.n, d.slug, paperRoot);
-  const last = scopeRecords(paperRoot, folder).filter((r) => r.role === ROLE_OF_VERB[d.verb]).sort(byIssue).at(-1);
+  const last = lastRecord(paperRoot, ROLE_OF_VERB[d.verb], folder);
   if (last?.status !== 'failed') return null;
   const where = d.verb === 'outline' ? '' : ` of ${section(d.n, d.slug)}`;
   return `Work for a model failed (${WORK[ROLE_OF_VERB[d.verb]]}${where}): nothing goes on until the user asks to try again.`;
