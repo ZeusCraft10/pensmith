@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { PaperLinkError, readFileOrNullSync } from './atomic-write.js';
 import { currentCompileSha256 } from './compile-manifest.js';
 import { gateStillApplies, type GateRecord } from './gates.js';
-import { paperDir, paperFinalStagedFile, paperIntakeFile, paperOutlineFile, sectionDraft, sectionVerification, SLUG_RE } from './paths.js';
+import { paperDir, paperFinalStagedFile, paperIntakeFile, paperOutlineFile, sectionDraft, sectionVerification, sectionVerificationRecord, SLUG_RE } from './paths.js';
 import { fileSha256, sha256 } from './verify/verification-record.js';
 
 type Binding = GateRecord['binding'];
@@ -62,6 +62,16 @@ export function exportBinding(
   return { draft_sha256: sha256(draft), bib_sha256: sha256(bibText), format, raw: String(raw), staged_sha256: stagedSha256, compile_sha256: compileSha256 };
 }
 
+/** What a question about a retracted source is about: the section's recorded verdicts and the bibliography they judged. */
+export function ackBinding(root: string, n: number, slug: string): { verification_sha256: string | null; bib_sha256: string | null } {
+  return { verification_sha256: fileSha256(sectionVerificationRecord(n, slug, root)), bib_sha256: fileSha256(join(paperDir(root), 'CITATIONS.bib')) };
+}
+
+/** What the question about sending the text to GPTZero is about: the compile whose text it would send. */
+export function consentBinding(compileSha256: string): { compile_sha256: string } {
+  return { compile_sha256: compileSha256 };
+}
+
 /** The binding of `record` as the paper's files are now; null when a file it is about is not there to read. */
 function bindingNow(paperRoot: string, record: GateRecord): Binding | null {
   switch (record.gate) {
@@ -76,6 +86,16 @@ function bindingNow(paperRoot: string, record: GateRecord): Binding | null {
       const draft = readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8');
       const verification = readFileOrNullSync(sectionVerification(n, slug, paperRoot), 'utf8');
       return draft === null || verification === null ? null : reviseBinding(draft, verification);
+    }
+    case 'ack': {
+      const { n, slug } = record.args;
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || typeof slug !== 'string' || !SLUG_RE.test(slug)) return null;
+      return ackBinding(paperRoot, n, slug);
+    }
+    case 'gptzero-consent': {
+      const draft = readFileOrNullSync(join(paperDir(paperRoot), 'DRAFT.md'));
+      const compiled = draft === null ? null : currentCompileSha256(paperRoot, { draft });
+      return compiled === null ? null : consentBinding(compiled);
     }
     case 'export': {
       const { format, raw } = record.args;

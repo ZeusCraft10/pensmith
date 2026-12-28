@@ -56,6 +56,9 @@ const GATE_WORD: Record<GateName, RegExp> = {
   'research-candidates': /\bsources\b/,
   revise: /\bcitation repair\b/,
   export: /\bexport\b/,
+  // --yolo settles neither of these; the text has to say so, by these words.
+  'gptzero-consent': /\bGPTZero\b/,
+  ack: /\bretracted\b/,
 };
 // Two questions --yolo also settles that are asked outside the gate table:
 // they are a terminal prompt of one command each, with nothing kept to answer later.

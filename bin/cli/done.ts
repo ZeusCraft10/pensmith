@@ -33,7 +33,7 @@ import { parseBibForPass1, readBibText, type Bib } from '../lib/verify/pass1.js'
 import { extractQuotes } from '../lib/quote-extractor.js';
 import { unjudgedClaimRows, type Pass2Result, type Pass2Verdict } from '../lib/verify/pass2.js';
 import { PLAGIARISM_SKIPS, QUOTATIONS_ONLY_NOTE, runPlagiarism, renderPlagiarismSection, searchedNothingForQuotations, type PlagiarismResult } from '../lib/plagiarism.js';
-import { decideGptzeroConsent, HONESTY_SKIPS, scoreHonesty, renderHonestyReport, renderHonestySkipped, type HonestySkip } from '../lib/honesty.js';
+import { decideGptzeroConsent, gptzeroConsentStage, keepGptzeroConsent, HONESTY_SKIPS, scoreHonesty, renderHonestyReport, renderHonestySkipped, type HonestySkip } from '../lib/honesty.js';
 import {
   EXPORT_FORMATS,
   exportDraft,
@@ -49,14 +49,15 @@ import {
 } from '../lib/exporter.js';
 import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, projectRoot } from '../lib/paths.js';
 import { canAskForApproval, closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
-import { exportBinding } from '../lib/gate-binding.js';
+import { consentBinding, exportBinding } from '../lib/gate-binding.js';
+import { isOfflineMode } from '../lib/network-mode.js';
 import { currentCompileSha256, readCompileManifest } from '../lib/compile-manifest.js';
 import { capturedByOf, recordApproval } from '../lib/approvals.js';
 import { resolveCitationStyle } from '../lib/citation-style.js';
 import { isPandocPresent } from '../lib/ecosystem-presence.js';
 import { atomicWriteFile, PaperLinkError, readdirOrNullSync, readFileGuardedSync, readFileOrNullSync, removePath } from '../lib/atomic-write.js';
-import { canAskInTerminal, confirmOrNo, type PromptQuestion } from '../lib/prompts.js';
-import { typedByUser } from '../lib/host.js';
+import { confirmOrNo, type PromptQuestion } from '../lib/prompts.js';
+import { insideClaudeCode, typedByUser } from '../lib/host.js';
 import {
   citedKeys,
   findCitations,
@@ -765,6 +766,58 @@ interface ExportAudit extends Omit<z.infer<typeof ExportAuditSchema>, 'pass4Resu
   plagiarismResults: PlagiarismResult[];
 }
 
+const CONSENT_PENDING = 'gptzero-consent';
+
+/**
+ * The GPTZero consent as a kept question. An answer given to it (from the
+ * dialog inside Claude Code, or with `gate answer` in a terminal) is kept for
+ * the paper, and only "send" is recorded as an approval. Inside Claude Code an
+ * unanswered consent stops the run: the question is kept and `waits` names it.
+ * In a terminal nothing is kept here, since done asks at its own prompt.
+ */
+async function settleConsentQuestion(
+  paperRoot: string,
+  run: { score: boolean | undefined; compile: string; draftMd: string; args: GateRecord['args'] },
+): Promise<{ waits?: string; given?: boolean }> {
+  let held = readGate(paperRoot, 'gptzero-consent');
+  // With no key, a kept answer, --no-score or no network, there is nothing to ask.
+  if (gptzeroConsentStage(paperRoot, { score: run.score, offline: isOfflineMode() }) !== 'ask') {
+    if (held) await closeGate(paperRoot, 'gptzero-consent');
+    return {};
+  }
+  const binding = consentBinding(run.compile);
+  if (held && !gateStillApplies(held, binding)) held = null;
+  const inside = insideClaudeCode();
+  // Inside Claude Code only what the dialog's hook recorded is the user's word.
+  if (held?.answer && (!inside || capturedByOf(held) === 'hook')) {
+    const send = held.answer.options[0] === 'send';
+    if (send) await recordApproval(paperRoot, { gate: 'gptzero-consent', ref: held.ref, options: ['send'], capturedBy: capturedByOf(held) });
+    await keepGptzeroConsent(paperRoot, send);
+    await closeGate(paperRoot, 'gptzero-consent');
+    if (!send) process.stdout.write('pensmith done: nothing is sent to GPTZero, and you will not be asked again for this paper.\n');
+    return { given: send };
+  }
+  if (!inside) return {};
+  const words = run.draftMd.split(/\s+/).filter((w) => w !== '').length;
+  const record = held ?? await openGate(paperRoot, {
+    gate: 'gptzero-consent',
+    args: run.args,
+    summary: 'Send the paper text to GPTZero for an AI-likelihood score?',
+    options: ['do-not-send', 'send'],
+    default: ['do-not-send'],
+    binding,
+    payload: { words },
+    shown: { pending: CONSENT_PENDING, extra: {} },
+  });
+  stopForAnswer(
+    'pensmith done: sending the paper text to GPTZero needs your consent. Nothing was sent or exported.',
+    record,
+    CONSENT_PENDING,
+    {},
+  );
+  return { waits: record.ref };
+}
+
 /** Skip reasons `--score` overturns: the user had not consented, or had said no. */
 const CONSENT_SKIPS: ReadonlySet<HonestySkip | null> = new Set<HonestySkip | null>(['no-consent', 'declined']);
 
@@ -832,6 +885,17 @@ export const doneCommand = defineCommand({
     const draftPath = join(paperDir(paperRoot), 'DRAFT.md');
     // --yolo counts only when the user typed it (typedByUser): the export confirmation stays for a terminal.
     const yolo = typedByUser(args.yolo === true);
+    // Consent to send the text to GPTZero is the user's own. Inside Claude Code
+    // the session holds the command line, so a --score there is not their word:
+    // the run is refused before anything is read, and the dialog asks instead.
+    if (args.score === true && insideClaudeCode()) {
+      process.stderr.write(
+        'pensmith done: inside Claude Code, consent to send the text to GPTZero is taken only from your own answer in the question dialog, ' +
+          'so --score is refused here and nothing was read, sent or written. Without it, done asks for your consent first.\n',
+      );
+      process.exitCode = EXIT_REFUSED;
+      return { ok: false };
+    }
 
     const draftBytes = readFileOrNullSync(draftPath);
     if (draftBytes === null) {
@@ -988,6 +1052,18 @@ export const doneCommand = defineCommand({
     // bytes read at the start: a draft or bibliography changed while the
     // checks ran leaves no current compile, and the kept answer is not reused.
     const compile = currentCompileSha256(paperRoot);
+
+    // GPTZero consent that waits for the user (inside Claude Code), or that they
+    // have given to the kept question, is settled before the audit: nothing is
+    // searched or scored under a question still open.
+    const consentNow = await settleConsentQuestion(paperRoot, {
+      score: typeof args.score === 'boolean' ? args.score : undefined,
+      compile: compile ?? '',
+      draftMd,
+      args: { format, raw: args.raw === true },
+    });
+    if (consentNow.waits !== undefined) return { ok: false, pending: true, ref: consentNow.waits };
+
     const keptGate = readGate(paperRoot, 'export');
     let audit: ExportAudit | null = null;
     let answer: boolean | null = null;
@@ -998,8 +1074,8 @@ export const doneCommand = defineCommand({
       } else if (kept.about === 'this') {
         // With no reason kept, the audit may have had no score for want of consent.
         const skip = kept.audit.honestySkip;
-        if (args.score === true && !keptGate.answer && (skip === undefined || CONSENT_SKIPS.has(skip))) {
-          process.stderr.write('pensmith done: --score gives the consent the kept audit had no score for; the audit runs again with it.\n');
+        if ((args.score === true || consentNow.given) && !keptGate.answer && (skip === undefined || CONSENT_SKIPS.has(skip))) {
+          process.stderr.write('pensmith done: your consent is what the kept audit had no score for; the audit runs again with it.\n');
         } else {
           audit = {
             ...kept.audit,
@@ -1026,8 +1102,10 @@ export const doneCommand = defineCommand({
       // defaults to no and which --yolo never gives.
       const consent = await decideGptzeroConsent(paperRoot, {
         ...(typeof args.score === 'boolean' ? { score: args.score } : {}),
-        terminal: canAskInTerminal(process.stderr),
+        terminal: canAskForApproval(process.stderr),
       });
+      // A question kept from a session is settled by what this run decided at its own prompt.
+      if (consent.skip !== 'no-consent') await closeGate(paperRoot, 'gptzero-consent');
       // One disclosure per run: the consent question, or the first score, shows it.
       const scoring = { consentGranted: consent.consent, disclosed: consent.disclosed === true, paperRoot };
       const before = consent.consent ? await scoreHonesty(draftMd, undefined, scoring) : null;

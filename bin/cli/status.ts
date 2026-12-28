@@ -39,7 +39,7 @@ import { resolveNext, routeNext } from './goal.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { PaperLinkError } from '../lib/atomic-write.js';
 import { insideClaudeCode } from '../lib/host.js';
-import { gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
+import { askedUnasked, gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
 import { isTableDecision } from '../lib/outline-gate.js';
 import { approvedOutline, approvedResearch, approvedSources, capturedByOf, readApprovals, type ApprovalLine } from '../lib/approvals.js';
 import { gateAppliesNow, researchBinding } from '../lib/gate-binding.js';
@@ -83,12 +83,16 @@ function waitingWords(g: GateRecord): string {
       return `a citation repair in section ${String(g.args['n'])} waits for your approval`;
     case 'export':
       return 'the export waits for your confirmation';
+    case 'gptzero-consent':
+      return 'whether to send the text to GPTZero waits for you';
+    case 'ack':
+      return `your answer about a retracted source in section ${String(g.args['n'])} is kept`;
   }
 }
 
 /** The lines for the decisions kept for the user; none when there are none. In a terminal each says how it is answered. */
 function waitingLines(paperRoot: string, terminal: boolean): string[] {
-  const gates = listGates(paperRoot);
+  const gates = listGates(paperRoot).filter(askedUnasked);
   if (gates.length === 0) return [];
   return ['  decisions waiting:', ...gates.map((g) => {
     const what = g.answer ? `answered (${ORIGIN_WORDS[capturedByOf(g)]}), and the step it decides is not finished` : waitingWords(g);
@@ -140,6 +144,9 @@ function heldTest(paperRoot: string, gate: ApprovalLine['gate']): (line: Approva
       return (line) => asExported(line) && line.time <= exported.exported_at;
     }
     case 'revise':
+    // Neither is an approval of the paper's content that a later change could be held against.
+    case 'gptzero-consent':
+    case 'ack':
       return () => false;
   }
 }

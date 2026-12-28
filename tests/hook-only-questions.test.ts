@@ -1,0 +1,312 @@
+// tests/hook-only-questions.test.ts — the two decisions only the user can make:
+// keeping a retracted source, and sending the paper's text to GPTZero.
+//
+// Both change what leaves the paper or what it claims, so inside Claude Code
+// neither is taken from anything the session types: not a flag on a command
+// line, not Claude's relayed answer, not --yolo. Each is a question put in the
+// dialog, and only what pensmith's hook saw the user choose or type there is
+// applied. With no such hook the decision is a terminal's. The CLI is the real
+// one and the dialog's answers go through the built capture hook.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { EnvelopeSchema, type Action, type AckAction, type GateAction } from '../bin/lib/actions/types.js';
+import { approvalLines } from './lib/approvals-log.js';
+import { claudeCodeClis, type CliStreams } from './lib/cli-env.js';
+import { answered, ask, chooseInDialog, type Dialog } from './lib/dialog.js';
+import { egressLines, egressLogOf } from './lib/egress-log.js';
+import { runCli } from './lib/export-fixture.js';
+import { FAKE_TERMINAL_ALL } from './lib/fake-terminal.js';
+import { sessionWithHooks, type HooksSession } from './lib/hooks-session.js';
+import { compiledUncitedPaper, OUTLINE_HEAD, writeApprovedOutline } from './lib/paper-stages.js';
+import { citingDraft, verifySection, WAKEFIELD_BIB } from './lib/verify-cli.js';
+
+const KEY = 'gptzero-test-key-not-sent';
+const WITH_KEY = { GPTZERO_API_KEY: KEY, PENSMITH_COST_CAP_USD: '100' };
+const REASON = 'This section is about the retraction itself — and why it was withdrawn.';
+
+interface Session {
+  hooks: HooksSession;
+  cli: (root: string, args: string[], env?: Record<string, string>) => CliStreams;
+  next: (root: string, args?: string[], env?: Record<string, string>) => Action;
+  dialog: (root: string) => Dialog;
+}
+
+/** A Claude Code session, with (unless `record` is null) hooks that record the dialog's answers. */
+function session(record?: null): Session {
+  const hooks = sessionWithHooks(record === null ? { record } : {});
+  const clis = claudeCodeClis(hooks.env);
+  const cli: Session['cli'] = (root, args, env) => clis.source(root, args, env);
+  const next: Session['next'] = (root, args = [], env) => {
+    const r = cli(root, ['next', '--json', ...args], env);
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+    return EnvelopeSchema.parse(JSON.parse(r.stdout)).action;
+  };
+  return { hooks, cli, next, dialog: (root) => ({ project: root, session: hooks }) };
+}
+
+const read = (path: string): string => (existsSync(path) ? readFileSync(path, 'utf8') : '');
+const config = (root: string): string => read(join(root, '.paper', 'config.toml'));
+const consented = (root: string): boolean | null => {
+  const m = /gptzero_consent\s*=\s*(true|false)/.exec(config(root));
+  return m === null ? null : m[1] === 'true';
+};
+const sentToDetector = (root: string): number => egressLines(egressLogOf(root)).filter((l) => l.host === 'api.gptzero.me').length;
+const exportedFiles = (root: string): string[] => (existsSync(join(root, '.paper', 'export')) ? readdirSync(join(root, '.paper', 'export')) : []);
+const gatesKept = (root: string): string[] => (existsSync(join(root, '.paper', 'gates')) ? readdirSync(join(root, '.paper', 'gates')).filter((f) => f.endsWith('.json')).sort() : []);
+
+/** A section whose verify found one RETRACTED work, and the file an acknowledgement would add. */
+function retractedSection(): { root: string; ackFile: string } {
+  const verified = verifySection(citingDraft(['wakefield1998']), WAKEFIELD_BIB, { PENSMITH_OFFLINE: '0' });
+  assert.equal(verified.record.citations.find((c) => c.citekey === 'wakefield1998')?.verdict, 'RETRACTED', verified.out);
+  // The mark of a paper that the hooks find it by.
+  writeFileSync(join(verified.root, '.paper', 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'retracted', createdAt: new Date().toISOString(), sections: [{ n: 1, slug: 'intro' }] }));
+  return { root: verified.root, ackFile: join(verified.root, '.paper', 'sections', '01-intro', 'ACKNOWLEDGEMENTS.json') };
+}
+
+/** A compiled paper with no citation whose next step, as the action stream reads it, is the export. */
+async function readyToExport(): Promise<string> {
+  const root = await compiledUncitedPaper();
+  writeFileSync(join(root, '.paper', 'RESEARCH.md'), '# Research\n');
+  writeApprovedOutline(join(root, '.paper'), `${OUTLINE_HEAD}| 1 | intro | Intro | | 300 | |\n`);
+  return root;
+}
+
+const asAck = (action: Action): AckAction => {
+  assert.equal(action.type, 'ack', JSON.stringify(action));
+  return action as AckAction;
+};
+const asGate = (action: Action): GateAction => {
+  assert.equal(action.type, 'gate', JSON.stringify(action));
+  return action as GateAction;
+};
+
+const reasonsKept = (ackFile: string): string[] =>
+  existsSync(ackFile) ? (JSON.parse(readFileSync(ackFile, 'utf8')) as { acknowledgements: Array<{ reason: string }> }).acknowledgements.map((a) => a.reason) : [];
+
+// ---- keeping a retracted source ----
+
+test('ack with a reason on the command line is refused inside Claude Code, and nothing is acknowledged', () => {
+  const s = session();
+  const { root, ackFile } = retractedSection();
+  const r = s.cli(root, ['ack', '1', 'wakefield1998', '--reason', 'x']);
+  assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
+  assert.match(r.stderr, /next --json --ack/, 'the way that does work is named');
+  assert.equal(existsSync(ackFile), false);
+  assert.deepEqual(approvalLines(root), []);
+});
+
+test('--ack hands out the question, and only a reason typed in the dialog acknowledges, word for word', () => {
+  const s = session();
+  const { root, ackFile } = retractedSection();
+  const action = asAck(s.next(root, ['--ack', '1', 'wakefield1998']));
+  assert.deepEqual([action.capture, action.yolo, action.kind, action.subject], ['hook', 'never', 'retracted', { section: 1, key: 'wakefield1998' }]);
+  assert.deepEqual(action.ask.options.map((o) => o.label), ['Do not keep it', 'Ask me later']);
+  assert.match(read(action.show[0]!), /retract/i, 'the notice is in the text shown first');
+  assert.match(read(join(root, '.paper', 'ACTIONS.log')).trim().split('\n').at(-1)!, /"type":"ack".*"section":"01-intro"/);
+  // Asking again is the same question.
+  assert.equal(asAck(s.next(root, ['--ack', '1', 'wakefield1998'])).ref, action.ref);
+
+  // Before the dialog, and with a word of Claude's own, nothing is taken.
+  for (const args of [['gate', 'answer', action.ref], ['gate', 'answer', action.ref, 'It is fine']]) {
+    const r = s.cli(root, args);
+    assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
+  }
+  assert.equal(existsSync(ackFile), false);
+
+  chooseInDialog(action.ask, REASON, s.dialog(root));
+  const r = s.cli(root, ['gate', 'answer', action.ref]);
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  assert.deepEqual(reasonsKept(ackFile), [REASON]);
+  assert.deepEqual(approvalLines(root).map((l) => [l['gate'], l['captured_by']]), [['ack', 'hook']]);
+  assert.deepEqual(gatesKept(root), []);
+  const verified = runCli(['verify', '1'], root, { PENSMITH_OFFLINE: '0' });
+  assert.equal(verified.status, 0, verified.stdout + verified.stderr);
+  assert.match(read(join(root, '.paper', 'sections', '01-intro', 'VERIFICATION.json')), /RETRACTED_ACKNOWLEDGED/);
+});
+
+test('a label chosen acknowledges nothing, and the question is not asked again unasked', () => {
+  for (const label of ['Do not keep it', 'Ask me later']) {
+    const s = session();
+    const { root, ackFile } = retractedSection();
+    const action = asAck(s.next(root, ['--ack', '1', 'wakefield1998']));
+    chooseInDialog(action.ask, label, s.dialog(root));
+    const r = s.cli(root, ['gate', 'answer', action.ref]);
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /nothing is acknowledged/i);
+    assert.equal(existsSync(ackFile), false, label);
+    assert.deepEqual(approvalLines(root), [], label);
+    assert.deepEqual(gatesKept(root), [], label);
+    assert.notEqual(s.next(root).type, 'ack', label);
+  }
+});
+
+test('a dismissed retraction question acknowledges nothing and is not asked again unasked', () => {
+  const s = session();
+  const { root, ackFile } = retractedSection();
+  const action = asAck(s.next(root, ['--ack', '1', 'wakefield1998']));
+  assert.equal(ask(action.ask, s.dialog(root)).decision, 'none');
+  answered(action.ask, null, s.dialog(root));
+  const r = s.cli(root, ['gate', 'answer', action.ref]);
+  assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
+  assert.match(r.stderr, /nothing is acknowledged/i);
+  assert.doesNotMatch(r.stderr, /still waiting/, 'the skill asks again only for a decision said to be still waiting');
+  assert.equal(existsSync(ackFile), false);
+  assert.notEqual(s.next(root).type, 'ack');
+  assert.doesNotMatch(s.cli(root, ['status']).stdout, /ack-1/);
+});
+
+test('a reason that is empty or holds a control character is not kept', () => {
+  for (const typed of ['   ', 'first line\nsecond line', 'a\u0007bell']) {
+    const s = session();
+    const { root, ackFile } = retractedSection();
+    const action = asAck(s.next(root, ['--ack', '1', 'wakefield1998']));
+    chooseInDialog(action.ask, typed, s.dialog(root));
+    const r = s.cli(root, ['gate', 'answer', action.ref]);
+    assert.equal(r.status, 2, `${JSON.stringify(typed)}: ${r.stdout}${r.stderr}`);
+    assert.equal(existsSync(ackFile), false, JSON.stringify(typed));
+  }
+  const { root, ackFile } = retractedSection();
+  const r = runCli(['ack', '1', 'wakefield1998', '--reason', 'first line\nsecond line'], root);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.equal(existsSync(ackFile), false);
+});
+
+test('a failed section with a RETRACTED citation is never given the question unasked', () => {
+  const s = session();
+  const { root } = retractedSection();
+  assert.notEqual(s.next(root).type, 'ack');
+  assert.deepEqual(gatesKept(root), []);
+});
+
+test('--ack for a citation that is not RETRACTED, or a section the outline lacks, is a stop', () => {
+  const s = session();
+  const { root } = retractedSection();
+  for (const args of [['--ack', '1', 'ghost2099'], ['--ack', '7', 'wakefield1998']]) {
+    const action = s.next(root, args);
+    assert.equal(action.type, 'stop', JSON.stringify(action));
+  }
+  assert.deepEqual(gatesKept(root), []);
+});
+
+test('with no record of the session, keeping a retracted source is a terminal\'s', () => {
+  const s = session(null);
+  const { root, ackFile } = retractedSection();
+  const action = s.next(root, ['--ack', '1', 'wakefield1998']);
+  assert.deepEqual(action.type === 'stop' ? action.reason : action.type, 'needs_terminal');
+  assert.equal(existsSync(ackFile), false);
+});
+
+// ---- sending the text to GPTZero ----
+
+test('done --score inside Claude Code sends nothing and keeps no consent', async () => {
+  const s = session(null);
+  const root = await readyToExport();
+  for (const args of [['done', '--score'], ['done', '--yolo', '--score']]) {
+    const r = s.cli(root, args, WITH_KEY);
+    assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /consent/i);
+  }
+  assert.equal(consented(root), null);
+  assert.equal(sentToDetector(root), 0);
+  assert.deepEqual(exportedFiles(root), []);
+});
+
+test('a terminal the session makes for itself does not answer the consent question', async () => {
+  const s = session();
+  const root = await readyToExport();
+  // NODE_OPTIONS is split at spaces, so the module that fakes the terminal is a file.
+  const terminal = join(mkdtempSync(join(tmpdir(), 'pensmith-terminal-')), 'terminal.mjs');
+  writeFileSync(terminal, decodeURIComponent(FAKE_TERMINAL_ALL.slice('data:text/javascript,'.length)));
+  const r = s.cli(root, ['done', '--format', 'md'], { ...WITH_KEY, NODE_OPTIONS: `--import=${pathToFileURL(terminal).href}`, PENSMITH_PROMPT_MODE: 'numbered' });
+  assert.equal(r.status, 3, `${r.stdout}${r.stderr}`);
+  assert.doesNotMatch(r.stderr, /Send paper text to GPTZero/);
+  assert.equal(consented(root), null);
+  assert.equal(sentToDetector(root), 0);
+});
+
+test('the consent question comes before the export question, and "Do not send" is kept', async () => {
+  const s = session();
+  const root = await readyToExport();
+  const run = s.next(root, [], WITH_KEY);
+  assert.deepEqual(run.type === 'run' ? [run.verb, run.args] : run.type, ['done', []]);
+  const stopped = s.cli(root, ['done'], WITH_KEY);
+  assert.equal(stopped.status, 3, `${stopped.stdout}${stopped.stderr}`);
+  assert.deepEqual(gatesKept(root), ['gptzero-consent.json']);
+
+  const consent = asGate(s.next(root, [], WITH_KEY));
+  assert.deepEqual([consent.id, consent.capture, consent.yolo], ['gptzero-consent', 'hook', 'never']);
+  assert.deepEqual(consent.ask.options.map((o) => o.label), ['Do not send', 'Send']);
+  const shown = consent.ask.options[0]!.description;
+  assert.match(shown, /GPTZero/);
+  assert.match(shown, /not a promise about detection/);
+
+  // Typed words, and an option on the command line, approve nothing.
+  chooseInDialog(consent.ask, 'Send', s.dialog(root));
+  const other = s.cli(root, ['gate', 'answer', consent.ref, 'Do not send'], WITH_KEY);
+  assert.equal(other.status, 2, `${other.stdout}${other.stderr}`);
+  chooseInDialog(consent.ask, 'yes, send it', s.dialog(root));
+  const typed = s.cli(root, ['gate', 'answer', consent.ref], WITH_KEY);
+  assert.equal(typed.status, 2, `${typed.stdout}${typed.stderr}`);
+  assert.equal(consented(root), null);
+
+  chooseInDialog(consent.ask, 'Do not send', s.dialog(root));
+  const kept = s.cli(root, ['gate', 'answer', consent.ref], WITH_KEY);
+  assert.equal(kept.status, 3, `the export question follows: ${kept.stdout}${kept.stderr}`);
+  assert.equal(consented(root), false);
+  assert.deepEqual(gatesKept(root), ['export.json']);
+  assert.equal(sentToDetector(root), 0);
+  assert.deepEqual(approvalLines(root), [], 'a refusal is no approval');
+});
+
+test('"Send" chosen in the dialog is kept, and the text goes to GPTZero once', async () => {
+  const s = session();
+  const root = await readyToExport();
+  assert.equal(s.cli(root, ['done'], WITH_KEY).status, 3);
+  const consent = asGate(s.next(root, [], WITH_KEY));
+  chooseInDialog(consent.ask, 'Send', s.dialog(root));
+  const r = s.cli(root, ['gate', 'answer', consent.ref], WITH_KEY);
+  assert.equal(r.status, 3, `${r.stdout}${r.stderr}`);
+  assert.equal(consented(root), true);
+  assert.equal(sentToDetector(root), 1);
+  assert.deepEqual(approvalLines(root).map((l) => [l['gate'], l['options'], l['captured_by']]), [['gptzero-consent', ['send'], 'hook']]);
+});
+
+test('--yolo does not consent, and with no record of the session the consent is a terminal\'s', async () => {
+  const s = session(null);
+  const root = await readyToExport();
+  const r = s.cli(root, ['done', '--yolo'], WITH_KEY);
+  assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
+  assert.match(r.stderr, /terminal that Claude Code did not start/);
+  const action = s.next(root, [], WITH_KEY);
+  assert.deepEqual(action.type === 'stop' ? action.reason : action.type, 'needs_terminal');
+  assert.equal(consented(root), null);
+  assert.equal(sentToDetector(root), 0);
+  assert.deepEqual(exportedFiles(root), []);
+
+  // With a record, --yolo typed by the session changes nothing either.
+  const held = session();
+  const other = await readyToExport();
+  assert.equal(held.cli(other, ['done', '--yolo'], WITH_KEY).status, 3);
+  assert.equal(asGate(held.next(other, [], WITH_KEY)).yolo, 'never');
+  assert.equal(consented(other), null);
+});
+
+test('a terminal that lacks consent says what is missing and names no command, and done --score there gives it', async () => {
+  const root = await readyToExport();
+  const skipped = runCli(['done', '--yolo', '--format', 'md'], root, WITH_KEY);
+  assert.equal(skipped.status, 0, skipped.stdout + skipped.stderr);
+  const said = skipped.stdout + skipped.stderr + read(join(root, '.paper', 'VERIFICATION.md'));
+  assert.match(said, /consent/i);
+  assert.doesNotMatch(said, /--score/);
+
+  const other = await readyToExport();
+  const given = runCli(['done', '--yolo', '--score', '--format', 'md'], other, WITH_KEY);
+  assert.equal(given.status, 0, given.stdout + given.stderr);
+  assert.equal(consented(other), true);
+  assert.equal(sentToDetector(other), 1);
+});

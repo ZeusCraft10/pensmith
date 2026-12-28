@@ -310,6 +310,10 @@ const ExportIssues = z.object({
 /** What passed but must not look clean, as done printed it: a record kept by an earlier build has none. */
 const ExportWarnings = z.array(z.string());
 
+const ConsentKept = z.object({ words: z.number() }).passthrough();
+
+const AckKept = z.object({ section: z.number(), key: text, notice: text }).passthrough();
+
 const IN_THE_TEXT_SHOWN = 'in the text shown before this question';
 
 // ---- the questions ----
@@ -521,13 +525,18 @@ export function questionFor(record: GateRecord): BuiltQuestion | null {
       return repairQuestion(record);
     case 'export':
       return exportQuestion(record);
+    case 'gptzero-consent': {
+      const kept = ConsentKept.safeParse(record.payload);
+      return kept.success ? gptzeroConsentQuestion({ ref: record.ref, words: kept.data.words }) : null;
+    }
+    case 'ack': {
+      const kept = AckKept.safeParse(record.payload);
+      return kept.success ? ackQuestion({ ref: record.ref, ...kept.data }) : null;
+    }
   }
 }
 
 // ---- the two questions only the user's own answer settles ----
-//
-// Neither is a gate with a record yet. They are built here with the others,
-// so that the step that first asks one asks it within the same sizes.
 
 /**
  * Whether the paper's text may be sent to GPTZero. "Do not send" comes
@@ -545,7 +554,7 @@ export function gptzeroConsentQuestion(facts: { ref: string; words: number }): B
         description: paragraph([
           'Nothing leaves this computer, and no score is shown.',
           `Sending would give the compiled draft, about ${words} words, to GPTZero (api.gptzero.me), a service outside this computer.`,
-          'The score is shown to you only. It is never put in the paper.',
+          'The score is for your own information, not a promise about detection. It is never put in the paper.',
         ]),
       },
       { label: 'Send', description: 'Send the text to GPTZero once and show the score it gives.' },

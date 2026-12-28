@@ -307,6 +307,8 @@ test('the documents say which decisions are settled inside Claude Code and which
     'research-candidates': /\bsources\b/i,
     revise: /\bcitation repair\b/i,
     export: /\bexport/i,
+    'gptzero-consent': /GPTZero/,
+    ack: /\bretracted\b/i,
   };
   const settled = GATE_NAMES.filter((g) => settledInsideClaudeCode(g));
   const elsewhere = GATE_NAMES.filter((g) => !settledInsideClaudeCode(g));

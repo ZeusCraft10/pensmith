@@ -25,6 +25,11 @@
 //                                                   relayed answer may be taken; refused
 //                                                   for the export
 //
+// Sending the text to GPTZero and keeping a retracted source are decided only
+// by the user: from the dialog inside Claude Code, never relayed, never --yolo.
+// A retracted source is kept by the reason they type; a label, or a dialog
+// they dismiss, keeps nothing, and the question is not put again unasked.
+//
 // `gate answer <ref>` with no option finishes a decision already answered, or,
 // inside Claude Code, takes the answer the user gave in the dialog.
 //
@@ -35,7 +40,7 @@
 import { defineCommand } from 'citty';
 import { capturedByOf } from '../lib/approvals.js';
 import { deepEqual } from '../lib/deep-equal.js';
-import { answerGate, dialogAnswer, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, questionSha256, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
+import { answerGate, askedUnasked, dialogAnswer, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, questionSha256, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { claudeSessionId, insideClaudeCode, readSessionRecord } from '../lib/host.js';
 import { canAskInTerminal } from '../lib/prompts.js';
@@ -54,6 +59,9 @@ const STILL_WAITING =
   'If it is refused again, or this session has no dialog, the user answers in a terminal that Claude Code did not start, where `pensmith status` names the command. ' +
   'The decision is still waiting.';
 
+/** What a refusal ends with for a retracted source: a question left unanswered is a no. */
+const NOT_ASKED_AGAIN = 'Nothing is acknowledged, and the question is not asked again unless the user asks for it.';
+
 /** An answer and how it reached the engine, or why none given here is taken. */
 type Taken = { capturedBy: CapturedBy; options: string[] } | { refused: string };
 
@@ -64,12 +72,20 @@ type Taken = { capturedBy: CapturedBy; options: string[] } | { refused: string }
  */
 function fromTheDialog(record: GateRecord, typed: string): Taken {
   const id = claudeSessionId();
+  const ending = record.gate === 'ack' ? NOT_ASKED_AGAIN : STILL_WAITING;
   if (id === null || record.issued === undefined || record.issued_to?.session_id !== id) {
-    return { refused: `this question has not been handed to this session: run \`next --json\`, and ask the user the question it prints. ${STILL_WAITING}` };
+    return { refused: `this question has not been handed to this session: run \`next --json\`, and ask the user the question it prints. ${ending}` };
   }
   // The later of two answers to one question is the one that stands.
   const kept = readSessionRecord(id)?.answers.filter((a) => a.ref === record.ref).at(-1);
   const options = kept === undefined || kept.question_sha256 !== questionSha256(record.issued) ? null : dialogAnswer(record, kept.answer);
+  if (options === null && record.gate === 'ack') {
+    return {
+      refused:
+        'no choice and no reason of the user\'s from the dialog is recorded for this question. A dismissed dialog is no answer, a reason is one line without control ' +
+        `characters, and nothing is recorded in a permission mode other than default, acceptEdits, plan, bypassPermissions or auto. ${NOT_ASKED_AGAIN}`,
+    };
+  }
   if (options === null) {
     return {
       refused:
@@ -81,7 +97,7 @@ function fromTheDialog(record: GateRecord, typed: string): Taken {
   if (typed !== '') {
     const said = parseAnswer(record, typed);
     if ('error' in said || !deepEqual(said.options, options)) {
-      return { refused: `the option given here is not the one chosen in the dialog, so nothing was recorded. Run \`gate answer ${record.ref}\` with no option. ${STILL_WAITING}` };
+      return { refused: `the option given here is not the one chosen in the dialog, so nothing was recorded. Run \`gate answer ${record.ref}\` with no option. ${ending}` };
     }
   }
   return { capturedBy: 'hook', options };
@@ -107,6 +123,7 @@ function answerHere(record: GateRecord, typed: string, typedYolo: boolean): Take
   if (capturedBy === 'yolo') {
     const approved = yoloAnswer(record);
     if (approved !== null) return { capturedBy, options: approved };
+    if (record.gate !== 'research-candidates') return { refused: '--yolo approves nothing here: sending the text to GPTZero and keeping a retracted source are decided only by you.' };
     return { refused: `--yolo approves nothing here: the source evaluator recommended none of the sources, so the choice is the user's. The options are: ${record.options.join(', ')} (or all / none).` };
   }
   const answer = parseAnswer(record, typed);
@@ -147,7 +164,8 @@ export const gateCommand = defineCommand({
     const action = typeof args.action === 'string' && args.action.length > 0 ? args.action : 'list';
 
     if (action === 'list') {
-      const gates = listGates(root);
+      // A retracted source's question that was left unanswered is not waiting for anyone.
+      const gates = listGates(root).filter(askedUnasked);
       if (insideClaudeCode()) {
         for (const g of gates) process.stdout.write(`${JSON.stringify({ gate: g.gate, ref: g.ref, answered: g.answer !== undefined, ...(g.answer ? { captured_by: capturedByOf(g) } : {}) })}\n`);
         process.stderr.write(gates.length === 0 ? 'pensmith gate: no decision is waiting.\n' : 'pensmith gate: `next --json` prints the question of the decision that is waiting.\n');

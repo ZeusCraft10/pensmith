@@ -23,6 +23,8 @@
 //   answered, not yet applied         → run gate answer <ref>, which finishes the step
 //   a --yolo the user typed approves  → run gate answer <ref>
 //   otherwise                         → gate: the question, built in show.ts
+//                                       (`ack`, about a retracted source, is
+//                                       asked only when the user asks for it)
 //
 // Inside Claude Code an answer that nothing can show was the user's is taken
 // only where a relayed one may be (gates.ts). The export is not such a
@@ -86,8 +88,8 @@ import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { deepEqual } from '../deep-equal.js';
-import { gateAppliesNow } from '../gate-binding.js';
-import { gateStep, insideCapture, listGates, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
+import { ackBinding, gateAppliesNow } from '../gate-binding.js';
+import { askedUnasked, gateStep, insideCapture, listGates, newGateRecord, readGate, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, insideClaudeCode } from '../host.js';
 import { checkTable, type TableProblemKind } from '../outline-gate.js';
 import { intakeStage } from '../intake-stage.js';
@@ -109,6 +111,7 @@ import {
 } from '../router.js';
 import type { PlanFrontmatter } from '../schemas/plan-frontmatter.js';
 import { buildWaveGraph, MAX_PARALLEL } from '../scheduler.js';
+import { retractedCitation } from '../retracted-citation.js';
 import { resolveSectionSlug } from '../section-slug.js';
 import type { Ux02Verb } from '../verbs.js';
 import { loadSectionPlan } from '../write-orchestrator.js';
@@ -131,7 +134,7 @@ import {
   requestOf,
   type ActionRecord,
 } from './store.js';
-import type { Action, GateAction, RunAction, StopAction, UserCan } from './types.js';
+import type { AckAction, Action, GateAction, RunAction, StopAction, UserCan } from './types.js';
 
 /**
  * Every verb a `run` action can carry: the engine steps that need no model
@@ -535,16 +538,59 @@ async function targeted(paperRoot: string, request: TargetedRequest, opts: Resol
       return withoutDecision(pendingAgent('section-planner', section, true), section.folder);
     }
     case 'ack':
-      return withoutDecision(
-        notMigrated(
-          'Keeping a retracted source is recorded with your own reason, and the action stream cannot ask for one yet. ' +
-            'Until it can, the source is acknowledged in a terminal.',
-          [inTerminal('ack', [String(request.n), request.key])],
-        ),
-      );
+      return ackStep(paperRoot, request.n, request.key, opts.yolo === true);
     case 'retry':
       return retried(paperRoot, opts);
   }
+}
+
+/**
+ * The question about keeping the retracted source cited as `key` in section
+ * `n`, which only the user's own answer in the dialog settles. It is asked
+ * only of a citation whose recorded verdict is RETRACTED. Where no dialog of
+ * this session can take the answer, the step is a terminal's. A question
+ * already kept for this citation, about the paper as it is, is the one asked
+ * again; a new one is written down only once it is handed out (next --json).
+ */
+async function ackStep(paperRoot: string, n: number, key: string, yolo: boolean): Promise<Resolved> {
+  const section = outlineSection(paperRoot, n);
+  if (section === null) return withoutDecision(notInOutline(paperRoot, n));
+  const found = await retractedCitation(paperRoot, n, section.slug, key);
+  if ('refused' in found || found.verdict !== 'RETRACTED') {
+    return withoutDecision({
+      type: 'stop',
+      reason: 'blocked',
+      code: 'nothing_to_acknowledge',
+      message: `The verifier's recorded verdicts have no retracted citation of that key in ${sectionWords(n, section.slug)} that can be kept, so there is nothing to ask. ` +
+        'Verify the section again if its sources changed since.',
+      report: null,
+      user_can: [continueOn(), whereAmI()],
+    }, section.folder);
+  }
+  const held = readGate(paperRoot, 'ack', n);
+  const applies = held !== null && held.args['citekey'] === key && gateAppliesNow(paperRoot, held);
+  const record = applies ? held : newGateRecord({
+    gate: 'ack',
+    n,
+    args: { n, slug: section.slug, citekey: key },
+    summary: `Keep the retracted source cited as ${key} in section ${n}?`,
+    options: ['decline', 'later'],
+    default: ['later'],
+    binding: ackBinding(paperRoot, n, section.slug),
+    payload: { section: n, key, notice: [found.title, found.notice].filter((s) => s !== '').join('\n') },
+    shown: { pending: 'retraction-reason', extra: { section: n, citekey: key } },
+  });
+  const asked = insideClaudeCode() && insideCapture(record) === 'hook' ? gateActionFor(paperRoot, record, 1, yolo) : null;
+  return asked ?? withoutDecision({
+    type: 'stop',
+    reason: 'needs_terminal',
+    code: 'gate_needs_terminal',
+    message:
+      `Keeping a retracted source in ${sectionWords(n, section.slug)} takes your own reason, and nothing in this session can show that one came from you, ` +
+      'so none is taken here: give it with --reason in a terminal that Claude Code did not start.',
+    report: null,
+    user_can: [inTerminal('ack', [String(n), key], 'keep it in a terminal, with your reason'), whereAmI()],
+  }, section.folder);
 }
 
 // ---- the table in OUTLINE.md ----
@@ -795,7 +841,7 @@ export function actionStep(action: NextAction): string {
 /** The folder name of the section `record` is about; null for a decision about the paper as a whole. */
 function gateSection(paperRoot: string, record: GateRecord): string | null {
   const { n, slug } = record.args;
-  return record.gate === 'revise' && typeof n === 'number' && typeof slug === 'string' ? sectionFolderName(n, slug, paperRoot) : null;
+  return (record.gate === 'revise' || record.gate === 'ack') && typeof n === 'number' && typeof slug === 'string' ? sectionFolderName(n, slug, paperRoot) : null;
 }
 
 /**
@@ -854,16 +900,29 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
   }
   const { ask } = built;
   const show = built.show === null ? [] : [shownFile(record, ask, section)];
-  const action: GateAction = {
-    type: 'gate',
+  const asked = {
     id: record.id,
     ref: record.ref,
-    ask: { ...ask, multiSelect: false },
+    ask: { ...ask, multiSelect: false as const },
     show: show.map((below) => join(paperDir(paperRoot), ...below.split('/'))),
-    // In a terminal the answer is given to `gate answer` on its command line, at its prompt or not.
-    capture: inside ?? 'command_line',
-    yolo: yoloAnswer(record) !== null ? 'may_approve' : 'never',
   };
+  const action: GateAction | AckAction = record.gate === 'ack'
+    ? {
+      // Issued only inside Claude Code, where the dialog's hook takes the answer (ackStep).
+      type: 'ack',
+      ...asked,
+      capture: 'hook',
+      yolo: 'never',
+      kind: 'retracted',
+      subject: { section: Number(record.args['n']), key: String(record.args['citekey']) },
+    }
+    : {
+      type: 'gate',
+      ...asked,
+      // In a terminal the answer is given to `gate answer` on its command line, at its prompt or not.
+      capture: inside ?? 'command_line',
+      yolo: yoloAnswer(record) !== null ? 'may_approve' : 'never',
+    };
   return {
     action,
     section,
@@ -881,7 +940,7 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
 function waitingDecision(paperRoot: string, yolo: boolean): Resolved | null {
   const tier = insideClaudeCode() ? 1 : 2;
   for (const record of listGates(paperRoot)) {
-    if (!gateAppliesNow(paperRoot, record)) continue;
+    if (!askedUnasked(record) || !gateAppliesNow(paperRoot, record)) continue;
     const resolved = gateActionFor(paperRoot, record, tier, yolo);
     if (resolved !== null) return resolved;
   }
