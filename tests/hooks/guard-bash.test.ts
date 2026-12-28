@@ -426,8 +426,10 @@ test('input that cannot be read at all leaves the answer to hooks.json: neither 
   } finally {
     closeSync(fd);
   }
-  const hooks = JSON.parse(readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'hooks.json'), 'utf8')) as { hooks: { PreToolUse: Array<{ matcher: string; hooks: Array<{ onFailure: string }> }> } };
-  for (const row of hooks.hooks.PreToolUse) assert.equal(row.hooks[0]!.onFailure, row.matcher === 'Bash' ? 'continue' : 'block', row.matcher);
+  const hooks = JSON.parse(readFileSync(path.join(PLUGIN_ROOT, 'hooks', 'hooks.json'), 'utf8')) as { hooks: { PreToolUse: Array<{ matcher: string; hooks: Array<{ command: string; onFailure: string }> }> } };
+  const guarded = hooks.hooks.PreToolUse.filter((row) => row.hooks[0]!.command.includes(GUARD.built));
+  assert.deepEqual(guarded.map((row) => row.matcher), ['Write|Edit|MultiEdit|NotebookEdit', 'Read', 'Bash']);
+  for (const row of guarded) assert.equal(row.hooks[0]!.onFailure, row.matcher === 'Bash' ? 'continue' : 'block', row.matcher);
 });
 
 test('the approval repeats nothing the call or the log holds', () => {
