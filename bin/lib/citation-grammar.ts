@@ -4066,11 +4066,8 @@ const OTHERS = String.raw`(?:,?\s+et\s+al\.?|,?\s+and\s+(?:colleagues|others|co-
 const PEOPLE = String.raw`${PERSON}(?:(?:,\s*|,?\s+(?:and|&)\s+)${PERSON}){0,12}(?:${OTHERS})?`;
 
 // A year, maybe with its first printing's (`1900/1953`), a range or letters
-// (`2020a, b`), and several of them. `range` is what may follow its digits,
-// `undated` what may follow `n.d.`.
-const oneYear = (range: string, undated: string): string =>
-  String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?${range}(?:[a-z](?:,\s*[a-z](?![\p{L}\p{N}]))*)?(?![\p{L}\p{N}])|n\.\s?d\.${undated}|in\s+press|forthcoming)`;
-const ONE_YEAR = oneYear(String.raw`(?:\s*[-–—]\s*(?:\d{4}|\d\d))?`, '(?:-[a-z])?');
+// (`2020a, b`), and several of them.
+const ONE_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?(?:\s*[-–—]\s*(?:\d{4}|\d\d))?(?:[a-z](?:,\s*[a-z](?![\p{L}\p{N}]))*)?(?![\p{L}\p{N}])|n\.\s?d\.(?:-[a-z])?|in\s+press|forthcoming)`;
 const PART_YEARS = String.raw`${ONE_YEAR}(?:,\s*${ONE_YEAR})*`;
 
 // What only a citation puts after its year: a locator with its value, a page
@@ -4269,7 +4266,7 @@ function typedBrackets(
 // a page, and a locator or a remark as a bracket's part takes them. Single
 // years only: a range there is far more often a lifespan or a period
 // (`Darwin (1809–1882)`, `Weimar Republic (1919–1933)`) than a citation.
-const NARRATIVE_YEAR = oneYear('', '');
+const NARRATIVE_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?[a-z]?(?![\p{L}\p{N}])(?:(?<=\d[a-z]),\s*[a-z](?![\p{L}\p{N}]))*|n\.\s?d\.|in\s+press|forthcoming)`;
 const NARRATIVE_WORK = String.raw`${NARRATIVE_YEAR}(?:,\s*${NARRATIVE_YEAR})*${PAGES}(?:\s*,\s*(?:${PART_LOCATOR}|${PART_REMARK})[^();]{0,60})?`;
 
 // Two years on end with a slash are a season or a school year (`2019/2020`),
