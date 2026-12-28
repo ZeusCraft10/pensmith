@@ -156,7 +156,7 @@ function currentConverse(root: string): { action: ConverseAction; stage: Asked }
  */
 export function guardRefusesAnswers(root: string): boolean {
   const file = answersFile(path.resolve(root), PROBE_TOKEN);
-  return decide({ tool: 'write', pensmithAgent: false, ...resolveToolPath(file), brief: false }, guardPlace()).decision === 'deny';
+  return decide({ tool: 'write', caller: 'main', ...resolveToolPath(file), brief: false, ownFile: true }, guardPlace()).decision === 'deny';
 }
 
 // ---- the answers ----

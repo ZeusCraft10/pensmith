@@ -4,7 +4,8 @@
 // The guard (hooks/guard.ts) runs before Claude's file tools. It answers one
 // of three things for a tool call: allow (no permission prompt), deny, or
 // nothing, which leaves the call to Claude Code's own permissions. It allows
-// one write only, the first below.
+// two writes only: a worker agent's output file, and the main session's intake
+// answers file.
 //
 //   - A worker agent (a caller whose agent type starts with `pensmith:`)
 //     writes exactly one kind of file, the output file of an action's work
@@ -18,10 +19,13 @@
 //   - A write under a .paper folder by the main session or by any other agent
 //     is denied, because a paper's files change only through pensmith's own
 //     commands, which check what they take in. One file is the exception, the
-//     intake answers file of a work folder: it gets no answer, so the user's
-//     own permissions decide. It is not denied, because intake could not go
-//     on without it, and not allowed, because the hook approves one file in
-//     the user's place and this is not that file.
+//     intake answers file of a work folder, which intake could not go on
+//     without. The main session's Write of it is allowed where it is the
+//     paper's own work folder: it holds only what the user has just typed,
+//     and `submit` checks it before anything is kept. No brief or other file
+//     is in that folder, so this approval rests on the path's shape. Every
+//     other write of an answers file (an edit, another agent's, a section's
+//     folder) gets no answer, so the user's own permissions decide.
 //   - Nobody writes pensmith's session records, where its hooks note what the
 //     user typed and answered.
 //   - A write outside every .paper folder by the main session gets no answer.
@@ -40,14 +44,23 @@
 
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { WORK_ANSWERS, WORK_BRIEF, isWorkOutputName, pensmithSessionsDir, workFolderFile } from '../bin/lib/paths.js';
+import { WORK_ANSWERS, WORK_BRIEF, isWorkOutputName, pensmithSessionsDir, workFolderFile, workFolderNames } from '../bin/lib/paths.js';
+
+/**
+ * Who made a call: Claude Code's main session, one of pensmith's own agents, or
+ * anyone else. `main` is said only of an input that names no agent at all;
+ * whatever else is in the agent's place makes the caller `other`, which is
+ * approved nothing.
+ */
+export type GuardCaller = 'main' | 'pensmith' | 'other';
+
+/** The Write tool is a `write`; Edit, MultiEdit and NotebookEdit are an `edit`; Read is a `read`. */
+export type GuardTool = 'write' | 'edit' | 'read';
 
 /** One file-tool call, with its path already resolved (resolveToolPath). */
 export interface GuardCall {
-  /** Write, Edit, MultiEdit and NotebookEdit are a `write`; Read is a `read`. */
-  tool: 'write' | 'read';
-  /** The caller is one of pensmith's own agents. */
-  pensmithAgent: boolean;
+  tool: GuardTool;
+  caller: GuardCaller;
   /** The path as given, made absolute, with no link resolved. */
   given: string;
   /** The path as given, with every folder above its last component resolved. */
@@ -62,6 +75,12 @@ export interface GuardCall {
    * agent's write only, where the rules read it; the rules read no file.
    */
   brief: boolean;
+  /**
+   * Where the path really lands there is nothing yet, or a regular file that
+   * has no second name. The caller looks, for the main session's Write only,
+   * where the rules read it.
+   */
+  ownFile: boolean;
 }
 
 /** What the rules need to know about the machine. */
@@ -88,6 +107,7 @@ export interface GuardVerdict {
 // and said no more would send it round in a circle, or on to a shell command.
 const REASON = {
   output: 'pensmith: this is the worker agent\'s own output file.',
+  answers: 'pensmith: this is the file the user\'s own intake answers are saved in.',
   agentWrite:
     'A pensmith worker agent writes only its own output file, at the path its brief names. Nothing else may be written.',
   agentRead: 'A pensmith worker agent reads only its brief and its own output file.',
@@ -139,6 +159,13 @@ function workFile(p: string, place: GuardPlace): string | null {
   return where === null || !where.plain ? null : workFolderFile(where.below);
 }
 
+/** Whether the answers file at `p` is in a work folder of the paper as a whole, the only kind the engine asks the user from. */
+function inPaperScope(p: string): boolean {
+  const below = inPaper(p)?.below ?? [];
+  const names = workFolderNames(below.at(-2) ?? '', null);
+  return names !== null && below.join('/') === [...names, WORK_ANSWERS].join('/');
+}
+
 /** Whether `p` is `dir` or anything in it. Letter case is ignored, as Windows and macOS ignore it. */
 function isUnder(p: string, dir: string | null): boolean {
   if (dir === null) return false;
@@ -151,14 +178,14 @@ function isUnder(p: string, dir: string | null): boolean {
 export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
   if (call.tool === 'read') {
     // Only a worker agent's reads are confined.
-    if (!call.pensmithAgent) return NONE;
+    if (call.caller !== 'pensmith') return NONE;
     const file = workFile(call.target, place);
     return file !== null && (file === WORK_BRIEF || isWorkOutputName(file)) ? NONE : deny(REASON.agentRead);
   }
   if (isUnder(call.target, place.sessionsDir) || isUnder(call.entry, place.sessionsDir)) return deny(REASON.sessions);
   // A link is neither the worker's output file nor the answers file, wherever it leads.
   const file = call.link ? null : workFile(call.target, place);
-  if (call.pensmithAgent) {
+  if (call.caller === 'pensmith') {
     // The shape of the path is not enough: without the engine's brief beside it, this is a folder anyone could name.
     return file !== null && isWorkOutputName(file) && call.brief ? allow(REASON.output) : deny(REASON.agentWrite);
   }
@@ -166,7 +193,9 @@ export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
   // was written. `file` is read off the real path only, so the last of the
   // three can refuse a write and cannot spare one.
   if ([call.target, call.entry, call.given].every((p) => inPaper(p) === null)) return NONE;
-  return file === WORK_ANSWERS ? NONE : deny(REASON.paper);
+  if (file !== WORK_ANSWERS) return deny(REASON.paper);
+  const approved = call.caller === 'main' && call.tool === 'write' && call.ownFile && inPaperScope(call.target);
+  return approved ? allow(REASON.answers) : NONE;
 }
 
 /** The strictest of several answers: a denial wins, then no answer, then an allow. */
@@ -250,13 +279,20 @@ export type GuardInput =
   /** Not a call the guard decides: another event, another tool, or a read by anyone but a worker agent. */
   | { kind: 'skip' }
   /** Input that is no hook input the guard can read, or a call the guard decides whose path it could not find. */
-  | { kind: 'unreadable'; pensmithAgent: boolean }
+  | { kind: 'unreadable'; caller: GuardCaller }
   /**
    * A call the guard decides, with every path it could read. `partial` says
    * another path key was there and could not be read: the paths are judged
    * all the same, and the call is treated as an unreadable one besides.
    */
-  | { kind: 'call'; tool: 'write' | 'read'; pensmithAgent: boolean; paths: string[]; partial: boolean };
+  | { kind: 'call'; tool: GuardTool; caller: GuardCaller; paths: string[]; partial: boolean };
+
+/** Claude Code names an agent in `agent_type`, and a subagent in `agent_id` too; the main session has neither key. */
+function callerOf(input: Record<string, unknown>): GuardCaller {
+  const agent = input['agent_type'];
+  if (typeof agent === 'string' && agent.startsWith('pensmith:')) return 'pensmith';
+  return 'agent_type' in input || 'agent_id' in input ? 'other' : 'main';
+}
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
@@ -265,17 +301,17 @@ const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
  * needs are looked at; newer versions and the terminal UI add others.
  */
 export function readGuardInput(input: unknown): GuardInput {
-  if (input === null || typeof input !== 'object' || Array.isArray(input)) return { kind: 'unreadable', pensmithAgent: false };
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return { kind: 'unreadable', caller: 'other' };
   const o = input as Record<string, unknown>;
-  const agent = o['agent_type'];
-  const pensmithAgent = typeof agent === 'string' && agent.startsWith('pensmith:');
+  const caller = callerOf(o);
   const event = o['hook_event_name'];
   const toolName = o['tool_name'];
-  if (typeof event !== 'string') return { kind: 'unreadable', pensmithAgent };
+  if (typeof event !== 'string') return { kind: 'unreadable', caller };
   if (event !== 'PreToolUse') return { kind: 'skip' };
-  if (typeof toolName !== 'string') return { kind: 'unreadable', pensmithAgent };
-  const tool = toolName === 'Read' ? 'read' : WRITE_TOOLS.has(toolName) ? 'write' : null;
-  if (tool === null || (tool === 'read' && !pensmithAgent)) return { kind: 'skip' };
+  if (typeof toolName !== 'string') return { kind: 'unreadable', caller };
+  const read = toolName === 'Read';
+  if (!read && !WRITE_TOOLS.has(toolName)) return { kind: 'skip' };
+  if (read && caller !== 'pensmith') return { kind: 'skip' };
   const args = o['tool_input'];
   const given = args !== null && typeof args === 'object' ? (args as Record<string, unknown>) : {};
   // Write and Edit name their file in file_path, NotebookEdit in notebook_path.
@@ -283,6 +319,8 @@ export function readGuardInput(input: unknown): GuardInput {
   // no path must not hide the other one: a path that can be read is judged.
   const keys = [given['file_path'], given['notebook_path']].filter((p) => p !== undefined);
   const paths = keys.filter((p): p is string => typeof p === 'string' && p !== '');
-  if (paths.length === 0) return { kind: 'unreadable', pensmithAgent };
-  return { kind: 'call', tool, pensmithAgent, paths, partial: paths.length < keys.length };
+  if (paths.length === 0) return { kind: 'unreadable', caller };
+  // A Write is Claude Code's Write with its one path key: with a notebook's key beside it, it is judged as an edit, which approves less.
+  const tool = read ? 'read' : toolName === 'Write' && given['notebook_path'] === undefined ? 'write' : 'edit';
+  return { kind: 'call', tool, caller, paths, partial: paths.length < keys.length };
 }

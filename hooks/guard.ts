@@ -22,7 +22,7 @@
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { WORK_BRIEF } from '../bin/lib/paths.js';
-import { decide, guardPlace, readGuardInput, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
+import { decide, guardPlace, readGuardInput, resolveToolPath, strictest, type GuardCaller, type GuardInput, type GuardTool, type GuardVerdict } from './guard-rules.js';
 
 async function readStdin(): Promise<string> {
   if (process.stdin.isTTY) return '';
@@ -74,14 +74,34 @@ function holdsBrief(file: string): boolean {
 }
 
 /**
- * One path of a call, resolved, with what the rules cannot find out for
- * themselves. The brief is looked for only where the rules read it
- * (`needsBrief`: a worker agent's write), and is false elsewhere.
+ * Whether writing `file` writes that file and no other: nothing is there yet,
+ * or a regular file with this one name. A second name (a hard link) would
+ * carry the write into whatever else is called by it.
  */
-function judged(given: string, needsBrief: boolean): ReturnType<typeof resolveToolPath> & { brief: boolean } {
+function isOwnFile(file: string): boolean {
+  try {
+    const at = lstatSync(file);
+    return at.isFile() && at.nlink === 1;
+  } catch (err) {
+    // Only "nothing there" passes: a path that cannot be looked at is not approved.
+    return (err as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
+/**
+ * One path of a call, resolved, with what the rules cannot find out for
+ * themselves. Each fact is looked for only where the rules read it (the brief
+ * for a worker agent's write, `ownFile` for the main session's Write), and is
+ * false elsewhere.
+ */
+function judged(given: string, tool: GuardTool, caller: GuardCaller): ReturnType<typeof resolveToolPath> & { brief: boolean; ownFile: boolean } {
   const resolved = resolveToolPath(given);
-  // The brief is looked for where the path really lands: an approval rests on the real path alone.
-  return { ...resolved, brief: needsBrief && holdsBrief(resolved.target) };
+  // Both are looked for where the path really lands: an approval rests on the real path alone.
+  return {
+    ...resolved,
+    brief: caller === 'pensmith' && tool !== 'read' && holdsBrief(resolved.target),
+    ownFile: caller === 'main' && tool === 'write' && isOwnFile(resolved.target),
+  };
 }
 
 /** The hook input `raw`, read as far as the guard needs it. Text that is not JSON is one more call that cannot be read. */
@@ -91,7 +111,7 @@ function readCall(raw: string): GuardInput {
     input = JSON.parse(raw);
   } catch {
     // Whether a worker agent sent it can then only be read off the text.
-    return { kind: 'unreadable', pensmithAgent: /"agent_type"\s*:\s*"pensmith:/.test(raw) };
+    return { kind: 'unreadable', caller: /"agent_type"\s*:\s*"pensmith:/.test(raw) ? 'pensmith' : 'other' };
   }
   return readGuardInput(input);
 }
@@ -101,10 +121,10 @@ async function main(): Promise<never> {
   const call = readCall(raw);
   if (call.kind === 'skip') return finish(0);
   // A call that cannot be read is blocked when it may concern a paper or a worker agent, and left alone otherwise.
-  const unreadable = (): Promise<never> => (call.pensmithAgent || /\.paper/i.test(raw) ? block(UNREADABLE) : finish(0));
+  const unreadable = (): Promise<never> => (call.caller === 'pensmith' || /\.paper/i.test(raw) ? block(UNREADABLE) : finish(0));
   if (call.kind === 'unreadable') return unreadable();
   const place = guardPlace();
-  const verdict = strictest(call.paths.map((p) => decide({ tool: call.tool, pensmithAgent: call.pensmithAgent, ...judged(p, call.tool === 'write' && call.pensmithAgent) }, place)));
+  const verdict = strictest(call.paths.map((p) => decide({ tool: call.tool, caller: call.caller, ...judged(p, call.tool, call.caller) }, place)));
   // Beside a path key that could not be read, a refusal of the path that could still stands. Nothing is approved:
   // the call gets what an unreadable one gets.
   return call.partial && verdict.decision !== 'deny' ? unreadable() : answer(verdict);

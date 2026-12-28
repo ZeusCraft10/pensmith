@@ -260,8 +260,10 @@ the answers about the paper). Go in this order:
 4. Write one JSON object that maps each question's `id` to the user's own
    answer, as text, for every question of the action, to the file the action's
    `answers_file` names, with the Write tool, and then run `submit` with the
-   action's `id`. Claude Code may ask the user's permission before it saves that
-   file: it holds only their own answers.
+   action's `id`. The plugin approves that write, so as a rule there is no
+   question about it. Where something of the user's own brings one (a rule on
+   Write, hooks switched off), Claude Code may ask the user's permission before
+   it saves that file: it holds only their own answers.
 5. If `submit` refuses, it names the questions to ask again: ask those, write
    the whole object again and submit again, and change nothing the user said. A
    refusal that names no question means the object did not hold exactly the
