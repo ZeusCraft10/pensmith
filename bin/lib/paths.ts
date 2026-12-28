@@ -1240,19 +1240,20 @@ export function isWorkOutputName(name: string): boolean {
 }
 
 /**
- * The file's name, when `below` (a path's names under a `.paper` folder) is
- * a file directly in an action's work folder; null for every other path. The
- * folder is one exactly when workFolderNames() gives it: for the token that
- * names it, and for the paper or for the section whose folder it stands in.
- * Exact spelling only.
+ * The file's name and whose work folder it is in (a section's folder name, or
+ * null for the paper's own), when `below` (a path's names under a `.paper`
+ * folder) is a file directly in an action's work folder; null for every other
+ * path. The folder is one exactly when workFolderNames() gives it: for the
+ * token that names it, and for the paper or for the section whose folder it
+ * stands in. Exact spelling only.
  */
-export function workFolderFile(below: readonly string[]): string | null {
+export function workFolderFile(below: readonly string[]): { file: string; sectionFolder: string | null } | null {
   const folder = below.slice(0, -1);
   const token = folder.at(-1);
   if (token === undefined) return null;
   for (const sectionFolder of [null, folder.at(-2) ?? null]) {
     const names = workFolderNames(token, sectionFolder);
-    if (names !== null && names.length === folder.length && names.every((name, i) => name === folder[i])) return below.at(-1)!;
+    if (names !== null && names.length === folder.length && names.every((name, i) => name === folder[i])) return { file: below.at(-1)!, sectionFolder };
   }
   return null;
 }

@@ -32,9 +32,9 @@
 //   - questions for the user (`converse`) are answered as the session relays
 //     the user's words: the recorded call of the main session's write of an
 //     answers file, filled with the action's `answers_file`, goes to the
-//     plugin's guard (it gives no decision, so the user's own permissions
-//     decide), the file is written unless the answer is `deny`, and `submit
-//     <id>` from the same bundle takes it in;
+//     plugin's guard (it approves the write, or refuses it in a paper whose
+//     layout it protects), the file is written unless the answer is `deny`,
+//     and `submit <id>` from the same bundle takes it in;
 //
 // What the skill runs after each action is FOLLOW_UP, and the simulator builds
 // its commands from it. SKILL.md holds the same table, and
@@ -249,9 +249,9 @@ export function playTier1(root: string, { model, answer: pick, say, until, maxSt
       }
       case 'converse': {
         assert.ok(say, `the stream asks the user questions (${action.questions.map((q) => q.id).join(', ')}) and the run has no \`say\` to answer them`);
-        // The session writes the user's own words to the file the action names; the guard gives that write no decision, so it is the user's own permissions that allow or refuse it.
+        // The session writes the user's own words to the file the action names; the guard approves that write, or refuses it in a paper whose layout it protects more widely than the engine.
         const guard = mainWriteDecision(root, action.answers_file);
-        assert.ok(guard === 'none' || guard === 'deny', `the plugin's guard answers the main session's write of ${action.answers_file} with ${guard}: it gives no decision or refuses, and approves nothing`);
+        assert.ok(guard === 'allow' || guard === 'deny', `the plugin's guard answers the main session's write of ${action.answers_file} with ${guard}: it approves the write or refuses it`);
         if (guard === 'deny') {
           steps.push({ action, guard, written: false, submitted: null });
           return { steps, calls, end: 'denied' };
