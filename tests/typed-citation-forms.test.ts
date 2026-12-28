@@ -143,6 +143,21 @@ bothReadings('a citation typed with a character reference is reported once', (en
   assert.deepEqual(rawKeys(v), ['(Smith&nbsp;45)', '&#92;cite{a}', '\\citet&#123;a&#125;']);
 });
 
+bothReadings('a typed work beside a key names a word to put before the year or the page, and typing it clears the row', (env) => {
+  const beside = [
+    { text: `Such islands are rare (see [@${KEY}]; Smith, 2019, Table 3).`, style: 'apa', what: 'year', fixed: `Such islands are rare (see [@${KEY}]; Smith in 2019, Table 3).` },
+    { text: `Such islands are rare (see [@${KEY}]; Smith and Jones 45–46).`, style: 'mla', what: 'page', fixed: `Such islands are rare (see [@${KEY}]; Smith and Jones on 45–46).` },
+  ];
+  for (const r of beside) {
+    const advice = new RegExp(`put a word between the name and the ${r.what}`);
+    assert.match(typedProblems(r.text, r.style).join('\n'), advice, r.text);
+    const v = verifyRows([r.text], r.style, env);
+    assert.match(readFileSync(join(v.root, '.paper', 'sections', '01-intro', 'VERIFICATION.md'), 'utf8'), advice, r.text);
+    assert.deepEqual(typedProblems(r.fixed, r.style), [], r.fixed);
+    assert.deepEqual(rawKeys(verifyRows([r.fixed], r.style, env)), [], r.fixed);
+  }
+});
+
 // ---- write and submit read the paper's style ----
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));

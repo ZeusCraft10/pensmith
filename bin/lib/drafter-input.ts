@@ -25,6 +25,7 @@ import {
   findCitations,
   findFailedFences,
   findRawCitations,
+  bareEscape,
   typedEscape,
   type RawCitation,
   findUnparseableCitations,
@@ -241,7 +242,7 @@ function definitionLine(md: string, from: number): string {
 function notACitation(row: RawCitation): string {
   if (row.inFormula) return '; if it is not a citation, take it out of the formula and put it in backticks';
   const escape = typedEscape(row);
-  if (escape === null) return '';
+  if (escape === null) return row.bare ? `; if it is not a citation, ${bareEscape(row)}` : '';
   const backticks = row.kind === 'latex' ? 'put it in backticks, all on one line' : 'put it in backticks';
   return `; if it is not a citation, ${escape === '`' ? backticks : `write its bracket as ${escape}`}`;
 }

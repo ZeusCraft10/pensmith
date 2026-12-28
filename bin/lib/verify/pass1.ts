@@ -65,6 +65,7 @@ import {
   QUOTE_MARKERS,
   rawCitationsInProse,
   rawCitationsInTypedMath,
+  bareEscape,
   typedEscape,
   volumesInFormulas,
   writtenAsExample,
@@ -528,9 +529,6 @@ const TYPED_WHAT: Readonly<Record<Exclude<RawCitationKind, 'reference'>, string>
 const REFERENCE_REASON = `a reference list typed into the draft, which nothing checks — cite each work it lists as [@key] ${FROM_BIB} ` +
   `and leave it out: pensmith writes the reference list from CITATIONS.bib; ${NOT_A_REFERENCE_LIST}`;
 
-/** How to write an author and year with no bracket that only looks like a citation. */
-const A_WORD_BETWEEN = 'put a word between the name and the year';
-
 /**
  * Why `row`, a citation typed as text, blocks, and how to fix it. The way to
  * write text that only looks like one fits the row: backticks for an
@@ -546,8 +544,7 @@ function rawReason(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork' 
   // Code over a line break is not read as code.
   if (bracket === '`') return typedReason(what, row.kind === 'latex' ? 'put it in backticks, all on one line' : 'put it in backticks');
   if (bracket !== null) return typedReason(what, `write its bracket as ${bracket}`);
-  const escape = row.bare && !row.namesWork ? `write \\, before the year, or ${A_WORD_BETWEEN}` : A_WORD_BETWEEN;
-  return typedReason(what, escape);
+  return typedReason(what, bareEscape(row));
 }
 
 /**
