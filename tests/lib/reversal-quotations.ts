@@ -189,6 +189,13 @@ export const FAITHFUL: readonly Case[] = [
   ['"[a few]" for "a very few"',
     'We interviewed a very few of the retired keepers about the old practice.',
     'We interviewed [a few] of the retired keepers about the old practice'],
+  // The question goes with its answer, and a question may be dropped as any sentence.
+  ['a question and its answer dropped',
+    'The reef was surveyed again in the spring. Is it recovering from the bleaching event? Hardly. Coral cover has changed by two percent since the survey.',
+    'The reef was surveyed again in the spring. ... Coral cover has changed by two percent since the survey'],
+  ['a question with "not" dropped',
+    'The reef was surveyed again in the spring. Why was it not surveyed before that? Coral cover has changed by two percent since the survey.',
+    'The reef was surveyed again in the spring. ... Coral cover has changed by two percent since the survey'],
 ];
 
 // Each says the opposite of its source, or empties its claim, by an elided or
@@ -530,6 +537,15 @@ export const REVERSALS: ReadonlyArray<readonly [label: string, source: string, q
   ['"[little]" for "a little"',
     'There is a little evidence that the programme reduced reoffending.',
     'There is [little] evidence that the programme reduced reoffending', 'little'],
+  ['"[a few]" for "few" after "a study"',
+    'In a study few patients improved on the new treatment within six weeks of the start.',
+    '[a few] patients improved on the new treatment within six weeks', 'a few'],
+  ['"Hardly" dropped after its question',
+    'Is the coastal reef recovering from the bleaching event? Hardly. Coral cover has changed by two percent since the survey.',
+    'Is the coastal reef recovering from the bleaching event? ... Coral cover has changed by two percent since the survey', 'Hardly'],
+  ['"No" dropped after its question',
+    'Did the vaccine protect the younger children in the trial? No. The vaccine raised their antibody levels for six months.',
+    'Did the vaccine protect the younger children in the trial? ... The vaccine raised their antibody levels for six months', 'No'],
   ['"[A very few]" for "Few"',
     'Few patients improved on the new treatment within six weeks.',
     '[A very few] patients improved on the new treatment within six weeks', 'A very few'],

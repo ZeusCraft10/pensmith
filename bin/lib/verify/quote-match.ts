@@ -49,7 +49,8 @@
 //     few", "a little", "not only") may be left out only with its whole
 //     sentence: a sentence end stands between it and the quoted words on both
 //     sides. A semicolon, a comma, a dash or a parenthesis is no sentence end,
-//     nor is a full stop that may be an abbreviation's (`sureEnds`). One
+//     nor is a full stop that may be an abbreviation's (`sureEnds`), nor the
+//     mark of a quoted question, whose answer the word may be. One
 //     exception: a "not only ... but" left out whole, with no other listed
 //     word left out beside it;
 //   - a bracketed insertion or replacement ("[the authors]", "[T]he", "[sic]"),
@@ -395,8 +396,9 @@ interface Listed {
 /**
  * The listed word at `tokens[i]`, or null. Three phrases are kinds of their
  * own: "not only" (and "didn't just"), which is half of a pair and no plain
- * negation, and "a few" (with one word between too: "a very few") and "a
- * little", which say there is some and so the opposite of the word alone.
+ * negation, and "a few" (and "a very few"; the "a" of "in a study few
+ * patients" is another word's) and "a little", which say there is some and so
+ * the opposite of the word alone.
  */
 function listedAt(tokens: readonly Token[], i: number, text: string): Listed | null {
   if (!isReverser(tokens, i, text)) return null;
@@ -409,8 +411,9 @@ function listedAt(tokens: readonly Token[], i: number, text: string): Listed | n
   // Whether only space parts `tokens[j]` from the word before it.
   const spaced = (j: number): boolean => j > 0 && /^\s+$/.test(text.slice(tokens[j - 1]!.end, tokens[j]!.start));
   if ((key === 'few' || key === 'little') && spaced(i)) {
-    const a = tokens[i - 1]!.key === 'a' ? i - 1 : key === 'few' && tokens[i - 2]?.key === 'a' && spaced(i - 1) ? i - 2 : -1;
-    if (a >= 0) return { kind: `a ${key}`, shown: text.slice(tokens[a]!.start, t.end) };
+    const very = key === 'few' && tokens[i - 1]!.key === 'very' && spaced(i - 1);
+    const a = very ? i - 2 : i - 1;
+    if (tokens[a]?.key === 'a') return { kind: `a ${key}`, shown: text.slice(tokens[a]!.start, t.end) };
   }
   return { kind: REVERSERS.get(key) ?? 'negation', shown: reverserText(tokens, i, text) };
 }
@@ -1030,9 +1033,11 @@ function elidedListed(src: QuoteSource, prevLast: number, first: number): Listed
   const only = found[0]!.t;
   if (found.length === 1 && isNotOnly(tokens, only) && tokens.slice(only + 2, first).some((tok) => tok.key === 'but')) return [];
   const ends = sureEnds(src);
-  const endBetween = (from: number, to: number): boolean => (ends[upperBound(ends, from - 1)] ?? Infinity) < to;
+  const endsBetween = (from: number, to: number): number[] => ends.slice(upperBound(ends, from - 1), upperBound(ends, to - 1));
+  // A quoted question's mark does not part it from its answer: "Is it recovering? Hardly. Cover has changed".
   return found
-    .filter(({ t }) => !(endBetween(tokens[prevLast]!.end, tokens[t]!.start) && endBetween(tokens[t]!.end, tokens[first]!.start)))
+    .filter(({ t }) => !(endsBetween(tokens[prevLast]!.end, tokens[t]!.start).some((at) => src.text[at] !== '?') &&
+      endsBetween(tokens[t]!.end, tokens[first]!.start).length > 0))
     .map((f) => f.word);
 }
 
