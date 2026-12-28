@@ -112,7 +112,7 @@ export function citationIn(text: string, style?: string): string | null {
   if (cites.length > 0) return `holds the citation ${cites[0]!.raw}`;
   const raw = findRawCitations(text, cites, opts)[0];
   if (raw) {
-    const way = wayToClear(text, opts) ?? (typedEscape(raw) === null ? escapeAdvice(raw) : null);
+    const way = wayToClear(text, opts);
     return `reads as a citation (${raw.kind}: ${raw.raw})${way === null ? '' : `; if it is not a citation, ${way}`}`;
   }
   const broken = findUnparseableCitations(text, cites)[0];
@@ -122,25 +122,42 @@ export function citationIn(text: string, style?: string): string | null {
 
 /**
  * How to write `text`, a heading that reads as a typed citation, so that it
- * holds none, in words, or null where no escaped bracket or caret does that.
+ * holds none, in words, or null where that cannot be said: each escaped
+ * bracket or caret, and the way out of a raised number that has neither.
  */
 function wayToClear(text: string, opts: { style?: string }): string | null {
-  const escapes = new Set<string>();
-  let escaped = text;
-  // A heading holds few brackets: each round escapes one.
+  const brackets = new Set<string>();
+  let caret = false;
+  let raised: string | null = null;
+  let rest = text;
+  // A heading holds few markers: each round clears one.
   for (let round = 0; round < 10; round += 1) {
-    const cites = citationsInFragment(escaped);
-    if (cites.length > 0 || findUnparseableCitations(escaped, cites).length > 0) return null;
-    const row = findRawCitations(escaped, cites, opts)[0];
+    const cites = citationsInFragment(rest);
+    if (cites.length > 0 || findUnparseableCitations(rest, cites).length > 0) return null;
+    const row = findRawCitations(rest, cites, opts)[0];
     if (row === undefined) {
-      const named = [...escapes].map((e) => `\`${e}\``).join(' or ');
-      return `write its ${escapes.has('\\^') ? 'first caret' : 'bracket'} as ${named}`;
+      const ways: string[] = [];
+      const its: string[] = [];
+      if (brackets.size > 0) its.push(`its bracket as ${[...brackets].map((e) => `\`${e}\``).join(' or ')}`);
+      if (caret) its.push('its first caret as `\\^`');
+      if (its.length > 0) ways.push(`write ${its.join(' and ')}`);
+      if (raised !== null) ways.push(raised);
+      return ways.length === 0 ? null : ways.join(' and ');
     }
     const escape = typedEscape(row);
-    if (escape === null || escape === '`') return null;
+    if (escape === '`') return null;
+    if (escape === null) {
+      // Superscript digits or a tag: there is nothing to escape, so the number
+      // is set aside to find what else the heading holds.
+      raised = escapeAdvice(row);
+      if (raised === null) return null;
+      rest = `${rest.slice(0, row.start)}${rest.slice(row.end)}`;
+      continue;
+    }
     const at = row.start + row.raw.indexOf(escape[1]!);
-    escaped = `${escaped.slice(0, at)}\\${escaped.slice(at)}`;
-    escapes.add(escape);
+    rest = `${rest.slice(0, at)}\\${rest.slice(at)}`;
+    if (escape === '\\^') caret = true;
+    else brackets.add(escape);
   }
   return null;
 }

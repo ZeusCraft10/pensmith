@@ -320,3 +320,16 @@ test('a number only Pandoc prints raised is read from its text', needsTool('pand
   const other = verifyRows(rows, 'apa', {});
   assert.deepEqual(rawKeys(other), [], other.out);
 });
+
+// A title with two kinds of marker: each is named by its own escape, and a
+// raised number that has none by the formula it is written as.
+test('`outline` names every way out of a title with two kinds of marker', () => {
+  const both = outlined('Results (2) and trials^3^', 'ieee');
+  assert.equal(both.status, 2, both.out);
+  assert.match(both.out, /write its bracket as `\\\(` and its first caret as `\\\^`/);
+  assert.equal(outlined('Results \\(2) and trials\\^3^', 'ieee').status, 0);
+  const raised = outlined('Results (2) and trials²', 'ieee');
+  assert.equal(raised.status, 2, raised.out);
+  assert.match(raised.out, /write its bracket as `\\\(` and write the number as an exponent in a formula/);
+  assert.equal(outlined('Results \\(2) and trials $x^{2}$', 'ieee').status, 0);
+});
