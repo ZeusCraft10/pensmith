@@ -16,10 +16,16 @@ import { verifySection, VISIBLE_ISLANDS_BIB, WROCHNA_NOTE_BIB } from './lib/veri
 const REFUSED = [
   // A bracket inside a word keeps its letters, so "recommend[ed]" is not "recommends".
   'a changed tense',
+  // A set-off aside that opens as no clause of its own.
+  '"few expected" dropped',
+  '"with little fanfare" dropped',
   '"a few" dropped from the clause',
   '"with little delay" dropped',
   'a lead bracket after "failed" with no comma',
   '"but failed" clause with no comma',
+  '"with few exceptions" dropped',
+  '"in no small part" dropped',
+  '"results not shown" dropped',
 ];
 
 test('a quotation reversed by an elided or bracketed word is not found, and the reason names the word', () => {
@@ -27,6 +33,24 @@ test('a quotation reversed by an elided or bracketed word is not found, and the 
     const r = matchQuote(quote, source);
     assert.equal(r.found, false, label);
     assert.ok(r.reason.includes(`"${word}`), `${label}: ${r.reason}`);
+  }
+});
+
+test('a refused quotation is found once it is typed as the reason says', () => {
+  const refused = REVERSALS.map(([label, source, quote]) => ({ label, source, quote }))
+    .concat(FAITHFUL.filter(([label]) => REFUSED.includes(label)).map(([label, source, quote]) => ({ label, source, quote })));
+  for (const { label, source, quote } of refused) {
+    const { reason } = matchQuote(quote, source);
+    const whole = /type "([^"]+)" whole, or paraphrase/.exec(reason);
+    if (whole && !/\.\.\.|\[/.test(quote)) {
+      // The reason names the whole word: the quotation as typed, with that word.
+      const retyped = quote.replace(/^\S+/, whole[1]!);
+      assert.equal(matchQuote(retyped, source).found, true, `${label}: ${retyped}`);
+    } else {
+      assert.match(reason, /type the passage whole, without the ellipsis or the bracket, or paraphrase/, label);
+      // The passage whole, without its full stop.
+      assert.equal(matchQuote(source.replace(/\.$/, ''), source).found, true, label);
+    }
   }
 });
 

@@ -96,6 +96,15 @@ export const FAITHFUL: readonly Case[] = [
   ['"with little delay" dropped', 'The crew repaired the line with little delay and restored the service.', 'The crew repaired the line ... and restored the service.'],
   ['a lead bracket after "failed" with no comma', 'When the levy failed the farmers organised a march on the capital.', '[Local] farmers organised a march on the capital.'],
   ['"but failed" clause with no comma', 'The bill passed the lower house but failed in the upper house and was withdrawn.', 'The bill passed the lower house ... and was withdrawn.'],
+  // Clauses of their own that hold a watched word.
+  ['"having failed" clause dropped', 'The second company, having failed to raise the capital, withdrew from the tender.', 'The second company ... withdrew from the tender.'],
+  ['"when hardly anyone" dropped', 'The museum, when hardly anyone visited it, kept its doors open on weekdays.', 'The museum ... kept its doors open on weekdays.'],
+  ['"who had few" dropped', 'The settlers, who had few tools and no draught animals, cleared the slope by hand.', 'The settlers ... cleared the slope by hand.'],
+  ['a semicolon clause dropped', 'Rainfall rose in April; few stations recorded a dry week; the rivers stayed high into June.', 'Rainfall rose in April ... the rivers stayed high into June.'],
+  // Asides with a watched word that open as no clause of their own.
+  ['"with few exceptions" dropped', 'The parishes, with few exceptions, kept their registers in Latin.', 'The parishes ... kept their registers in Latin.'],
+  ['"in no small part" dropped', 'The revival was, in no small part, the work of two booksellers.', 'The revival was ... the work of two booksellers.'],
+  ['"results not shown" dropped', 'A second assay (results not shown) gave the same ordering of the strains.', 'A second assay ... gave the same ordering of the strains.'],
 ];
 
 // Each says the opposite of its source, or empties its claim, by an elided or
@@ -135,4 +144,45 @@ export const REVERSALS: ReadonlyArray<readonly [label: string, source: string, q
   ['a start after "non-"', 'We found non-significant differences between the two groups.', 'significant differences between the two groups', 'non-significant'],
   ['a start after "un-"', 'The committee reported un-met demand for places in every district.', 'met demand for places in every district', 'un-met'],
   ['an ellipsis before a part after "non-"', 'The panel concluded that non-significant differences were found between sites.', 'The panel concluded ... significant differences were found between sites', 'non'],
+  // The word is the quoted clause's own predicate, with an aside on either side.
+  ['"has failed" between two asides',
+    'The ministry, by its own account, has failed, year after year, to meet the target for rural clinics.',
+    'The ministry ... meet the target for rural clinics', 'failed'],
+  ['"were unable" between two asides',
+    'The authors, however, were unable, despite repeated attempts, to reproduce the effect in mice.',
+    'The authors ... reproduce the effect in mice', 'unable'],
+  ['"are unlikely" between two asides',
+    'Such measures, the report finds, are unlikely, on their own, to lower rents in the capital.',
+    'Such measures ... lower rents in the capital', 'unlikely'],
+  ['"having failed" before "to" beyond an aside',
+    'The team, and having failed, despite two grants, to reproduce the effect, moved to other work.',
+    'The team ... reproduce the effect', 'failed'],
+  ['"few" as the subject before an aside',
+    'The trials, taken together, show that few, on any reading, met the standard for quality.',
+    'The trials ... met the standard for quality', 'few'],
+  // A set-off adverbial of the quoted clause.
+  ['"in few cases" set off', 'The treatment was, in few cases, effective against the strain.', 'The treatment was ... effective against the strain', 'few'],
+  ['"only rarely and in mild cases" set off', 'These drugs are, only rarely and in mild cases, effective against resistant strains.', 'These drugs are ... effective against resistant strains', 'rarely'],
+  ['"for few if any" set off', 'The regimen proved, for few if any patients, tolerable over a year.', 'The regimen proved ... tolerable over a year', 'few'],
+  ['"hardly at all" set off', 'The subsidy, hardly at all, changed planting decisions in the region.', 'The subsidy ... changed planting decisions in the region', 'hardly'],
+  ['"though only in few cases" set off', 'The treatment was, though only in few cases, effective against the strain.', 'The treatment was ... effective against the strain', 'few'],
+  ['"rarely worked" set off', 'These drugs, in practice, rarely worked, according to the staff, against resistant strains.', 'These drugs ... against resistant strains', 'rarely'],
+  // A word a PDF breaks over two lines.
+  ['"fai-/led to" elided', 'The new treatment fai-\nled to reduce mortality in older patients.', 'The new treatment ... reduce mortality in older patients', 'failed'],
+  ['"[did]" for "fai-/led to"', 'The new treatment fai-\nled to reduce mortality in older patients.', 'The new treatment [did] reduce mortality in older patients', 'failed'],
+  ['"un-/able to" elided', 'The patients were un-\nable to reproduce the effect at home.', 'The patients were ... reproduce the effect at home', 'unable'],
+  ['"unlike-/ly" elided', 'The new plan is unlike-\nly to lower rents in the capital.', 'The new plan is ... lower rents in the capital', 'unlikely'],
+  ['"rare-/ly" elided', 'These drugs are rare-\nly effective against resistant strains.', 'These drugs are ... effective against resistant strains', 'rarely'],
+  ['"with-/out" elided', 'The team worked with-\nout any support from the ministry.', 'The team worked ... any support from the ministry', 'without'],
+  // A negation softened.
+  ['"[rarely]" for "never"', 'The courts never overturn such findings on appeal.', 'The courts [rarely] overturn such findings on appeal', 'rarely'],
+  ['"[rarely]" at the edge for "not"', 'Not all lattice points are visible from the origin.', '[Few] lattice points are visible from the origin', 'Few'],
+  ['"... [seldom]" for "never"', 'The method, in our experience, never converges on the harder benchmarks.', 'The method ... [seldom] converges on the harder benchmarks', 'seldom'],
+  // A start after a prefix joined by an en dash.
+  ['a start after "non" and an en dash', 'We found non\u2013significant differences between the two groups.', 'significant differences between the two groups', 'non\u2013significant'],
+  // A "not" aside that does negate the quoted clause.
+  ['"not once" set off', 'The treatment was, not once, effective against the strain.', 'The treatment was ... effective against the strain', 'not'],
+  ['"not at all" set off', 'The treatment worked, not at all, in the older patients.', 'The treatment worked ... in the older patients', 'not'],
+  ['"not in adults" set off', 'The treatment is, not in adults, effective against the strain.', 'The treatment is ... effective against the strain', 'not'],
+  ['"not generally" set off', 'These drugs are, not generally, effective against resistant strains.', 'These drugs are ... effective against resistant strains', 'not'],
 ];
