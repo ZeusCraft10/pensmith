@@ -4065,9 +4065,14 @@ const PERSON = String.raw`(?:${PART_INITIALS}\s*)?${PART_SURNAME}(?:,?\s+(?:Jr|S
 const OTHERS = String.raw`(?:,?\s+et\s+al\.?|,?\s+and\s+(?:colleagues|others|co-?authors)(?!\p{L}))`;
 const PEOPLE = String.raw`${PERSON}(?:(?:,\s*|,?\s+(?:and|&)\s+)${PERSON}){0,12}(?:${OTHERS})?`;
 
+// The letters that tell one year's works apart (`2020a, b, c`).
+const YEAR_LETTERS = String.raw`[a-z](?:,\s*[a-z](?![\p{L}\p{N}]))*`;
+// `n.d.`, maybe lettered (`n.d.-a`).
+const NO_DATE = String.raw`n\.\s?d\.(?:-[a-z](?![\p{L}\p{N}]))?`;
+
 // A year, maybe with its first printing's (`1900/1953`), a range or letters
 // (`2020a, b`), and several of them.
-const ONE_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?(?:\s*[-–—]\s*(?:\d{4}|\d\d))?(?:[a-z](?:,\s*[a-z](?![\p{L}\p{N}]))*)?(?![\p{L}\p{N}])|n\.\s?d\.(?:-[a-z])?|in\s+press|forthcoming)`;
+const ONE_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?(?:\s*[-–—]\s*(?:\d{4}|\d\d))?(?:${YEAR_LETTERS})?(?![\p{L}\p{N}])|${NO_DATE}|in\s+press|forthcoming)`;
 const PART_YEARS = String.raw`${ONE_YEAR}(?:,\s*${ONE_YEAR})*`;
 
 // What only a citation puts after its year: a locator with its value, a page
@@ -4089,7 +4094,7 @@ const LATER_LEAD = /(?:,|—|–| -)\s*(?=(?:see|but see|citing|cf\.|as (?:cited
 // A body that signs its own work: words with one that says it is a body.
 const BODY_WORD = String.raw`\p{Lu}[\p{L}\p{M}'’.-]*`;
 const BODY_PART = new RegExp(
-  String.raw`^(?:[Tt]he )?(?<body>${BODY_WORD}(?:(?: (?:of|for|the|on|and|&|in)){0,3} ${BODY_WORD}){1,9})(?: ?(?:\[\p{Lu}{2,12}\]|\(\p{Lu}{2,12}\)))?(?:,\s*|\s+)(?:(?:19|20)\d\d(?:\s*/\s*\d{4})?[a-z]?(?![\p{L}\p{N}])|n\.\s?d\.|in\s+press|forthcoming)${PART_END}`,
+  String.raw`^(?:[Tt]he )?(?<body>${BODY_WORD}(?:(?: (?:of|for|the|on|and|&|in)){0,3} ${BODY_WORD}){1,9})(?: ?(?:\[\p{Lu}{2,12}\]|\(\p{Lu}{2,12}\)))?(?:,\s*|\s+)(?:(?:19|20)\d\d(?:\s*/\s*\d{4})?(?:${YEAR_LETTERS})?(?![\p{L}\p{N}])|${NO_DATE}|in\s+press|forthcoming)${PART_END}`,
   'u',
 );
 // An event, a text or a place that a year dates, which a body's word may stand in.
@@ -4268,7 +4273,7 @@ function typedBrackets(
 // a page, and a locator or a remark as a bracket's part takes them. Single
 // years only: a range there is far more often a lifespan or a period
 // (`Darwin (1809–1882)`, `Weimar Republic (1919–1933)`) than a citation.
-const NARRATIVE_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?[a-z]?(?![\p{L}\p{N}])(?:(?<=\d[a-z]),\s*[a-z](?![\p{L}\p{N}]))*|n\.\s?d\.|in\s+press|forthcoming)`;
+const NARRATIVE_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?(?:${YEAR_LETTERS})?(?![\p{L}\p{N}])|${NO_DATE}|in\s+press|forthcoming)`;
 const NARRATIVE_WORK = String.raw`${NARRATIVE_YEAR}(?:,\s*${NARRATIVE_YEAR})*${PAGES}(?:\s*,\s*(?:${PART_LOCATOR}|${PART_REMARK})[^();]{0,60})?`;
 
 // Two years on end with a slash are a season or a school year (`2019/2020`),

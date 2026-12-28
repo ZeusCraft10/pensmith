@@ -720,5 +720,14 @@
   {"text": "As Smith (2019, fol. 3) shows, islands are rare.", "want": "block", "form": "a locator spelled out after a year"},
   {"text": "The plan was agreed there (Lyon, 2015, book 3 of the minutes).", "want": "pass", "form": "ordinary"},
   {"text": "The hall was rebuilt (Bristol, 1884, page by page).", "want": "pass", "form": "ordinary"},
-  {"text": "The records are bound (Leeds, 1901, part 2 was lost).", "want": "pass", "form": "ordinary"}
+  {"text": "The records are bound (Leeds, 1901, part 2 was lost).", "want": "pass", "form": "ordinary"},
+  {"text": "As Smith (2020a, b, c) shows, islands are rare.", "want": "block", "form": "lettered years and undated letters"},
+  {"text": "As Smith (2020a, b, c, d) shows, islands are rare.", "want": "block", "form": "lettered years and undated letters"},
+  {"text": "Such islands are rare (World Health Organization, 2020a, b).", "want": "block", "form": "lettered years and undated letters"},
+  {"text": "Such islands are rare (World Health Organization, 2020a, b, c).", "want": "block", "form": "lettered years and undated letters"},
+  {"text": "Such islands are rare (Smith, 2020a, b, c).", "want": "block", "form": "lettered years and undated letters"},
+  {"text": "Such islands are rare (Smith, n.d.-a).", "want": "block", "form": "lettered years and undated letters"},
+  {"text": "Such islands are rare (World Health Organization, n.d.-b).", "want": "block", "form": "lettered years and undated letters"},
+  {"text": "As Smith (n.d.-a) shows, islands are rare.", "want": "block", "form": "lettered years and undated letters"},
+  {"text": "As Smith (n.d.-a, n.d.-b) shows, islands are rare.", "want": "block", "form": "lettered years and undated letters"}
 ]
