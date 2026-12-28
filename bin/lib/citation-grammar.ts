@@ -3998,9 +3998,10 @@ const ADDRESS_WITH_DOI = String.raw`(?:${SCHEME}[^\s\/]{1,253}|${BEFORE_HOST}(?:
 // backslash or the brace it names, and a brace may open the next line.
 const TEX_BACKSLASH = String.raw`(?:\\+|&(?:#0{0,6}92|#[xX]0{0,6}5[cC]|bsol);)`;
 const TEX_BRACE = String.raw`(?:\{|&(?:#0{0,6}123|#[xX]0{0,6}7[bB]|lbrace|lcub);)`;
+const TEX_CLOSE = String.raw`&(?:#0{0,6}125|#[xX]0{0,6}7[dD]|rbrace|rcub);`;
 const TEX_COMMANDS_THAT_CITE = String.raw`(?:[Cc]ite(?:p|t|s|author|year|yearpar|alt|alp)?|(?:[Pp]aren|[Tt]ext|[Aa]uto|[Ff]oot|[Ss]uper|[Ss]mart)cites?|[Ff](?:oot(?:full)?|ull)cite)`;
 const LATEX_CITATION = new RegExp(
-  String.raw`(?<!\\)${TEX_BACKSLASH}${TEX_COMMANDS_THAT_CITE}\*?(?:[ \t]*\[[^[\]\n]{0,100}\]){0,2}[ \t]*(?:\r?\n[ \t]*)?${TEX_BRACE}[^{}\n]{0,200}\}?`,
+  String.raw`(?<!\\)${TEX_BACKSLASH}${TEX_COMMANDS_THAT_CITE}\*?(?:[ \t]*\[[^[\]\n]{0,100}\]){0,2}[ \t]*(?:\r?\n[ \t]*)?${TEX_BRACE}(?:(?!${TEX_CLOSE})[^{}\n]){0,200}(?:\}|${TEX_CLOSE})?`,
   'gu',
 );
 

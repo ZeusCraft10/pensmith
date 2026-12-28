@@ -137,9 +137,10 @@ bothReadings('verify passes each row once the escape its reason names is typed',
 });
 
 bothReadings('a citation typed with a character reference is reported once', (env) => {
-  const v = verifyRows(['Such islands are rare (Smith&nbsp;45).', 'They stay rare as &#92;cite{a} shows.'], 'mla', env);
+  const typed = ['Such islands are rare (Smith&nbsp;45).', 'They stay rare as &#92;cite{a} shows.', 'So does \\citet&#123;a&#125; here.'];
+  const v = verifyRows(typed, 'mla', env);
   assert.equal(v.status, 2, v.out);
-  assert.deepEqual(rawKeys(v), ['(Smith&nbsp;45)', '&#92;cite{a}']);
+  assert.deepEqual(rawKeys(v), ['(Smith&nbsp;45)', '&#92;cite{a}', '\\citet&#123;a&#125;']);
 });
 
 // ---- write and submit read the paper's style ----
