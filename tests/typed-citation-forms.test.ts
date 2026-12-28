@@ -1,0 +1,177 @@
+// tests/typed-citation-forms.test.ts — which forms of a citation typed as text
+// block, and which ordinary prose passes.
+//
+// The corpus is tests/fixtures/typed-citation-forms.json: each row is a
+// sentence, the verdict wanted and, where the style decides, the paper's
+// citation style. Every row is read by the drafter's check (draftProblems,
+// which `write` and `submit` use), and the whole corpus by the real `pensmith
+// verify`, with Pandoc off PATH and, where it is installed, on it: one reader,
+// one verdict. Every escape a reason names is typed and clears its row.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { findRawCitations, rawCitationsInProse, typedEscape } from '../bin/lib/citation-grammar.js';
+import { draftProblems } from '../bin/lib/drafter-input.js';
+import { readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
+import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
+import { cpuMs } from './lib/cpu-ms.js';
+import { inBothReadings, needsTool } from './lib/export-fixture.js';
+import { mapPool } from './lib/map-pool.js';
+import { asAgent, nextAction } from './lib/next-action.js';
+import { newPaper } from './lib/planned-paper.js';
+import { rawKeys, verifyWritten, VISIBLE_ISLANDS_BIB, writtenSection, type VerifiedSection } from './lib/verify-cli.js';
+import { answer, printed } from './lib/worker-answer.js';
+
+interface Row {
+  text: string;
+  want: 'block' | 'pass';
+  form: string;
+  /** The paper's citation style; `apa` where the row names none. */
+  style?: string;
+}
+
+const ROWS = JSON.parse(readFileSync(new URL('./fixtures/typed-citation-forms.json', import.meta.url), 'utf8')) as Row[];
+const KEY = 'islands';
+const styleOf = (r: Row): string => r.style ?? 'apa';
+const draftOf = (texts: readonly string[]): string =>
+  `# Introduction\n\nVisible islands exist [@${KEY}].\n\n${texts.join('\n\n# Next\n\n')}\n`;
+const typedProblems = (text: string, style: string): string[] =>
+  draftProblems({ draft: draftOf([text]), gaps: [] }, [KEY], style).filter((p) => /citation as text|reference list/.test(p));
+
+test('the corpus holds at least 300 rows of ordinary prose beside the typed forms', () => {
+  assert.ok(ROWS.filter((r) => r.want === 'pass').length >= 300);
+  assert.ok(ROWS.filter((r) => r.want === 'block').length >= 100);
+});
+
+test('every row of the corpus reads as wanted in the drafter’s check', () => {
+  const wrong = ROWS.filter((r) => (typedProblems(r.text, styleOf(r)).length > 0) !== (r.want === 'block'));
+  assert.deepEqual(wrong.map((r) => `${r.want} (${styleOf(r)}) ${r.text}`), []);
+});
+
+test('every row reads the same from the draft and from the text Pandoc prints', needsTool('pandoc'), async () => {
+  const differ: string[] = [];
+  await mapPool(ROWS, 8, async (r) => {
+    const reading = await readWithPandoc(r.text);
+    assert.equal(reading.status, 'read');
+    const style = { style: styleOf(r) };
+    const inProse = reading.status === 'read' && rawCitationsInProse(reading.prose, undefined, undefined, style).length > 0;
+    const inDraft = findRawCitations(r.text, undefined, style).length > 0;
+    // Pandoc prints an escaped bracket bare; Pass 1 reads the escape in the draft.
+    if (inProse !== inDraft && !r.text.includes('\\')) differ.push(`draft ${inDraft}: ${r.text}`);
+  });
+  assert.deepEqual(differ, []);
+});
+
+/** `pensmith verify 1` on a section holding `texts`, in a paper with the citation style `style`. */
+function verifyRows(texts: readonly string[], style: string, env: Record<string, string>): VerifiedSection {
+  const section = writtenSection(draftOf(texts), VISIBLE_ISLANDS_BIB(KEY));
+  writeFileSync(join(section.root, '.paper', 'config.toml'), `[project]\ncitation_style = "${style}"\n`);
+  return verifyWritten(section, env);
+}
+
+const STYLES = [...new Set(ROWS.map(styleOf))];
+const bothReadings = inBothReadings(needsTool('pandoc'));
+
+bothReadings('verify blocks every row the corpus says blocks, under its style', (env) => {
+  for (const style of STYLES) {
+    const rows = ROWS.filter((r) => r.want === 'block' && styleOf(r) === style);
+    if (rows.length === 0) continue;
+    const v = verifyRows(rows.map((r) => r.text), style, env);
+    assert.equal(v.status, 2, v.out);
+    const found = rawKeys(v);
+    assert.deepEqual(rows.filter((r) => !found.some((key) => r.text.replace(/\s+/g, ' ').includes(key))).map((r) => r.text), [], style);
+  }
+});
+
+bothReadings('verify passes every row the corpus says passes, under its style', (env) => {
+  for (const style of STYLES) {
+    const rows = ROWS.filter((r) => r.want === 'pass' && styleOf(r) === style);
+    if (rows.length === 0) continue;
+    const v = verifyRows(rows.map((r) => r.text), style, env);
+    assert.deepEqual(rawKeys(v), [], `${style}: ${v.out}`);
+  }
+});
+
+/** `text` with the escape its reason names typed for each citation read as text in it. */
+function escaped(text: string, style: string): string {
+  let out = text;
+  for (let round = 0; round < 6; round += 1) {
+    const [row] = findRawCitations(out, undefined, { style });
+    if (row === undefined) return out;
+    const escape = typedEscape(row);
+    if (escape === null) return out;
+    const at = escape === '`' ? row.start : out.indexOf(escape.slice(1), row.start);
+    out = escape === '`'
+      ? `${out.slice(0, row.start)}\`${out.slice(row.start, row.end)}\`${out.slice(row.end)}`
+      : `${out.slice(0, at)}\\${out.slice(at)}`;
+  }
+  return out;
+}
+
+/** The rows whose reason names a bracket or backticks: a reference list and a name with no bracket have escapes of their own. */
+const ESCAPABLE = ROWS.filter((r) => r.want === 'block' && findRawCitations(r.text, undefined, { style: styleOf(r) })
+  .every((row) => typedEscape(row) !== null));
+
+test('the drafter’s reason names an escape, and typing it clears the row', () => {
+  assert.ok(ESCAPABLE.length >= 100, String(ESCAPABLE.length));
+  for (const r of ESCAPABLE) {
+    const reason = typedProblems(r.text, styleOf(r)).join('\n');
+    assert.match(reason, /write its bracket as \\[([]|put it in backticks/, r.text);
+    const fixed = escaped(r.text, styleOf(r));
+    assert.deepEqual(typedProblems(fixed, styleOf(r)), [], fixed);
+  }
+});
+
+bothReadings('verify passes each row once the escape its reason names is typed', (env) => {
+  for (const style of STYLES) {
+    const texts = ESCAPABLE.filter((r) => styleOf(r) === style).map((r) => escaped(r.text, style));
+    if (texts.length === 0) continue;
+    const v = verifyRows(texts, style, env);
+    assert.deepEqual(rawKeys(v), [], `${style}: ${v.out}`);
+  }
+});
+
+// ---- write and submit read the paper's style ----
+
+const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
+const cli = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
+const PAGE_FORM = 'Array programming is common ground [@{key}]. It is widely taught (Smith 45).\n';
+const mlaPaper = async (): Promise<string> => {
+  const root = await newPaper();
+  writeFileSync(join(root, '.paper', 'config.toml'), '[project]\ncitation_style = "mla"\n');
+  return root;
+};
+
+test('`write 1` in a terminal refuses an author-page citation in an MLA paper', async () => {
+  const root = await mlaPaper();
+  const drafts = [{ draft: PAGE_FORM, gaps: [] }, { draft: PAGE_FORM, gaps: [] }];
+  const r = cli(root, ['write', '1'], { PENSMITH_TEST_DRAFTS: JSON.stringify(drafts) });
+  assert.notEqual(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout + r.stderr, /Smith 45/);
+});
+
+test('`submit` refuses an author-page citation in an MLA paper, and takes it under APA', async () => {
+  const next = nextAction(cli, { movedLine: true });
+  const submitted = async (root: string): Promise<Record<string, unknown>> => {
+    const action = asAgent(next(root, [], INSIDE_CLAUDE_CODE));
+    answer(action, { draft: PAGE_FORM.replace('{key}', 'numpy-braced'), gaps: [] });
+    return printed(cli(root, ['submit', action.id], INSIDE_CLAUDE_CODE));
+  };
+  const refused = await submitted(await mlaPaper());
+  assert.deepEqual([refused['accepted'], refused['problems']], [false, 1], JSON.stringify(refused));
+  const apa = await submitted(await newPaper());
+  assert.equal(apa['accepted'], true, JSON.stringify(apa));
+});
+
+// ---- speed ----
+
+test('a long draft full of brackets, and long runs of one character, are read in linear time', () => {
+  const long = 'A sentence about (the harbour in Lyon, rebuilt after 1850) and [a note on Table 3] here.\n\n'.repeat(2300);
+  for (const draft of [long, `a ${'('.repeat(100_000)}`, `a ${'['.repeat(100_000)}`, `(${'Aa '.repeat(60_000)})`, `(${'Aa, '.repeat(60_000)}2019)`, `\\cite${'['.repeat(100_000)}`]) {
+    const ms = cpuMs(() => findRawCitations(draft, undefined, { style: 'mla' }));
+    assert.ok(ms < 6000, `${draft.slice(0, 20)}: ${ms}ms`);
+  }
+});

@@ -25,6 +25,8 @@ import {
   findCitations,
   findFailedFences,
   findRawCitations,
+  typedEscape,
+  type RawCitation,
   findUnparseableCitations,
   lineAt,
   linkDestinations,
@@ -235,8 +237,15 @@ function definitionLine(md: string, from: number): string {
   return `line ${lineAt(md, from)}, "${text.slice(0, QUOTED)}"`;
 }
 
+/** How to write `row`, which the verifier reads as a citation typed as text, when it is none. */
+function notACitation(row: RawCitation): string {
+  const escape = typedEscape(row);
+  if (escape === null) return '';
+  return `; if it is not a citation, ${escape === '`' ? 'put it in backticks' : `write its bracket as ${escape}`}`;
+}
+
 /** Every reason `d` cannot be saved as the section's draft; empty when it can. */
-export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): string[] {
+export function draftProblems(d: SectionDraft, sourceKeys: readonly string[], style?: string): string[] {
   if (d.draft.trim().length === 0) return ['the draft is empty'];
   const problems: string[] = [];
   const cites = findCitations(d.draft);
@@ -258,11 +267,11 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
         'cite each source as [@citekey] where it supports a claim',
     );
   }
-  const raw = findRawCitations(d.draft, cites);
+  const raw = findRawCitations(d.draft, cites, { ...(style === undefined ? {} : { style }) });
   for (const r of raw) {
     problems.push(r.kind === 'reference'
       ? `it types a reference list, "${r.raw.slice(0, QUOTED)}"; leave it out (the reference list is written from the sources) and cite each source as [@citekey] where it supports a claim; ${NOT_A_REFERENCE_LIST}`
-      : `it writes a citation as text, "${r.raw.slice(0, QUOTED)}"; cite a source as [@citekey], or leave the claim out and list it in gaps`);
+      : `it writes a citation as text, "${r.raw.slice(0, QUOTED)}"; cite a source as [@citekey], or leave the claim out and list it in gaps${notACitation(r)}`);
   }
   // A link to a DOI, arXiv or PubMed page is reported once, as the citation written as text above.
   for (const l of webLinks(d.draft)) {

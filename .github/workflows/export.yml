@@ -71,6 +71,7 @@ jobs:
           tests/export-sandbox.test.ts
           tests/tex-math-names.test.ts
           tests/journey.test.ts
+          tests/typed-citation-forms.test.ts
           tests/typed-latex-citations.test.ts
           tests/typed-citation-text.test.ts
           tests/typed-reference-false-blocks.test.ts

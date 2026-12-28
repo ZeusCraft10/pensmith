@@ -82,3 +82,23 @@ export function resolveCitationStyle(paperRoot: string): ResolvedStyle {
     ...(warnings.length > 0 ? { warning: `${warnings.join(' ')} Using '${preset}', the discipline default.` } : {}),
   };
 }
+
+/**
+ * The paper's style for the checks that read it as they read a draft (an
+ * author-page citation blocks under `mla`), which refuse nothing over it: a
+ * config.toml that cannot be read gives the intake's style or the
+ * discipline's, and undefined when none can be read. The export reads the
+ * style by resolveCitationStyle, which refuses such a file.
+ */
+export function styleForChecks(paperRoot: string): string | undefined {
+  try {
+    return resolveCitationStyle(paperRoot).style;
+  } catch {
+    try {
+      const stored = readIntake(paperRoot);
+      return normalizeStyleName(stored?.citation_style ?? '') ?? resolveStyleName(stored?.discipline ?? 'other');
+    } catch {
+      return undefined;
+    }
+  }
+}
