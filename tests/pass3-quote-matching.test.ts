@@ -134,9 +134,10 @@ test('an ellipsis may not leave out a negation with only a word or two around it
   // "did ... reduce" for "did not reduce" reverses the source.
   assert.equal(verdict('Across all twelve cohorts, the treatment did ... reduce mortality in patients over 65 years of age', SOURCE), 'NOT_FOUND');
   assert.equal(verdict('The effect on younger patients was small but consistent, and ... serious adverse events were reported', SOURCE), 'NOT_FOUND');
-  // A clause that happens to hold a negation may be left out.
+  // Nor may a clause of the quoted sentence take its negation with it: which
+  // clause restricts the claim cannot be read from the punctuation.
   const clause = 'The vaccine, which was not tested in children under five at any of the sites, proved safe for adults.';
-  assert.equal(verdict('The vaccine ... proved safe for adults', clause), 'OK');
+  assert.equal(verdict('The vaccine ... proved safe for adults', clause), 'NOT_FOUND');
 });
 
 test('an ellipsis between longer parts may leave out a sentence, but not a whole page', () => {
@@ -306,10 +307,10 @@ test('a bracketed negation, or an ellipsis that leaves out a negation in a quote
   assert.equal(verdict('It is ... effective in adults', 'It is not, in our view, effective in adults.'), 'NOT_FOUND');
   assert.equal(verdict('The treatment ... reduce mortality in patients', "The treatment didn't reduce mortality in patients."), 'NOT_FOUND');
   assert.equal(verdict('The treatment [did] reduce mortality in patients', "The treatment didn't reduce mortality in patients."), 'NOT_FOUND');
-  // A clause that holds a negation, set off on both sides, may be left out.
-  assert.equal(verdict('The effect was small ... and consistent across sites', 'The effect was small, not large, and consistent across sites.'), 'OK');
-  assert.equal(verdict('It is ... effective in adults', 'It is, not surprisingly, effective in adults.'), 'OK');
-  assert.equal(verdict('The vaccine ... proved safe for adults', 'The vaccine (not yet tested in children) proved safe for adults.'), 'OK');
+  // Set off on both sides, the negation is still in the quoted sentence.
+  assert.equal(verdict('The effect was small ... and consistent across sites', 'The effect was small, not large, and consistent across sites.'), 'NOT_FOUND');
+  assert.equal(verdict('It is ... effective in adults', 'It is, not surprisingly, effective in adults.'), 'NOT_FOUND');
+  assert.equal(verdict('The vaccine ... proved safe for adults', 'The vaccine (not yet tested in children) proved safe for adults.'), 'NOT_FOUND');
 });
 
 test('a reference marker the quotation leaves out, or keeps, is accepted', () => {
@@ -566,11 +567,11 @@ test('a range after a percent, per-mille or degree sign or a closing bracket is 
 // A dash is also the punctuation that sets a clause off, and a negation may be
 // left out of a quotation by an ellipsis only in such a clause. Reading a dash
 // as a minus must not stop it from being one.
-test('an ellipsis may still leave out a negation in a clause set off by dashes', () => {
+test('dashes end no sentence: an ellipsis may not leave out a negation they set off', () => {
   const source = 'The vaccine—which was not tested in children—proved safe for adults.';
-  assert.equal(verdict('The vaccine ... proved safe for adults', source), 'OK');
-  assert.equal(verdict('The vaccine ... proved safe for adults', source.replace(/—/g, '–')), 'OK');
-  // Without the dashes the "not" is in the quoted clause, and leaving it out reverses the source.
+  assert.equal(verdict('The vaccine ... proved safe for adults', source), 'NOT_FOUND');
+  assert.equal(verdict('The vaccine ... proved safe for adults', source.replace(/—/g, '–')), 'NOT_FOUND');
+  // Nor one with no dashes at all.
   assert.equal(verdict('The vaccine was ... safe for adults', 'The vaccine was not found to be safe for adults.'), 'NOT_FOUND');
 });
 

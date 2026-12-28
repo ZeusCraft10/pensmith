@@ -12,23 +12,64 @@ import { matchQuote } from '../bin/lib/verify/quote-match.js';
 import { FAITHFUL, REVERSALS } from './lib/reversal-quotations.js';
 import { verificationMd, verifySection, VISIBLE_ISLANDS_BIB, WROCHNA_NOTE_BIB } from './lib/verify-cli.js';
 
-/** The faithful quotations the matcher refuses: what each drops is in the clause it quotes. */
+/**
+ * The faithful quotations the matcher refuses: the cost of rules that read no
+ * grammar, kept here on record.
+ */
 const REFUSED = [
   // A bracket inside a word keeps its letters, so "recommend[ed]" is not "recommends".
   'a changed tense',
-  // A set-off aside that opens as no clause of its own.
+  // An ellipsis leaves out a listed word mid-sentence: a clause or aside of its own.
+  '"rarely" in a dropped relative clause',
+  '"failed" in a dropped clause',
+  '"lacked" in a dropped clause',
+  '"unable" in a dropped clause',
+  '"hardly" in a dropped clause',
+  '"seldom" in a dropped clause',
+  '"scarcely" in a dropped clause',
+  '"unlikely" in a dropped clause',
+  '"not" in a dropped clause',
+  '"no" in a dropped clause',
+  '"few" in a dropped aside',
+  '"not surprisingly" dropped',
+  '"if not all" dropped',
+  // A bracket puts a word of another kind: "cannot" is a plain negation, "unable" is not.
+  '"cannot" for "is unable to"',
+  '"lack" ending a dropped clause',
   '"few expected" dropped',
   '"with little fanfare" dropped',
+  '"failed" between dashes',
+  '"never" in a dropped clause',
+  '"without" in a dropped aside',
   '"a few" dropped from the clause',
   '"with little delay" dropped',
   'a lead bracket after "failed" with no comma',
   '"but failed" clause with no comma',
+  '"having failed" clause dropped',
+  '"when hardly anyone" dropped',
+  '"who had few" dropped',
+  // A semicolon is no sentence end.
+  'a semicolon clause dropped',
   '"with few exceptions" dropped',
   '"in no small part" dropped',
   '"results not shown" dropped',
-  // Its own predicate could not be told from the main one: more stands between.
+  'a clause with a watched word, last before the quotation goes on',
   'a second aside after the clause with the watched word',
-  // Past verbs after the clause read as its list, or a noun list does.
+  'a "not" clause, then "safe and effective"',
+  'a "failed to" clause, then "pensions and care"',
+  'a "do not rely" clause, then "smoking and drinking"',
+  '"unable to borrow", then three past verbs',
+  '"hardly representative", then "courts and parliaments"',
+  '"unable to obtain", then "tables and figures"',
+  '"not prompted", then "housing and wages"',
+  '"rarely floods", then a list of nouns',
+  'a "not large" contrast before "and confined"',
+  '"seldom receive", then "and asked"',
+  '"never released", then "filings and press reports"',
+  '"no formal authority", then "and won"',
+  '"not illegal", then "workers and their families"',
+  '"failed to win support", then "proved popular and"',
+  'a main verb after a "which fail to" clause',
   'a "which rarely attended" clause, then two more past verbs',
   'a "little backing" clause, then three past verbs',
   'a "lack access" clause, then "rely on ... and"',
