@@ -4075,13 +4075,17 @@ const NO_DATE = String.raw`n\.\s?d\.(?:-[a-z](?![\p{L}\p{N}]))?`;
 const ONE_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?(?:\s*[-–—]\s*(?:\d{4}|\d\d))?(?:${YEAR_LETTERS})?(?![\p{L}\p{N}])|${NO_DATE}|in\s+press|forthcoming)`;
 const PART_YEARS = String.raw`${ONE_YEAR}(?:,\s*${ONE_YEAR})*`;
 
+// Words that are a remark or a locator only where they end their part:
+// `this volume was a record` is prose.
+const ENDS_PART = String.raw`(?=\s*(?:[,;)]|$))`;
+
 // What only a citation puts after its year: a locator with its value, a page
 // list to the end of the part, or a remark about the work. A part of a work
 // spelled as an ordinary word after a place and a year (`book 3`, `part 2`,
 // `volume 2`) is not one.
-const PART_LOCATOR = String.raw`(?:(?:(?:[Pp]p?|[Pp]aras?|[Cc]haps?|[Cc]h|[Ss]ecs?|[Ss]ect|[Ff]igs?|[Tt]ab|[Aa]pp|[Ee]qs?|[Vv]ols?|[Ff]ols?|[Cc]ols?|[Nn]os?|[Pp]ts?|[Bb]ks?|vv?|ll?|nn?)\.|(?:[Pp]ages?|[Pp]aragraphs?|[Ff]olios?|[Cc]hapters?|[Ss]ections?|[Ff]igures?|[Tt]ables?|[Aa]ppendix|[Ee]quations?|[Nn]otes?|[Tt]heorem|[Ll]emma|[Bb]ox|[Pp]anel|[Ll]ines?|[Ss]tud(?:y|ies)|[Ee]xperiments?|[Ff]ootnotes?|[Ss]upplement(?:ary|al) (?:[Tt]able|[Ff]igure|[Mm]aterial)s?)(?!\p{L})|§§?|¶)\s*(?=[\p{Lu}\d(]|[ivxl]+(?!\p{L}))|[Ss]upplement(?:ary|al) [Mm]aterials?(?!\p{L}))`;
+const PART_LOCATOR = String.raw`(?:(?:(?:[Pp]p?|[Pp]aras?|[Cc]haps?|[Cc]h|[Ss]ecs?|[Ss]ect|[Ff]igs?|[Tt]ab|[Aa]pp|[Ee]qs?|[Vv]ols?|[Ff]ols?|[Cc]ols?|[Nn]os?|[Pp]ts?|[Bb]ks?|vv?|ll?|nn?)\.|(?:[Pp]ages?|[Pp]aragraphs?|[Ff]olios?|[Cc]hapters?|[Ss]ections?|[Ff]igures?|[Tt]ables?|[Aa]ppendix|[Ee]quations?|[Nn]otes?|[Tt]heorem|[Ll]emma|[Bb]ox|[Pp]anel|[Ll]ines?|[Ss]tud(?:y|ies)|[Ee]xperiments?|[Ff]ootnotes?|[Ss]upplement(?:ary|al) (?:[Tt]able|[Ff]igure|[Mm]aterial)s?)(?!\p{L})|§§?|¶)\s*(?=[\p{Lu}\d(]|[ivxl]+(?!\p{L}))|[Ss]upplement(?:ary|al) [Mm]aterials?${ENDS_PART})`;
 const PART_PAGES = String.raw`\d{1,4}(?:ff?\.?)?(?:\s*[-–—]\s*\d{1,4}(?:ff?\.?)?)?(?=\s*(?:,|$))`;
-const PART_REMARK = String.raw`(?:for (?:a |an |further |more )?(?:reviews?|overview|discussion|details|meta-analysis)(?!\p{L})|among others|emphasis (?:added|in (?:the )?original|mine)|italics (?:added|in (?:the )?original|mine)|my (?:translation|emphasis|italics)|translation mine|see also|as (?:cited|quoted) in|(?:cited|quoted) in|personal communication|this volume)`;
+const PART_REMARK = String.raw`(?:for (?:a |an |further |more )?(?:reviews?|overview|discussion|details|meta-analysis)(?!\p{L})|among others|emphasis (?:added|in (?:the )?original|mine)|italics (?:added|in (?:the )?original|mine)|my (?:translation|emphasis|italics)|translation mine|see also|as (?:cited|quoted) in|(?:cited|quoted) in|personal communication|this volume${ENDS_PART})`;
 const PART_END = String.raw`(?=$|\s*[,:]\s*(?:${PART_LOCATOR}|${PART_PAGES}|${PART_REMARK})|\s+${PART_LOCATOR}|\s+as (?:cited|quoted) in )`;
 
 // The words a part may open with before its first name. `after` and

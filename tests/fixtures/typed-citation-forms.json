@@ -729,5 +729,13 @@
   {"text": "Such islands are rare (Smith, n.d.-a).", "want": "block", "form": "lettered years and undated letters"},
   {"text": "Such islands are rare (World Health Organization, n.d.-b).", "want": "block", "form": "lettered years and undated letters"},
   {"text": "As Smith (n.d.-a) shows, islands are rare.", "want": "block", "form": "lettered years and undated letters"},
-  {"text": "As Smith (n.d.-a, n.d.-b) shows, islands are rare.", "want": "block", "form": "lettered years and undated letters"}
+  {"text": "As Smith (n.d.-a, n.d.-b) shows, islands are rare.", "want": "block", "form": "lettered years and undated letters"},
+  {"text": "The survey was large (Rotterdam, 2019, this volume was a record).", "want": "pass", "form": "a remark only where it ends its part"},
+  {"text": "The survey was large (Rotterdam, 2019, supplementary material was mailed later).", "want": "pass", "form": "a remark only where it ends its part"},
+  {"text": "As Rotterdam (2019, this volume was a record) showed, the port grew.", "want": "pass", "form": "a remark only where it ends its part"},
+  {"text": "Such islands are rare (Smith, 2019, this volume).", "want": "block", "form": "a remark only where it ends its part"},
+  {"text": "Such islands are rare (Smith, 2019, this volume, p. 4).", "want": "block", "form": "a remark only where it ends its part"},
+  {"text": "Such islands are rare (Smith, 2019, Supplementary Material).", "want": "block", "form": "a remark only where it ends its part"},
+  {"text": "As Smith (2019, this volume) shows, islands are rare.", "want": "block", "form": "a remark only where it ends its part"},
+  {"text": "As Smith (2019, Supplementary Material) shows, islands are rare.", "want": "block", "form": "a remark only where it ends its part"}
 ]
