@@ -70,7 +70,6 @@ export { stepOf, type EngineStep };
 /** `step` as a person types it, in backticks. */
 export const typedStep = (step: EngineStep): string => `\`pensmith ${[step.verb, ...step.args].join(' ')}\``;
 
-/** The first line of a dry run for the next step, and the step whose account follows it (null: nothing runs). */
 /** The sentence that names the sections handed out beside the next step, or nothing when there is none. */
 function alsoHanded(beside: readonly number[]): string {
   if (beside.length === 0) return '';
@@ -79,6 +78,7 @@ function alsoHanded(beside: readonly number[]): string {
   return ` The same step for ${named} is handed out beside it.`;
 }
 
+/** The first line of a dry run for the next step, and the step whose account follows it (null: nothing runs). */
 export interface DryRunNext {
   lead: string;
   step: EngineStep | null;

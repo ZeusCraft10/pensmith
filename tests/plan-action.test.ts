@@ -415,7 +415,7 @@ test('a section whose folder name is too long for a record\'s file name is plann
   shortId(planner.id);
   assert.deepEqual(next(root, [], TERMINAL), planner, 'asked again, the same action');
   assert.equal(recordOf(root, folders[0]!, planner.id)['id'], planner.id, 'its record is in the section\'s own folder of records');
-  // The second section's planner, while the first is open.
+  // The second section's planner was handed out beside the first; asked for by name, it is issued anew.
   const second = asAgent(next(root, ['--replan', '2'], TERMINAL));
   assert.deepEqual([second.role, second.section], ['section-planner', { n: 2, folder: folders[1] }]);
   shortId(second.id);
@@ -443,12 +443,16 @@ test('a section whose folder name is too long for a record\'s file name is plann
   assert.deepEqual(actionLines(root).map((l) => [l['event'], l['type'], l['role'] ?? null, l['section']]), [
     ['issued', 'stop', null, null], // inside Claude Code, the table that cannot be taken in
     ['issued', 'agent', 'section-planner', folders[0]],
+    ['issued', 'agent', 'section-planner', folders[1]], // beside it
     ['issued', 'agent', 'section-planner', folders[0]], // asked again
+    ['issued', 'agent', 'section-planner', folders[1]],
+    ['superseded', 'agent', 'section-planner', folders[1]], // the one asked for by name replaces it
     ['issued', 'agent', 'section-planner', folders[1]],
     ['issued', 'run', null, folders[0]], // hand it in
     ['accepted', 'agent', 'section-planner', folders[0]],
     ['accepted', 'agent', 'section-planner', folders[1]],
     ['issued', 'agent', 'section-drafter', folders[0]],
+    ['issued', 'agent', 'section-drafter', folders[1]], // beside it
     ['accepted', 'agent', 'section-drafter', folders[0]],
   ]);
 
