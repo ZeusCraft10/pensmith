@@ -234,7 +234,9 @@ test('a long run of one character inside a bracket costs no more than the same t
   // The better of three readings, taken again only where one looks slow.
   const best = (draft: string, first: number): number => Math.min(first, read(draft), read(draft));
   const slow: string[] = [];
-  for (const unit of ['*', '_', '*_', ' ', '\t', '\u00a0', '-', '–', '.', ',', ';', '(', '[', '’', '&', '1', 'A', 'a', 'é']) {
+  // The last units are a name's own characters, or a space, between capitals: a
+  // name may start at each, and a bracket of them must not be read again from every one.
+  for (const unit of ['*', '_', '*_', ' ', '\t', '\u00a0', '-', '–', '.', ',', ';', '(', '[', '’', '&', '1', 'A', 'a', 'é', 'Aa’', 'Aa-', 'Aa\t', 'Aa\u00a0']) {
     for (const bracket of [(run: string) => `(${run}2019 A)`, (run: string) => `“x” (${run}A)`, (run: string) => `[A${run}]`]) {
       const draft = (length: number, count: number): string => Array(count).fill(bracket(unit.repeat(Math.floor(length / unit.length)))).join('\n\n');
       const [shortDraft, longDraft] = [draft(490, 400), draft(4900, 40)];

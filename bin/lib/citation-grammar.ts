@@ -3438,10 +3438,14 @@ const NOT_A_NAME = String.raw`(?!(?:${[
 // A storm is named after its kind: `Hurricane Katrina (2005)` is not a citation.
 const NOT_AFTER = String.raw`(?<!\b(?:Hurricane|Typhoon|Cyclone|Storm)\s+)`;
 const PARTICLE = String.raw`(?:(?:van|von|der|den|de|del|della|di|da|du|dos|das|le|la|ten|ter)\s+){0,3}`;
+// What a word of a name goes on with. The bound is far past any real name, and
+// keeps a long run such as `Aa’Aa’Aa’` from being read again to its end from
+// every capital in it, which a pattern may start at.
+const NAME_REST = String.raw`[\p{L}\p{M}'’-]{0,60}`;
 // A surname in brackets may be an acronym (`WHO`); in running text it must
 // have a lower-case letter, so `World War II (1939)` is not a citation.
-const SURNAME_ANY = String.raw`${PARTICLE}${NOT_A_NAME}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}]`;
-const SURNAME_PROSE = String.raw`${PARTICLE}${NOT_A_NAME}\p{Lu}(?=[\p{L}\p{M}'’-]*\p{Ll})[\p{L}\p{M}'’-]*[\p{L}\p{M}]`;
+const SURNAME_ANY = String.raw`${PARTICLE}${NOT_A_NAME}\p{Lu}${NAME_REST}[\p{L}\p{M}]`;
+const SURNAME_PROSE = String.raw`${PARTICLE}${NOT_A_NAME}\p{Lu}(?=${NAME_REST}\p{Ll})${NAME_REST}[\p{L}\p{M}]`;
 // `et al.`, in emphasis or not (`Smith *et al.*`).
 const ET_AL = String.raw`\s+[*_]{0,2}et\s+al[*_]{0,2}\.?[*_]{0,2}`;
 const authors = (name: string, more = '*'): string =>
@@ -3833,12 +3837,12 @@ const MAYBE_REFERENCE_HEADING = new RegExp(headingLine(MAYBE_REFERENCE_HEADING_N
 // Initials; `more` bounds how many follow the first.
 const initials = (more: string): string => String.raw`\p{Lu}\.(?:[ -]?\p{Lu}\.)${more}`;
 const INITIALS = initials('*');
-const INITIALED = String.raw`${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s*${INITIALS}`;
+const INITIALED = String.raw`${PARTICLE}\p{Lu}${NAME_REST}[\p{L}\p{M}],\s*${INITIALS}`;
 // A place and the abbreviation that follows it (`Washington, D.C.`, `Albany,
 // N.Y.`) reads as a surname and its initials too: placeIsAuthor says which.
 const PLACES = String.raw`D\.C|N\.Y|L\.A|U\.K|U\.S(?:\.A)?`;
 const PLACE_ABBREVIATION = String.raw`(?:${PLACES})\.(?![ \t-]?\p{Lu}\.)`;
-const PLACE_AS_AUTHOR = String.raw`^${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s*${PLACE_ABBREVIATION}\s*\(`;
+const PLACE_AS_AUTHOR = String.raw`^${PARTICLE}\p{Lu}${NAME_REST}[\p{L}\p{M}],\s*${PLACE_ABBREVIATION}\s*\(`;
 const APA_ENTRY = String.raw`(?<![\p{L}\p{N}])${INITIALED}(?:,?\s*(?:&|and)\s+${INITIALED}|,\s*${INITIALED}|,?\s*(?:\.\.\.|…)\s*${INITIALED}|,?\s+et\s+al\.)*,?\s*\(\s*(?:(?:1[5-9]\d\d|20\d\d)[a-z]?|n\.\s?d\.)(?:,\s*[^()\n]{1,30})?\s*\)`;
 //  - Vancouver year;volume(issue):pages: `2020;4(1):11-20`;
 const VANCOUVER_ENTRY = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)(?:\s+\p{Lu}\p{Ll}{2}(?:\s+\d{1,2})?)?;\s*\d{1,4}(?:\s*\(\s*[\w-]{1,8}\s*\))?:\s*[A-Za-z]?\d+(?:\s*[-–]\s*[A-Za-z]?\d+)?/gu;
@@ -3853,12 +3857,12 @@ const VOLUME_PAGES = /(?=[Vv]ol\.)(?<=(?:^|[,.;:(])[ \t]*)\b[Vv]ol\.\s*\d+[^\n]{
 const YEAR_AFTER_PAGES = /^[,.]?[ \t]*(?:\p{Lu}\p{Ll}{2,8}\.?[ \t]+)?(?:\d{1,2},?[ \t]+)?(?:1[5-9]\d\d|20\d\d)(?![\p{L}\p{N}])/u;
 const QUOTED_TITLE = /["“][^"“”\n]{2,}["”]/u;
 //  - Chicago author-date names before the year: `Ghost, Gerald, and Paul Phantom. 2019.`
-const GIVEN = String.raw`\p{Lu}(?:\p{Ll}[\p{L}\p{M}'’-]*|\.)`;
-const CHICAGO_ENTRY = String.raw`(?<![\p{L}\p{N}])${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s+${GIVEN}(?:\s+${GIVEN})*(?:,?\s+(?:and|&)\s+${GIVEN}(?:\s+${GIVEN})*\s+\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}])*\.\s+(?:1[5-9]\d\d|20\d\d)[a-z]?\.`;
+const GIVEN = String.raw`\p{Lu}(?:\p{Ll}${NAME_REST}|\.)`;
+const CHICAGO_ENTRY = String.raw`(?<![\p{L}\p{N}])${PARTICLE}\p{Lu}${NAME_REST}[\p{L}\p{M}],\s+${GIVEN}(?:\s+${GIVEN})*(?:,?\s+(?:and|&)\s+${GIVEN}(?:\s+${GIVEN})*\s+\p{Lu}${NAME_REST}[\p{L}\p{M}])*\.\s+(?:1[5-9]\d\d|20\d\d)[a-z]?\.`;
 //  - a list item that leads with its authors (`Smith, John.`, `Smith, J. A.`,
 //    Vancouver `Smith JA, Doe A.`), then a title and a year:
 //    `- Smith, John. Ghost Title. Phantom Press, 2020.`
-const GIVEN_NAMES = String.raw`(?:\p{Lu}\p{Ll}[\p{L}\p{M}'’-]*|\p{Lu}\.)(?:[ \t-]+(?:\p{Lu}\p{Ll}[\p{L}\p{M}'’-]*|\p{Lu}\.))*`;
+const GIVEN_NAMES = String.raw`(?:\p{Lu}\p{Ll}${NAME_REST}|\p{Lu}\.)(?:[ \t-]+(?:\p{Lu}\p{Ll}${NAME_REST}|\p{Lu}\.))*`;
 const NAME_FIRST = String.raw`${SURNAME_ANY},[ \t]+${GIVEN_NAMES}`;
 const GIVEN_FIRST = String.raw`${GIVEN_NAMES}[ \t]+${SURNAME_ANY}`;
 const VANCOUVER_NAME = String.raw`${SURNAME_ANY}[ \t]+\p{Lu}{1,3}`;
@@ -3901,7 +3905,7 @@ const UNSPACED_SCRIPT = String.raw`[\p{Script=Han}\p{Script=Hiragana}\p{Script=K
 const NAME_CHARACTER = String.raw`(?!${UNSPACED_SCRIPT})[\p{L}\p{Nd}]`;
 const FUNCTION_WORDS = 'and or as in to the of for on is are was were be that this these which who by with from at but also has have had it not than can may see a an we its if so when where while though although however';
 const WORD_AFTER_MARKER = String.raw`(?:(?:${FUNCTION_WORDS.split(' ').map((w) => `[${w[0]!.toUpperCase()}${w[0]}]${w.slice(1)}`).join('|')})(?![\p{L}\p{N}]|[-‐‑–][\p{L}\[])|\p{Lu}\.(?=\s|\p{Lu}\.))`;
-const CAPITALISED = String.raw`\p{Lu}[\p{L}\p{M}'’-]*`;
+const CAPITALISED = String.raw`\p{Lu}${NAME_REST}`;
 // The space between the words of such an entry, a no-break one included, as
 // text pasted from a web page has.
 const ENTRY_SPACE = String.raw`(?:[ \t\u00a0]|&(?:nbsp|#160|#[xX]0*[aA]0);)`;
@@ -4096,7 +4100,7 @@ const PART_LEADS = new RegExp(String.raw`^(?:${PART_LEAD}(?!\p{L})[ ,:]*)*`, 'iu
 const LATER_LEAD = /(?:,|—|–| -)\s*(?=(?:see|but see|citing|cf\.|as (?:cited|quoted) in|(?:cited|quoted|reviewed) in)(?!\p{L}))/giu;
 
 // A body that signs its own work: words with one that says it is a body.
-const BODY_WORD = String.raw`\p{Lu}[\p{L}\p{M}'’.-]*`;
+const BODY_WORD = String.raw`\p{Lu}[\p{L}\p{M}'’.-]{0,60}`;
 const BODY_PART = new RegExp(
   String.raw`^(?:[Tt]he )?(?<body>${BODY_WORD}(?:(?: (?:of|for|the|on|and|&|in)){0,3} ${BODY_WORD}){1,9})(?: ?(?:\[\p{Lu}{2,12}\]|\(\p{Lu}{2,12}\)))?(?:,\s*|\s+)(?:(?:19|20)\d\d(?:\s*/\s*\d{4})?(?:${YEAR_LETTERS})?(?![\p{L}\p{N}])|${NO_DATE}|in\s+press|forthcoming)${PART_END}`,
   'u',
