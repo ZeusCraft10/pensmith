@@ -116,14 +116,6 @@ function openWork(paperRoot: string): string | null {
   return `Work for a model is open: ${andList(work)} (${as}, ${roles.length === 1 ? 'role' : 'roles'} ${roles.join(' and ')}).`;
 }
 
-/**
- * The sources after which an agent this session started can still be running:
- * a compaction forgets which were started and stops none, and a fork
- * (/branch) keeps them. A resume does not: a background agent ends with the
- * process that ran it, and waiting for its notice would stall the session.
- */
-const AGENTS_MAY_RUN: ReadonlySet<string> = new Set(['compact', 'fork']);
-
 const WAIT_FOR_NOTICE =
   'An agent started earlier in this session may still be running, so wait for its notice before starting one for the same `id` again.';
 
@@ -137,7 +129,7 @@ function insteadOf(paperRoot: string, d: RouterDecision): string | null {
   const takeIn = d.verb === 'outline'
     ? tableKind(readOutline(paperRoot)) === 'edited'
     : PAST_OUTLINE.has(d.verb) && unapprovedTableRead(paperRoot) !== null;
-  if (takeIn) return "Pensmith's next step is to take in the table of sections in OUTLINE.md (the `outline` step).";
+  if (takeIn) return 'OUTLINE.md holds a table of sections, which the outline step reads (the `outline` step).';
   if (d.verb !== 'outline' && d.verb !== 'plan' && d.verb !== 'write') return null;
   if (d.verb === 'plan' && d.revise) return null;
   const folder = d.verb === 'outline' ? null : sectionFolderName(d.n, d.slug, paperRoot);
@@ -166,7 +158,9 @@ async function whereItStands(projectDir: string, source: string): Promise<string
     const decision = waitingDecision(projectDir);
     if (decision !== null) return decision;
     const work = openWork(projectDir);
-    if (work !== null) return AGENTS_MAY_RUN.has(source) ? `${work} ${WAIT_FOR_NOTICE}` : work;
+    // A compaction forgets which agents were started and stops none. A resume needs no wait: a background agent ends
+    // with the process that ran it, and waiting for its notice would stall the session.
+    if (work !== null) return source === 'compact' ? `${work} ${WAIT_FOR_NOTICE}` : work;
     const next = await nextStepWithin(projectDir, ROUTER_TIMEOUT_MS);
     return next === null ? unknown : (insteadOf(projectDir, next) ?? describeNextStep(next, dialogCaptureRunning()));
   } catch {

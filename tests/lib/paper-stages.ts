@@ -133,6 +133,24 @@ export function started(files: Record<string, string> = {}, root: string = empty
   return root;
 }
 
+/** A compiled one-section paper with no citation, which `done` can export offline. */
+export async function compiledUncitedPaper(): Promise<string> {
+  const root = emptyFolder();
+  const pdir = join(root, '.paper');
+  const sdir = join(pdir, 'sections', '01-intro');
+  mkdirSync(sdir, { recursive: true });
+  writeFileSync(join(pdir, 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'uncited', createdAt: new Date().toISOString(), sections: [{ n: 1, slug: 'intro' }] }));
+  writeFileSync(join(pdir, 'OUTLINE.md'), `${OUTLINE_HEAD}| 1 | intro | Intro | | 300 | |\n`);
+  writeFileSync(join(pdir, 'CITATIONS.bib'), '');
+  const draft = 'Tidal barrages change estuary sediment over decades.\n';
+  writeFileSync(join(sdir, 'DRAFT.md'), draft);
+  writeFileSync(join(sdir, 'PLAN.md'), `---\nsection: 1\nslug: intro\nstatus: verified\nassigned_sources: []\nverified_against_draft_hash: ${computeDraftHash(Buffer.from(draft), [])}\n---\n`);
+  writeVerificationFixture(sdir, { n: 1, slug: 'intro', draft });
+  writeFileSync(join(pdir, 'DRAFT.md'), `# Intro\n\n${draft}`);
+  await writeCompileManifestFixture(root, [{ n: 1, slug: 'intro' }]);
+  return root;
+}
+
 /** A section draft as PENSMITH_NO_LLM leaves it: flagged placeholder text, which no one wrote. */
 export const PLACEHOLDER_DRAFT = '---\nplaceholder: true\n---\n[PENSMITH_NO_LLM placeholder — Write section 1, "intro".]\n';
 export const PLACEHOLDER_RECORD = { status: 'failed' as const, checked: false, citations: [], reason: 'DRAFT.md is placeholder text from PENSMITH_NO_LLM, not a draft' };

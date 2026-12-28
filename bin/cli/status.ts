@@ -40,9 +40,14 @@ import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { PaperLinkError } from '../lib/atomic-write.js';
 import { insideClaudeCode } from '../lib/host.js';
 import { gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
-import { gateAppliesNow } from '../lib/gate-binding.js';
 import { isTableDecision } from '../lib/outline-gate.js';
-import { capturedByOf, readApprovals } from '../lib/approvals.js';
+import { approvedOutline, approvedResearch, approvedSources, capturedByOf, readApprovals, type ApprovalLine } from '../lib/approvals.js';
+import { gateAppliesNow, researchBinding } from '../lib/gate-binding.js';
+import { readExportRecord } from '../lib/export-record.js';
+import { fileSha256 } from '../lib/verify/verification-record.js';
+import { paperDir } from '../lib/paths.js';
+import path from 'node:path';
+import { readLibrarySync } from '../lib/library.js';
 import { isEngineSlug, workWhere } from '../lib/actions/attention.js';
 import { allActionRecords } from '../lib/actions/store.js';
 import { actionStep, actionWords } from '../lib/actions/resolve.js';
@@ -108,14 +113,51 @@ function openWorkLines(paperRoot: string): string[] {
   return ['  open work:', ...open.map((r) => `    ${r.role} for ${workWhere(r.section)}, attempt ${r.attempt} of ${r.max_attempts}`)];
 }
 
-/** The lines for how the last approval of the outline, the scope, the sources and the export was given; none when there is none. */
+/**
+ * A test of whether the paper still holds what a line of `gate` approved. The
+ * paper is read once, here, however many lines there are to test. An export
+ * counts only once it was written, from the draft as it now is.
+ */
+function heldTest(paperRoot: string, gate: ApprovalLine['gate']): (line: ApprovalLine) => boolean {
+  const holds = (now: string | null) => (line: ApprovalLine): boolean => now !== null && line.of === now;
+  switch (gate) {
+    case 'outline': {
+      const read = readOutline(paperRoot);
+      return holds(read.ok ? approvedOutline(read.outline.sections) : null);
+    }
+    case 'research-scope':
+      return holds(approvedResearch(researchBinding(paperRoot)));
+    case 'research-candidates': {
+      const library = readLibrarySync(paperRoot);
+      return holds(library === null ? null : approvedSources(library.entries));
+    }
+    case 'export': {
+      const exported = readExportRecord(paperRoot);
+      // The draft is read even with no export on record, so one linked out of the paper is refused.
+      const draft = fileSha256(path.join(paperDir(paperRoot), 'DRAFT.md'));
+      if (exported === null) return () => false;
+      const asExported = holds(exported.draft_sha256 === draft ? draft : null);
+      return (line) => asExported(line) && line.time <= exported.exported_at;
+    }
+    case 'revise':
+      return () => false;
+  }
+}
+
+/**
+ * The lines for how what the paper rests on was approved: the outline, the
+ * scope, the sources and the export. An approval of something since replaced
+ * is not named, and there is no heading when nothing is.
+ */
 function approvalLines(paperRoot: string): string[] {
   const lines = readApprovals(paperRoot);
   const shown = APPROVALS_SHOWN.flatMap(([gate, what]) => {
-    const last = lines.filter((l) => l.gate === gate).at(-1);
-    return last ? [`    ${what}: ${ORIGIN_WORDS[last.captured_by]}`] : [];
+    // Only a line that says what was approved can still hold, and only for one is the paper read.
+    const recorded = lines.filter((l) => l.gate === gate && l.of !== undefined);
+    const held = recorded.length === 0 ? undefined : recorded.filter(heldTest(paperRoot, gate)).at(-1);
+    return held ? [`    ${what}: ${ORIGIN_WORDS[held.captured_by]}`] : [];
   });
-  return shown.length === 0 ? [] : ['  approvals (the last of each):', ...shown];
+  return shown.length === 0 ? [] : ['  approvals (how each was given):', ...shown];
 }
 
 /** Section `n`'s line inside Claude Code: its slug only when the engine could have made it, and a status only when pensmith knows it. */

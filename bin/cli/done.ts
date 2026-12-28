@@ -48,7 +48,7 @@ import {
   type ExportOptions,
 } from '../lib/exporter.js';
 import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, projectRoot } from '../lib/paths.js';
-import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
+import { canAskForApproval, closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
 import { exportBinding } from '../lib/gate-binding.js';
 import { currentCompileSha256, readCompileManifest } from '../lib/compile-manifest.js';
 import { capturedByOf, recordApproval } from '../lib/approvals.js';
@@ -1146,7 +1146,7 @@ export const doneCommand = defineCommand({
       // With no terminal there is nobody to ask. Keep the audit for the
       // user's answer, report the pending decision and stop; never read stdin
       // for it and never treat silence as a yes.
-      if (!canAskInTerminal(process.stderr)) {
+      if (!canAskForApproval(process.stderr)) {
         const record = asked ?? await openGate(paperRoot, {
           gate: 'export',
           args: { format, raw: args.raw === true },
@@ -1182,6 +1182,7 @@ export const doneCommand = defineCommand({
       ref: asked?.ref ?? null,
       options: ['export'],
       capturedBy: asked ? capturedByOf(asked) : yolo ? 'yolo' : 'terminal',
+      of: sha256(draftBytes),
     });
 
     // The export, into the exporter's own export folder.

@@ -26,8 +26,9 @@
 //
 // Inside Claude Code an answer that nothing can show was the user's is taken
 // only where a relayed one may be (gates.ts). The export is not such a
-// decision: with pensmith's hooks not running in the session, it gives a
-// stop that sends the confirmation to a terminal.
+// decision: where no hook of the session records the answers given in the
+// dialog, and the question was not handed to a session whose hook did, it
+// gives a stop that sends the confirmation to a terminal.
 //
 // A step that is a model's work comes to an agent action (roles.ts). It is
 // not issued here: issuing writes a brief and a record and can change the

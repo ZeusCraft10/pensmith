@@ -5,6 +5,7 @@
 // that reads Claude Code's variables to tell, and it words the refusal a step
 // gives there in place of a model call.
 
+import { lstatSync } from 'node:fs';
 import { readRegularFileOrNullSync } from './atomic-write.js';
 import { EXIT_REFUSED } from './exit-codes.js';
 import { isSessionId, pensmithSessionRecord } from './paths.js';
@@ -57,7 +58,9 @@ export function claudeSessionId(): string | null {
  * What pensmith's hooks keep about one Claude Code session, in the file
  * pensmithSessionRecord() names. Only the hooks write it
  * (hooks/session-record.ts); the engine reads it here and never writes it.
- * A record may hold keys this version does not know: a writer keeps them.
+ * A record of schema version 1 may hold keys this code does not know, and a
+ * writer keeps them. A record of another version is not believed, so the
+ * next write replaces it: a new key is added without raising the version.
  */
 export interface SessionRecord {
   $schemaVersion: 1;
@@ -67,12 +70,42 @@ export interface SessionRecord {
   hooks: true;
   /**
    * Whether the plugin that started the session has a hook that records the
-   * user's answers in the question dialog. No version has one yet.
+   * user's answers in the question dialog (hooks/capture.ts).
    */
   dialog_capture: boolean;
   /** Whether the user typed `--yolo` in this session. No hook sets it yet. */
   yolo: boolean;
+  /** The dialogs with a question of pensmith's that the capture hook let through, latest last. */
+  asked: AskedInDialog[];
+  /** What the user answered in such a dialog, at most one answer to one decision. */
+  answers: DialogAnswer[];
   [key: string]: unknown;
+}
+
+/** A dialog the capture hook saw before it was shown. */
+export interface AskedInDialog {
+  tool_use_id: string;
+  ref: string;
+  /** The question as it was issued, word for word, hashed (gates.ts, questionSha256). */
+  question_sha256: string;
+  /** The session's permission mode when the dialog was asked for. */
+  mode: string;
+}
+
+/** What the capture hook saw the user answer. */
+export interface DialogAnswer {
+  tool_use_id: string;
+  ref: string;
+  question_sha256: string;
+  /** The label the user chose, or the words they typed where the decision takes them. */
+  answer: string;
+  answered_at: string;
+}
+
+/** The entries of `value` that are objects with a string under each of `keys`; anything else is not one. */
+function entries<T>(value: unknown, keys: ReadonlyArray<keyof T & string>): T[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((e): e is T => e !== null && typeof e === 'object' && keys.every((k) => typeof (e as Record<string, unknown>)[k] === 'string'));
 }
 
 /**
@@ -95,16 +128,31 @@ export function readSessionRecord(id: string): SessionRecord | null {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
     const record = value as Record<string, unknown>;
     if (record['$schemaVersion'] !== 1 || record['session_id'] !== id || record['hooks'] !== true) return null;
-    return { ...record, $schemaVersion: 1, session_id: id, hooks: true, dialog_capture: record['dialog_capture'] === true, yolo: record['yolo'] === true };
+    return {
+      ...record,
+      $schemaVersion: 1,
+      session_id: id,
+      hooks: true,
+      dialog_capture: record['dialog_capture'] === true,
+      yolo: record['yolo'] === true,
+      asked: entries<AskedInDialog>(record['asked'], ['tool_use_id', 'ref', 'question_sha256', 'mode']),
+      answers: entries<DialogAnswer>(record['answers'], ['tool_use_id', 'ref', 'question_sha256', 'answer', 'answered_at']),
+    };
   } catch {
     return null;
   }
 }
 
-/** The record of the session that started this process, or null. */
-function thisSessionRecord(): SessionRecord | null {
-  const id = claudeSessionId();
-  return id === null ? null : readSessionRecord(id);
+/** Whether anything stands where the record of the session `id` is kept, readable as one or not. */
+function somethingKept(id: string): boolean {
+  try {
+    lstatSync(pensmithSessionRecord(id));
+    return true;
+  } catch (e) {
+    // Only "nothing there" says so; a file that cannot be looked at may well be a record. No data folder to look in throws with no code.
+    const code = (e as NodeJS.ErrnoException).code;
+    return code !== undefined && code !== 'ENOENT' && code !== 'ENOTDIR';
+  }
 }
 
 /**
@@ -113,9 +161,17 @@ function thisSessionRecord(): SessionRecord | null {
  * enough, so a record alone does not say yes: with no hook that records an
  * answer, a gate held for the dialog could be answered by nobody. False with
  * the hooks turned off, in a bare session, and outside Claude Code.
+ *
+ * Something kept for the session that cannot be read as its record (too
+ * large, damaged, of another version) says yes: what it held may be that
+ * answers are recorded, and a question asked again costs less than an answer
+ * taken on Claude's word.
  */
 export function dialogCaptureRunning(): boolean {
-  return thisSessionRecord()?.dialog_capture === true;
+  const id = claudeSessionId();
+  if (id === null) return false;
+  const record = readSessionRecord(id);
+  return record === null ? somethingKept(id) : record.dialog_capture;
 }
 
 /** Why a step that would ask a model does not, inside Claude Code: the first sentence of each such refusal. */
