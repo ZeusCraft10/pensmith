@@ -5,7 +5,8 @@
 // of three things for a tool call: allow (no permission prompt), deny, or
 // nothing, which leaves the call to Claude Code's own permissions. It allows
 // two writes only: a worker agent's output file, and the main session's intake
-// answers file.
+// answers file. Neither is allowed in plan mode, or for a path that is not
+// absolute as it was typed.
 //
 //   - A worker agent (a caller whose agent type starts with `pensmith:`)
 //     writes exactly one kind of file, the output file of an action's work
@@ -61,6 +62,10 @@ export type GuardTool = 'write' | 'edit' | 'read';
 export interface GuardCall {
   tool: GuardTool;
   caller: GuardCaller;
+  /** Claude Code is in plan mode, in which nothing is approved. */
+  plan?: boolean;
+  /** The path as the tool input holds it. */
+  typed: string;
   /** The path as given, made absolute, with no link resolved. */
   given: string;
   /** The path as given, with every folder above its last component resolved. */
@@ -88,6 +93,8 @@ export interface GuardPlace {
   sep: string;
   /** The real path of pensmith's session records folder; null when it has none. */
   sessionsDir: string | null;
+  /** The system's file names ignore letter case (Windows and macOS as they ship), so .Paper is .paper. */
+  foldsCase: boolean;
 }
 
 export interface GuardVerdict {
@@ -134,28 +141,49 @@ function opensPaperFolder(name: string): boolean {
 
 /**
  * Where `p` stands in a paper: the names below the outermost .paper folder,
- * or null when no folder on the path is one. `plain` says that folder is
- * spelled .paper (in any letter case) and nothing more.
+ * or null when no folder on the path is one. `name` is that folder's name as
+ * the path spells it.
  */
-function inPaper(p: string): { below: string[]; plain: boolean } | null {
+function inPaper(p: string): { below: string[]; name: string } | null {
   const parts = names(p);
   const at = parts.findIndex(opensPaperFolder);
   if (at < 0) return null;
-  return { below: parts.slice(at + 1), plain: /^\.paper$/i.test(parts[at]!) };
+  return { below: parts.slice(at + 1), name: parts[at]! };
 }
 
 /**
  * The file and its folder's scope, when `p` is a file directly in an action's work folder:
  * `.paper/work/paper/<token>/<file>` or `.paper/work/sections/<section>/<token>/<file>`.
- * Null for every other path. Exact spelling only: this is what an allow
- * rests on, so it errs towards no. The folder's shape is the engine's own
- * account of it (bin/lib/paths.ts), which is also what builds the folder.
+ * Null for every other path, a folder that only Windows would open as
+ * .paper (a trailing dot, a stream name) among them. The folder's shape is
+ * the engine's own account of it (bin/lib/paths.ts), which is also what
+ * builds the folder.
  */
 function workFile(p: string, place: GuardPlace): ReturnType<typeof workFolderFile> {
   // On POSIX a backslash is part of a name, not a separator.
   if (place.sep === '/' && p.includes('\\')) return null;
   const where = inPaper(p);
-  return where === null || !where.plain ? null : workFolderFile(where.below);
+  return where === null || !/^\.paper$/i.test(where.name) ? null : workFolderFile(where.below);
+}
+
+/**
+ * Whether `p` spells the paper's folder as this system takes it for one. An
+ * approval needs this: where letter case tells two folders apart, .Paper is
+ * not the folder pensmith made, and nothing in it is approved. A refusal
+ * never asks: every letter case is protected on every system.
+ */
+function namesPaperFolder(p: string, place: GuardPlace): boolean {
+  const name = inPaper(p)?.name;
+  return name !== undefined && (place.foldsCase ? name.toLowerCase() : name) === '.paper';
+}
+
+/**
+ * Whether `p` is absolute as it was written, for the system whose separator
+ * is `sep`. On Windows that takes a drive letter or a share: a path that
+ * only starts at a separator lands on whichever drive is current.
+ */
+export function isAbsoluteAsTyped(p: string, sep: string): boolean {
+  return sep === '\\' ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(p) : p.startsWith('/');
 }
 
 /** Whether `p` is `dir` or anything in it. Letter case is ignored, as Windows and macOS ignore it. */
@@ -166,8 +194,22 @@ function isUnder(p: string, dir: string | null): boolean {
   return outer.length > 0 && outer.length <= inner.length && outer.every((s, i) => s === inner[i]);
 }
 
-/** The guard's answer for one file-tool call. */
+/** `verdict` with its approval taken back when `may` says none is to be given. A refusal stands. */
+function withheld(verdict: GuardVerdict, may: boolean): GuardVerdict {
+  return may || verdict.decision !== 'allow' ? verdict : NONE;
+}
+
+/**
+ * The guard's answer for one file-tool call. No call is approved in plan
+ * mode, or by a path that is not absolute as it was typed: the approval could
+ * not say which file it was for.
+ */
 export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
+  return withheld(judge(call, place), call.plan !== true && isAbsoluteAsTyped(call.typed, place.sep));
+}
+
+/** What the call gets by its path and its caller. */
+function judge(call: GuardCall, place: GuardPlace): GuardVerdict {
   if (call.tool === 'read') {
     // Only a worker agent's reads are confined.
     if (call.caller !== 'pensmith') return NONE;
@@ -179,7 +221,8 @@ export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
   const work = call.link ? null : workFile(call.target, place);
   if (call.caller === 'pensmith') {
     // The shape of the path is not enough: without the engine's brief beside it, this is a folder anyone could name.
-    return work !== null && isWorkOutputName(work.file) && call.brief ? allow(REASON.output) : deny(REASON.agentWrite);
+    const own = work !== null && isWorkOutputName(work.file) && call.brief && namesPaperFolder(call.target, place);
+    return own ? allow(REASON.output) : deny(REASON.agentWrite);
   }
   // Under a paper by where it lands, by where its name stands, or by how it
   // was written. `work` is read off the real path only, so the last of the
@@ -187,7 +230,7 @@ export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
   if ([call.target, call.entry, call.given].every((p) => inPaper(p) === null)) return NONE;
   if (work?.file !== WORK_ANSWERS) return deny(REASON.paper);
   // The engine asks the user from a work folder of the paper as a whole only, so no section's is approved.
-  const approved = call.caller === 'main' && call.tool === 'write' && call.ownFile && work.sectionFolder === null;
+  const approved = call.caller === 'main' && call.tool === 'write' && call.ownFile && work.sectionFolder === null && namesPaperFolder(call.target, place);
   return approved ? allow(REASON.answers) : NONE;
 }
 
@@ -239,11 +282,11 @@ function linkTarget(p: string): string | null {
  * relative path is resolved as the tool itself would resolve it, from this
  * process's working folder.
  */
-export function resolveToolPath(given: string): Pick<GuardCall, 'given' | 'entry' | 'target' | 'link'> {
+export function resolveToolPath(given: string): Pick<GuardCall, 'typed' | 'given' | 'entry' | 'target' | 'link'> {
   const abs = path.resolve(given);
   const parent = path.dirname(abs);
   const entry = parent === abs ? abs : path.join(realTarget(parent), path.basename(abs));
-  return { given: abs, entry, target: realTarget(abs), link: linkTarget(entry) !== null };
+  return { typed: given, given: abs, entry, target: realTarget(abs), link: linkTarget(entry) !== null };
 }
 
 /** The real path of the folder `dir`, for comparing with a resolved tool path; null stays null. */
@@ -264,7 +307,7 @@ export function guardPlace(): GuardPlace {
     // Windows with LOCALAPPDATA unset: pensmith cannot find the folder either, so nothing is kept there.
     sessions = null;
   }
-  return { sep: path.sep, sessionsDir: resolveFolder(sessions) };
+  return { sep: path.sep, sessionsDir: resolveFolder(sessions), foldsCase: process.platform === 'win32' || process.platform === 'darwin' };
 }
 
 /** One hook input, read as far as the guard needs it. */
@@ -278,7 +321,7 @@ export type GuardInput =
    * another path key was there and could not be read: the paths are judged
    * all the same, and the call is treated as an unreadable one besides.
    */
-  | { kind: 'call'; tool: GuardTool; caller: GuardCaller; paths: string[]; partial: boolean };
+  | { kind: 'call'; tool: GuardTool; caller: GuardCaller; plan: boolean; paths: string[]; partial: boolean };
 
 /** Claude Code names an agent in `agent_type`, and a subagent in `agent_id` too; the main session has neither key. */
 function callerOf(input: Record<string, unknown>): GuardCaller {
@@ -315,5 +358,5 @@ export function readGuardInput(input: unknown): GuardInput {
   if (paths.length === 0) return { kind: 'unreadable', caller };
   // A Write is Claude Code's Write with its one path key: with a notebook's key beside it, it is judged as an edit, which approves less.
   const tool = read ? 'read' : toolName === 'Write' && given['notebook_path'] === undefined ? 'write' : 'edit';
-  return { kind: 'call', tool, caller, paths, partial: paths.length < keys.length };
+  return { kind: 'call', tool, caller, plan: o['permission_mode'] === 'plan', paths, partial: paths.length < keys.length };
 }

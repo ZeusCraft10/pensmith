@@ -118,7 +118,7 @@ async function main(): Promise<never> {
   const unreadable = (): Promise<never> => (call.caller === 'pensmith' || /\.paper/i.test(raw) ? block(UNREADABLE) : finish(0));
   if (call.kind === 'unreadable') return unreadable();
   const place = guardPlace();
-  const verdict = strictest(call.paths.map((p) => decide({ tool: call.tool, caller: call.caller, ...judged(p) }, place)));
+  const verdict = strictest(call.paths.map((p) => decide({ tool: call.tool, caller: call.caller, plan: call.plan, ...judged(p) }, place)));
   // Beside a path key that could not be read, a refusal of the path that could still stands. Nothing is approved:
   // the call gets what an unreadable one gets.
   return call.partial && verdict.decision !== 'deny' ? unreadable() : answer(verdict);
