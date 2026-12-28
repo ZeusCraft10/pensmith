@@ -50,6 +50,19 @@ const TUTORIAL_FILE = join(BIN_LIB, 'tutorial.ts');
 const FORBIDDEN =
   /(educator_mode|TutorialSubscriber|\bgoal|learning|educator)/i;
 
+// The one place the word is data, not a mode: the citation reader's list of
+// nouns that a number follows, so that `(Goal 13)`, a Sustainable Development
+// Goal, is not read as an author and a page. Only that entry, between its two
+// neighbours, is passed over, and only once: any other use in the file fails.
+const CITATION_GRAMMAR_FILE = join(BIN_LIB, 'citation-grammar.ts');
+const COUNTED_NOUN = "'Gate', 'Goal', 'Target'";
+
+/** What is left of a file's code once the counted noun is passed over. */
+function codeOf(file: string, src: string): string {
+  const code = stripComments(src, '.ts');
+  return file === CITATION_GRAMMAR_FILE ? code.replace(COUNTED_NOUN, '') : code;
+}
+
 /** Recursively collect files under `dir` whose name ends with `ext`. */
 function walk(dir: string, ext: string): string[] {
   if (!existsSync(dir)) return [];
@@ -108,7 +121,7 @@ test('zero-branch invariant: NO bin/lib/**/*.ts (router.ts INCLUDED) references 
   assert.ok(files.includes(routerPath), 'router.ts must be scanned (no router exclusion)');
 
   for (const file of files) {
-    const code = stripComments(readFileSync(file, 'utf8'), '.ts');
+    const code = codeOf(file, readFileSync(file, 'utf8'));
     const m = FORBIDDEN.exec(code);
     assert.equal(
       m,
@@ -145,4 +158,13 @@ test('zero-branch invariant: pattern fires on representative goal-aware code (an
   ]) {
     assert.ok(FORBIDDEN.test(probe), `pattern must match goal-aware snippet: ${probe}`);
   }
+});
+
+test('zero-branch invariant: the counted noun hides nothing else in the citation reader, and nothing in another file', () => {
+  const src = readFileSync(CITATION_GRAMMAR_FILE, 'utf8');
+  assert.ok(src.includes(COUNTED_NOUN), 'the entry the exemption names must be there, or the exemption must go');
+  for (const added of ["if (goal === 'learning') render();", `const again = [${COUNTED_NOUN}];`, "const m = mode === 'Goal';"]) {
+    assert.ok(FORBIDDEN.test(codeOf(CITATION_GRAMMAR_FILE, `${src}\n${added}`)), `must still be caught: ${added}`);
+  }
+  assert.ok(FORBIDDEN.test(codeOf(join(BIN_LIB, 'router.ts'), `const nouns = [${COUNTED_NOUN}];`)), 'another file has no exemption');
 });
