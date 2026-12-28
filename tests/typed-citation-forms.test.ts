@@ -61,8 +61,11 @@ test('every row reads the same from the draft and from the text Pandoc prints', 
     const inProse = reading.status === 'read' && rawCitationsInProse(reading.prose, undefined, undefined, style).length > 0;
     const inDraft = findRawCitations(r.text, undefined, style).length > 0;
     // Pandoc prints an escaped bracket bare, and a key inside a bracket as a
-    // block of its own; `verify` reads the draft too, which finds both.
-    if (inProse !== inDraft && !r.text.includes('\\') && !r.text.includes('[@')) differ.push(`draft ${inDraft}: ${r.text}`);
+    // block of its own; `verify` reads the draft too, which finds both. A
+    // number alone in a table's cell is read by its column, which only the
+    // draft has: Pandoc's text holds each cell on a line of its own.
+    const cellMarker = inDraft && r.want === 'block' && r.text.startsWith('|');
+    if (inProse !== inDraft && !cellMarker && !r.text.includes('\\') && !r.text.includes('[@')) differ.push(`draft ${inDraft}: ${r.text}`);
   });
   assert.deepEqual(differ, []);
 });

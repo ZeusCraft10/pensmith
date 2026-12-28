@@ -4185,6 +4185,83 @@ function inParagraph(text: string, start: number, read: ParagraphReader): boolea
 // What ends a display formula, whose number may stand on the next line.
 const ENDS_DISPLAY = /(?:\$\$|\\\]|\\end\{[A-Za-z]{1,20}\*?\}|￼)[ \t]*[.,;:]?$/;
 
+// ---- A number alone in a pipe table's cell ----
+
+// A column that names where its rows come from.
+const SOURCE_COLUMN = /^(?:refs?\.?|references?|sources?|citations?|cited(?: (?:by|in))?|stud(?:y|ies)|evidence|literature|reported (?:by|in))$/iu;
+// Words that make a column, or a row, one of counts, measures or numbers of its own.
+const COUNTED = /[%#]|(?<!\p{L})(?:n|no\.?|nos?\.|numbers?|counts?|freq(?:uency|uencies)?|totals?|sums?|means?|medians?|sd|se|s\.[de]\.|std|ci|iqr|ranges?|scores?|ranks?|percent(?:ages?)?|rates?|ratios?|values?|df|p|cases?|events?|participants?|patients?|subjects?|samples?|sizes?|ages?|years?|months?|days?|hours?|weights?|doses?|points?|levels?|grades?|stages?|phases?|steps?|rounds?|trials?|items?|ratings?|estimates?|errors?|deviations?|amounts?|costs?|prices?|obs|observations?|models?|eqs?\.?|equations?|rows?|columns?)(?!\p{L})/iu;
+// A cell that holds nothing but markers of the same kind.
+const MARKERS_ALONE = /^(?:\(\d{1,3}(?:[-,–; ]{1,3}\d{1,3}){0,30}\)|\^[^^ ]{1,40}\^|<sup>[^<>]{1,40}<\/sup>|[⁰¹²³⁴-⁹⁽⁾,⁻–-]{1,40})?$/iu;
+
+/** A cell of a pipe table: its text, with the marks of emphasis taken off, and where it stands. */
+interface Cell { text: string; from: number; to: number }
+
+/** The cells of the pipe table row `line`, which stands at `at`. */
+function cellsOf(line: string, at: number): Cell[] {
+  // An escaped bar and one in code split no cell.
+  const masked = line.replace(/\\./g, '__').replace(/`[^`]*`/g, (code) => '_'.repeat(code.length));
+  const cells: Cell[] = [];
+  let from = 0;
+  for (let i = 0; i <= masked.length; i += 1) {
+    if (i < masked.length && masked[i] !== '|') continue;
+    cells.push({ text: line.slice(from, i).replace(/[*_~]{1,3}(?=\s*$)|^(\s*)[*_~]{1,3}/g, '$1').trim(), from: at + from, to: at + i });
+    from = i + 1;
+  }
+  if (masked.trimStart().startsWith('|')) cells.shift();
+  if (masked.trimEnd().endsWith('|')) cells.pop();
+  return cells;
+}
+
+/** A pipe table of a draft: its heading row and the rows under the delimiter row. */
+interface PipeTable { from: number; to: number; heading: Cell[]; rows: Cell[][] }
+
+/** The pipe tables of `text`. */
+function pipeTables(text: string): PipeTable[] {
+  const lines = mdLines(text);
+  const out: PipeTable[] = [];
+  for (let i = 1; i < lines.length; i += 1) {
+    if (!PIPE_TABLE_RULE.test(lines[i]!.text) || !lines[i - 1]!.text.includes('|')) continue;
+    const rows: Cell[][] = [];
+    let j = i + 1;
+    for (; j < lines.length && lines[j]!.text.includes('|'); j += 1) rows.push(cellsOf(lines[j]!.text, lines[j]!.start));
+    out.push({ from: lines[i - 1]!.start, to: rows.length > 0 ? lines[j - 1]!.end : lines[i]!.end, heading: cellsOf(lines[i - 1]!.text, lines[i - 1]!.start), rows });
+    i = j;
+  }
+  return out;
+}
+
+let lastPipeTables: { text: string; tables: PipeTable[] } | undefined;
+
+/**
+ * Whether the marker from `start` to `end` in `text`, alone in a pipe table's
+ * cell, is a citation; undefined where it is not alone in one. A column of
+ * sources holds citations. A heading, a row's label or other cells that count
+ * or measure make it a number, and so does a first column of numbers, which
+ * numbers its rows. A column with no heading and no other cell has nothing to
+ * tell by, and its number is not read.
+ */
+function aloneInCell(text: string, start: number, end: number): boolean | undefined {
+  if (lastPipeTables?.text !== text) lastPipeTables = { text, tables: pipeTables(text) };
+  const { tables } = lastPipeTables;
+  const table = tables[firstEndingAfter(tables.map((t): Range => [t.from, t.to]), start)];
+  if (table === undefined || start < table.from) return undefined;
+  const raw = text.slice(start, end);
+  const holds = (c: Cell): boolean => c.from <= start && end <= c.to && c.text === raw;
+  // A number in the heading row labels its column.
+  if (table.heading.some(holds)) return false;
+  const row = table.rows.find((cells) => cells.some(holds));
+  if (row === undefined) return undefined;
+  const i = row.findIndex(holds);
+  const heading = table.heading[i]?.text ?? '';
+  if (SOURCE_COLUMN.test(heading)) return true;
+  if (COUNTED.test(heading) || /^\(?\d+\)?$/.test(heading) || (i > 0 && COUNTED.test(row[0]!.text))) return false;
+  const others = table.rows.filter((cells) => cells !== row).map((cells) => cells[i]?.text ?? '').filter((t) => t !== '');
+  if (others.some((t) => /\d/.test(t) && !MARKERS_ALONE.test(t))) return false;
+  if (i === 0 && others.length > 0 && others.every((t) => MARKERS_ALONE.test(t))) return false;
+  return heading !== '' || others.length > 0;
+}
+
 /**
  * Whether the number in parentheses from `start` to `end` in `text` stands as
  * a citation: not a function's argument or a subsection's number, not a
@@ -4194,6 +4271,10 @@ const ENDS_DISPLAY = /(?:\$\$|\\\]|\\end\{[A-Za-z]{1,20}\*?\}|￼)[ \t]*[.,;:]?$
  */
 function parenthesisedAsMarker(text: string, start: number, end: number, r: TypedReading): boolean {
   const inTable = r.inTable(start);
+  if (inTable) {
+    const cell = aloneInCell(text, start, end);
+    if (cell !== undefined) return cell;
+  }
   // The line is searched for only as far back as anything below reads it: a
   // line of markers would otherwise be walked again from each of them.
   const from = Math.max(0, start - 301);
@@ -4632,7 +4713,8 @@ function notTwoSeasons(text: string, start: number, end: number): boolean {
   return [...text.slice(start, end).matchAll(/(\d{4})\s*\/\s*(\d{4})/g)].every((m) => Number(m[2]) - Number(m[1]) > 1);
 }
 
-const raisedAccept: NonNullable<RawPattern['accept']> = (text, start, end) => raisedAsMarker(text, start, text.slice(start, end));
+const raisedAccept: NonNullable<RawPattern['accept']> = (text, start, end, r) =>
+  (r.inTable(start) ? aloneInCell(text, start, end) : undefined) ?? raisedAsMarker(text, start, text.slice(start, end));
 // A caret or a tag the draft typed: in Pandoc's text it is one the draft escaped.
 const typedMarkupAccept: NonNullable<RawPattern['accept']> = (text, start, end, r) => r.escapes && raisedAccept(text, start, end, r);
 
