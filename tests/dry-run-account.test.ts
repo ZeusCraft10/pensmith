@@ -16,6 +16,7 @@ import { REGISTRY_NAMES } from '../bin/lib/dry-run.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { compiledPaper, runCli } from './lib/export-fixture.js';
 import { INSIDE_CLAUDE_CODE, TIERS } from './lib/cli-env.js';
+import { sessionWithHooks } from './lib/hooks-session.js';
 import { reportLine } from './lib/dry-run-report.js';
 import { answer, asAgent, nextAction } from './lib/next-action.js';
 import { changedBesidesSessionLog, changedFiles, fileHashes } from './lib/files.js';
@@ -116,11 +117,10 @@ test('`done --dry-run` names the GPTZero consent question whenever the real done
     writeFileSync(join(kept, '.paper', 'config.toml'), `[honesty]\ngptzero_consent = ${answer}\n`);
     assert.equal(doneAsks(kept, ['--yolo'], GPTZERO_KEY), null, `an answer of ${answer} is kept`);
   }
-  // Inside Claude Code the consent is asked in the question dialog, and --yolo does not answer it.
-  assert.equal(
-    doneAsks(root, ['--yolo'], { ...INSIDE_CLAUDE_CODE, ...GPTZERO_KEY }),
-    'whether to send the paper text to GPTZero (asked once per paper, in the question dialog); then confirm the export',
-  );
+  // Inside Claude Code the consent is asked in the question dialog where a hook records it, else in a terminal; --yolo answers neither.
+  const asked = (where: string): string => `whether to send the paper text to GPTZero (asked once per paper, ${where}); then confirm the export`;
+  assert.equal(doneAsks(root, ['--yolo'], { ...INSIDE_CLAUDE_CODE, ...GPTZERO_KEY }), asked('in a terminal that Claude Code did not start'));
+  assert.equal(doneAsks(root, ['--yolo'], { ...sessionWithHooks().env, ...GPTZERO_KEY }), asked('in the question dialog'));
 });
 
 test('a bare `pensmith --dry-run --yolo` at the export step says what `pensmith --yolo` does', async () => {
