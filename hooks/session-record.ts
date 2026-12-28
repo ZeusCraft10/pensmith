@@ -40,7 +40,7 @@ export async function mergeSessionRecord(id: string, change: (record: SessionRec
   await withLock(
     file,
     async () => {
-      const kept = readSessionRecord(id) ?? { $schemaVersion: 1, session_id: id, hooks: true, dialog_capture: false, yolo: false };
+      const kept = readSessionRecord(id) ?? { $schemaVersion: 1, session_id: id, hooks: true, dialog_capture: DIALOG_CAPTURE, yolo: false };
       await atomicWriteFile(file, `${JSON.stringify(change(kept))}\n`);
     },
     { timeoutMs: LOCK_TIMEOUT_MS },
