@@ -133,8 +133,9 @@ function heldTest(paperRoot: string, gate: ApprovalLine['gate']): (line: Approva
     }
     case 'export': {
       const exported = readExportRecord(paperRoot);
-      if (exported === null) return () => false;
+      // The draft is read even with no export on record, so one linked out of the paper is refused.
       const draft = fileSha256(path.join(paperDir(paperRoot), 'DRAFT.md'));
+      if (exported === null) return () => false;
       const asExported = holds(exported.draft_sha256 === draft ? draft : null);
       return (line) => asExported(line) && line.time <= exported.exported_at;
     }

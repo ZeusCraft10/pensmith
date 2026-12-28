@@ -99,6 +99,23 @@ test('an option typed on the command line counts only when it is the one the use
   assert.ok(!approved(root));
 });
 
+test('where the session record holds two answers to one question, the later one is the answer', async () => {
+  const s = session();
+  for (const [first, later] of [['Approve', 'Revise'], ['Revise', 'Approve']] as const) {
+    const { root, record } = await outlineWaiting();
+    const gate = s.gate(root);
+    chooseInDialog(gate.ask, first, s.dialog(root));
+    // The capture hook keeps one answer for a question, so the second is put in by hand.
+    const kept = JSON.parse(readFileSync(s.hooks.record, 'utf8')) as { answers: Array<{ ref: string; answer: string }> };
+    const mine = kept.answers.find((a) => a.ref === record.ref)!;
+    kept.answers.push({ ...mine, answer: later });
+    writeFileSync(s.hooks.record, `${JSON.stringify(kept)}\n`);
+    const r = s.cli(root, ['gate', 'answer', record.ref]);
+    assert.equal(r.status, later === 'Approve' ? 0 : 2, `${first}, then ${later}: ${r.stdout}\n${r.stderr}`);
+    assert.equal(approved(root), later === 'Approve', `${first}, then ${later}`);
+  }
+});
+
 test('a question only like the gate\'s, typed words, a dismissed dialog or another permission mode approve nothing, and each says what to do next', async () => {
   const s = session();
   const { root, record } = await outlineWaiting();

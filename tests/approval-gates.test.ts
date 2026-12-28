@@ -14,7 +14,7 @@
 import test, { afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1076,4 +1076,19 @@ test('status lists the decisions waiting, with how to answer each in a terminal 
       assert.match(cli(root, ['status'], env).stdout, new RegExp(`^ {4}search scope: ${said.replace(/[-.]/g, '\\$&')}$`, 'm'), capturedBy);
     }
   }
+});
+
+test('status refuses a compiled draft linked out of the paper where an export was approved, even with no record of an export', async () => {
+  const root = await compiledUncitedPaper();
+  const { recordApproval } = await import('../bin/lib/approvals.js');
+  const draft = join(root, '.paper', 'DRAFT.md');
+  await recordApproval(root, { gate: 'export', ref: null, options: ['export'], capturedBy: 'terminal', of: 'a'.repeat(64) });
+  const outside = join(mkdtempSync(join(tmpdir(), 'pensmith-outside-')), 'DRAFT.md');
+  writeFileSync(outside, readFileSync(draft));
+  rmSync(draft);
+  symlinkSync(outside, draft);
+  const r = cli(root, ['status'], { CLAUDECODE: '1' });
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /symbolic link that leads out of \.paper/);
 });
