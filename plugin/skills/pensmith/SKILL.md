@@ -214,8 +214,8 @@ A decision only the user can make is waiting.
    ("Keep recommended", "Scope 1"), and without the quotes the command takes the
    first word and refuses it. An apostrophe inside the label is written
    `'\''`. This command is not one of the commands that run without asking:
-   Claude Code asks the user to allow it, and shows them the command, with the
-   option in it where you pass one. Their yes there is theirs: wait for it. A session with no one
+   Claude Code asks the user to allow it, and shows them the command with the
+   option in it, where you pass one. Their yes there is theirs: wait for it. A session with no one
    to ask (plain `claude -p`) denies the command, and the question stays open:
    tell the user so, and end the turn.
 5. If the command exited 2 and printed `The decision is still waiting`,
