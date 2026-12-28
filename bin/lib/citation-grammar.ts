@@ -3966,6 +3966,9 @@ const ONE_NUMBER_RUN = new RegExp(`^${NUMBER_RUN}${RAISED_PAGE}$`, 'u');
 // What may not follow a superscript marker: a letter, where the superscript
 // opens a word (`^14^C`, an isotope; `^3^H`), in a script that spaces its words.
 const NOT_OPENING_A_WORD = String.raw`(?!(?!${UNSPACED_SCRIPT})[\p{L}])`;
+// The same in Pandoc's printed prose, where the mark of an inline element that
+// prints nothing may stand between the number and the word (a `</sup>` tag).
+const OPENS_A_WORD_IN_PROSE = new RegExp(String.raw`^(?: ?\uFFFC)?(?!${UNSPACED_SCRIPT})\p{L}`, 'u');
 // Pandoc's `^3^` (`^**3**^` prints the same) and the HTML tag.
 const RAISED_NUMBERS = String.raw`(?:\(${NUMBER_RUN}\)|${NUMBER_RUN}${RAISED_PAGE})`;
 const CARET_MARKER = new RegExp(String.raw`(?<!\^)\^[*_]{0,3}${RAISED_NUMBERS}[*_]{0,3}\^${NOT_OPENING_A_WORD}`, 'gu');
@@ -5540,7 +5543,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   }
   for (const [a, b] of numbered ? r.superscripts : []) {
     const inner = text.slice(a, b).replaceAll(OBJECT_MARK, '').trim();
-    if (!ONE_NUMBER_RUN.test(inner) || /^\p{L}/u.test(text.slice(b, b + 2)) || !raisedAsMarker(text, a, inner)) continue;
+    if (!ONE_NUMBER_RUN.test(inner) || OPENS_A_WORD_IN_PROSE.test(text.slice(b, b + 4)) || !raisedAsMarker(text, a, inner)) continue;
     add('numeric', text.indexOf(inner, a), inner, { raised: true });
   }
   for (const m of text.matchAll(PASTED_MARKER)) {
