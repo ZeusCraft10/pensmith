@@ -129,7 +129,7 @@ test('a question only like the gate\'s, typed words, a dismissed dialog or anoth
   refused(root, answer(), /permission mode/);
 });
 
-test('an answer given in another session is not this session\'s, and a question that changed since is asked again', async () => {
+test('an answer given in another session is not this session\'s, and one given to the question as it was worded before a change is not an answer to it now', async () => {
   const s = session();
   const { root, record } = await outlineWaiting();
   const gate = s.gate(root);
@@ -137,6 +137,14 @@ test('an answer given in another session is not this session\'s, and a question 
   // The same data folder, a new session id (after /clear): its record holds no answer, and the question was not handed to it.
   const other = 'c1b2c3d4-0000-4000-8000-123456789abc';
   refused(root, s.cli(root, ['gate', 'answer', record.ref], { CLAUDE_CODE_SESSION_ID: other }), /next --json/);
+  // The question kept under the same reference says something else now than the one the user answered.
+  const file = join(root, '.paper', 'gates', 'outline.json');
+  const asAnswered = readFileSync(file, 'utf8');
+  const changed = JSON.parse(asAnswered) as { issued: { options: Array<{ description: string }> } };
+  changed.issued.options[0]!.description += ' Another section is added.';
+  writeFileSync(file, `${JSON.stringify(changed)}\n`);
+  refused(root, s.cli(root, ['gate', 'answer', record.ref]), /no answer .* dialog/);
+  writeFileSync(file, asAnswered);
   // Resumed or compacted, the session is the same one, and its answer stands.
   const r = s.cli(root, ['gate', 'answer', record.ref]);
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
@@ -157,7 +165,28 @@ test('a question handed out while hooks recorded is never taken as relayed after
   }
 });
 
-test('a decision kept while hooks record is held for the dialog before it is ever handed out, and a record that cannot be read holds a new one too', async () => {
+test('a decision a step keeps while hooks record is held for the dialog before it is ever handed out: the session record lost in between lets no relayed answer in', () => {
+  const s = session();
+  const root = tableWaiting();
+  // The step itself keeps the decision, inside Claude Code; `next --json` has not run.
+  const kept = s.cli(root, ['outline']);
+  assert.equal(kept.status, 3, `${kept.stdout}\n${kept.stderr}`);
+  const record = readGate(root, 'outline')!;
+  assert.equal(record.issued, undefined, 'the question has not been handed out');
+  rmSync(s.hooks.record);
+  assert.equal(s.gate(root).capture, 'hook');
+  refused(root, s.cli(root, ['gate', 'answer', record.ref, 'Approve']), /no answer .* dialog/);
+});
+
+/** A paper whose OUTLINE.md holds a table of sections that no one has approved. */
+function tableWaiting(): string {
+  const root = paper({ 1: { status: 'written', draft: 'Prior work [@a2020].\n', record: null } });
+  rmSync(join(root, '.paper', 'OUTLINE.json'));
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), TABLE_MD.replace(/numpy-braced|encode-doi/g, ''));
+  return root;
+}
+
+test('a record of the session that cannot be read holds a new decision for the dialog too', async () => {
   const unreadable = session(null);
   mkdirSync(unreadable.hooks.sessions, { recursive: true });
   writeFileSync(unreadable.hooks.record, '{"$schemaVersion":9}');
@@ -181,6 +210,68 @@ function claudeEnv(s: Session): Record<string, string> {
   return s.hooks.env;
 }
 
+test('inside Claude Code no step takes an approval at its own prompt, with or without hooks: a terminal the session makes for itself types its own yes', async () => {
+  const atPrompt = (s: Session, root: string, args: string[]): CliStreams => {
+    const env = { ...process.env, ...claudeEnv(s), PENSMITH_OFFLINE: '1', PENSMITH_NO_LLM: '1', PENSMITH_PROMPT_MODE: 'numbered' };
+    const r = spawnSync(process.execPath, ['--import', FAKE_TERMINAL, '--import', TSX_LOADER, PENSMITH_TS, ...args], { cwd: root, env, input: 'y\ny\n', encoding: 'utf8', timeout: 90_000 });
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  };
+  const off = session(null);
+  const done = await compiledPaper();
+  const exported = atPrompt(off, done, ['done', '--format', 'md']);
+  assert.equal(exported.status, 2, `${exported.stdout}\n${exported.stderr}`);
+  assert.match(exported.stderr, /terminal that Claude Code did not start/);
+  assert.ok(!existsSync(join(done, '.paper', 'export')), 'nothing is exported');
+  assert.deepEqual(approvalLines(done), [], 'and no approval is on record');
+
+  const { root } = await outlineWaiting();
+  const outline = atPrompt(off, root, ['outline']);
+  assert.equal(outline.status, 3, `${outline.stdout}\n${outline.stderr}`);
+  assert.ok(!approved(root), 'the outline waits to be asked, and a relayed answer says it was relayed');
+  assert.deepEqual(approvalLines(root), []);
+});
+
+test('the line a step prints inside Claude Code for a question held for the dialog does not tell the session to pass a choice on', async () => {
+  const s = session();
+  const root = await compiledPaper();
+  const r = s.cli(root, ['done', '--format', 'md']);
+  assert.equal(r.status, 3, `${r.stdout}\n${r.stderr}`);
+  const line = JSON.parse(r.stdout.trim().split('\n').at(-1)!) as { ref: string; how_to_answer: string };
+  assert.match(line.how_to_answer, /next --json/);
+  assert.match(line.how_to_answer, /question dialog/);
+  assert.match(line.how_to_answer, new RegExp(`gate answer ${line.ref}\\b`));
+  assert.doesNotMatch(line.how_to_answer, /<option>|with their choice/);
+});
+
+test('status stops naming the approval of the sources once the library no longer holds what was approved', async () => {
+  const s = session();
+  const { root } = await candidatesWaiting(['a1', 'b2'], 'A source');
+  await keepByStep(s, root);
+  const gate = s.gate(root);
+  chooseInDialog(gate.ask, 'Keep all', s.dialog(root));
+  assert.equal(s.cli(root, ['gate', 'answer', gate.ref]).status, 0);
+  assert.match(s.cli(root, ['status']).stdout, /^ {4}sources: approved by you in the dialog$/m);
+  const file = join(root, '.paper', 'LIBRARY.json');
+  const library = JSON.parse(readFileSync(file, 'utf8')) as { entries: Array<{ title: string }> };
+  library.entries[0]!.title = 'Another work altogether';
+  writeFileSync(file, JSON.stringify(library));
+  assert.doesNotMatch(s.cli(root, ['status']).stdout, /sources: approved/);
+});
+
+test('a rejection and a refusal both exit 2, and only the refusal says the decision is still waiting, which is what the skill asks again on', async () => {
+  const s = session();
+  const { root, record } = await outlineWaiting();
+  const gate = s.gate(root);
+  const unanswered = s.cli(root, ['gate', 'answer', record.ref]);
+  assert.match(unanswered.stderr, /The decision is still waiting\./);
+  chooseInDialog(gate.ask, 'Revise', s.dialog(root));
+  const rejected = s.cli(root, ['gate', 'answer', record.ref]);
+  assert.equal(rejected.status, 2);
+  assert.doesNotMatch(rejected.stdout + rejected.stderr, /still waiting/);
+  const skill = readFileSync(fileURLToPath(new URL('../plugin/skills/pensmith/SKILL.md', import.meta.url)), 'utf8').replace(/\s+/g, ' ');
+  assert.match(skill, /If the command exited 2 and printed `The decision is still waiting`, nothing was recorded/);
+});
+
 test('with no record of the session an outline answer is taken as relayed by Claude and says so', async () => {
   const s = session(null);
   const { root, record } = await outlineWaiting();
@@ -191,18 +282,21 @@ test('with no record of the session an outline answer is taken as relayed by Cla
   assert.match(s.cli(root, ['status']).stdout, /^ {4}outline: relayed by Claude, not confirmed$/m);
 });
 
-test('research\'s list of sources takes what the user typed where it names candidates, and nothing else', async () => {
-  const s = session();
-  const { root } = await candidatesWaiting(['a1', 'b2', 'c3'], 'A source');
-  // The files research's choice rests on, so that the step can finish once it is answered.
+/** Write the files research's choice of sources rests on and let the step keep the decision from them, so that it can finish once answered. */
+async function keepByStep(s: Session, root: string): Promise<void> {
   const kept = readGate(root, 'research-candidates')!.payload as { candidates: SourceCandidate[]; scope: string };
   await writeScopes(root, { scopes: [{ label: kept.scope, queries: ['a query'] }], chosen: 1 });
   const ids = kept.candidates.map((_, i) => `c${i + 1}`);
   await writeCandidates(root, { scope: kept.scope, searched: ['a query'], candidates: kept.candidates.map((candidate, i) => ({ id: ids[i]!, candidate: { ...candidate, id: ids[i]!, last_verified: new Date().toISOString(), retracted: false } })) });
   await writeEvaluation(root, { candidates_sha256: readCandidates(root)!.sha256, outcome: 'kept', kept: ids });
-  // The decision is kept by the step itself, from those files.
   rmSync(join(root, '.paper', 'gates', 'research-candidates.json'));
   assert.equal(s.cli(root, ['research']).status, 0);
+}
+
+test('research\'s list of sources takes what the user typed where it names candidates, and nothing else', async () => {
+  const s = session();
+  const { root } = await candidatesWaiting(['a1', 'b2', 'c3'], 'A source');
+  await keepByStep(s, root);
   const gate = s.gate(root);
   chooseInDialog(gate.ask, 'the first one', s.dialog(root));
   const bad = s.cli(root, ['gate', 'answer', gate.ref]);

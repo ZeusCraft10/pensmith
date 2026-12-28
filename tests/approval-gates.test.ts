@@ -944,7 +944,7 @@ test('gate answer outside Claude Code: at a terminal\'s prompt the answer is rec
     // The line names what was approved too: the hash of the outline now written.
     assert.deepEqual({ ...line, time: null }, { time: null, gate: 'outline', id: 'outline', ref, options: ['approve'], captured_by: capturedBy, of: approvedOutline(read.outline.sections) });
     const status = cli(root, ['status']);
-    assert.ok(status.stdout.includes(`  approvals (the last of each):\n    ${words}\n`), `${capturedBy}:\n${status.stdout}`);
+    assert.ok(status.stdout.includes(`  approvals (how each was given):\n    ${words}\n`), `${capturedBy}:\n${status.stdout}`);
   }
 });
 

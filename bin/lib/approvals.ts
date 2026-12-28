@@ -13,7 +13,8 @@
 // question the step asked at its prompt as it made the proposal, or --yolo).
 // `captured_by` is how the answer reached the engine (gates.ts).
 // `of` is a hash of what was approved: the outline's sections, the intake a
-// search scope or the sources were chosen for, the compiled draft exported.
+// search scope was chosen for, the works the library held once the sources
+// were kept, the compiled draft exported.
 // `status` says who approved what the paper rests on: for the outline,
 // research's two choices and the export, the last line whose `of` is that of
 // what the paper holds now.
@@ -69,7 +70,7 @@ export interface Approval {
   ref: string | null;
   options: readonly string[];
   capturedBy: CapturedBy;
-  /** The hash of what is approved (approvedOutline, approvedResearch, or the compiled draft's). */
+  /** The hash of what is approved (approvedOutline, approvedResearch, approvedSources, or the compiled draft's). */
   of?: string;
 }
 
@@ -90,7 +91,16 @@ export function approvedOutline(sections: ReadonlyArray<OutlineRow>): string {
   return sha256(canonicalJson(sections.map((s) => [s.n, s.slug, s.title, s.depends_on ?? [], s.word_target ?? s.estimated_word_count ?? 0, s.assigned_sources ?? []])));
 }
 
-/** The hash of the intake a search scope or the sources were chosen for (gate-binding.ts, researchBinding). */
+/**
+ * The hash of the works a library holds: what keeping research's sources
+ * approved. A work added, removed or changed afterwards makes it another
+ * library.
+ */
+export function approvedSources(works: ReadonlyArray<{ id: string; title: string; DOI?: string | undefined }>): string {
+  return sha256(canonicalJson(works.map((w) => [w.id, w.title, w.DOI ?? '']).sort(([a], [b]) => (a! < b! ? -1 : 1))));
+}
+
+/** The hash of the intake a search scope was chosen for (gate-binding.ts, researchBinding). */
 export function approvedResearch(binding: { intake_sha256: string | null }): string {
   return sha256(canonicalJson(binding));
 }

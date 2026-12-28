@@ -299,7 +299,7 @@ async function takeInTable(root: string, flags: OutlineFlags, outlinePath: strin
  * neither it is printed again and the command stops for the answer (exit 3).
  */
 async function settle(root: string, pending: GateRecord, kept: KeptOutline, flags: OutlineFlags, yolo: boolean): Promise<Record<string, unknown>> {
-  if (!pending.answer && !yolo && !canAskForApproval(pending, process.stdout)) return showPending(pending, kept.md);
+  if (!pending.answer && !yolo && !canAskForApproval(process.stdout)) return showPending(pending, kept.md);
   let approved: boolean;
   let capturedBy: CapturedBy;
   if (pending.answer) {

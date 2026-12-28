@@ -41,13 +41,14 @@ import { PaperLinkError } from '../lib/atomic-write.js';
 import { insideClaudeCode } from '../lib/host.js';
 import { gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
 import { isTableDecision } from '../lib/outline-gate.js';
-import { approvedOutline, approvedResearch, capturedByOf, readApprovals, type ApprovalLine } from '../lib/approvals.js';
+import { approvedOutline, approvedResearch, approvedSources, capturedByOf, readApprovals, type ApprovalLine } from '../lib/approvals.js';
 import { gateAppliesNow, researchBinding } from '../lib/gate-binding.js';
 import { readExportRecord } from '../lib/export-record.js';
 import { sha256 } from '../lib/verify/verification-record.js';
 import { paperDir } from '../lib/paths.js';
 import { readFileOrNullSync } from '../lib/atomic-write.js';
 import path from 'node:path';
+import { readLibrarySync } from '../lib/library.js';
 import { isEngineSlug, workWhere } from '../lib/actions/attention.js';
 import { allActionRecords } from '../lib/actions/store.js';
 import { actionStep, actionWords } from '../lib/actions/resolve.js';
@@ -122,8 +123,11 @@ function stillHeld(paperRoot: string, line: ApprovalLine): boolean {
       return read.ok && approvedOutline(read.outline.sections) === line.of;
     }
     case 'research-scope':
-    case 'research-candidates':
       return approvedResearch(researchBinding(paperRoot)) === line.of;
+    case 'research-candidates': {
+      const library = readLibrarySync(paperRoot);
+      return library !== null && approvedSources(library.entries) === line.of;
+    }
     case 'export': {
       const exported = readExportRecord(paperRoot);
       const draft = readFileOrNullSync(path.join(paperDir(paperRoot), 'DRAFT.md'));
@@ -145,7 +149,7 @@ function approvalLines(paperRoot: string): string[] {
     const held = lines.filter((l) => l.gate === gate && stillHeld(paperRoot, l)).at(-1);
     return held ? [`    ${what}: ${ORIGIN_WORDS[held.captured_by]}`] : [];
   });
-  return shown.length === 0 ? [] : ['  approvals (the last of each):', ...shown];
+  return shown.length === 0 ? [] : ['  approvals (how each was given):', ...shown];
 }
 
 /** Section `n`'s line inside Claude Code: its slug only when the engine could have made it, and a status only when pensmith knows it. */

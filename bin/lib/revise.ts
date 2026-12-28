@@ -930,7 +930,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
 
   // The change waits for the person's approval: an injected approver (tests)
   // or a terminal asks now; otherwise it is kept for `pensmith gate answer`.
-  const interactive = opts.approve !== undefined || canAskForApproval(readGate(opts.paperRoot, 'revise', opts.n), process.stdout);
+  const interactive = opts.approve !== undefined || canAskForApproval(process.stdout);
   const binding = reviseBinding(draftMd, verificationMd);
 
   /** The patch for `proposal`, and what the approval gate shows for it. */

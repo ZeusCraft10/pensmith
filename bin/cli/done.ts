@@ -1146,7 +1146,7 @@ export const doneCommand = defineCommand({
       // With no terminal there is nobody to ask. Keep the audit for the
       // user's answer, report the pending decision and stop; never read stdin
       // for it and never treat silence as a yes.
-      if (!canAskForApproval(asked ?? keptGate, process.stderr)) {
+      if (!canAskForApproval(process.stderr)) {
         const record = asked ?? await openGate(paperRoot, {
           gate: 'export',
           args: { format, raw: args.raw === true },

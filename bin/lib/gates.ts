@@ -299,15 +299,14 @@ export function insideCapture(record: GateRecord): 'hook' | 'model_attested' | '
 }
 
 /**
- * Whether a step may ask for an approval at its own prompt on `out`. At a
- * terminal it does, but not inside Claude Code for a decision held for the
- * dialog (`record`, or a question not yet kept): the session can give its own
- * command a terminal and type the answer itself.
+ * Whether a step may ask for an approval at its own prompt on `out`: at a
+ * terminal, and never inside Claude Code. The session can give its own command
+ * a terminal and type the answer itself, and the line kept would say the user
+ * answered at one; so there every answer goes through `gate answer`, which
+ * says how it was given or refuses it.
  */
-export function canAskForApproval(record: GateRecord | null, out: { readonly isTTY?: boolean }): boolean {
-  if (!canAskInTerminal(out)) return false;
-  if (!insideClaudeCode()) return true;
-  return record === null ? !dialogCaptureRunning() : insideCapture(record) !== 'hook';
+export function canAskForApproval(out: { readonly isTTY?: boolean }): boolean {
+  return canAskInTerminal(out) && !insideClaudeCode();
 }
 
 /** A question as it is shown, word for word, hashed: what an answer captured from the dialog is an answer to. */
@@ -455,8 +454,15 @@ export function writeGateArgs(paperRoot: string, record: GateRecord, args: GateR
   return writeJsonRecord(gateFile(paperRoot, record.id), GateRecordSchema, { ...record, args });
 }
 
-/** How the person's answer comes back, for the pending JSON. */
+/**
+ * How the person's answer comes back, for the pending JSON. A decision held
+ * for the dialog takes no choice the session passes on, so the line does not
+ * ask for one.
+ */
 export function howToAnswer(record: GateRecord): string {
+  if (insideClaudeCode() && insideCapture(record) === 'hook') {
+    return `\`next --json\` prints this question; the user answers it in the question dialog, and then \`pensmith gate answer ${record.ref}\`, with no option, takes that answer. Never choose for them.`;
+  }
   const pick = record.multiple
     ? `<option>[,<option>...] (or \`all\` / \`none\`)`
     : '<option>';
