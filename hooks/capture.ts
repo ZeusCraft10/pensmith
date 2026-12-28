@@ -37,6 +37,13 @@ import { mergeSessionRecord } from './session-record.js';
 /** The modes in which the dialog was seen to wait for the user. In any other, and in one not named, nothing is recorded. */
 const WAITS_FOR_THE_USER = ['default', 'acceptEdits', 'plan', 'bypassPermissions', 'auto'];
 
+/**
+ * `mode` when it is one of those, else ''. A mode outside the list is kept as
+ * none: the check after the dialog fails either way, and a value of any length
+ * would make a record the reader refuses.
+ */
+const waitingMode = (mode: unknown): string => (typeof mode === 'string' && WAITS_FOR_THE_USER.includes(mode) ? mode : '');
+
 /** How many dialogs and answers a record keeps, and how long an answer may be: far below what the record's reader takes. */
 const ASKED_KEPT = 8;
 const ANSWERS_KEPT = 8;
@@ -111,14 +118,11 @@ async function beforeTheDialog(input: Input, sessionId: string, toolUseId: strin
     return deny(`no question with this reference is waiting to be asked in this session. ${ASK_PENSMITH}`);
   }
   if (!isIssued(asked, record.issued)) return deny(`this is not the question pensmith issued: the words, the labels or the descriptions differ. ${ASK_PENSMITH}`);
-  // A mode outside the list is kept as none: the check after the dialog fails either
-  // way, and a value of any length would make a record the reader refuses.
-  const mode = input.permission_mode;
   const noted = {
     tool_use_id: toolUseId,
     ref,
     question_sha256: questionSha256(record.issued),
-    mode: typeof mode === 'string' && WAITS_FOR_THE_USER.includes(mode) ? mode : '',
+    mode: waitingMode(input.permission_mode),
   };
   try {
     await mergeSessionRecord(sessionId, (r) => ({
@@ -142,7 +146,6 @@ async function afterTheDialog(input: Input, sessionId: string, toolUseId: string
   const record = callerOf(input) === 'main' ? decisionFor(ref, input.cwd) : null;
   const issued = record?.issued;
   const answers = fields(response?.['answers']);
-  const mode = input.permission_mode;
   await mergeSessionRecord(sessionId, (r) => {
     const earlier = r.answers.filter((a) => a.ref !== ref);
     const none = { ...r, dialog_capture: true, answers: earlier };
@@ -150,7 +153,7 @@ async function afterTheDialog(input: Input, sessionId: string, toolUseId: string
     if (!isIssued(asked, issued) || !isIssued(shown, issued)) return none;
     const noted = r.asked.find((a) => a.tool_use_id === toolUseId && a.ref === ref);
     if (noted === undefined || noted.question_sha256 !== questionSha256(issued)) return none;
-    if (typeof mode !== 'string' || !WAITS_FOR_THE_USER.includes(mode) || !WAITS_FOR_THE_USER.includes(noted.mode)) return none;
+    if (!waitingMode(input.permission_mode) || !waitingMode(noted.mode)) return none;
     const answer = answers?.[issued.question];
     if (typeof answer !== 'string' || answer === '' || answer.length > ANSWER_CHARS || dialogAnswer(record, answer) === null) return none;
     const kept = { tool_use_id: toolUseId, ref, question_sha256: noted.question_sha256, answer, answered_at: new Date().toISOString() };

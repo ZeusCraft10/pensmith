@@ -226,8 +226,9 @@ test('a session opened through a link is told about the paper the link leads int
     assert.equal(r.status, 0, `stderr: ${r.stderr}`);
     return parseContext(r.stdout);
   };
-  assert.notEqual(context(other), context(around), 'the two papers must read differently');
-  assert.equal(context(link), context(other));
+  const linkedTo = context(other);
+  assert.notEqual(linkedTo, context(around), 'the two papers must read differently');
+  assert.equal(context(link), linkedTo);
 });
 
 test('compact is handled like startup, so context survives /compact', async () => {
