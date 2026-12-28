@@ -26,6 +26,8 @@ const REFUSED = [
   '"with few exceptions" dropped',
   '"in no small part" dropped',
   '"results not shown" dropped',
+  // Its own predicate could not be told from the main one: more stands between.
+  'a second aside after the clause with the watched word',
 ];
 
 test('a quotation reversed by an elided or bracketed word is not found, and the reason names the word', () => {
@@ -91,6 +93,8 @@ test('verify blocks a bracket that turns the source round, and names the word', 
     ['wrochna2022', 'The problem with applying this directly is that there may be [few] disjoint', 'few'],
     ['islands', 'In this paper, we [hardly] study a relaxed version of this question', 'hardly'],
     ['islands', 'Unfortunately, Theorem 2 shows that this is not [impossible]', 'impossible'],
+    ['islands', 'Unfortunately, Theorem 2 shows that this is not [im] possible', 'im'],
+    ['islands', '[Fortunately], Theorem 2 shows that this is not possible', 'Fortunately'],
   ] as const) {
     const v = verify(quote, key);
     assert.equal(v.status, 2, v.out);
