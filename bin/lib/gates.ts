@@ -35,7 +35,7 @@ import { QUESTION_OPTIONS, QuestionSchema } from './actions/types.js';
 import { readdirOrNullSync, removePath } from './atomic-write.js';
 import { deepEqual } from './deep-equal.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from './exit-codes.js';
-import { hooksRunning, insideClaudeCode } from './host.js';
+import { dialogCaptureRunning, insideClaudeCode } from './host.js';
 import { readJsonRecord, writeJsonRecord } from './json-record.js';
 import { paperDir, paperGatesDir, workFolderFile } from './paths.js';
 import { andList } from './verify/verdict-rows.js';
@@ -123,7 +123,7 @@ export type IssuedQuestion = z.infer<typeof IssuedSchema>;
 const IssuedToSchema = z.object({
   /** The Claude Code session that asked for it last; null in a terminal. */
   session_id: z.string().min(1).nullable(),
-  /** Whether pensmith's hooks kept a record of a session it was handed to. Once true it stays true. */
+  /** Whether a hook of a session it was handed to recorded answers given in the dialog. Once true it stays true. */
   hooks: z.boolean(),
 }).strict();
 export type IssuedTo = z.infer<typeof IssuedToSchema>;
@@ -282,14 +282,14 @@ export async function recordIssuedQuestion(paperRoot: string, record: GateRecord
 
 /**
  * How an answer to `record` is taken inside Claude Code: from the dialog by
- * pensmith's hook, when its hooks are running in the session or a question
- * about it was handed out while they were (once so, always so); else as
+ * pensmith's hook, when a hook of the session records answers there or a
+ * question about it was handed out while one did (once so, always so); else as
  * Claude relays it, where such an answer may be taken; else not there at all,
  * only in a terminal. The action stream hands out the question, and
  * `gate answer` takes or refuses an answer, by this one rule.
  */
 export function insideCapture(record: GateRecord): 'hook' | 'model_attested' | 'terminal_only' {
-  if (record.issued_to?.hooks === true || hooksRunning()) return 'hook';
+  if (record.issued_to?.hooks === true || dialogCaptureRunning()) return 'hook';
   return RELAYED_ANSWER_TAKEN[record.gate] ? 'model_attested' : 'terminal_only';
 }
 

@@ -1,17 +1,32 @@
 // hooks/session-context.ts
 //
 // Builds the model context the SessionStart hook hands Claude when a session
-// opens in a paper workspace. The next step comes from the router, the same
-// decision `pensmith next` makes (the paper's goal included: a learning paper
-// stops after research), so there is no second state source to drift.
-// The text is a few sentences regardless of how many sections the paper has.
+// opens in a paper workspace: where the paper stands, and what to do about it.
+// It looks in the order the action stream does (a decision kept for the user,
+// then an open action, then the router's decision), so it names no step that
+// `next --json` would not give, and it only looks: it issues nothing, answers
+// nothing and changes nothing of the paper.
 //
-// A step is named by its verb and arguments, not as a `pensmith ...` command:
-// the plugin puts no such command on the Bash tool's PATH. The skill spells
-// the command that runs a step (the bundled CLI, by its path), and holds the
-// rules for approvals, so the context sends Claude there.
+// Everything said here is pensmith's own words, with identifiers the engine
+// made (a section's number and folder name, a gate's id). No text of the
+// paper's, a model's or a registry's is repeated, and no nonce, work folder
+// or command for a terminal. The text is a few sentences however many
+// sections the paper has.
+//
+// The skill spells the command that follows an action, and holds the rules
+// for approvals. After a compaction or a resume the skill's text may be gone
+// from the conversation, so the command for the next action is given too.
 
-import { decisionStep, type RouterDecision } from '../bin/lib/router.js';
+import path from 'node:path';
+import { lastRecord, openActionRecords } from '../bin/lib/actions/records.js';
+import { attentionStop, sectionWords } from '../bin/lib/actions/attention.js';
+import type { RoleName } from '../bin/lib/actions/roles.js';
+import { gateAppliesNow } from '../bin/lib/gate-binding.js';
+import { insideCapture, listGates, settledInsideClaudeCode, terminalOnlyWords, type GateRecord } from '../bin/lib/gates.js';
+import { dialogCaptureRunning } from '../bin/lib/host.js';
+import { readOutline, tableKind, unapprovedTableRead } from '../bin/lib/outline-read.js';
+import { sectionFolderName } from '../bin/lib/paths.js';
+import { PAST_OUTLINE, type RouterDecision } from '../bin/lib/router.js';
 import { closeSessionLog } from '../bin/lib/session-log.js';
 import { routeNext } from '../bin/cli/goal-config.js';
 
@@ -23,52 +38,100 @@ function safeSlug(slug: string): string {
   return slug.replace(/[^a-z0-9-]/gi, '').slice(0, 60);
 }
 
-/**
- * The verb and arguments the skill's command takes, as the router spells its
- * own decision, with one exception.
- */
-function stepName(d: RouterDecision): string {
-  // A placeholder plan's --force is not named. The context is read once, at
-  // session start, and may be acted on later: `plan N` replaces a placeholder
-  // too, and is refused once the section has a real plan, which
-  // `plan N --force` would replace.
-  if (d.verb === 'plan') return `plan ${d.n}${d.revise ? ' --revise' : ''}`;
-  return decisionStep(d);
-}
+/** Section `n` as a sentence names it. */
+const section = (n: number, slug: string): string => sectionWords(n, safeSlug(slug));
 
-/** One sentence naming the next step and the verb that runs it. */
-export function describeNextStep(d: RouterDecision): string {
-  const step = `the \`${stepName(d)}\` step`;
+/**
+ * The router's decision as one sentence. A step that needs no model is named
+ * by the verb the action stream gives for it. A model's work is named by what
+ * it is: the skill hands it to its worker agent, and the verb that does it in
+ * a terminal is not one the session runs. `dialog` is whether an answer given
+ * in the question dialog is recorded in this session.
+ */
+export function describeNextStep(d: RouterDecision, dialog = false): string {
+  const next = (what: string): string => `Pensmith's next step is to ${what}.`;
+  const workers = 'work the pensmith skill hands to its worker agent';
   switch (d.verb) {
     case 'new':
-      return `start the paper with intake (${step})`;
+      return next('start the paper, which begins with questions to the user about it');
     case 'research':
-      return `find and screen sources (${step})`;
+      return next('find and screen sources');
     case 'outline':
-      return `draft the outline, which the user must approve (${step})`;
+      return next(`draft the outline, ${workers}; the user must approve it`);
     case 'plan':
       return d.revise
-        ? `repair the citation the verifier flagged in section ${d.n} (${safeSlug(d.slug)}), which the user must approve (${step})`
-        : `plan section ${d.n} (${safeSlug(d.slug)}) (${step})`;
+        ? next(`repair the citation the verifier flagged in ${section(d.n, d.slug)}, which the user does in a terminal that Claude Code did not start`)
+        : next(`plan ${section(d.n, d.slug)}, ${workers}`);
     case 'write':
-      return `draft section ${d.n} (${safeSlug(d.slug)})${d.force ? ' again' : ''} (${step})`;
+      return next(`draft ${section(d.n, d.slug)}${d.force ? ' again' : ''}, ${workers}`);
     case 'verify':
-      return `verify the citations in section ${d.n} (${safeSlug(d.slug)}) (${step})`;
+      return next(`verify the citations in ${section(d.n, d.slug)} (the \`verify ${d.n}\` step)`);
     case 'compile':
-      return `compile the verified sections into one draft (${step})`;
+      return next('compile the verified sections into one draft (the `compile` step)');
     case 'done':
-      return `run the final audit and export, which the user must confirm (${step})`;
+      return next(
+        `run the final audit (the \`done\` step); the export is confirmed by the user${dialog || settledInsideClaudeCode('export') ? '' : ', in a terminal that Claude Code did not start'}`,
+      );
     case 'status':
       if (d.reason === 'done') {
         // A learning paper is through once research is done; say so, not that it is complete.
-        return d.code === 'stopped_after_research'
-          ? `nothing more: research is done, and this paper stops after research (${step} summarises it)`
-          : `nothing: the paper is complete (${step} summarises it)`;
+        const why = d.code === 'stopped_after_research' ? 'research is done, and this paper stops after research' : 'the paper is complete';
+        return `Nothing is left to do: ${why} (the \`status\` step summarises it).`;
       }
-      return d.section
-        ? `look at section ${d.section.n} (${safeSlug(d.section.slug)}), which needs attention (${step})`
-        : `look at the workspace, which needs attention (${step})`;
+      return (
+        `Pensmith needs the user${d.section ? ` for ${section(d.section.n, d.section.slug)}` : ''} before it goes on (the \`status\` step shows where the paper is). ` +
+        `Pensmith tells the user: "${attentionStop(d, { report: null }).message}"`
+      );
   }
+}
+
+/** What a role's work is, in a few words; every role has them. */
+const WORK: Readonly<Record<RoleName, string>> = {
+  'intake-clarifier': 'the suggestions for the intake questions',
+  'topic-disambiguator': "research's search scopes",
+  'source-evaluator': 'the screening of the sources found',
+  'outline-author': 'the outline',
+  'section-planner': 'the plan',
+  'section-drafter': 'the draft',
+};
+
+/** A decision kept for the user that is still about the paper as it is, in the stream's words; null for none. */
+function waitingDecision(paperRoot: string): string | null {
+  const record: GateRecord | undefined = listGates(paperRoot).find((g) => gateAppliesNow(paperRoot, g));
+  if (record === undefined) return null;
+  if (record.answer !== undefined) return `The user has answered a decision (${record.id}), and the step it decides is not finished yet.`;
+  if (insideCapture(record) === 'terminal_only') return `Pensmith tells the user: "${terminalOnlyWords(record)}"`;
+  return `A decision only the user can make is waiting (${record.id}): it is asked as pensmith words it, and an answer is never chosen for the user.`;
+}
+
+/** The open action that was issued first, by its role and section; null for none. */
+function openWork(paperRoot: string): string | null {
+  for (const record of openActionRecords(paperRoot)) {
+    if (!Object.hasOwn(WORK, record.role)) continue;
+    const where = record.section === null ? '' : ` of ${section(record.section.n, record.section.slug)}`;
+    return `Work for a model is open: ${WORK[record.role as RoleName]}${where} (an \`agent\` action, role ${record.role}).`;
+  }
+  return null;
+}
+
+/** The roles whose failed work stops the stream until the user asks to try again, by the router's verb. */
+const ROLE_OF_VERB = { outline: 'outline-author', plan: 'section-planner', write: 'section-drafter' } as const;
+
+/** Where the stream gives something other than the decision's own step; null where it gives that step. */
+function insteadOf(paperRoot: string, d: RouterDecision): string | null {
+  // An edited table of sections in OUTLINE.md is taken in by the outline step, and inside Claude Code a table no
+  // one has approved yet is taken in before anything is planned or drafted from it.
+  const takeIn = d.verb === 'outline'
+    ? tableKind(readOutline(paperRoot)) === 'edited'
+    : PAST_OUTLINE.has(d.verb) && unapprovedTableRead(paperRoot) !== null;
+  if (takeIn) return "Pensmith's next step is to take in the table of sections in OUTLINE.md (the `outline` step).";
+  if (d.verb !== 'outline' && d.verb !== 'plan' && d.verb !== 'write') return null;
+  if (d.verb === 'plan' && d.revise) return null;
+  const folder = d.verb === 'outline' ? null : sectionFolderName(d.n, d.slug, paperRoot);
+  const last = lastRecord(paperRoot, ROLE_OF_VERB[d.verb], folder);
+  if (last?.status !== 'failed') return null;
+  const where = d.verb === 'outline' ? '' : ` of ${section(d.n, d.slug)}`;
+  return `Work for a model failed (${WORK[ROLE_OF_VERB[d.verb]]}${where}): nothing goes on until the user asks to try again.`;
 }
 
 async function nextStepWithin(projectDir: string, ms: number): Promise<RouterDecision | null> {
@@ -83,20 +146,50 @@ async function nextStepWithin(projectDir: string, ms: number): Promise<RouterDec
   }
 }
 
-/** The additionalContext text for a session that opened in `projectDir`. */
-export async function buildSessionContext(projectDir: string): Promise<string> {
-  const next = await nextStepWithin(projectDir, ROUTER_TIMEOUT_MS);
+/** Where the paper stands, in a sentence or two; a paper that cannot be read is left to `status` to describe. */
+async function whereItStands(projectDir: string): Promise<string> {
+  const unknown = 'The `status` step shows the next step.';
+  try {
+    const held = waitingDecision(projectDir) ?? openWork(projectDir);
+    if (held !== null) return held;
+    const next = await nextStepWithin(projectDir, ROUTER_TIMEOUT_MS);
+    return next === null ? unknown : (insteadOf(projectDir, next) ?? describeNextStep(next, dialogCaptureRunning()));
+  } catch {
+    // A link out of .paper/, or a file that is not what it should be: the step that meets it says what.
+    return unknown;
+  }
+}
+
+/**
+ * The command that asks for the next action, spelled as the skill spells it,
+ * with the plugin's own folder put in; null when there is no folder to name,
+ * or one that a shell would not take as written between double quotes.
+ */
+function nextActionCommand(pluginRoot: string | undefined): string | null {
+  if (pluginRoot === undefined || !path.isAbsolute(pluginRoot)) return null;
+  const root = pluginRoot.split(path.sep).join('/');
+  return /["`$\\\r\n]/.test(root) ? null : `node "${root}/dist/pensmith.mjs" next --json`;
+}
+
+/**
+ * The additionalContext text for a session that opened in `projectDir`.
+ * `source` is why the session started, and `pluginRoot` the folder the
+ * plugin is installed in.
+ */
+export async function buildSessionContext(projectDir: string, source: string, pluginRoot: string | undefined): Promise<string> {
+  const stands = await whereItStands(projectDir);
   try {
     await closeSessionLog();
   } catch {
     // Logging is best-effort here; never let it block session start.
   }
+  const command = source === 'compact' || source === 'resume' ? nextActionCommand(pluginRoot) : null;
   return [
     'This project contains a pensmith academic-paper workspace (.paper/).',
-    next
-      ? `Pensmith's next step is to ${describeNextStep(next)}.`
-      : 'The `status` step shows the next step.',
-    'When the user wants to work on the paper, use the pensmith skill: it gives the command that runs each step (the plugin puts no pensmith command on PATH) and relays the approval questions.',
+    stands,
+    command === null
+      ? 'When the user wants to work on the paper, use the pensmith skill: it asks pensmith for the next action and follows it, and relays the approval questions (the plugin puts no pensmith command on PATH).'
+      : `When the user wants to work on the paper, run \`${command}\` in the paper's folder and follow the action it prints, as the pensmith skill says. Do not act from memory of earlier steps.`,
     'Change paper files through pensmith rather than editing .paper/ by hand, so citation verification stays valid.',
   ].join(' ');
 }

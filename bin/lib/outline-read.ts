@@ -18,6 +18,7 @@ import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomi
 import path from 'node:path';
 import { z } from 'zod';
 import { bracketEscape, citationsInFragment, findRawCitations, findUnparseableCitations, isReferenceHeading } from './citation-grammar.js';
+import { insideClaudeCode } from './host.js';
 import { parseOutline, type ParsedOutline, type ParsedOutlineSection } from './outline-parse.js';
 import { paperDir, paperOutlineFile, SLUG_MAX, SLUG_RE } from './paths.js';
 import { isPlaceholderText } from './placeholder.js';
@@ -332,4 +333,28 @@ export function readOutlineOrThrow(root: string): ParsedOutline & { stored: Stor
   const r = readOutline(root);
   if (!r.ok) throw new Error(r.detail);
   return r.outline;
+}
+
+/**
+ * Whether `read` holds a table in OUTLINE.md that is to be taken in: 'new'
+ * for one with no OUTLINE.json beside it, 'edited' for one changed after
+ * OUTLINE.json was written (the list last checked is still the paper's until
+ * then). Null for an outline in order, none yet, or one that cannot be read.
+ */
+export function tableKind(read: OutlineRead): 'new' | 'edited' | null {
+  if (read.ok) return read.source === 'md' ? 'new' : null;
+  return read.problem === 'edited' ? 'edited' : null;
+}
+
+/**
+ * The table of sections that no one has approved, which inside Claude Code no
+ * step past the outline goes on from: one in OUTLINE.md with no OUTLINE.json
+ * beside it. Gives the outline as read; null where there is no such table, and
+ * in a terminal, which takes such a table in as it always has.
+ */
+export function unapprovedTableRead(root: string): OutlineRead | null {
+  // OUTLINE.md is read as the list only where there is no OUTLINE.json, so with one there is no table to hold back.
+  if (!insideClaudeCode() || existsSync(paperOutlineFile(root))) return null;
+  const read = readOutline(root);
+  return tableKind(read) === 'new' ? read : null;
 }
