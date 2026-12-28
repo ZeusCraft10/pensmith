@@ -264,7 +264,7 @@ interface HookRow {
   onFailure?: 'block';
 }
 const HOOKS: HookRow[] = [
-  { event: 'SessionStart', matcher: 'startup|resume|compact', script: 'dist/hook.mjs' },
+  { event: 'SessionStart', matcher: 'startup|resume|clear|compact', script: 'dist/hook.mjs' },
   { event: 'PreToolUse', matcher: 'Write|Edit|MultiEdit|NotebookEdit', script: 'dist/guard.mjs', onFailure: 'block' },
   { event: 'PreToolUse', matcher: 'Read', script: 'dist/guard.mjs', onFailure: 'block' },
 ];

@@ -333,3 +333,14 @@ export function readOutlineOrThrow(root: string): ParsedOutline & { stored: Stor
   if (!r.ok) throw new Error(r.detail);
   return r.outline;
 }
+
+/**
+ * Whether `read` holds a table in OUTLINE.md that is to be taken in: 'new'
+ * for one with no OUTLINE.json beside it, 'edited' for one changed after
+ * OUTLINE.json was written (the list last checked is still the paper's until
+ * then). Null for an outline in order, none yet, or one that cannot be read.
+ */
+export function tableKind(read: OutlineRead): 'new' | 'edited' | null {
+  if (read.ok) return read.source === 'md' ? 'new' : null;
+  return read.problem === 'edited' ? 'edited' : null;
+}

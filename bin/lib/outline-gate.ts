@@ -18,7 +18,7 @@ import { outlineBinding } from './gate-binding.js';
 import { gateStillApplies, openGate, type GateRecord } from './gates.js';
 import { outlineRulesAt, type OutlineChecks } from './outline-request.js';
 import { parseOutline } from './outline-parse.js';
-import { readOutline, StoredOutlineSchema, type OutlineRead, type StoredOutline } from './outline-read.js';
+import { readOutline, StoredOutlineSchema, type OutlineRead, type StoredOutline, tableKind } from './outline-read.js';
 import { droppedWork, numberOutline, outlineProblemList, ProposedOutlineSchema, renderOutlineMd, type Outline, type ProposedOutline } from './outline-store.js';
 import { paperDir, SLUG_MAX } from './paths.js';
 import path from 'node:path';
@@ -75,16 +75,8 @@ export interface Table {
   prior: StoredOutline | null;
 }
 
-/**
- * Whether `read` holds a table in OUTLINE.md that is to be taken in: 'new'
- * for one with no OUTLINE.json beside it, 'edited' for one changed after
- * OUTLINE.json was written (the list last checked is still the paper's until
- * then). Null for an outline in order, none yet, or one that cannot be read.
- */
-export function tableKind(read: OutlineRead): 'new' | 'edited' | null {
-  if (read.ok) return read.source === 'md' ? 'new' : null;
-  return read.problem === 'edited' ? 'edited' : null;
-}
+// How a table in OUTLINE.md is told from the outline is read in outline-read.ts; it is part of this module's interface too.
+export { tableKind };
 
 /** The marker an outline decision carries in its args when it keeps a table and not a proposal. */
 const TABLE_ARG = 'table';

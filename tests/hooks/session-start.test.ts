@@ -1,28 +1,42 @@
 // tests/hooks/session-start.test.ts
 //
-// The plugin's only hook. It runs at session start (startup, resume, compact)
-// in every project where the plugin is enabled, so:
-//   - outside a paper workspace it must print nothing and write nothing;
+// The plugin's session-start hook. It runs at session start (startup, resume,
+// clear, compact) in every project where the plugin is enabled, so:
+//   - in every one it writes the session's record in pensmith's data folder,
+//     and nothing else outside a paper workspace: it prints nothing and
+//     creates nothing in the project;
 //   - inside one it must hand Claude the next step as model context, via
 //     hookSpecificOutput.additionalContext (a top-level systemMessage is shown
 //     to the user only and never reaches the model);
 //   - the next step must come from the router, the same decision the CLI
 //     makes, not from a second state file;
-//   - it must name that step by its verb and send Claude to the skill for the
-//     command: the plugin puts no `pensmith` command on the Bash tool's PATH;
+//   - it must say only what the action stream hands out, and send Claude to
+//     the skill: the plugin puts no `pensmith` command on the Bash tool's
+//     PATH. After a compaction or a resume it gives the skill's command for
+//     the next action;
 //   - the context must stay small however many sections the paper has.
 //
 // Each case runs the real hook entry as a subprocess with hook JSON on stdin.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { initState, initSection } from '../../bin/lib/state.js';
 import { resolveNextAction, type RouterDecision } from '../../bin/lib/router.js';
 import { describeNextStep } from '../../hooks/session-context.js';
-import { BARE_PENSMITH_COMMAND, hookInput, runHook } from '../lib/hook.js';
+import { pensmithDataDir } from '../../bin/lib/paths.js';
+import { EnvelopeSchema, type Action } from '../../bin/lib/actions/types.js';
+import { builtPluginFile, PLUGIN_DIR } from '../lib/built-plugin.js';
+import { claudeCodeClis } from '../lib/cli-env.js';
+import { BARE_PENSMITH_COMMAND, hookInput, mainWriteDecision, runHook, type HookRun } from '../lib/hook.js';
+import { hookPayload } from '../lib/hook-payload.js';
+import { exportWaiting, outlineWaiting, TABLE_MD } from '../lib/paper-stages.js';
+import { newPaper } from '../lib/planned-paper.js';
+import { SKILL_COMMAND, withInstallPath } from '../lib/skill.js';
+import { howToAnswer } from '../lib/worker-answer.js';
 
 function tmp(prefix: string): string {
   return mkdtempSync(join(tmpdir(), `pensmith-hook-${prefix}-`));
@@ -113,38 +127,39 @@ test('inside a paper workspace the hook gives Claude the router\'s next step as 
   assert.ok(!existsSync(join(root, '.paper', 'HANDOFF.json')), 'the hook must not write a handoff file');
 });
 
-test('every next step is named by its verb and arguments, never as a bare pensmith command', () => {
-  // The skill spells the command that runs a step (the bundled CLI, by its
-  // path); the hook only says which step, in the words the skill's table uses.
+test('a step that needs no model is named by its verb, a model\'s work by what it is, and no command for a terminal is named', () => {
+  // The skill runs a `run` action's verb and hands a model's work to its
+  // worker agent, so the context names no `write` or `plan` command: nothing
+  // in the session runs one.
   const why = 'test';
-  const steps: Array<[RouterDecision, string]> = [
-    [{ verb: 'new', why }, '`new`'],
-    [{ verb: 'research', why }, '`research`'],
-    [{ verb: 'outline', why }, '`outline`'],
-    [{ verb: 'plan', n: 2, slug: 'methods', why }, '`plan 2`'],
-    [{ verb: 'plan', n: 2, slug: 'methods', why, revise: true }, '`plan 2 --revise`'],
-    // A placeholder plan: the router decides plan with force, and the step is
-    // still named `plan 2` (see the placeholder test below).
-    [{ verb: 'plan', n: 2, slug: 'methods', why, force: true }, '`plan 2`'],
-    [{ verb: 'plan', n: 2, slug: 'methods', why, revise: true, force: true }, '`plan 2 --revise`'],
-    [{ verb: 'write', n: 3, slug: 'results', why }, '`write 3`'],
-    [{ verb: 'write', n: 3, slug: 'results', why, force: true }, '`write 3 --force`'],
-    [{ verb: 'verify', n: 3, slug: 'results', why }, '`verify 3`'],
-    [{ verb: 'compile', why }, '`compile`'],
-    [{ verb: 'done', why }, '`done`'],
-    [{ verb: 'status', reason: 'done', code: 'exported', why }, '`status`'],
-    [{ verb: 'status', reason: 'done', code: 'stopped_after_research', why }, '`status`'],
-    [{ verb: 'status', reason: 'attention', code: 'state_unreadable', why }, '`status`'],
-    [{ verb: 'status', reason: 'attention', code: 'plan_unreadable', why, section: { n: 1, slug: 'intro' } }, '`status`'],
+  const steps: Array<[RouterDecision, RegExp]> = [
+    [{ verb: 'new', why }, /start the paper/],
+    [{ verb: 'research', why }, /find and screen sources/],
+    [{ verb: 'outline', why }, /draft the outline, work the pensmith skill hands to its worker agent/],
+    [{ verb: 'plan', n: 2, slug: 'methods', why }, /plan section 2 \(methods\), work the pensmith skill hands/],
+    [{ verb: 'plan', n: 2, slug: 'methods', why, force: true }, /plan section 2 \(methods\)/],
+    [{ verb: 'plan', n: 2, slug: 'methods', why, revise: true }, /repair the citation the verifier flagged in section 2 \(methods\), which the user does in a terminal/],
+    [{ verb: 'write', n: 3, slug: 'results', why }, /draft section 3 \(results\), work the pensmith skill hands/],
+    [{ verb: 'write', n: 3, slug: 'results', why, force: true }, /draft section 3 \(results\) again/],
+    [{ verb: 'verify', n: 3, slug: 'results', why }, /the `verify 3` step/],
+    [{ verb: 'compile', why }, /the `compile` step/],
+    [{ verb: 'done', why }, /the `done` step.*in a terminal/],
+    [{ verb: 'status', reason: 'done', code: 'exported', why }, /Nothing is left to do: the paper is complete \(the `status` step/],
+    [{ verb: 'status', reason: 'done', code: 'stopped_after_research', why }, /research is done, and this paper stops after research/],
+    [{ verb: 'status', reason: 'attention', code: 'state_unreadable', why }, /the `status` step/],
+    [{ verb: 'status', reason: 'attention', code: 'plan_unreadable', why, section: { n: 1, slug: 'intro' } }, /for section 1 \(intro\)/],
   ];
   for (const [decision, step] of steps) {
     const said = describeNextStep(decision);
-    assert.ok(said.includes(step), `${JSON.stringify(decision)} must name the step ${step}: ${said}`);
+    assert.match(said, step, JSON.stringify(decision));
+    assert.match(said, /\.("?)$/, `a whole sentence: ${said}`);
+    assert.doesNotMatch(said, /`(new|outline|plan|write|research)\b/, `a command the session does not run: ${said}`);
+    assert.doesNotMatch(said, /--revise|--force|to nothing/, said);
     assert.doesNotMatch(said, BARE_PENSMITH_COMMAND, said);
   }
 });
 
-test('a placeholder plan is named as the `plan N` step, without --force', async () => {
+test('a placeholder plan is named as the plan of its section, without --force', async () => {
   // The router sends a placeholder PLAN.md (written under PENSMITH_NO_LLM) to
   // plan with force once a model is configured. The context is read once, at
   // session start, and may be acted on later. `plan N` replaces a placeholder
@@ -177,7 +192,8 @@ test('a placeholder plan is named as the `plan N` step, without --force', async 
   const r = runHook({ processCwd: root, stdin: hookInput(root), env: { PENSMITH_NO_LLM: '0' } });
   assert.equal(r.status, 0, `stderr: ${r.stderr}`);
   const ctx = parseContext(r.stdout);
-  assert.ok(ctx.includes('plan section 1 (intro) (the `plan 1` step)'), ctx);
+  assert.ok(ctx.includes('plan section 1 (intro)'), ctx);
+  assert.doesNotMatch(ctx, /`plan /, ctx);
   assert.doesNotMatch(ctx, /--force/, ctx);
 });
 
@@ -270,4 +286,234 @@ test('for a paper an older pensmith laid out, the hook reads the goal where it i
   assert.match(ctx, /stops after research/, ctx);
   assert.deepEqual(readdirSync(root).sort(), ['.paper', 'STATE.json', 'config.toml'], 'both files are still in the project root');
   assert.ok(!existsSync(join(root, '.paper', 'STATE.json')) && !existsSync(join(root, '.paper', 'config.toml')), 'and no copy was made in .paper/');
+});
+
+// ---------------------------------------------------------------------------
+// The session record, and the context as the built hook gives it from the
+// inputs Claude Code sends (tests/fixtures/hook-payloads/).
+// ---------------------------------------------------------------------------
+
+/** One Claude Code session with a data folder of its own: its hook runs, its record and its commands. */
+function session(id = '5e551011-0000-4000-8000-000000000001') {
+  const data = tmp('data');
+  const home = { HOME: data, USERPROFILE: data, XDG_DATA_HOME: data, LOCALAPPDATA: data };
+  const sessions = join(pensmithDataDir(process.platform, home), 'sessions');
+  const record = join(sessions, `${id}.json`);
+  const env = { ...home, CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: id };
+  const cli = claudeCodeClis(env);
+  /** The built hook on the recording `fixture`, for a session in `project`. */
+  const hook = (fixture: string, project: string, sessionId = id): HookRun => {
+    const input = hookPayload(fixture, { project, sessionId });
+    const r = spawnSync(process.execPath, [builtPluginFile(PLUGIN_DIR, 'dist/hook.mjs')], {
+      cwd: project,
+      input: JSON.stringify(input),
+      encoding: 'utf8',
+      env: { ...process.env, ...env, CLAUDE_PLUGIN_ROOT: PLUGIN_DIR },
+      timeout: 30_000,
+    });
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  };
+  /** The context the hook gives for `fixture` in `project`. */
+  const context = (fixture: string, project: string): string => {
+    const r = hook(fixture, project);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, '', 'the hook says nothing on stderr');
+    return parseContext(r.stdout);
+  };
+  const kept = (): Record<string, unknown> => JSON.parse(readFileSync(record, 'utf8')) as Record<string, unknown>;
+  /** A record as a hook of this session left it, with `over` on it. */
+  const keep = (over: Record<string, unknown>): void => {
+    mkdirSync(sessions, { recursive: true });
+    writeFileSync(record, `${JSON.stringify({ $schemaVersion: 1, session_id: id, hooks: true, dialog_capture: false, yolo: false, ...over })}\n`);
+  };
+  const next = (project: string): Action => {
+    const r = cli.bundle(project, ['next', '--json']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return EnvelopeSchema.parse(JSON.parse(r.stdout)).action;
+  };
+  return { id, env, sessions, record, cli, hook, context, kept, keep, next };
+}
+
+/** Every source Claude Code starts a session for, each by a recording of it. */
+const SOURCES: ReadonlyArray<readonly [string, string]> = [
+  ['startup', 'sessionstart-startup.json'],
+  ['resume', 'sessionstart-resume.json'],
+  ['clear', 'sessionstart-clear.ui.json'],
+  ['compact', 'sessionstart-compact.json'],
+  ['startup', 'sessionstart-startup.ui.json'],
+  ['resume', 'sessionstart-resume.ui.json'],
+  ['compact', 'sessionstart-compact.ui.json'],
+];
+
+test('every source writes the session record, also in a folder with no paper, where it prints nothing', () => {
+  for (const [source, fixture] of SOURCES) {
+    const s = session();
+    const project = tmp('plain');
+    const r = s.hook(fixture, project);
+    assert.equal(r.status, 0, `${fixture}: ${r.stderr}`);
+    assert.equal(r.stdout, '', `${source}: nothing is printed with no paper`);
+    assert.deepEqual(readdirSync(project), [], `${source}: nothing is written in the project`);
+    assert.deepEqual(s.kept(), { $schemaVersion: 1, session_id: s.id, hooks: true, dialog_capture: false, yolo: false }, fixture);
+  }
+});
+
+test('a record\'s hooks mark and keys another hook wrote survive every source, and a typed --yolo survives a compaction only', () => {
+  for (const [source, fixture] of SOURCES) {
+    const s = session();
+    s.keep({ yolo: true, written_by_another_hook: { 'outline-3f9c2ab41d07': 'Approve' } });
+    assert.equal(s.hook(fixture, tmp('plain')).status, 0);
+    const kept = s.kept();
+    assert.equal(kept['hooks'], true, fixture);
+    assert.equal(kept['yolo'], source === 'compact', `${fixture}: yolo after ${source}`);
+    assert.deepEqual(kept['written_by_another_hook'], { 'outline-3f9c2ab41d07': 'Approve' }, fixture);
+  }
+  // A source this version does not know ends a typed --yolo too.
+  const s = session();
+  s.keep({ yolo: true });
+  const project = tmp('plain');
+  const r = spawnSync(process.execPath, [builtPluginFile(PLUGIN_DIR, 'dist/hook.mjs')], {
+    input: hookInput(project, 'fork').replace('test-session', s.id), env: { ...process.env, ...s.env }, encoding: 'utf8', timeout: 30_000,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(s.kept()['yolo'], false);
+});
+
+test('a session id that is not a plain name writes no record anywhere', () => {
+  for (const id of ['../escaped', 'a/b', 'a\\b', '.hidden', 'con', 'NUL', `a${'b'.repeat(200)}`, '']) {
+    const s = session();
+    const project = tmp('plain');
+    const r = s.hook('sessionstart-startup.json', project, id);
+    assert.equal(r.status, 0, `${JSON.stringify(id)}: ${r.stderr}`);
+    assert.ok(!existsSync(s.sessions), `${JSON.stringify(id)} wrote into the sessions folder`);
+    assert.ok(!existsSync(join(dirname(s.sessions), 'escaped.json')));
+    assert.deepEqual(readdirSync(project), []);
+  }
+});
+
+test('a record that cannot be believed is replaced, and a link in its place is not written through', { skip: process.platform === 'win32' }, () => {
+  const s = session();
+  mkdirSync(s.sessions, { recursive: true });
+  writeFileSync(s.record, '{ not json');
+  assert.equal(s.hook('sessionstart-compact.json', tmp('plain')).status, 0);
+  assert.equal(s.kept()['yolo'], false);
+
+  const outside = join(tmp('outside'), 'file');
+  writeFileSync(outside, `${JSON.stringify({ $schemaVersion: 1, session_id: s.id, hooks: true, yolo: true })}\n`);
+  const before = readFileSync(outside, 'utf8');
+  rmSync(s.record);
+  symlinkSync(outside, s.record);
+  assert.equal(s.hook('sessionstart-compact.json', tmp('plain')).status, 0);
+  assert.equal(readFileSync(outside, 'utf8'), before, 'the file the link led to is as it was');
+  assert.equal(s.kept()['yolo'], false, 'and what it said is not taken');
+});
+
+test('records older than seven days are removed, and nothing else in the folder is', () => {
+  const s = session();
+  mkdirSync(join(s.sessions, 'aaaaaaaa-old-run'), { recursive: true });
+  const days = (n: number, name: string): string => {
+    const file = join(s.sessions, name);
+    if (!existsSync(file)) writeFileSync(file, '{}');
+    const then = new Date(Date.now() - n * 24 * 60 * 60 * 1000);
+    utimesSync(file, then, then);
+    return name;
+  };
+  days(8, 'old-session.json');
+  days(30, 'older-session.json.0123456789ab.tmp');
+  const stays = [days(6, 'recent-session.json'), days(30, 'notes.txt'), days(30, 'aaaaaaaa-old-run')];
+  // The session's own record is old too: it is rewritten, never removed.
+  days(30, `${s.id}.json`);
+  const r = s.hook('sessionstart-resume.json', tmp('plain'));
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(readdirSync(s.sessions).sort(), [...stays, `${s.id}.json`].sort());
+  assert.ok(Date.now() - statSync(s.record).mtimeMs < 60_000);
+});
+
+test('the guard refuses a file tool\'s write of the record the hook wrote', () => {
+  // Both sides name the folder by one function: what the hook writes is what the guard keeps Claude off.
+  const project = tmp('plain');
+  const id = '5e551011-0000-4000-8000-0000000000aa';
+  const input = JSON.stringify(hookPayload('sessionstart-startup.json', { project, sessionId: id }));
+  const r = spawnSync(process.execPath, [builtPluginFile(PLUGIN_DIR, 'dist/hook.mjs')], { input, encoding: 'utf8', env: process.env, timeout: 30_000 });
+  assert.equal(r.status, 0, r.stderr);
+  const record = join(pensmithDataDir(), 'sessions', `${id}.json`);
+  assert.ok(existsSync(record), 'the hook wrote the record there');
+  assert.equal(mainWriteDecision(project, record), 'deny');
+});
+
+test('after a compaction the context names the open action and a command that, run as printed, gives that action; no nonce or work folder is printed', async () => {
+  const s = session();
+  const root = await newPaper();
+  const action = s.next(root);
+  assert.equal(action.type, 'agent', JSON.stringify(action));
+  if (action.type !== 'agent') return;
+  const { nonce } = howToAnswer(action);
+  const token = basename(dirname(action.brief));
+
+  for (const fixture of ['sessionstart-compact.json', 'sessionstart-resume.json']) {
+    const ctx = s.context(fixture, root);
+    assert.match(ctx, /Work for a model is open: the draft of section 1 \(arrays\) \(an `agent` action, role section-drafter\)/, ctx);
+    assert.match(ctx, /Do not act from memory/, ctx);
+    assert.ok(!ctx.includes(nonce) && !ctx.includes(token), 'no nonce and no work folder');
+    const command = /`(node [^`]+)`/.exec(ctx)?.[1];
+    assert.equal(command, `${withInstallPath(SKILL_COMMAND, PLUGIN_DIR)} next --json`, 'spelled as the skill spells it');
+    const run = spawnSync(command!, { shell: true, cwd: root, encoding: 'utf8', env: { ...process.env, ...s.env }, timeout: 60_000 });
+    assert.equal(run.status, 0, run.stderr);
+    const given = EnvelopeSchema.parse(JSON.parse(run.stdout)).action;
+    assert.equal(given.type === 'agent' && given.id, action.id, run.stdout);
+  }
+  // At a new start and after /clear the skill gives the command when the user asks for the paper.
+  for (const fixture of ['sessionstart-startup.json', 'sessionstart-clear.ui.json']) {
+    const ctx = s.context(fixture, root);
+    assert.doesNotMatch(ctx, /next --json/, ctx);
+    assert.match(ctx, /use the pensmith skill/, ctx);
+    assert.match(ctx, /Work for a model is open/, ctx);
+  }
+});
+
+test('the context says what the stream hands out: a failed draft, a table to take in, a waiting decision', async () => {
+  // A draft whose every answer was refused: the stream stops until the user asks to try again.
+  const s = session();
+  const root = await newPaper();
+  const action = s.next(root);
+  assert.equal(action.type, 'agent');
+  if (action.type !== 'agent') return;
+  const record = join(root, '.paper', 'actions', 'sections', '01-arrays', `${action.id}.json`);
+  writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, 'utf8')), status: 'failed', closed_at: new Date().toISOString() }));
+  assert.equal(s.next(root).type, 'stop');
+  assert.match(s.context('sessionstart-compact.json', root), /Work for a model failed \(the draft of section 1 \(arrays\)\)/);
+
+  // A hand-written table is taken in before anything is planned from it.
+  const table = tmp('table');
+  mkdirSync(join(table, '.paper'));
+  await initState(table, { paperId: 'hook-table' });
+  writeFileSync(join(table, '.paper', 'RESEARCH.md'), '# Research\n');
+  writeFileSync(join(table, '.paper', 'OUTLINE.md'), TABLE_MD);
+  assert.match(s.context('sessionstart-compact.json', table), /take in the table of sections in OUTLINE\.md/);
+
+  const { root: outline } = await outlineWaiting();
+  assert.match(s.context('sessionstart-compact.json', outline), /A decision only the user can make is waiting \(outline\)/);
+});
+
+test('a paper path in a finished or waiting export is described without promising an answer here', async () => {
+  const s = session();
+  const { root } = await exportWaiting('md');
+  const ctx = s.context('sessionstart-compact.json', root);
+  assert.match(ctx, /only you can confirm is waiting \(export\).*terminal that Claude Code did not start/, ctx);
+  assert.ok(Buffer.byteLength(ctx, 'utf8') < 1500, `context is ${Buffer.byteLength(ctx, 'utf8')} bytes`);
+});
+
+test('the hook\'s record holds no gate for a dialog nothing records: a decision is still answered inside Claude Code', async () => {
+  const s = session();
+  const { root, record } = await outlineWaiting();
+  s.context('sessionstart-startup.json', root);
+  assert.equal(s.kept()['hooks'], true, 'the hooks keep a record of this session');
+
+  const gate = s.next(root);
+  assert.equal(gate.type === 'gate' && gate.capture, 'model_attested', JSON.stringify(gate));
+  const stored = (): { issued_to?: { hooks: boolean }; answer?: { captured_by?: string } } =>
+    JSON.parse(readFileSync(join(root, '.paper', 'gates', 'outline.json'), 'utf8'));
+  assert.equal(stored().issued_to?.hooks, false);
+  const answered = s.cli.source(root, ['gate', 'answer', record.ref, 'Approve']);
+  assert.equal(answered.status, 0, answered.stdout + answered.stderr);
+  assert.ok(existsSync(join(root, '.paper', 'OUTLINE.json')), 'the outline is approved');
 });
