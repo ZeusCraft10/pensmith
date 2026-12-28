@@ -16,10 +16,15 @@
 //
 // The labels are fixed (gates.ts), and so are the question and every
 // description but the first: their length is known when they are written.
+// No part of a question holds a line break or another control character: the
+// dialog draws a break inside a description as a replacement character. So
+// facts follow each other as sentences and the entries of a list are joined
+// with semicolons, and only the file shown first keeps lines of its own.
+//
 // The first description holds the facts the user decides on, and those come
-// from a model, a registry or a file. Each fact is put on one line, stripped
-// of control characters and cut to a cap of its own, and the whole is cut to
-// the caps above by lines as well as by characters: the fit was measured with
+// from a model, a registry or a file. Each fact is stripped of control
+// characters and cut to a cap of its own, and the whole is cut to the caps
+// above by wrapped lines as well as by characters: the fit was measured with
 // short words, and text with longer words takes more lines for the same
 // length. What does not fit is in the text shown before the question, a file
 // the engine writes under a first line that says it is not instructions,
@@ -161,46 +166,49 @@ function fitsFirst(text: string): boolean {
 }
 
 /**
- * `text` cut to the first description's caps whatever it holds: to 8 wrapped
- * lines, then to 500 characters. The builders below fit their facts line by
- * line and never get here with text that is too long; this is what makes the
+ * `text` cut to the first description's caps whatever it holds, and ending in
+ * an ellipsis when it was cut. The builders below fit their facts entry by
+ * entry and never get here with text that is too long; this is what makes the
  * cap hold for a gate added later.
  */
 function cutToFirst(text: string): string {
-  if (fitsFirst(text)) return text;
-  const lines = wrappedLines(text).slice(0, QUESTION_CAPS.lines);
-  const last = lines.length - 1;
-  lines[last] = `${prefixWithin(lines[last]!, QUESTION_CAPS.width - 1).trimEnd()}…`;
-  return cut(lines.join('\n'), QUESTION_CAPS.firstDescription);
+  let out = text;
+  for (let cap = Math.min(text.length, QUESTION_CAPS.firstDescription); !fitsFirst(out); cap--) out = cut(text, cap);
+  return out;
 }
 
+/** `text` with a full stop, unless it already ends a sentence: what follows it is not read as part of it. */
+const sentence = (text: string): string => (/[.!?…]$/.test(text) ? text : `${text}.`);
+
 /**
- * `lines` as a first description: as many of them, from the first, as fit,
- * each on a line of its own, and when some are left out a last line saying
- * how many (`more`). `tail` is a line that is always kept.
+ * `entries` numbered and joined as a first description: as many of them, from
+ * the first, as fit, and when some are left out how many (`more`). `tail` is
+ * a sentence that is always kept.
  */
-function fitLines(lines: readonly string[], more: (hidden: number) => string, tail?: string): string {
-  const closing = tail === undefined ? [] : [tail];
-  for (let shown = lines.length; shown >= 0; shown--) {
-    const hidden = lines.length - shown;
-    const text = [...lines.slice(0, shown), ...(hidden > 0 ? [more(hidden)] : []), ...closing].join('\n');
+function fitNumbered(entries: readonly string[], more: (hidden: number) => string, tail?: string): string {
+  const numbered = entries.map((entry, i) => `${i + 1}. ${entry}`);
+  for (let shown = numbered.length; shown >= 0; shown--) {
+    const hidden = numbered.length - shown;
+    const list = [...numbered.slice(0, shown), ...(hidden > 0 ? [more(hidden)] : [])].join('; ');
+    const text = tail === undefined ? list : `${sentence(list)} ${tail}`;
     if (fitsFirst(text)) return text;
   }
-  return cutToFirst([more(lines.length), ...closing].join('\n'));
+  return cutToFirst([more(numbered.length), ...(tail === undefined ? [] : [tail])].join(' '));
 }
 
 /**
- * `items` as one comma-separated line after `lead`, as many as fit beside
- * the lines `before` it and `after` it; `more` says how many were left out.
+ * `items` as one comma-separated sentence after `lead`, as many as fit beside
+ * the sentences `before` it and `after` it; `more` says how many were left
+ * out.
  */
 function fitList(before: readonly string[], lead: string, items: readonly string[], more: (hidden: number) => string, after: readonly string[]): string {
   for (let shown = items.length; shown >= 0; shown--) {
     const hidden = items.length - shown;
     const list = `${lead}${items.slice(0, shown).join(', ')}${hidden > 0 ? `${shown > 0 ? ', ' : ''}${more(hidden)}` : ''}`;
-    const text = [...before, list, ...after].join('\n');
+    const text = [...before, sentence(list), ...after].join(' ');
     if (fitsFirst(text)) return text;
   }
-  return cutToFirst([...before, ...after].join('\n'));
+  return cutToFirst([...before, ...after].join(' '));
 }
 
 /** The text of a file shown before a question: the fixed first line, then `lines`. */
@@ -217,7 +225,7 @@ function shownEntries<T>(entries: readonly T[], render: (entry: T, i: number) =>
 
 /**
  * The question as it is issued: the reference put at the end of the
- * question, and every part held to its cap. Throws for a number of options
+ * question, and every part held to one line and to its cap. Throws for a number of options
  * the dialog would refuse, which is a mistake in the builder and never the
  * record's.
  */
@@ -228,11 +236,11 @@ function built(header: string, question: string, ref: string, options: Array<{ l
   const reference = ` [ref: ${ref}]`;
   return {
     ask: {
-      question: `${cut(question, QUESTION_CAPS.question - reference.length)}${reference}`,
+      question: `${cut(oneLine(question), QUESTION_CAPS.question - reference.length)}${reference}`,
       header: header.slice(0, QUESTION_CAPS.header),
       options: options.map((o, i) => ({
         label: o.label,
-        description: i === 0 ? cutToFirst(o.description) : cut(o.description, QUESTION_CAPS.otherDescription),
+        description: i === 0 ? cutToFirst(oneLine(o.description)) : cut(oneLine(o.description), QUESTION_CAPS.otherDescription),
       })),
     },
     show,
@@ -307,9 +315,9 @@ function outlineQuestion(record: GateRecord): BuiltQuestion | null {
     table ? 'Take in the outline table in OUTLINE.md?' : replaces ? 'Replace the paper\'s outline with this one?' : 'Approve this outline?',
     record.ref,
     [
-      // The section titles, in order, one to a line.
-      { label: approve, description: fitLines(proposal.sections.map((s) => fact(s.title)), (hidden) => `and ${hidden} more, listed ${IN_THE_TEXT_SHOWN}`) },
-      { label: revise, description: table ? 'Take in nothing from this table. OUTLINE.md stays as it is and nothing is planned from it.' : replaces ? 'Keep the outline the paper has. Nothing is written.' : 'Write no outline from this proposal. Nothing is written.' },
+      // The section titles, in order, numbered so that one title is not read as part of the next.
+      { label: approve, description: fitNumbered(proposal.sections.map((s) => fact(s.title)), (hidden) => `and ${hidden} more, listed ${IN_THE_TEXT_SHOWN}`) },
+      { label: revise, description: table ? 'Take in nothing. OUTLINE.md stays as it is; nothing is planned.' : replaces ? 'Keep the outline the paper has. Nothing is written.' : 'Write no outline from this proposal. Nothing is written.' },
     ],
     shownText([
       `${table ? 'Outline table in OUTLINE.md' : 'Proposed outline'}: ${field(proposal.title)}`,
@@ -342,8 +350,8 @@ function scopeQuestion(record: GateRecord): BuiltQuestion | null {
       label,
       description: i === 0
         // Each scope's label, numbered as the options are.
-        ? fitLines(
-          scopes.map((sc, n) => `${n + 1}. ${fact(sc.label)}`),
+        ? fitNumbered(
+          scopes.map((sc) => fact(sc.label)),
           (hidden) => `and ${hidden} more, listed ${IN_THE_TEXT_SHOWN}`,
           past ? 'To take a scope past the third, type its number.' : undefined,
         )
@@ -378,7 +386,7 @@ function candidatesQuestion(record: GateRecord): BuiltQuestion | null {
         // The two counts and the recommended ids.
         description: recommended.length > 0
           ? fitList([counts], 'Recommended: ', recommended.map(fact), (hidden) => `and ${hidden} more (${IN_THE_TEXT_SHOWN})`, [typing])
-          : [counts, 'Keeping the recommended ones keeps none.', typing].join('\n'),
+          : [counts, 'Keeping the recommended ones keeps none.', typing].join(' '),
       },
       { label: keepAll, description: 'Keep every source that was found.' },
       { label: keepNone, description: 'Keep none of them. Nothing is added to the library.' },
@@ -412,7 +420,7 @@ function repairQuestion(record: GateRecord): BuiltQuestion | null {
       {
         label: apply,
         // The old key and the new.
-        description: [`Old key: ${fact(flagged) || '(not recorded)'}`, `New key: ${replacement ? fact(replacement) : 'none (the citation is removed)'}`].join('\n'),
+        description: [`Old key: ${fact(flagged) || '(not recorded)'}`, `New key: ${replacement ? fact(replacement) : 'none (the citation is removed)'}`].map(sentence).join(' '),
       },
       { label: reject, description: 'Leave the draft as it is.' },
     ],
@@ -464,7 +472,7 @@ function exportQuestion(record: GateRecord): BuiltQuestion | null {
     'Export the paper now?',
     record.ref,
     [
-      { label: doExport, description: facts.join('\n') },
+      { label: doExport, description: facts.join(' ') },
       { label: notYet, description: 'Export nothing now. The compiled draft stays as it is.' },
     ],
     shownText([
@@ -526,7 +534,7 @@ export function gptzeroConsentQuestion(facts: { ref: string; words: number }): B
           'Nothing leaves this computer, and no score is shown.',
           `Sending would give the compiled draft, about ${words} words, to GPTZero (api.gptzero.me), a service outside this computer.`,
           'The score is shown to you only. It is never put in the paper.',
-        ].join('\n'),
+        ].join(' '),
       },
       { label: 'Send', description: 'Send the text to GPTZero once and show the score it gives.' },
     ],
@@ -549,10 +557,10 @@ export function ackQuestion(facts: { ref: string; section: number; key: string; 
       {
         label: 'Do not keep it',
         description: [
-          `Citation key: ${fact(facts.key)}`,
+          sentence(`Citation key: ${fact(facts.key)}`),
           `The work was retracted. Its notice is ${IN_THE_TEXT_SHOWN}.`,
           'Only a reason you type keeps it. Neither option does.',
-        ].join('\n'),
+        ].join(' '),
       },
       { label: 'Ask me later', description: 'Decide later. The section stays blocked until then.' },
     ],

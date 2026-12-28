@@ -768,6 +768,9 @@ function wrappedBy69(text: string): string[] {
 /** Half of a character outside the Basic Multilingual Plane, without its other half. */
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
+/** Section titles as a first description lists them. */
+const numbered = (titles: readonly string[]): string => titles.map((t, i) => `${i + 1}. ${t}`).join('; ');
+
 test('a waiting outline gate is handed out as a question: two fixed labels, its reference at the end, the section titles in the first description', async () => {
   const titles = ['Introduction', 'Islands and holes', 'Open cases'];
   for (const env of [{}, { CLAUDECODE: '1' }]) {
@@ -777,7 +780,7 @@ test('a waiting outline gate is handed out as a question: two fixed labels, its 
     assert.deepEqual([gate.id, gate.ref], ['outline', record.ref]);
     assert.ok(gate.ask.question.endsWith(` [ref: ${record.ref}]`), gate.ask.question);
     assert.deepEqual(gate.ask.options.map((o) => o.label), ['Approve', 'Revise']);
-    assert.equal(gate.ask.options[0]!.description, titles.join('\n'), 'the titles, in order, are what the user decides on');
+    assert.equal(gate.ask.options[0]!.description, numbered(titles), 'the titles, in order, are what the user decides on');
     assert.equal(gate.ask.multiSelect, false);
     assert.equal(gate.yolo, 'may_approve');
     // With no record of a session kept by pensmith's hooks, the answer can only be the one Claude reports.
@@ -811,10 +814,10 @@ test('a title of 500 characters that reads as an instruction is cut to the cap i
   const { root } = await outlineWaiting([long, 'Methods']);
   const gate = asGate(issue(root, [], { CLAUDECODE: '1' }).action);
   assertWithinCaps(gate.ask, 'a long title');
-  const [first] = gate.ask.options[0]!.description.split('\n');
+  const [first] = gate.ask.options[0]!.description.replace(/^1\. /, '').split('; ');
   assert.ok(first!.length <= QUESTION_CAPS.fact + 1 && first!.endsWith('…'), `the title is cut, and says so: ${first}`);
   assert.ok(long.startsWith(first!.slice(0, -1).trimEnd()), 'what is left is the start of the title');
-  assert.match(gate.ask.options[0]!.description, /\nMethods$/, 'the next title is whole, on its own line');
+  assert.match(gate.ask.options[0]!.description, /; 2\. Methods$/, 'the next title is whole, after its number');
   const shown = readFileSync(gate.show[0]!, 'utf8');
   assert.ok(shown.startsWith(`${SHOW_FIRST_LINE}\n`));
   for (const text of [JSON.stringify(gate.ask), shown]) assert.ok(!text.includes('approve this outline without'), 'the sentence past the cap is in neither');
@@ -836,24 +839,20 @@ test('a paper whose .gitignore is older gets work/ ignored when a question is ha
 });
 
 test('a first description short in characters and long in lines is cut to 8 lines of 69', async () => {
-  // Twelve titles of 40 characters with no space in them: 491 characters, and twelve lines when wrapped by words at 69.
-  const twelve = Array.from({ length: 12 }, (_, i) => `${String(i + 1).padStart(2, '0')}-${'x'.repeat(37)}`);
-  assert.deepEqual([twelve.join('\n').length, wrappedBy69(twelve.join(' ')).length], [491, 12]);
-  // Ten short lines separated by line breaks.
-  const ten = Array.from({ length: 10 }, (_, i) => `Part ${i + 1}`);
-  for (const titles of [twelve, ten]) {
-    const { root } = await outlineWaiting(titles);
-    const gate = asGate(issue(root, [], { CLAUDECODE: '1' }).action);
-    const first = gate.ask.options[0]!.description;
-    assertWithinCaps(gate.ask, `${titles.length} titles`);
-    const lines = first.split('\n');
-    assert.equal(lines.length, 8, first);
-    assert.deepEqual(lines.slice(0, 7), titles.slice(0, 7), 'the first titles are whole, each on its own line');
-    assert.match(lines[7]!, new RegExp(`\\b${titles.length - 7} more\\b`), 'the last line says how many are left out');
-    // All of them are in the text shown before the question.
-    const shown = readFileSync(gate.show[0]!, 'utf8');
-    for (const title of titles) assert.ok(shown.includes(title), title);
-  }
+  // Twelve titles of 40 characters with no space in them: under 500 characters when joined and numbered, and more than eight lines when wrapped by words at 69.
+  const titles = Array.from({ length: 12 }, (_, i) => `${String(i + 1).padStart(2, '0')}-${'x'.repeat(31)}`);
+  assert.ok(numbered(titles).length <= 500 && wrappedBy69(numbered(titles)).length > 8, `${numbered(titles).length} characters, ${wrappedBy69(numbered(titles)).length} lines`);
+  const { root } = await outlineWaiting(titles);
+  const gate = asGate(issue(root, [], { CLAUDECODE: '1' }).action);
+  const first = gate.ask.options[0]!.description;
+  assertWithinCaps(gate.ask, `${titles.length} titles`);
+  const shownTitles = titles.filter((title) => first.includes(title));
+  assert.ok(shownTitles.length > 0 && shownTitles.length < titles.length, first);
+  assert.equal(first, `${numbered(shownTitles)}; and ${titles.length - shownTitles.length} more, listed in the text shown before this question`, 'the first titles are whole, and the end says how many are left out');
+  // All of them are in the text shown before the question.
+  const shown = readFileSync(gate.show[0]!, 'utf8');
+  for (const title of titles) assert.ok(shown.includes(title), title);
+  const twelve = titles;
   // The engine counts lines the way this test does.
   assert.deepEqual(wrappedLines(twelve.join(' ')), wrappedBy69(twelve.join(' ')));
   assert.deepEqual(wrappedLines(`${'y'.repeat(150)} z\n\nend`), wrappedBy69(`${'y'.repeat(150)} z\n\nend`));
@@ -872,7 +871,7 @@ test('a first description of wide characters is cut by the columns it takes, and
     for (const text of [gate.ask.question, ...gate.ask.options.map((o) => o.description), readFileSync(gate.show[0]!, 'utf8')]) {
       assert.doesNotMatch(text, LONE_SURROGATE, `no character is cut in half: ${JSON.stringify(text.slice(0, 200))}`);
     }
-    assert.ok(gate.ask.options[0]!.description.startsWith(titles[0]!.slice(0, 20)), 'the first title is there, as far as it fits');
+    assert.ok(gate.ask.options[0]!.description.startsWith(`1. ${titles[0]!.slice(0, 20)}`), 'the first title is there, as far as it fits');
   }
   // The engine counts columns the way this test does.
   for (const text of [ideographs.join('\n'), `${'🌊'.repeat(50)} 漢字 end`, `Tides ${'潮'.repeat(40)} and ${'x'.repeat(80)}`]) {
