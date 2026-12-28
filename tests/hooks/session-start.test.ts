@@ -35,7 +35,7 @@ import { BARE_PENSMITH_COMMAND, hookInput, mainWriteDecision, runHook, runToolHo
 import { hookPayload } from '../lib/hook-payload.js';
 import { sessionWithHooks } from '../lib/hooks-session.js';
 import { exportWaiting, outlineWaiting, TABLE_MD } from '../lib/paper-stages.js';
-import { newPaper } from '../lib/planned-paper.js';
+import { THREE, newPaper } from '../lib/planned-paper.js';
 import { SKILL_COMMAND, withInstallPath } from '../lib/skill.js';
 import { howToAnswer } from '../lib/worker-answer.js';
 
@@ -421,6 +421,14 @@ test('the guard refuses a file tool\'s write of the record the hook wrote', () =
   const record = join(pensmithDataDir(), 'sessions', `${id}.json`);
   assert.ok(existsSync(record), 'the hook wrote the record there');
   assert.equal(mainWriteDecision(project, record), 'deny');
+});
+
+test('with the drafts of a wave open, the context names each of them', async () => {
+  const s = session();
+  const root = await newPaper(THREE, ['numpy-braced', 'encode-doi', 'salmonella']);
+  assert.equal(s.next(root).type, 'agent');
+  const ctx = s.context('sessionstart-compact.json', root);
+  assert.match(ctx, /Work for a model is open: the draft of section 1 \(arrays\), the draft of section 2 \(encyclopedia\) and the draft of section 3 \(genomes\)/, ctx);
 });
 
 test('after a compaction the context names the open action and a command that, run as printed, gives that action; no nonce or work folder is printed', async () => {

@@ -106,12 +106,14 @@ function waitingDecision(paperRoot: string): string | null {
 
 /** The open action that was issued first, by its role and section; null for none. */
 function openWork(paperRoot: string): string | null {
-  for (const record of openActionRecords(paperRoot)) {
-    if (!Object.hasOwn(WORK, record.role)) continue;
-    const where = record.section === null ? '' : ` of ${section(record.section.n, record.section.slug)}`;
-    return `Work for a model is open: ${WORK[record.role as RoleName]}${where} (an \`agent\` action, role ${record.role}).`;
-  }
-  return null;
+  // Several can be open at once: the sections of a wave are worked on side by side.
+  const open = openActionRecords(paperRoot).filter((r) => Object.hasOwn(WORK, r.role));
+  if (open.length === 0) return null;
+  const work = open.map((r) => `${WORK[r.role as RoleName]}${r.section === null ? '' : ` of ${section(r.section.n, r.section.slug)}`}`);
+  const roles = [...new Set(open.map((r) => r.role))];
+  const listed = work.length === 1 ? work[0]! : `${work.slice(0, -1).join(', ')} and ${work[work.length - 1]!}`;
+  const as = open.length === 1 ? 'an `agent` action' : '`agent` actions';
+  return `Work for a model is open: ${listed} (${as}, ${roles.length === 1 ? 'role' : 'roles'} ${roles.join(' and ')}).`;
 }
 
 /** The roles whose failed work stops the stream until the user asks to try again, by the router's verb. */

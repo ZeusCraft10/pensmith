@@ -617,6 +617,24 @@ test('a refused answer is followed by a repair action with the same id and a new
   }
 });
 
+test('an agent action listed in `parallel` is an issued one: an agent may be started on its task, and its two starts are its own', () => {
+  // SYNTHETIC: a simulated recording with a second action added beside the first in what `next --json` printed, and an agent started on it (no real session with two sections in a wave has been recorded).
+  const oldTask = String(calls(recording.messages).find((c) => c.name === 'Agent')!.input['prompt']);
+  const beside = agentAction(oldTask.replace(/[0-9a-f]{32}/g, 'e'.repeat(32)), 'section-drafter-02-more-1234abcd').action;
+  const withParallel = (starts: number): Recording => {
+    const r = copy();
+    const first = r.messages.flatMap(blocksOf).find((c) => c.type === 'tool_result' && String((c as unknown as { content: string }).content).includes('"parallel"'))! as unknown as { content: string };
+    first.content = JSON.stringify({ ...(JSON.parse(first.content) as object), parallel: [beside] });
+    r.messages.splice(beforeResults(r.messages), 0,
+      ...Array.from({ length: starts }, (_, i) => toolUse(`toolu_beside${i}`, 'Agent', { description: 'Draft', prompt: beside.task, subagent_type: 'pensmith:worker' })));
+    return r;
+  };
+  assert.deepEqual(verdict(withParallel(1)).failures, []);
+  const third = verdict(withParallel(3)).failures;
+  assert.equal(third.length, 1, third.join('\n'));
+  assert.match(third[0]!, /started 3 times for the action section-drafter-02-more-1234abcd/);
+});
+
 test('the bound of two starts is for one action id: a retry, a redo or a replan is a new action with a new id and a new task, and has its own two', () => {
   // The engine hands each of those out as a new action under another id and in another work folder (tests/write-action.test.ts: `--retry` gives another id, from attempt 1). SYNTHETIC: the real recording with that second action added.
   // The old action's task is the prompt of the real recording's Agent call (it passes the checker, so the two are one text); the retried one's has another work folder.

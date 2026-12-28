@@ -90,11 +90,26 @@ import { claudeSessionId, insideClaudeCode } from '../host.js';
 import { checkTable, type TableProblemKind } from '../outline-gate.js';
 import { intakeStage } from '../intake-stage.js';
 import { lastCheckedOutline, readOutline, tableKind, unapprovedTableRead, type OutlineRead } from '../outline-read.js';
-import { paperDir, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
+import { paperDir, sectionFolderName, sectionPlan, sectionVerification, workFolderNames } from '../paths.js';
 import { MODEL_ROLES, modelRoleOf, researchStep } from '../research-store.js';
-import { decisionFlags, PAST_OUTLINE, readSectionDraft, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
+import {
+  decisionFlags,
+  needsRealPlan,
+  PAST_OUTLINE,
+  readSectionDraft,
+  readSectionState,
+  recordedSectionDecision,
+  resolveNextAction,
+  sectionHasAuthorDraft,
+  type DoneCode,
+  type RouterDecision,
+  type SectionStateRead,
+} from '../router.js';
+import type { PlanFrontmatter } from '../schemas/plan-frontmatter.js';
+import { buildWaveGraph, MAX_PARALLEL } from '../scheduler.js';
 import { resolveSectionSlug } from '../section-slug.js';
 import type { Ux02Verb } from '../verbs.js';
+import { loadSectionPlan } from '../write-orchestrator.js';
 import { attentionStop, continueOn, inTerminal, retry, sectionWords, whereAmI, workWhere } from './attention.js';
 import { assertAnswersCanBeTaken, converseFor, guardRefusesAnswers } from './converse.js';
 import { roleNamed, type Refusal, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
@@ -374,23 +389,31 @@ function actionFailed(paperRoot: string, record: ActionRecord & { role: RoleName
 }
 
 /**
- * The open agent action that comes first, as the next step: the answer to
- * hand in when it is written, or else the same work again. Null when no
- * action is open.
+ * The open agent action that comes next, as the next step. An answer that is
+ * written is handed in first, whichever open action it is for: several can be
+ * open at once (parallelWork), and their workers finish in any order. With no
+ * answer written it is the same work again, of the action issued first. Null
+ * when no action is open.
  */
 function openAction(paperRoot: string): Resolved | null {
   const records = openActionRecords(paperRoot);
   if (records.length === 0) return null;
   // The outline is read once for all of them, and the records are looked at only until one is current.
   const outline = outlineOnce(paperRoot);
-  let open: ReturnType<typeof current> = null;
+  let first: ReturnType<typeof current> = null;
+  let answered: ReturnType<typeof current> = null;
   for (const record of records) {
-    open = current(paperRoot, record, outline);
-    if (open !== null) break;
+    const one = current(paperRoot, record, outline);
+    if (one === null) continue;
+    first ??= one;
+    if (!answerWritten(outputFile(paperRoot, one))) continue;
+    answered = one;
+    break;
   }
+  const open = answered ?? first;
   if (open === null) return null;
   const folder = open.section?.folder ?? null;
-  if (answerWritten(outputFile(paperRoot, open))) {
+  if (answered !== null) {
     // A draft is kept at the section's DRAFT.md, and `submit` cannot keep it where a folder (or a link out of
     // `.paper/`) is: that is refused here, by name, as the write of the same section refuses it, not handed out
     // for the hand-in to fail on again and again.
@@ -883,6 +906,93 @@ export async function checkedWork(paperRoot: string, resolved: Resolved): Promis
   const prepared = await role.prepare(paperRoot, action);
   // The router's reason is for the work it chose, which is not what is given now.
   return prepared.ok ? resolved : { ...resolved, action: refusedWork(role, action, prepared.code), decision: null, refused: action };
+}
+
+// ---- the rest of a wave ----
+
+/** The steps of one section that models may work on side by side: the plans of a wave's sections, or their drafts. */
+const PARALLEL_ROLES: Partial<Record<RoleName, (r: SectionStateRead, hasAuthorDraft: boolean) => boolean>> = {
+  // The same conditions the router reads for the step (resolveNextAction).
+  'section-planner': (r) => r.status === 'stub',
+  'section-drafter': (r, hasAuthorDraft) => (r.status === 'planned' || r.status === 'writing') && !hasAuthorDraft,
+};
+
+/**
+ * The work that may be handed to other workers while `work` (the next step) is
+ * done: the same kind of step for the other sections of its wave, in the order
+ * of their numbers, at most MAX_PARALLEL with `work` itself. None unless
+ * `work` is a plan or a draft the router would come to by itself (a redo or
+ * any other request with an option of its own is of one section).
+ *
+ * The sections of one wave do not depend on each other, a planner reads only
+ * the plans of the sections its own depends on and a drafter only its own
+ * section's sources, and each writes only its own section's files: so their
+ * answers can be taken in any order. Plans and drafts are not mixed, and a
+ * step of the engine's own (verify) is never listed.
+ *
+ * A section is left out when a section it depends on is not through
+ * verification, when its next step is another one, when its last such action
+ * failed, when it has an open action of another kind (issuing over it would
+ * close that one), or when the work would be refused. With waves that cannot
+ * be told (a cycle, or a `wave:` number the dependencies rule out) none is
+ * listed.
+ */
+export async function parallelWork(paperRoot: string, work: PendingAgent): Promise<PendingAgent[]> {
+  const ready = PARALLEL_ROLES[work.role];
+  if (ready === undefined || work.section === null || work.force || work.noCounter === true) return [];
+  const outline = lastCheckedOutline(paperRoot);
+  if (outline === null) return [];
+  const sections = [...outline.sections].sort((a, b) => a.n - b.n);
+  const waves = await waveNumbers(paperRoot, outline);
+  const wave = waves?.get(work.section.slug);
+  if (wave === undefined) return [];
+
+  const state = (n: number, slug: string): SectionStateRead => readSectionState(sectionPlan(n, slug, paperRoot), true);
+  const through = (slug: string): boolean => {
+    const s = sections.find((o) => o.slug === slug);
+    if (s === undefined) return true;
+    const r = state(s.n, s.slug);
+    if (r.status !== 'verified' && r.status !== 'failed' && r.status !== 'unverifiable') return false;
+    return recordedSectionDecision(paperRoot, { n: s.n, slug: s.slug }, r.status, r.assignedSources) === null;
+  };
+  const open = openActionRecords(paperRoot);
+
+  /** Section `s`'s work, when it can be handed out beside `work`. */
+  const peerOf = async (s: (typeof sections)[number]): Promise<PendingAgent | null> => {
+    if (s.slug === work.section!.slug || waves!.get(s.slug) !== wave || !s.depends_on.every(through)) return null;
+    const r = state(s.n, s.slug);
+    if (r.corrupt || needsRealPlan(r) || !ready(r, sectionHasAuthorDraft(paperRoot, s.n, s.slug, r.status))) return null;
+    const section = outlineSection(paperRoot, s.n, outline);
+    if (section === null || failedWork(paperRoot, work.role, section.folder) !== null) return null;
+    if (open.some((o) => o.section?.folder === section.folder && (o.role !== work.role || o.force || o.no_counter === true))) return null;
+    const peer = pendingAgent(work.role, section, false);
+    return (await checkedWork(paperRoot, withoutDecision(peer, section.folder))).action.type === 'pending_agent' ? peer : null;
+  };
+
+  const peers: PendingAgent[] = [];
+  for (const s of sections) {
+    if (peers.length >= MAX_PARALLEL - 1) break;
+    // A section whose files cannot be read (a link out of `.paper/`, a folder where its draft belongs) is left
+    // out: the step that comes to it says what is wrong, and the others' work does not wait for that.
+    const peer = await peerOf(s).catch(() => null);
+    if (peer !== null) peers.push(peer);
+  }
+  return peers;
+}
+
+/** Each section's wave, by slug, as a terminal's wave write reads them; null when the waves cannot be told. */
+async function waveNumbers(paperRoot: string, outline: NonNullable<Outline>): Promise<Map<string, number> | null> {
+  const plans = new Map<string, PlanFrontmatter>();
+  for (const s of outline.sections) {
+    // A section with no plan, or one that cannot be used, has no `wave:` of its own.
+    const plan = await loadSectionPlan(paperRoot, s.n, s.slug).then((p) => p?.frontmatter, () => undefined);
+    plans.set(s.slug, plan ?? ({} as PlanFrontmatter));
+  }
+  try {
+    return new Map(buildWaveGraph(outline, plans).waves.flat().map((n) => [n.slug, n.computed_wave]));
+  } catch {
+    return null;
+  }
 }
 
 // ---- issuing a model's work ----

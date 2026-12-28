@@ -71,6 +71,14 @@ export { stepOf, type EngineStep };
 export const typedStep = (step: EngineStep): string => `\`pensmith ${[step.verb, ...step.args].join(' ')}\``;
 
 /** The first line of a dry run for the next step, and the step whose account follows it (null: nothing runs). */
+/** The sentence that names the sections handed out beside the next step, or nothing when there is none. */
+function alsoHanded(beside: readonly number[]): string {
+  if (beside.length === 0) return '';
+  const last = beside[beside.length - 1]!;
+  const named = beside.length === 1 ? `section ${last}` : `sections ${beside.slice(0, -1).join(', ')} and ${last}`;
+  return ` The same step for ${named} is handed out beside it.`;
+}
+
 export interface DryRunNext {
   lead: string;
   step: EngineStep | null;
@@ -81,13 +89,15 @@ const LEAD = 'pensmith --dry-run:';
 /**
  * The next step of the paper, as a dry run says it: `resolved` is what
  * `next --json` would hand out. Every type of action is worded here, so a
- * type the stream starts to issue is already described.
+ * type the stream starts to issue is already described. `beside` are the
+ * numbers of the sections the stream would list beside a model's work for
+ * whoever runs the loop (`parallel`).
  */
-export function describeNext(resolved: Pick<Resolved, 'action' | 'decision' | 'question'>, tier: Tier): DryRunNext {
+export function describeNext(resolved: Pick<Resolved, 'action' | 'decision' | 'question'>, tier: Tier, beside: readonly number[] = []): DryRunNext {
   const { action } = resolved;
   const nothing = (what: string): DryRunNext => ({ lead: `${LEAD} nothing to run: the next step is ${what}`, step: null });
   const loopHolds = (work: { role: string; section: { n: number } | null }): DryRunNext =>
-    nothing(`work for a model (${modelWork(work.role, work.section?.n)}), which the engine hands to whoever runs the loop.`);
+    nothing(`work for a model (${modelWork(work.role, work.section?.n)}), which the engine hands to whoever runs the loop.${alsoHanded(beside)}`);
   switch (action.type) {
     case 'run':
     case 'stop': {

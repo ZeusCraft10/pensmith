@@ -43,10 +43,11 @@ import { MAX_SECTION, outlineReadOnce, parseSectionNumber, printRefusal, resolve
 import { artifactText, isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { CostCapConfigError, CostCapExceededError, isCostCapRefusal } from '../lib/budget.js';
+import { MAX_PARALLEL } from '../lib/scheduler.js';
 import { describeFailure } from '../lib/failure.js';
 import { quotedText } from '../lib/printable.js';
 
-const DEFAULT_MAX_PARALLEL = 5;
+const DEFAULT_MAX_PARALLEL = MAX_PARALLEL;
 
 /**
  * `--max-parallel` as a number of sections to draft at once (the default when

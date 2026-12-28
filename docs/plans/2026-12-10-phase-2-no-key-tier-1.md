@@ -138,7 +138,7 @@ Envelope:
   "action": { "type": "…" }, "parallel": [] }
 ```
 
-`parallel` lists further `agent` actions that may run at the same time as `action` (T17). It is empty until then.
+`parallel` lists further `agent` actions that may run at the same time as `action` (T17): each is issued as `action` is, and it is empty whenever `action` is not a section's plan or draft.
 
 | Type | Fields (besides `type`) | What the consumer does | Then |
 | :- | :- | :- | :- |
@@ -1249,6 +1249,19 @@ Sizes: S is up to half a day, M about a day, L about two days, each including it
 - **Steps:** have `resolve` list the other ready sections of the same wave in `parallel`; take the paper-level lock only around record writes, never around a whole submit; make `write` with no section issue a wave, run it with the configured concurrency and submit each; add the start-together procedure to SKILL.md.
 - **Exit:** tests pass; the wave JSON lines `write` prints today are unchanged.
 - **From T07b:** a wave write's nodes already go through issue, run and submit, each through the shared `writeOneSection`, at the concurrency `--max-parallel` gives, and the locks are already per scope (`withLock` on a scope's records folder for an issue, on the record for a submit). So the last failing test may pass when this task starts; the work left is `parallel`, the check that no paper-level lock is taken around a whole submit, and SKILL.md.
+
+**As built** (2026-12-28). `parallelWork` in `bin/lib/actions/resolve.ts` finds the rest of a wave, `next --json` (`bin/cli/next.ts`) issues it and writes one `issued` line for each, and the tests are `tests/parallel-actions.test.ts`, one wave case in `tests/tier-trace.test.ts` and one `parallel` case in `tests/tier1-e2e-script.test.ts`.
+
+- **What is listed.** Only beside a plan or a draft that the router comes to by itself: the same role, for the other sections of the same wave (the waves a terminal's `write` builds, `wave:` numbers included), in the order of their numbers. Plans with plans and drafts with drafts: the router gives one kind of step at a time, and sections of one wave do not read each other's output (a planner reads the plans of the sections it depends on, a drafter its own sources). Never `verify`. Left out: a section one of whose dependencies is not through verification (as the router counts it), one whose next step is another, one whose last such action failed, one with an open action of another kind or a redo (issuing over it would close that action), one whose work its role would refuse, and one whose files cannot be read or written. A cycle or a `wave:` number the dependencies rule out lists none. A step asked for by name (`--redo`, `--replan`, `--retry`) is that one step.
+- **The bound.** At most five actions at once, `action` included: `MAX_PARALLEL` in `bin/lib/scheduler.ts`, which is also the default of `write --max-parallel`. When one is taken, the next section of the wave takes its place.
+- **Which open action comes first** changed: an answer that is written is handed in first, whichever open action it is for, and `parallel` is empty beside that `run submit`. With none written it is the action issued first, as before.
+- **A refusal or a failure hides nothing.** A refused answer comes back as attempt 2 with the others beside it. A failed section's action is closed; the other open actions are handed out before the stop for it, which comes once no work is open.
+- **The procedure in SKILL.md** starts one agent for `action` and one for each entry of `parallel`, and no second one for an `id` and `attempt` whose agent has sent no notice; that is not a try. The engine does not rely on it: two hand-ins of one action at once keep one draft and tell the other `already`, and once an action is closed its work folder is gone, so the guard denies a late worker's write.
+- **`ACTIONS.log`** holds the lines of a wave in the order of the sections, all of `agent` actions, so a `run` step handed out later is still the last line, which the guard's Bash row goes by. Between sections the order of `accepted` lines is the order the answers arrived; for one section both tiers write the same lines.
+- **Also changed:** `next --dry-run` inside Claude Code names the sections that would be listed, issuing nothing; the SessionStart text names every open piece of work, not the first; the real-session checker reads `parallel` as issued actions; the Tier-1 simulator answers every listed action.
+- **A source added while plans are open** closes them and asks them again, because a planner is shown the whole library. A draft is bound to its own section's sources and stays open. The named failing test is held for drafts; both behaviours are pinned.
+- **Not changed:** `write` in a terminal (its wave already went through issue, run and submit), its JSON lines and the cost cap's holds; no paper-level lock exists around a `submit`. `store.ts` is unchanged.
+- **Not seen in a real session:** that a session starts the agents in one message and waits as SKILL.md says. A dry run in a terminal does not name the other sections, since bare `pensmith` there runs one step. For T18: a terminal's one runner gets `parallel` in the envelope and can ignore it or run it. For T22: a real-session case with two sections in a wave.
 
 ### P2-T18 — One runner, and trace equivalence replaces the tier contract (L)
 

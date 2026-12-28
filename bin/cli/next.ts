@@ -42,9 +42,10 @@ import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { parseSectionNumber } from '../lib/section-slug.js';
 import { TARGETED_FLAGS, typedTargetFlags } from '../lib/verbs.js';
 import { isPlainKey } from '../lib/verify/verdict-rows.js';
-import { issueResolved, type TargetedRequest } from '../lib/actions/resolve.js';
+import { issueResolved, parallelWork, type TargetedRequest } from '../lib/actions/resolve.js';
+import { issueAgentAction } from '../lib/actions/store.js';
 import { ActionLogError, recordIssued } from '../lib/actions/trace.js';
-import { EnvelopeSchema, PROTOCOL, type Envelope } from '../lib/actions/types.js';
+import { EnvelopeSchema, PROTOCOL, type AgentAction, type Envelope } from '../lib/actions/types.js';
 
 type NextArgs = Record<string, unknown> & { _?: unknown };
 
@@ -115,7 +116,22 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
   // A model's work is issued here, and only here: its brief is on disk before the action is printed.
   const action = await issueResolved(paperRoot, resolved);
   const { question, section } = resolved;
-  const envelope: Envelope = { protocol: PROTOCOL, tier, paper: paperRoot, yolo, action, parallel: [] };
+  // The rest of the wave is issued beside it, in the order it is listed. A step
+  // the user asked for by name is that one step.
+  const parallel: AgentAction[] = [];
+  const sections: string[] = [];
+  if (request === null && action.type === 'agent' && resolved.action.type === 'pending_agent') {
+    for (const work of await parallelWork(paperRoot, resolved.action)) {
+      // One that cannot be issued after all (the paper changed since it was looked at, or something stands where
+      // its brief goes) is left for a later call: the action itself is issued, and is not lost with it.
+      const issued = await issueAgentAction(paperRoot, { role: work.role, section: { n: work.section!.n, slug: work.section!.slug }, force: false })
+        .catch(() => null);
+      if (issued === null || !issued.ok) continue;
+      parallel.push(issued.action);
+      sections.push(work.section!.folder);
+    }
+  }
+  const envelope: Envelope = { protocol: PROTOCOL, tier, paper: paperRoot, yolo, action, parallel };
 
   const notIssued = (why: string): { ok: false; mode: 'json' } => {
     process.stderr.write(`pensmith next: the next step was worked out but not handed out: ${why}.\n`);
@@ -135,7 +151,10 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
     }
   }
   try {
+    // One line for each action handed out. Only agent actions stand beside one
+    // another, so a step to run is always the last line written.
     await recordIssued(paperRoot, envelope, section);
+    for (const [i, beside] of parallel.entries()) await recordIssued(paperRoot, { tier, action: beside }, sections[i]!);
   } catch (e) {
     if (!(e instanceof ActionLogError)) throw e;
     return notIssued(e.message);

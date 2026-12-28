@@ -385,13 +385,18 @@ const touched = (input) => [input.file_path, input.path, input.pattern, input.co
 /** The verbs a Bash command hands the engine, in order, one for each engine command the call holds. */
 const engineVerbs = (command) => [...command.matchAll(ENGINE_VERB)].map((m) => m[1]);
 
-/** The action a Bash call's result holds as the engine's JSON (an object with an action that has a `type`), or null: another command's output. */
-function actionIn(call) {
+/**
+ * The actions a Bash call's result holds as the engine's JSON: `action` (an
+ * object with a `type`) and the ones listed beside it in `parallel`, which are
+ * issued as it is. None for another command's output.
+ */
+function actionsIn(call) {
   try {
-    const { action } = JSON.parse(call.result);
-    return typeof action?.type === 'string' ? action : null;
+    const { action, parallel } = JSON.parse(call.result);
+    if (typeof action?.type !== 'string') return [];
+    return [action, ...(Array.isArray(parallel) ? parallel.filter((a) => a?.type === 'agent') : [])];
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -403,7 +408,8 @@ const abbreviated = (command) => command.replace(ENGINE_PATH_IN_COMMAND, '<engin
  * What a stream's `next` calls printed, in one pass. Each call's result is
  * parsed once, here, for every check that reads them.
  *
- * `printed` is every action a `next --json` call printed, in order: an action
+ * `printed` is every action a `next --json` call printed (those of its
+ * `parallel` list among them), in order: an action
  * handed out again (a repair keeps its id and has a task of its own) is as
  * much an issued action as the first. Only a call that is the engine's own
  * `next` and nothing else counts: what a call prints that holds another
@@ -431,10 +437,10 @@ function nextActions(calls) {
     const verbs = engineVerbs(command);
     const isNext = alone ? verbs[0] === 'next' : call.main && verbs.includes('next');
     if (!isNext) continue;
-    const action = actionIn(call);
-    if (action === null) continue;
-    if (alone) printed.push(action);
-    else wrappedNext.push({ command: abbreviated(command), action });
+    for (const action of actionsIn(call)) {
+      if (alone) printed.push(action);
+      else wrappedNext.push({ command: abbreviated(command), action });
+    }
   }
   return { printed, wrappedNext };
 }
