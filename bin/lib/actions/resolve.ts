@@ -97,7 +97,6 @@ import {
   decisionFlags,
   needsRealPlan,
   PAST_OUTLINE,
-  readSectionDraft,
   readSectionState,
   recordedSectionDecision,
   resolveNextAction,
@@ -327,8 +326,11 @@ function workFolderRefused(role: Role, request: RoleRequest): StopAction {
 const pendingAgent = (role: RoleName, section: SectionRef | null, force: boolean, noCounter = false): PendingAgent =>
   ({ type: 'pending_agent', role, section, force, ...(noCounter ? { noCounter } : {}) });
 
+/** A record of a role this version has. */
+type RoleRecord = ActionRecord & { role: RoleName };
+
 /** The work `record` was issued for, as it is asked again: the same request, with every option it was made under. */
-function pendingFrom(record: ActionRecord & { role: RoleName }): PendingAgent {
+function pendingFrom(record: RoleRecord): PendingAgent {
   const { section, force, noCounter } = requestOf(record);
   return pendingAgent(record.role, section, force, noCounter === true);
 }
@@ -361,14 +363,14 @@ function outlineSection(paperRoot: string, n: number, outline: Outline = lastChe
  * one) still has as it was. The outline is asked for only by a record of a
  * role this version has that is for a section.
  */
-function current(paperRoot: string, record: ActionRecord, outline: () => Outline = outlineOnce(paperRoot)): (ActionRecord & { role: RoleName }) | null {
+function current(paperRoot: string, record: ActionRecord, outline: () => Outline = outlineOnce(paperRoot)): RoleRecord | null {
   if (roleNamed(record.role) === null) return null;
   if (record.section !== null && outlineSection(paperRoot, record.section.n, outline())?.folder !== record.section.folder) return null;
-  return record as ActionRecord & { role: RoleName };
+  return record as RoleRecord;
 }
 
 /** The last record of `role` in one scope (a section's folder name) when its action failed, and is still one to hand on. */
-function failedWork(paperRoot: string, role: RoleName, folder: string | null): (ActionRecord & { role: RoleName }) | null {
+function failedWork(paperRoot: string, role: RoleName, folder: string | null): RoleRecord | null {
   const last = lastRecord(paperRoot, role, folder);
   return last?.status === 'failed' ? current(paperRoot, last) : null;
 }
@@ -378,7 +380,7 @@ function failedWork(paperRoot: string, role: RoleName, folder: string | null): (
  * refused, and nothing was saved. Nothing goes on until the user asks to try
  * again. `report` is the record, which holds the problems of each answer.
  */
-function actionFailed(paperRoot: string, record: ActionRecord & { role: RoleName }): StopAction {
+function actionFailed(paperRoot: string, record: RoleRecord): StopAction {
   return {
     type: 'stop',
     reason: 'failed',
@@ -392,18 +394,16 @@ function actionFailed(paperRoot: string, record: ActionRecord & { role: RoleName
 }
 
 /** The hand-in of the answer written for the open action `record`. */
-function handIn(paperRoot: string, record: ActionRecord & { role: RoleName }): Resolved {
+function handIn(paperRoot: string, record: RoleRecord): Resolved {
   const folder = record.section?.folder ?? null;
-  // A draft is kept at the section's DRAFT.md, and `submit` cannot keep it where a folder (or a link out of
-  // `.paper/`) is: that is refused here, by name, as the write of the same section refuses it, not handed out
-  // for the hand-in to fail on again and again.
-  if (record.role === 'section-drafter' && record.section) readSectionDraft(paperRoot, record.section.n, record.section.slug);
+  // Where `submit` could not keep the answer, that is refused here, by name, not handed out for the hand-in
+  // to fail on again and again.
+  roleOf(record.role).assertCanKeep?.(paperRoot, record.section);
   return afterTable(paperRoot, withoutDecision(run('submit', [record.id], `An answer to the work for a model on ${workWhere(record.section)} is written, and is handed in next.`), folder));
 }
 
-/** The work of the open action `record`, asked again. */
-const askAgain = (paperRoot: string, record: ActionRecord & { role: RoleName }): Resolved =>
-  afterTable(paperRoot, withoutDecision(pendingFrom(record), record.section?.folder ?? null));
+/** A model's work as the next step, held back like any section's while the user has not approved the table. */
+const give = (paperRoot: string, work: PendingAgent): Resolved => afterTable(paperRoot, withoutDecision(work, work.section?.folder ?? null));
 
 /**
  * The open agent action that comes next, as the next step. An answer that is
@@ -422,8 +422,8 @@ async function openAction(paperRoot: string): Promise<Resolved | null> {
   if (records.length === 0) return null;
   // The outline is read once for all of them, and the records are looked at until a current one has its answer.
   const outline = outlineOnce(paperRoot);
-  let waiting: ReturnType<typeof current> = null;
-  const stuck: Array<ActionRecord & { role: RoleName }> = [];
+  let waiting: RoleRecord | null = null;
+  const stuck: RoleRecord[] = [];
   for (const record of records) {
     const one = current(paperRoot, record, outline);
     if (one === null) continue;
@@ -432,14 +432,16 @@ async function openAction(paperRoot: string): Promise<Resolved | null> {
     if (held === 'stuck') stuck.push(one);
     else waiting ??= one;
   }
-  if (waiting !== null) return askAgain(paperRoot, waiting);
+  if (waiting !== null) return give(paperRoot, pendingFrom(waiting));
+  // Several stuck records of one wave have the same sections left to issue, so each wave is looked through once.
+  const scanned = new Set<string>();
   for (const one of stuck) {
-    const [unissued] = await parallelWork(paperRoot, pendingFrom(one));
-    if (unissued !== undefined) return afterTable(paperRoot, withoutDecision(unissued, unissued.section?.folder ?? null));
+    const [unissued] = await parallelWork(paperRoot, pendingFrom(one), scanned);
+    if (unissued !== undefined) return give(paperRoot, unissued);
   }
   const answered = stuck.find((one) => answerWritten(outputFile(paperRoot, one)));
   if (answered !== undefined) return handIn(paperRoot, answered);
-  return stuck[0] === undefined ? null : askAgain(paperRoot, stuck[0]);
+  return stuck[0] === undefined ? null : give(paperRoot, pendingFrom(stuck[0]));
 }
 
 /**
@@ -955,8 +957,11 @@ const PARALLEL_VERB: Partial<Record<RoleName, 'plan' | 'write'>> = {
  * work would be refused. With waves that cannot
  * be told (a cycle, or a `wave:` number the dependencies rule out) none is
  * listed.
+ *
+ * A caller that asks for several works in turn may give `scanned`: a role and
+ * wave already in it are not looked through again, and none is listed.
  */
-export async function parallelWork(paperRoot: string, work: PendingAgent): Promise<PendingAgent[]> {
+export async function parallelWork(paperRoot: string, work: PendingAgent, scanned?: Set<string>): Promise<PendingAgent[]> {
   const verb = PARALLEL_VERB[work.role];
   if (verb === undefined || work.section === null || work.force || work.noCounter === true) return [];
   const outline = lastCheckedOutline(paperRoot);
@@ -964,7 +969,8 @@ export async function parallelWork(paperRoot: string, work: PendingAgent): Promi
   const sections = [...outline.sections].sort((a, b) => a.n - b.n);
   const waves = await waveNumbers(paperRoot, outline);
   const wave = waves?.get(work.section.slug);
-  if (wave === undefined) return [];
+  if (wave === undefined || scanned?.has(`${work.role}:${wave}`)) return [];
+  scanned?.add(`${work.role}:${wave}`);
 
   const state = (n: number, slug: string): SectionStateRead => readSectionState(sectionPlan(n, slug, paperRoot), true);
   // Each section is judged once: the sections of a wave mostly depend on the same ones.

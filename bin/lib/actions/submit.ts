@@ -35,14 +35,12 @@
 import path from 'node:path';
 import { PaperLinkError, removePath } from '../atomic-write.js';
 import { deepEqual } from '../deep-equal.js';
-import { readSectionDraft } from '../router.js';
 import { checkModelJson } from '../schemas/model-json.js';
 import { sha256 } from '../verify/verification-record.js';
 import { ASK_AGAIN, OUTPUT_WORDS, readAnswerFile, type OutputRead, type SubmitRefusalCode } from './answer-file.js';
 import { repairPrompt } from './brief.js';
 import { roleNamed, type Role } from './roles.js';
 import {
-  answerWritten,
   bindingOf,
   briefFile,
   briefIntact,
@@ -93,14 +91,13 @@ export function readOutput(paperRoot: string, record: ActionRecord): OutputRead 
  */
 export function heldAnswer(paperRoot: string, record: ActionRecord): 'none' | 'written' | 'stuck' {
   try {
-    // A draft is kept at the section's DRAFT.md: a folder there, or a link out of `.paper/`, is refused by name.
-    if (record.role === 'section-drafter' && record.section !== null) readSectionDraft(paperRoot, record.section.n, record.section.slug);
+    // Refused by name where the answer has nowhere to be kept.
+    roleNamed(record.role)?.assertCanKeep?.(paperRoot, record.section);
     const intact = briefIntact(paperRoot, record);
     const output = readOutput(paperRoot, record);
     // A brief that changed before any answer was written is replaced when the work is next issued.
     if (output.ok) return intact ? 'written' : 'stuck';
-    // `output_missing` is also what a file that cannot be opened reads as.
-    if (output.code === 'output_empty' || (output.code === 'output_missing' && !answerWritten(outputFile(paperRoot, record)))) return 'none';
+    if (output.code === 'output_empty' || output.code === 'output_missing') return 'none';
     return 'stuck';
   } catch (e) {
     if (e instanceof PaperLinkError) return 'stuck';

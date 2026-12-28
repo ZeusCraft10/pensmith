@@ -21,6 +21,7 @@ export type SubmitRefusalCode =
   | 'superseded'
   | 'brief_changed'
   | 'output_missing'
+  | 'output_unreadable'
   | 'output_link'
   | 'output_not_file'
   | 'output_empty'
@@ -95,7 +96,7 @@ export function readAnswerFile(paperRoot: string, file: string, words: FileWords
     bytes = readFileGuardedSync(file);
   } catch (e) {
     if (e instanceof PaperLinkError) return no('output_link', words.link);
-    return no('output_missing', words.unreadable);
+    return no('output_unreadable', words.unreadable);
   }
   if (bytes.length === 0) return no('output_empty', words.empty);
   if (bytes.length > MAX_OUTPUT_BYTES) return no('output_too_large', words.tooLarge);

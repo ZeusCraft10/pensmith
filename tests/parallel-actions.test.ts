@@ -24,7 +24,7 @@ import { claudeCodeClis, INSIDE_CLAUDE_CODE, PENSMITH_TS, scriptedCli, TSX } fro
 import { actionLines, changedFiles, fileHashes } from './lib/files.js';
 import { hookPayload } from './lib/hook-payload.js';
 import { runToolHook, toolDecision, workerGuardDecision } from './lib/hook.js';
-import { asAgent, callsFile } from './lib/next-action.js';
+import { asAgent, callsFile, recordOf } from './lib/next-action.js';
 import { paperIn, planOf, sectionDir, statusOf, THREE, type SectionSpec } from './lib/planned-paper.js';
 import { planFor } from './lib/plan-script.js';
 import { loggedCalls } from './lib/scripted-model.js';
@@ -327,8 +327,7 @@ async function secondSpoiled(spoil: (root: string, second: AgentAction) => void)
   return { root, second };
 }
 
-const recordStatus = (root: string, n: number, id: string): unknown =>
-  (JSON.parse(readFileSync(actionRecordFile(id, folder(n), root), 'utf8')) as { status: unknown }).status;
+const recordStatus = (root: string, n: number, id: string): unknown => recordOf(root, folder(n), id)['status'];
 
 /** Sections 1 and 3 are handed out beside each other and accepted, with section 2's action left as it is. */
 function othersGoOn(root: string, second: AgentAction): void {

@@ -52,6 +52,7 @@ import { PLUGIN_DIR } from './lib/built-plugin.js';
 import { withEnv } from './lib/env.js';
 import { claudeCodeClis } from './lib/cli-env.js';
 import { howToAnswer } from './lib/worker-answer.js';
+import { asAgent } from './lib/next-action.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
 import { EnvelopeSchema } from '../bin/lib/actions/types.js';
 import { FENCE_ID } from '../bin/lib/untrusted-fence.js';
@@ -1207,9 +1208,9 @@ test('the fixture\'s source has an abstract, and the drafter\'s brief holds it',
   const r = claudeCodeClis().source(root, ['next', '--json']);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const { action } = EnvelopeSchema.parse(JSON.parse(r.stdout));
-  assert.equal(action.type === 'agent' && action.role, 'section-drafter', r.stdout);
-  if (action.type !== 'agent') return;
-  assert.match(howToAnswer(action).brief, /"abstract": "The article presents the NumPy array, a container/);
+  const agent = asAgent(action);
+  assert.equal(agent.role, 'section-drafter', r.stdout);
+  assert.match(howToAnswer(agent).brief, /"abstract": "The article presents the NumPy array, a container/);
 });
 
 test('the host variables are removed from an environment, and nothing else', () => {

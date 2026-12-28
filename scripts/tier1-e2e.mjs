@@ -676,14 +676,9 @@ const FIXTURE_ABSTRACT =
 /** A paper in a new folder whose section 1 is planned and not drafted: the fixture the stream starts from. */
 export async function plannedFixture() {
   const { tsImport } = await import('tsx/esm/api');
-  const load = (...file) => tsImport(pathToFileURL(path.join(repoRoot, ...file)).href, import.meta.url);
-  const { newPaper } = await load('tests', 'lib', 'planned-paper.ts');
-  const { updateLibrary } = await load('bin', 'lib', 'library.ts');
-  const root = await newPaper();
-  await updateLibrary(root, (library) => {
-    library.entries[0].abstract = FIXTURE_ABSTRACT;
-  });
-  return root;
+  const { newPaper } = await tsImport(pathToFileURL(path.join(repoRoot, 'tests', 'lib', 'planned-paper.ts')).href, import.meta.url);
+  // The builder's own one-section paper, with its one source given an abstract.
+  return newPaper(undefined, undefined, { 'numpy-braced': FIXTURE_ABSTRACT });
 }
 
 /** `claude` run once for the loop case in `cwd`. */
