@@ -44,9 +44,8 @@ import { isTableDecision } from '../lib/outline-gate.js';
 import { approvedOutline, approvedResearch, approvedSources, capturedByOf, readApprovals, type ApprovalLine } from '../lib/approvals.js';
 import { gateAppliesNow, researchBinding } from '../lib/gate-binding.js';
 import { readExportRecord } from '../lib/export-record.js';
-import { sha256 } from '../lib/verify/verification-record.js';
+import { fileSha256 } from '../lib/verify/verification-record.js';
 import { paperDir } from '../lib/paths.js';
-import { readFileOrNullSync } from '../lib/atomic-write.js';
 import path from 'node:path';
 import { readLibrarySync } from '../lib/library.js';
 import { isEngineSlug, workWhere } from '../lib/actions/attention.js';
@@ -114,27 +113,33 @@ function openWorkLines(paperRoot: string): string[] {
   return ['  open work:', ...open.map((r) => `    ${r.role} for ${workWhere(r.section)}, attempt ${r.attempt} of ${r.max_attempts}`)];
 }
 
-/** Whether the paper still holds what `line` approved. An export counts only once it was written, from the draft as it now is. */
-function stillHeld(paperRoot: string, line: ApprovalLine): boolean {
-  if (line.of === undefined) return false;
-  switch (line.gate) {
+/**
+ * A test of whether the paper still holds what a line of `gate` approved. The
+ * paper is read once, here, however many lines there are to test. An export
+ * counts only once it was written, from the draft as it now is.
+ */
+function heldTest(paperRoot: string, gate: ApprovalLine['gate']): (line: ApprovalLine) => boolean {
+  const holds = (now: string | null) => (line: ApprovalLine): boolean => now !== null && line.of === now;
+  switch (gate) {
     case 'outline': {
       const read = readOutline(paperRoot);
-      return read.ok && approvedOutline(read.outline.sections) === line.of;
+      return holds(read.ok ? approvedOutline(read.outline.sections) : null);
     }
     case 'research-scope':
-      return approvedResearch(researchBinding(paperRoot)) === line.of;
+      return holds(approvedResearch(researchBinding(paperRoot)));
     case 'research-candidates': {
       const library = readLibrarySync(paperRoot);
-      return library !== null && approvedSources(library.entries) === line.of;
+      return holds(library === null ? null : approvedSources(library.entries));
     }
     case 'export': {
       const exported = readExportRecord(paperRoot);
-      const draft = readFileOrNullSync(path.join(paperDir(paperRoot), 'DRAFT.md'));
-      return exported !== null && draft !== null && exported.draft_sha256 === line.of && sha256(draft) === line.of && line.time <= exported.exported_at;
+      if (exported === null) return () => false;
+      const draft = fileSha256(path.join(paperDir(paperRoot), 'DRAFT.md'));
+      const asExported = holds(exported.draft_sha256 === draft ? draft : null);
+      return (line) => asExported(line) && line.time <= exported.exported_at;
     }
     case 'revise':
-      return false;
+      return () => false;
   }
 }
 
@@ -146,7 +151,9 @@ function stillHeld(paperRoot: string, line: ApprovalLine): boolean {
 function approvalLines(paperRoot: string): string[] {
   const lines = readApprovals(paperRoot);
   const shown = APPROVALS_SHOWN.flatMap(([gate, what]) => {
-    const held = lines.filter((l) => l.gate === gate && stillHeld(paperRoot, l)).at(-1);
+    // Only a line that says what was approved can still hold, and only for one is the paper read.
+    const recorded = lines.filter((l) => l.gate === gate && l.of !== undefined);
+    const held = recorded.length === 0 ? undefined : recorded.filter(heldTest(paperRoot, gate)).at(-1);
     return held ? [`    ${what}: ${ORIGIN_WORDS[held.captured_by]}`] : [];
   });
   return shown.length === 0 ? [] : ['  approvals (how each was given):', ...shown];

@@ -130,8 +130,12 @@ const IssuedToSchema = z.object({
 }).strict();
 export type IssuedTo = z.infer<typeof IssuedToSchema>;
 
+/** What may follow a gate's name in its id (a section's number), and what a ref adds to the id (the hash). */
+const SECTION_TAIL = '(?:-\\d{1,2})?';
+const HASH_TAIL = '-[0-9a-f]{12}';
+
 /** One gate's file name: its name, and for a per-section gate the section number. */
-const GATE_ID = /^[a-z-]+(?:-\d{1,2})?$/;
+const GATE_ID = new RegExp(`^[a-z-]+${SECTION_TAIL}$`);
 
 export const GateRecordSchema = z.object({
   $schemaVersion: z.literal(1),
@@ -139,7 +143,7 @@ export const GateRecordSchema = z.object({
   /** The file name, without `.json`: `outline`, `revise-3`. */
   id: z.string().regex(GATE_ID),
   /** What the person names in `pensmith gate answer`. */
-  ref: z.string().regex(/^[a-z-]+(?:-\d{1,2})?-[0-9a-f]{12}$/),
+  ref: z.string().regex(new RegExp(`^[a-z-]+${SECTION_TAIL}${HASH_TAIL}$`)),
   /** The arguments the owning verb runs with again once answered. */
   args: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
   summary: z.string().min(1),
@@ -233,7 +237,7 @@ export function readGate(paperRoot: string, gate: GateName, n?: number): GateRec
 
 /** The decision whose ref is `ref` (`<id>-<12 hex>`, in `<id>.json`), or null. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
 export function readGateByRef(paperRoot: string, ref: string): GateRecord | null {
-  const id = ref.replace(/-[0-9a-f]{12}$/, '');
+  const id = ref.replace(new RegExp(`${HASH_TAIL}$`), '');
   if (id === ref || !GATE_ID.test(id)) return null;
   const record = readGateFile(gateFile(paperRoot, id));
   return record?.ref === ref ? record : null;
@@ -316,7 +320,7 @@ export function questionSha256(q: Pick<IssuedQuestion, 'question' | 'header' | '
 
 /** The reference a question of pensmith's ends in, wherever it stands in `text`; null for none. */
 export function refIn(text: string): string | null {
-  return new RegExp(`\\[ref: ((?:${GATE_NAMES.join('|')})(?:-\\d{1,2})?-[0-9a-f]{12})\\]`).exec(text)?.[1] ?? null;
+  return new RegExp(`\\[ref: ((?:${GATE_NAMES.join('|')})${SECTION_TAIL}${HASH_TAIL})\\]`).exec(text)?.[1] ?? null;
 }
 
 /**

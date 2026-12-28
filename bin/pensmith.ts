@@ -1004,8 +1004,10 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   // outline yet, so a section named by its number is not worked on either: not
   // by `verify`, which needs no model, more than by the steps that do.
   // (`plan` and `verify` with no number are answered below, in the words for a
-  // verb no section is ready for.)
-  if ((verb === 'write' || (verb !== null && SECTION_SCOPED_VERBS.includes(verb) && !isSectionVerbWithoutNumber(verb, positionals))) && insideClaudeCode()) {
+  // verb no section is ready for.) The rule is unapprovedTableRead's; where it
+  // cannot hold is asked here too, so a terminal does not load it or look for
+  // the project.
+  if ((verb === 'write' || (verb !== null && SECTION_SCOPED_VERBS.includes(verb) && positionals.length > 0)) && insideClaudeCode()) {
     const { unapprovedTableRead } = await import('./lib/outline-read.js');
     if (unapprovedTableRead(projectRoot()) !== null) {
       const resolved = await resolveNext(projectRoot(), { quiet: true });

@@ -23,37 +23,13 @@ import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { WORK_BRIEF } from '../bin/lib/paths.js';
 import { decide, guardPlace, readGuardInput, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
-
-async function readStdin(): Promise<string> {
-  if (process.stdin.isTTY) return '';
-  const chunks: Buffer[] = [];
-  // No time limit of its own: a guard that judged half an input could let a
-  // call through. Claude Code's timeout for the hook ends a read that hangs,
-  // and that blocks the call.
-  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Uint8Array));
-  return Buffer.concat(chunks).toString('utf8');
-}
-
-/** Write `text` to `stream`, then exit with `code` once it has been flushed. */
-function finish(code: number, stream?: NodeJS.WriteStream, text?: string): Promise<never> {
-  return new Promise<never>(() => {
-    if (stream === undefined || text === undefined) process.exit(code);
-    stream.write(text, () => process.exit(code));
-  });
-}
+import { decidePreToolUse, finish, readStdin } from './hook-io.js';
 
 const block = (why: string): Promise<never> => finish(2, process.stderr, `pensmith guard: ${why}\n`);
 
 function answer(verdict: GuardVerdict): Promise<never> {
   if (verdict.decision === 'none') return finish(0);
-  const frame = {
-    hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      permissionDecision: verdict.decision,
-      permissionDecisionReason: verdict.reason,
-    },
-  };
-  return finish(0, process.stdout, `${JSON.stringify(frame)}\n`);
+  return decidePreToolUse(verdict.decision, verdict.reason);
 }
 
 const UNREADABLE = 'this tool call could not be read, so it is blocked. pensmith\'s files change only through its own commands.';

@@ -27,8 +27,11 @@
 // what stands in the way of that is the user's own permission prompt.
 
 import path from 'node:path';
+import { QuestionSchema } from '../bin/lib/actions/types.js';
 import { dialogAnswer, questionSha256, readGateByRef, refIn, type GateRecord } from '../bin/lib/gates.js';
 import { findPaperRoot, isSessionId } from '../bin/lib/paths.js';
+import { callerOf } from './guard-rules.js';
+import { decidePreToolUse, readStdin } from './hook-io.js';
 import { mergeSessionRecord } from './session-record.js';
 
 /** The modes in which the dialog was seen to wait for the user. In any other, and in one not named, nothing is recorded. */
@@ -39,7 +42,7 @@ const ASKED_KEPT = 8;
 const ANSWERS_KEPT = 8;
 const ANSWER_CHARS = 4000;
 
-interface Input {
+type Input = {
   hook_event_name?: unknown;
   tool_name?: unknown;
   tool_input?: unknown;
@@ -50,18 +53,11 @@ interface Input {
   cwd?: unknown;
   agent_id?: unknown;
   agent_type?: unknown;
-}
+};
 
 type Fields = Record<string, unknown>;
 
 const fields = (v: unknown): Fields | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Fields : null);
-
-async function readStdin(): Promise<string> {
-  if (process.stdin.isTTY) return '';
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Uint8Array));
-  return Buffer.concat(chunks).toString('utf8');
-}
 
 /** The questions of a call or of its result, as objects. */
 function questionsOf(holder: unknown): Fields[] {
@@ -74,12 +70,11 @@ const only = (object: Fields, allowed: readonly string[]): boolean => Object.key
 
 /** Whether the call's one question `asked` is the issued one, word for word, with nothing beside it that the dialog would show. */
 function isIssued(asked: Fields, issued: NonNullable<GateRecord['issued']>): boolean {
-  const options = asked['options'];
-  if (!only(asked, ['question', 'header', 'options', 'multiSelect']) || (asked['multiSelect'] ?? false) !== false || !Array.isArray(options)) return false;
-  const shown = options.map((o) => fields(o) ?? {});
-  if (!shown.every((o) => only(o, ['label', 'description']) && typeof o['label'] === 'string' && typeof o['description'] === 'string')) return false;
-  if (typeof asked['question'] !== 'string' || typeof asked['header'] !== 'string') return false;
-  return questionSha256({ question: asked['question'], header: asked['header'], options: shown as Array<{ label: string; description: string }> }) === questionSha256(issued);
+  const { multiSelect, ...question } = asked;
+  if ((multiSelect ?? false) !== false) return false;
+  // Strict: a key the question's shape does not have is one the dialog might show.
+  const shown = QuestionSchema.safeParse(question);
+  return shown.success && questionSha256(shown.data) === questionSha256(issued);
 }
 
 /** The decision waiting under `ref` in the paper the session is in; null for none, or one that cannot be read. */
@@ -100,16 +95,13 @@ function decisionFor(ref: string, cwd: unknown): GateRecord | null {
 const ASK_PENSMITH = 'Run `next --json` and ask the user exactly the question of the action it prints, with nothing added or changed.';
 
 /** Stop the dialog from being shown, saying why and what to do. None of the words are the call's. */
-function deny(why: string): Promise<never> {
-  const frame = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `pensmith: ${why}` } };
-  return new Promise<never>(() => process.stdout.write(`${JSON.stringify(frame)}\n`, () => process.exit(0)));
-}
+const deny = (why: string): Promise<never> => decidePreToolUse('deny', `pensmith: ${why}`);
 
 /** The call about to be shown: note it, or deny it. */
 async function beforeTheDialog(input: Input, sessionId: string, toolUseId: string, ref: string): Promise<void> {
   const call = fields(input.tool_input) ?? {};
   const [asked, ...more] = questionsOf(call);
-  if (input.agent_id !== undefined || input.agent_type !== undefined) return deny('only the main session asks the user a question of pensmith\'s. Return to it.');
+  if (callerOf(input) !== 'main') return deny('only the main session asks the user a question of pensmith\'s. Return to it.');
   if (!only(call, ['questions', 'metadata']) || asked === undefined || more.length > 0) {
     return deny(`a question of pensmith's is asked alone, in a dialog that holds nothing but it. ${ASK_PENSMITH}`);
   }
@@ -144,7 +136,7 @@ async function afterTheDialog(input: Input, sessionId: string, toolUseId: string
   const [asked, ...more] = questionsOf(input.tool_input);
   const response = fields(input.tool_response);
   const [shown, ...others] = questionsOf(response);
-  const record = input.agent_id === undefined && input.agent_type === undefined ? decisionFor(ref, input.cwd) : null;
+  const record = callerOf(input) === 'main' ? decisionFor(ref, input.cwd) : null;
   const issued = record?.issued;
   const answers = fields(response?.['answers']);
   const mode = input.permission_mode;
@@ -173,8 +165,8 @@ async function main(): Promise<void> {
   }
   if (input.tool_name !== 'AskUserQuestion') return;
   const refs = [...questionsOf(input.tool_input), ...questionsOf(input.tool_response)].map((q) => (typeof q['question'] === 'string' ? refIn(q['question']) : null));
-  const ref = refs.find((r) => r !== null);
-  if (ref === undefined || ref === null) return;
+  const ref = refs.find((r): r is string => r !== null);
+  if (ref === undefined) return;
   const { session_id: sessionId, tool_use_id: toolUseId } = input;
   const before = input.hook_event_name === 'PreToolUse';
   if (!isSessionId(sessionId) || typeof toolUseId !== 'string' || toolUseId === '' || toolUseId.length > 128) {

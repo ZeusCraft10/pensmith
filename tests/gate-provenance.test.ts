@@ -11,11 +11,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { computeDraftHash } from '../bin/lib/draft-hash.js';
 import { readGate } from '../bin/lib/gates.js';
 import { readCandidates, writeCandidates, writeEvaluation, writeScopes } from '../bin/lib/research-store.js';
 import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
@@ -23,16 +21,13 @@ import { EnvelopeSchema, type Action, type GateAction } from '../bin/lib/actions
 import { approvalLines } from './lib/approvals-log.js';
 import { claudeCodeClis, type CliStreams } from './lib/cli-env.js';
 import { answered, ask, chooseInDialog, type Dialog } from './lib/dialog.js';
+import { FAKE_TERMINAL_ALL } from './lib/fake-terminal.js';
 import { sessionWithHooks, type HooksSession } from './lib/hooks-session.js';
 import { NO_ANSWER, playTier1 } from './lib/tier1-sim.js';
-import { candidatesWaiting, outlineWaiting, paper, PLANTED, sectionFolder, TABLE_MD } from './lib/paper-stages.js';
-import { writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
+import { candidatesWaiting, compiledUncitedPaper, outlineWaiting, paper, PLANTED, sectionFolder, TABLE_MD } from './lib/paper-stages.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
-/** A preload that has a command think it has a terminal, as `script` would give one. */
-const FAKE_TERMINAL = 'data:text/javascript,process.stdin.isTTY=true;process.stdin.setRawMode=function(){return this;};process.stdout.isTTY=true;process.stderr.isTTY=true;';
-
 interface Session {
   hooks: HooksSession;
   cli: (root: string, args: string[], env?: Record<string, string>) => CliStreams;
@@ -198,26 +193,22 @@ test('a command run at a terminal the session made for itself approves nothing t
   const s = session();
   const { root } = await outlineWaiting();
   s.gate(root);
-  const env = { ...process.env, ...claudeEnv(s), PENSMITH_OFFLINE: '1' };
-  const r = spawnSync(process.execPath, ['--import', FAKE_TERMINAL, '--import', TSX_LOADER, PENSMITH_TS, 'outline'], { cwd: root, env, input: 'y\n', encoding: 'utf8', timeout: 60_000 });
+  const r = atPrompt(s, root, ['outline']);
   assert.equal(r.status, 3, `${r.stdout}\n${r.stderr}`);
   assert.ok(!approved(root), 'the step asks nothing at that prompt');
   assert.deepEqual(approvalLines(root), []);
 });
 
-/** The environment of the session's own commands, for a command started by hand. */
-function claudeEnv(s: Session): Record<string, string> {
-  return s.hooks.env;
+/** A command of the session's own, at a terminal it made for itself, with a yes typed for whatever it asks. */
+function atPrompt(s: Session, root: string, args: string[]): CliStreams {
+  const env = { ...process.env, ...s.hooks.env, PENSMITH_OFFLINE: '1', PENSMITH_NO_LLM: '1', PENSMITH_PROMPT_MODE: 'numbered' };
+  const r = spawnSync(process.execPath, ['--import', FAKE_TERMINAL_ALL, '--import', TSX_LOADER, PENSMITH_TS, ...args], { cwd: root, env, input: 'y\ny\n', encoding: 'utf8', timeout: 90_000 });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
 test('inside Claude Code no step takes an approval at its own prompt, with or without hooks: a terminal the session makes for itself types its own yes', async () => {
-  const atPrompt = (s: Session, root: string, args: string[]): CliStreams => {
-    const env = { ...process.env, ...claudeEnv(s), PENSMITH_OFFLINE: '1', PENSMITH_NO_LLM: '1', PENSMITH_PROMPT_MODE: 'numbered' };
-    const r = spawnSync(process.execPath, ['--import', FAKE_TERMINAL, '--import', TSX_LOADER, PENSMITH_TS, ...args], { cwd: root, env, input: 'y\ny\n', encoding: 'utf8', timeout: 90_000 });
-    return { status: r.status, stdout: r.stdout, stderr: r.stderr };
-  };
   const off = session(null);
-  const done = await compiledPaper();
+  const done = await compiledUncitedPaper();
   const exported = atPrompt(off, done, ['done', '--format', 'md']);
   assert.equal(exported.status, 2, `${exported.stdout}\n${exported.stderr}`);
   assert.match(exported.stderr, /terminal that Claude Code did not start/);
@@ -233,7 +224,7 @@ test('inside Claude Code no step takes an approval at its own prompt, with or wi
 
 test('the line a step prints inside Claude Code for a question held for the dialog does not tell the session to pass a choice on', async () => {
   const s = session();
-  const root = await compiledPaper();
+  const root = await compiledUncitedPaper();
   const r = s.cli(root, ['done', '--format', 'md']);
   assert.equal(r.status, 3, `${r.stdout}\n${r.stderr}`);
   const line = JSON.parse(r.stdout.trim().split('\n').at(-1)!) as { ref: string; how_to_answer: string };
@@ -309,27 +300,9 @@ test('research\'s list of sources takes what the user typed where it names candi
   assert.match(s.cli(root, ['status']).stdout, /^ {4}sources: approved by you in the dialog$/m);
 });
 
-/** A compiled one-section paper with no citation, which `done` can export offline. */
-async function compiledPaper(): Promise<string> {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-provenance-done-'));
-  const pdir = join(root, '.paper');
-  const sdir = join(pdir, 'sections', '01-intro');
-  mkdirSync(sdir, { recursive: true });
-  writeFileSync(join(pdir, 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'provenance', createdAt: new Date().toISOString(), sections: [{ n: 1, slug: 'intro' }] }));
-  writeFileSync(join(pdir, 'OUTLINE.md'), '| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n| 1 | intro | Intro | | 300 | |\n');
-  writeFileSync(join(pdir, 'CITATIONS.bib'), '');
-  const draft = 'Tidal barrages change estuary sediment over decades.\n';
-  writeFileSync(join(sdir, 'DRAFT.md'), draft);
-  writeFileSync(join(sdir, 'PLAN.md'), `---\nsection: 1\nslug: intro\nstatus: verified\nassigned_sources: []\nverified_against_draft_hash: ${computeDraftHash(Buffer.from(draft), [])}\n---\n`);
-  writeVerificationFixture(sdir, { n: 1, slug: 'intro', draft });
-  writeFileSync(join(pdir, 'DRAFT.md'), `# Intro\n\n${draft}`);
-  await writeCompileManifestFixture(root, [{ n: 1, slug: 'intro' }]);
-  return root;
-}
-
 test('the export is confirmed in the dialog where hooks record it, and is kept for a terminal where they do not', async () => {
   const s = session();
-  const root = await compiledPaper();
+  const root = await compiledUncitedPaper();
   const first = s.cli(root, ['done', '--format', 'md']);
   assert.equal(first.status, 3, `${first.stdout}\n${first.stderr}`);
   const gate = s.gate(root);
@@ -345,7 +318,7 @@ test('the export is confirmed in the dialog where hooks record it, and is kept f
   assert.match(s.cli(root, ['status']).stdout, /^ {4}export: approved by you in the dialog$/m);
 
   const off = session(null);
-  const other = await compiledPaper();
+  const other = await compiledUncitedPaper();
   assert.equal(off.cli(other, ['done', '--format', 'md']).status, 2);
   const stop = off.next(other);
   assert.equal(stop.type === 'stop' && stop.reason, 'needs_terminal', JSON.stringify(stop));
@@ -366,7 +339,7 @@ test('status names an approval only while what it approved is what the paper res
   assert.doesNotMatch(s.cli(root, ['status']).stdout, /outline: relayed/);
 
   // An export approved and then changed: the confirmation was of the earlier draft.
-  const done = await compiledPaper();
+  const done = await compiledUncitedPaper();
   const exporting = session();
   exporting.cli(done, ['done', '--format', 'md']);
   const gate = exporting.gate(done);

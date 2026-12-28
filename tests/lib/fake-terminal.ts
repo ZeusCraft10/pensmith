@@ -14,6 +14,13 @@ import { isolatedCliEnv, PENSMITH_TS, TSX } from './cli-env.js';
  */
 export const FAKE_TERMINAL_STDERR = 'data:text/javascript,process.stdin.isTTY=true;process.stderr.isTTY=true;';
 
+/** A terminal on stdin, which takes raw mode, and on stdout: what a prompt needs that draws itself there. */
+export const FAKE_TERMINAL =
+  'data:text/javascript,process.stdin.isTTY=true;process.stdin.setRawMode=function(){return this;};process.stdout.isTTY=true;';
+
+/** FAKE_TERMINAL with a terminal on stderr too, where done asks whether to export: what `script` would give a command. */
+export const FAKE_TERMINAL_ALL = `${FAKE_TERMINAL}process.stderr.isTTY=true;`;
+
 /**
  * The real CLI run with `args` in the paper at `root`, at that terminal, with
  * `answer` piped in for its prompt: no model and no provider key, on the

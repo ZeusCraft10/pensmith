@@ -30,7 +30,7 @@ import { isSessionId, pensmithSessionRecord, pensmithSessionsDir } from '../bin/
  * for the dialog only where this is true: with it true and no hook to record
  * an answer, nobody could answer.
  */
-export const DIALOG_CAPTURE = true;
+const DIALOG_CAPTURE = true;
 
 /** A hook does not stall a session for another's write. */
 const LOCK_TIMEOUT_MS = 2000;

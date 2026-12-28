@@ -67,7 +67,7 @@ function fromTheDialog(record: GateRecord, typed: string): Taken {
   if (id === null || record.issued === undefined || record.issued_to?.session_id !== id) {
     return { refused: `this question has not been handed to this session: run \`next --json\`, and ask the user the question it prints. ${STILL_WAITING}` };
   }
-  const kept = readSessionRecord(id)?.answers.filter((a) => a.ref === record.ref).at(-1);
+  const kept = readSessionRecord(id)?.answers.find((a) => a.ref === record.ref);
   const options = kept === undefined || kept.question_sha256 !== questionSha256(record.issued) ? null : dialogAnswer(record, kept.answer);
   if (options === null) {
     return {
