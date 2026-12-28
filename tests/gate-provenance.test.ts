@@ -146,9 +146,13 @@ test('an answer given in another session is not this session\'s, and one given t
   const { root, record } = await outlineWaiting();
   const gate = s.gate(root);
   chooseInDialog(gate.ask, 'Approve', s.dialog(root));
-  // The same data folder, a new session id (after /clear): its record holds no answer, and the question was not handed to it.
+  // The same data folder, a new session id (after /clear): the question was not handed to it, so even a record of
+  // its own that holds an answer to the very question, under the same reference, settles nothing.
   const other = 'c1b2c3d4-0000-4000-8000-123456789abc';
-  refused(root, s.cli(root, ['gate', 'answer', record.ref], { CLAUDE_CODE_SESSION_ID: other }), /next --json/);
+  const mine = JSON.parse(readFileSync(s.hooks.record, 'utf8')) as { answers: unknown[] };
+  assert.equal(mine.answers.length, 1);
+  writeFileSync(join(s.hooks.sessions, `${other}.json`), `${JSON.stringify({ ...mine, session_id: other })}\n`);
+  refused(root, s.cli(root, ['gate', 'answer', record.ref], { CLAUDE_CODE_SESSION_ID: other }), /has not been handed to this session/);
   // The question kept under the same reference says something else now than the one the user answered.
   const file = join(root, '.paper', 'gates', 'outline.json');
   const asAnswered = readFileSync(file, 'utf8');
