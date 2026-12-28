@@ -3380,6 +3380,13 @@ export function typedEscape(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'in
 }
 
 /**
+ * The way out of a LaTeX command that is no citation. Code over a line break
+ * is not read as code, and backticks make none inside a comment, a tag or a
+ * link's address.
+ */
+export const LATEX_ESCAPE = 'put it in backticks, all on one line, or remove it from a comment, a tag or a link\'s address';
+
+/**
  * How to write `row`, a name with no bracket of its own, when it is no
  * citation. An escaped comma clears only a name nothing marks as a work.
  */

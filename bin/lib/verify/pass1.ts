@@ -66,7 +66,7 @@ import {
   rawCitationsInProse,
   rawCitationsInTypedMath,
   bareEscape,
-  typedEscape,
+  LATEX_ESCAPE, typedEscape,
   volumesInFormulas,
   writtenAsExample,
   type PrintedProse,
@@ -541,8 +541,7 @@ function rawReason(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork' 
   const what = TYPED_WHAT[row.kind];
   if (row.inFormula) return typedReason(what, 'take it out of the formula');
   const bracket = typedEscape(row);
-  // Code over a line break is not read as code.
-  if (bracket === '`') return typedReason(what, row.kind === 'latex' ? 'put it in backticks, all on one line' : 'put it in backticks');
+  if (bracket === '`') return typedReason(what, row.kind === 'latex' ? LATEX_ESCAPE : 'put it in backticks');
   if (bracket !== null) return typedReason(what, `write its bracket as ${bracket}`);
   return typedReason(what, bareEscape(row));
 }
