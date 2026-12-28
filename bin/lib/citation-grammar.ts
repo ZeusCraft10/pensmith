@@ -3390,7 +3390,7 @@ export function typedEscape(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'in
 export function escapeAdvice(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'inFormula' | 'raised'>): string | null {
   const escape = typedEscape(row);
   if (escape === null) return row.raised || (row.kind === 'numeric' && isRaised(row.raw)) ? RAISED_ESCAPE : null;
-  if (escape === '\\^') return 'write its first caret as \\^';
+  if (escape === '\\^') return `write its first caret as \\^, which prints the carets as typed, or, for a power, ${RAISED_ESCAPE}`;
   if (escape !== '`') return `write its bracket as ${escape}`;
   return row.kind === 'latex' ? LATEX_ESCAPE : 'put it in backticks';
 }
@@ -3956,8 +3956,9 @@ const ONE_NUMBER_RUN = new RegExp(`^${NUMBER_RUN}$`, 'u');
 // opens a word (`^14^C`, an isotope; `^3^H`), in a script that spaces its words.
 const NOT_OPENING_A_WORD = String.raw`(?!(?!${UNSPACED_SCRIPT})[\p{L}])`;
 // Pandoc's `^3^` (`^**3**^` prints the same) and the HTML tag.
-const CARET_MARKER = new RegExp(String.raw`(?<!\^)\^[*_]{0,3}${NUMBER_RUN}[*_]{0,3}\^${NOT_OPENING_A_WORD}`, 'gu');
-const TAG_MARKER = new RegExp(String.raw`<[Ss][Uu][Pp](?:\s[^<>]{0,100})?>\s{0,3}[*_]{0,3}${NUMBER_RUN}[*_]{0,3}\s{0,3}</[Ss][Uu][Pp]\s{0,3}>${NOT_OPENING_A_WORD}`, 'gu');
+const RAISED_NUMBERS = String.raw`(?:\(${NUMBER_RUN}\)|${NUMBER_RUN})`;
+const CARET_MARKER = new RegExp(String.raw`(?<!\^)\^[*_]{0,3}${RAISED_NUMBERS}[*_]{0,3}\^${NOT_OPENING_A_WORD}`, 'gu');
+const TAG_MARKER = new RegExp(String.raw`<[Ss][Uu][Pp](?:\s[^<>]{0,100})?>\s{0,3}[*_]{0,3}${RAISED_NUMBERS}[*_]{0,3}\s{0,3}</[Ss][Uu][Pp]\s{0,3}>${NOT_OPENING_A_WORD}`, 'gu');
 // Superscript digits, joined as a list or a range (`¹,³`, `²⁻⁵`); one that runs
 // on into a charge (`Fe³⁺`) is none.
 const SUPERSCRIPT_DIGITS = '[⁰¹²³⁴⁵⁶⁷⁸⁹]';
@@ -3965,8 +3966,8 @@ const RAISED_MARKER = new RegExp(
   String.raw`(?<!${SUPERSCRIPT_DIGITS}|⁽)⁽?${SUPERSCRIPT_DIGITS}+(?:(?:,[ ]?|⁻|–|-)${SUPERSCRIPT_DIGITS}+){0,30}(?![⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻])⁾?${NOT_OPENING_A_WORD}`,
   'gu',
 );
-// `(2)`, `(1, 2)`, `(3-5)`, `(1 and 2)`, `(Ref. 3)`.
-const PARENTHESISED_MARKER = /\(\s{0,3}(?:[Rr]efs?\.?\s{0,3})?[1-9]\d{0,2}(?:\s{0,3}(?:,|;|–|—|-{1,3}|and|&)\s{0,3}[1-9]\d{0,2}){0,30}\s{0,3}\)/gu;
+// `(2)`, `(1, 2)`, `(3-5)`, `(1 and 2)`, `(2, 3, and 5)`, `(Ref. 3)`.
+const PARENTHESISED_MARKER = /\(\s{0,3}(?:[Rr]efs?\.?\s{0,3})?[1-9]\d{0,2}(?:\s{0,3}(?:[,;]\s{0,3}(?:and|&)|,|;|–|—|-{1,3}|and|&)\s{0,3}[1-9]\d{0,2}){0,30}\s{0,3}\)/gu;
 
 // Words a number is raised after as a power or an index: units, functions and
 // the few formulas of two capitals a subscript is mistyped in (`CO²`).
@@ -4068,29 +4069,83 @@ function enumerators(paragraph: string): ReadonlySet<number> {
   return out;
 }
 
-// The paragraphs of the text read last, and the enumerators of those asked about.
-let lastParagraphs: { text: string; ends: number[]; read: Map<number, ReadonlySet<number>> } | undefined;
+// A line that a number in parentheses opens, after nothing but a quotation's,
+// a heading's or a list item's marks.
+const OPENS_WITH_NUMBER = /^(?<marks>[ \t>#]*(?:(?:[-+*]|\d{1,3}[.)])[ \t]+)?[*_]{0,3})\((?<n>\d{1,3})\)/;
+// What the line of an item holds after its number.
+const ITEM_ON_ITS_LINE = /^[*_]{0,3}[ \t]+(?!(?:and|or)(?!\p{L}))[\p{L}\p{N}"“‘$*_[]/u;
+// A line after which a block starts: a blank one, a quotation's blank one, a
+// heading, or what Pandoc's text holds in place of a block.
+const BLOCK_ENDS = /^(?:[ \t>]*|[ \t]*#{1,6}[ \t].*|[ \t]*￼)\r?$/;
 
-/** Whether the number at `start` in `text` is an enumeration's. */
-function enumerates(text: string, start: number): boolean {
-  if (lastParagraphs?.text !== text) {
-    lastParagraphs = { text, ends: [...text.matchAll(BLANK_LINE_BREAKS)].map((m) => m.index), read: new Map() };
+/**
+ * Where each number in `paragraph` stands that opens a line as an item does:
+ * its item follows on that line, and the line opens a block, or the number is
+ * `(1)`, or an earlier line of the paragraph opens with the number before it.
+ * Any other number at the start of a line is where the editor broke a
+ * sentence, which Pandoc prints as one line.
+ */
+function lineItems(paragraph: string): ReadonlySet<number> {
+  const out = new Set<number>();
+  const opened = new Set<number>();
+  let at = 0;
+  let blockStart = true;
+  for (const line of paragraph.split('\n')) {
+    const m = OPENS_WITH_NUMBER.exec(line);
+    if (m !== null) {
+      const n = Number(m.groups!['n']);
+      const item = ITEM_ON_ITS_LINE.test(line.slice(m[0].length, m[0].length + 20));
+      // A list item and a heading open their own block.
+      const opens = blockStart || /#|(?:[-+*]|\d[.)])[ \t]/.test(m.groups!['marks']!);
+      if (item && (opens || n === 1 || opened.has(n - 1))) {
+        out.add(at + m.groups!['marks']!.length);
+        opened.add(n);
+      }
+    }
+    blockStart = BLOCK_ENDS.test(line);
+    at += line.length + 1;
   }
-  const { ends, read } = lastParagraphs;
+  return out;
+}
+
+// The paragraphs of the text read last, and what was read of those asked about.
+let lastParagraphs: {
+  text: string;
+  ends: number[];
+  enumerators: Map<number, ReadonlySet<number>>;
+  items: Map<number, ReadonlySet<number>>;
+} | undefined;
+
+/** Whether `read` finds the number at `start` in `text`, reading its paragraph once. */
+function inParagraph(
+  text: string,
+  start: number,
+  of: 'enumerators' | 'items',
+  read: (paragraph: string) => ReadonlySet<number>,
+): boolean {
+  if (lastParagraphs?.text !== text) {
+    lastParagraphs = { text, ends: [...text.matchAll(BLANK_LINE_BREAKS)].map((m) => m.index), enumerators: new Map(), items: new Map() };
+  }
+  const { ends } = lastParagraphs;
   const k = upperBound(ends, start);
+  // A paragraph starts after the blank line that ends the one before.
   const from = k === 0 ? 0 : ends[k - 1]!;
-  let found = read.get(k);
-  if (found === undefined) read.set(k, found = enumerators(text.slice(from, ends[k] ?? text.length)));
+  let found = lastParagraphs[of].get(k);
+  if (found === undefined) lastParagraphs[of].set(k, found = read(text.slice(from, ends[k] ?? text.length)));
   return found.has(start - from);
 }
+
+// What ends a display formula, whose number may stand on the next line.
+const ENDS_DISPLAY = /(?:\$\$|\\\]|\\end\{[A-Za-z]{1,20}\*?\}|￼)[ \t]*[.,;:]?$/;
 
 /**
  * Whether the number in parentheses from `start` to `end` in `text` stands as
  * a citation: not a function's argument or a subsection's number, not a
  * link's address, not an equation's number, and not one that opens an item of
- * a list or of an enumeration.
+ * a list or of an enumeration. A table's cell is a line of its own, so a
+ * number that opens one there opens no sentence.
  */
-function parenthesisedAsMarker(text: string, start: number, end: number): boolean {
+function parenthesisedAsMarker(text: string, start: number, end: number, inTable: boolean): boolean {
   // The line is searched for only as far back as anything below reads it: a
   // line of markers would otherwise be walked again from each of them.
   const from = Math.max(0, start - 301);
@@ -4100,19 +4155,33 @@ function parenthesisedAsMarker(text: string, start: number, end: number): boolea
   const glued = before !== '' && !/\s$/.test(before);
   if (glued && /(?:\]|[\p{N})}]|\]\s*)$/u.test(before)) return false;
   if (glued && APPLIED.test(before)) return false;
-  const words = before.replace(/[*_~]+/g, '').trimEnd();
+  let words = before.replace(/[*_~]+/g, '').trimEnd();
+  let formulaLine = text.slice(lineStart, start);
+  const ends = /^[ \t]*[.,;:]?[ \t]*(?:\r?\n|$)/.test(text.slice(end, end + 40));
   // Only a list's or a quotation's marks, or a heading's, stand before it on its line.
-  if (start - lineStart <= 200 && /^[ \t>#]*(?:(?:[-+*]|\d{1,3}[.)])[ \t]+)?$/.test(before)) return false;
+  if (start - lineStart <= 200 && /^[ \t>#]*(?:(?:[-+*]|\d{1,3}[.)])[ \t]+)?[*_]{0,3}$/.test(before)) {
+    if (inTable || inParagraph(text, start, 'items', lineItems)) return false;
+    // The sentence goes on from the line before, where an equation may be
+    // named (`Eq.` and then `(3)`) or stand, its number under it.
+    const above = text.slice(Math.max(0, lineStart - 301), Math.max(0, lineStart - 1));
+    const previous = above.slice(above.lastIndexOf('\n') + 1);
+    words = BLOCK_ENDS.test(previous) && !previous.includes(OBJECT_MARK)
+      ? ''
+      : previous.replace(/<\/?[A-Za-z][^<>]{0,100}>|[*_~]+/g, '').trimEnd();
+    if (ends) {
+      if (ENDS_DISPLAY.test(words)) return false;
+      formulaLine = previous;
+    }
+  }
   if (/[=+×÷/^<>≤≥±−~|]$/u.test(words)) return false;
   if (NAMES_AN_EQUATION.test(words)) return false;
   // An equation's number ends the equation's line: a formula, or a short one
   // of symbols with an `=`.
-  if (/^[ \t]*[.,;:]?[ \t]*(?:\r?\n|$)/.test(text.slice(end, end + 40))) {
-    const line = text.slice(lineStart, start);
-    const rest = line.replace(/\${1,2}[^$]{0,300}\${1,2}/g, ` ${OBJECT_MARK} `);
-    if (line.length <= 300 && /[$=≈≤≥￼]/u.test(line) && !/\p{L}{4}/u.test(rest)) return false;
+  if (ends) {
+    const rest = formulaLine.replace(/\${1,2}[^$]{0,300}\${1,2}/g, ` ${OBJECT_MARK} `);
+    if (formulaLine.length <= 300 && /[$=≈≤≥￼]/u.test(formulaLine) && !/\p{L}{4}/u.test(rest)) return false;
   }
-  return !enumerates(text, start);
+  return !inParagraph(text, start, 'enumerators', enumerators);
 }
 
 /**
@@ -4545,7 +4614,7 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'numeric', re: CARET_MARKER, numberedStylesOnly: true, accept: (text, start, end, r) => r.escapes && raisedAsMarker(text, start, text.slice(start, end)) },
       { kind: 'numeric', re: TAG_MARKER, numberedStylesOnly: true, accept: (text, start, end, r) => r.escapes && raisedAsMarker(text, start, text.slice(start, end)) },
       { kind: 'numeric', re: RAISED_MARKER, numberedStylesOnly: true, accept: (text, start, end) => raisedAsMarker(text, start, text.slice(start, end)) },
-      { kind: 'numeric', re: PARENTHESISED_MARKER, numberedStylesOnly: true, accept: (text, start, end) => parenthesisedAsMarker(text, start, end) },
+      { kind: 'numeric', re: PARENTHESISED_MARKER, numberedStylesOnly: true, accept: (text, start, end, r) => parenthesisedAsMarker(text, start, end, r.inTable(start)) },
     ],
     listEntry: new RegExp(String.raw`${LIST_MARKER}(?<authors>${ENTRY_AUTHORS})(?<rest>${ENTRY_TAIL})`, 'gmu'),
     authorUnit: new RegExp(String.raw`${NAME_FIRST}|${VANCOUVER_NAME}`, 'gu'),
