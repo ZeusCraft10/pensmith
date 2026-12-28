@@ -116,6 +116,17 @@ function openWork(paperRoot: string): string | null {
   return `Work for a model is open: ${andList(work)} (${as}, ${roles.length === 1 ? 'role' : 'roles'} ${roles.join(' and ')}).`;
 }
 
+/**
+ * The sources after which an agent this session started can still be running:
+ * a compaction forgets which were started and stops none, and a fork
+ * (/branch) keeps them. A resume does not: a background agent ends with the
+ * process that ran it, and waiting for its notice would stall the session.
+ */
+const AGENTS_MAY_RUN: ReadonlySet<string> = new Set(['compact', 'fork']);
+
+const WAIT_FOR_NOTICE =
+  'An agent started earlier in this session may still be running, so wait for its notice before starting one for the same `id` again.';
+
 /** The roles whose failed work stops the stream until the user asks to try again, by the router's verb. */
 const ROLE_OF_VERB = { outline: 'outline-author', plan: 'section-planner', write: 'section-drafter' } as const;
 
@@ -149,11 +160,13 @@ async function nextStepWithin(projectDir: string, ms: number): Promise<RouterDec
 }
 
 /** Where the paper stands, in a sentence or two; a paper that cannot be read is left to `status` to describe. */
-async function whereItStands(projectDir: string): Promise<string> {
+async function whereItStands(projectDir: string, source: string): Promise<string> {
   const unknown = 'The `status` step shows the next step.';
   try {
-    const held = waitingDecision(projectDir) ?? openWork(projectDir);
-    if (held !== null) return held;
+    const decision = waitingDecision(projectDir);
+    if (decision !== null) return decision;
+    const work = openWork(projectDir);
+    if (work !== null) return AGENTS_MAY_RUN.has(source) ? `${work} ${WAIT_FOR_NOTICE}` : work;
     const next = await nextStepWithin(projectDir, ROUTER_TIMEOUT_MS);
     return next === null ? unknown : (insteadOf(projectDir, next) ?? describeNextStep(next, dialogCaptureRunning()));
   } catch {
@@ -179,7 +192,7 @@ function nextActionCommand(pluginRoot: string | undefined): string | null {
  * plugin is installed in.
  */
 export async function buildSessionContext(projectDir: string, source: string, pluginRoot: string | undefined): Promise<string> {
-  const stands = await whereItStands(projectDir);
+  const stands = await whereItStands(projectDir, source);
   try {
     await closeSessionLog();
   } catch {

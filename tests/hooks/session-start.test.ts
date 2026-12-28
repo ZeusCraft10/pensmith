@@ -431,6 +431,28 @@ test('with the drafts of a wave open, the context names each of them', async () 
   assert.match(ctx, /Work for a model is open: the draft of section 1 \(arrays\), the draft of section 2 \(encyclopedia\) and the draft of section 3 \(genomes\)/, ctx);
 });
 
+test('with open work for a model, only a session that may still have an agent running is told to wait for its notice', async () => {
+  const s = session();
+  const five = ['a', 'b', 'c', 'd', 'e'].map((x) => ({ slug: `${x}-${'long-'.repeat(11)}name`, title: `Part ${x}`, keys: ['numpy-braced'] }));
+  const root = await newPaper(five, ['numpy-braced']);
+  assert.equal(s.next(root).type, 'agent');
+  const mayRun = /An agent started earlier in this session may still be running, so wait for its notice before starting one for the same `id` again\./;
+  // Compaction keeps the session and its agents, and so does a fork (/branch). A resume has lost them: Claude
+  // Code's docs say a background agent ends with the process that ran it. A new start and /clear have none.
+  const bySource: Array<[string, boolean]> = [['startup', false], ['resume', false], ['clear', false], ['compact', true], ['fork', true]];
+  for (const [source, told] of bySource) {
+    const r = s.run({ ...hookPayload('sessionstart-compact.json', { project: root, sessionId: s.id }), source }, root);
+    assert.equal(r.status, 0, `${source}: ${r.stderr}`);
+    const ctx = parseContext(r.stdout);
+    assert.match(ctx, /Work for a model is open/, source);
+    assert.equal(mayRun.test(ctx), told, `${source}: ${ctx}`);
+    assert.ok(Buffer.byteLength(ctx, 'utf8') < 1500, `${source}: context is ${Buffer.byteLength(ctx, 'utf8')} bytes`);
+  }
+  // With nothing open there is no agent to wait for.
+  const idle = await paperWorkspace(1);
+  assert.doesNotMatch(parseContext(s.hook('sessionstart-compact.json', idle).stdout), /may still be running/);
+});
+
 test('after a compaction the context names the open action and a command that, run as printed, gives that action; no nonce or work folder is printed', async () => {
   const s = session();
   const root = await newPaper();
