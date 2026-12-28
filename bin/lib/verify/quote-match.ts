@@ -324,14 +324,6 @@ function tokenize(text: string): { tokens: Token[]; marks: Mark[] } {
 
 const APOSTROPHE = /^['’]$/;
 
-/** Whether `tokens[i]` of `text` is a negation: "not", "never" ..., or the "t" of "didn't". */
-function isNegation(tokens: readonly Token[], i: number, text: string): boolean {
-  const t = tokens[i]!;
-  if (NEGATIONS.has(t.key)) return true;
-  const prev = tokens[i - 1];
-  return t.key === 't' && prev !== undefined && prev.key.endsWith('n') && APOSTROPHE.test(text.slice(prev.end, t.start));
-}
-
 /** What a bracket holds, or the source words it may stand for, that must not differ. */
 interface Watched {
   /** The listed words, each as its kind (`listedAt`). */
@@ -365,26 +357,8 @@ function wordKey(tokens: readonly Token[], i: number): string {
   return next?.soft && isWatchedKey(t.key + next.key) ? t.key + next.key : t.key;
 }
 
-/** Whether `tokens[i]` of `text` is a negation or a word that turns a claim. */
-function isReverser(tokens: readonly Token[], i: number, text: string): boolean {
-  const key = wordKey(tokens, i);
-  return REVERSERS.has(key) || NEGATIONS.has(key) || (key !== '' && isNegation(tokens, i, text));
-}
-
-/** How a negation or reversing word reads in `text`: "rarely", or "didn't" for the "t" of a contraction. */
-function reverserText(tokens: readonly Token[], i: number, text: string): string {
-  const tok = tokens[i]!;
-  const key = wordKey(tokens, i);
-  if (key !== tok.key) return text.slice(tok.start, tok.end) + text.slice(tokens[i + 1]!.start, tokens[i + 1]!.end);
-  return text.slice(NEGATIONS.has(key) || REVERSERS.has(key) ? tok.start : tokens[i - 1]!.start, tok.end);
-}
-
 // The words that make a "not" one half of "not only A but (also) B".
 const NOT_ONLY = new Set(['only', 'just', 'merely', 'simply', 'solely']);
-
-/** Whether `tokens[i]` is the "not" of "not only", "not just" and the like. */
-const isNotOnly = (tokens: readonly Token[], i: number): boolean =>
-  tokens[i]!.key === 'not' && NOT_ONLY.has(tokens[i + 1]?.key ?? '');
 
 /** A listed word of a text. */
 interface Listed {
@@ -394,16 +368,21 @@ interface Listed {
 }
 
 /**
- * The listed word at `tokens[i]`, or null. Three phrases are kinds of their
- * own: "not only" (and "didn't just"), which is half of a pair and no plain
- * negation, and "a few" (and "a very few"; the "a" of "in a study few
- * patients" is another word's) and "a little", which say there is some and so
- * the opposite of the word alone.
+ * The listed word at `tokens[i]` of `text`, or null: a negation ("not",
+ * "never", or the "t" of "didn't") or a reversing word. Three phrases are
+ * kinds of their own: "not only" (and "didn't just"), which is half of a pair
+ * and no plain negation, and "a few" (and "a very few"; the "a" of "in a study
+ * few patients" is another word's) and "a little", which say there is some and
+ * so the opposite of the word alone.
  */
 function listedAt(tokens: readonly Token[], i: number, text: string): Listed | null {
-  if (!isReverser(tokens, i, text)) return null;
-  const t = tokens[i]!;
   const key = wordKey(tokens, i);
+  if (key === '') return null;
+  const t = tokens[i]!;
+  const prev = tokens[i - 1];
+  const contraction = t.key === 't' && prev !== undefined && prev.key.endsWith('n') && APOSTROPHE.test(text.slice(prev.end, t.start));
+  const plain = REVERSERS.has(key) || NEGATIONS.has(key);
+  if (!plain && !NEGATIONS.has(t.key) && !contraction) return null;
   if ((key === 'not' || key === 't') && NOT_ONLY.has(tokens[i + 1]?.key ?? '')) {
     const from = tokens[key === 't' ? i - 1 : i]!;
     return { kind: 'not only', shown: text.slice(from.start, tokens[i + 1]!.end) };
@@ -415,7 +394,11 @@ function listedAt(tokens: readonly Token[], i: number, text: string): Listed | n
     const a = very ? i - 2 : i - 1;
     if (tokens[a]?.key === 'a') return { kind: `a ${key}`, shown: text.slice(tokens[a]!.start, t.end) };
   }
-  return { kind: REVERSERS.get(key) ?? 'negation', shown: reverserText(tokens, i, text) };
+  // A word a line break cut in two is shown as both halves, a contraction with the word before its "t".
+  const word = key !== t.key
+    ? text.slice(t.start, t.end) + text.slice(tokens[i + 1]!.start, tokens[i + 1]!.end)
+    : text.slice(plain ? t.start : prev!.start, t.end);
+  return { kind: REVERSERS.get(key) ?? 'negation', shown: word };
 }
 
 /** The watched words of `tokens[from..to)` of `text`. */
@@ -436,6 +419,12 @@ function watched(tokens: readonly Token[], from: number, to: number, text: strin
   return out;
 }
 
+const notAmong = (word: string, beside: string): string => `the bracket holds "${word}", which ${beside} do not`;
+
+/** Why a degree word the bracket holds is not one of the source words `beside` names, or null. */
+const degreeAdded = (held: Watched, source: Watched, beside: string): string | null =>
+  held.degrees.length > 0 && source.degrees.length === 0 ? notAmong(held.degrees[0]!, beside) : null;
+
 /**
  * Why the listed words a bracket holds are not those of the source words it
  * stands for, the same in kind and number, or null. `beside` names those
@@ -452,7 +441,7 @@ function unlike(held: readonly Listed[], source: readonly Listed[], beside: stri
   const [out, in_] = [missing[0]?.shown, added[0]?.shown];
   if (out !== undefined && in_ !== undefined) return `the bracket's "${in_}" does not say what the source's "${out}" does`;
   if (out !== undefined) return `the bracket would stand in for "${out}"`;
-  return in_ === undefined ? null : `the bracket holds "${in_}", which ${beside} do not`;
+  return in_ === undefined ? null : notAmong(in_, beside);
 }
 
 /**
@@ -542,7 +531,7 @@ export interface QuoteSource {
   /** Whether the text prints nearly all its words run together (`runsTogether`). */
   readonly runsTogether: boolean;
   sentenceEnds?: number[];
-  sureEnds?: number[];
+  sureEnds?: Int32Array;
 }
 
 // Chinese, Japanese, Thai, Tibetan and the like are written without spaces: a
@@ -630,11 +619,16 @@ export function prepareSource(rawText: string): QuoteSource {
   return { text, keyed: k, tokenStart, startAt, endAt, marks, runsTogether: runsTogether(rawText) };
 }
 
-function sentenceEndBetween(src: QuoteSource, from: number, to: number): boolean {
+/** Every sentence end of `src`, ascending. */
+function sentenceEndsOf(src: QuoteSource): number[] {
   // A marker token is read as the spaces it replaced: "water.² It" ends a sentence.
-  src.sentenceEnds ??= sentenceEnds(src.text.replace(PRIVATE_MARK_CHARS, ' '));
-  const i = upperBound(src.sentenceEnds, from - 1);
-  return i < src.sentenceEnds.length && src.sentenceEnds[i]! < to;
+  return (src.sentenceEnds ??= sentenceEnds(src.text.replace(PRIVATE_MARK_CHARS, ' ')));
+}
+
+function sentenceEndBetween(src: QuoteSource, from: number, to: number): boolean {
+  const ends = sentenceEndsOf(src);
+  const i = upperBound(ends, from - 1);
+  return i < ends.length && ends[i]! < to;
 }
 
 // ---------------------------------------------------------------------------
@@ -675,7 +669,7 @@ interface Plan {
 const ELLIPSIS = /\[\s*(?:\.\s*){3,}\]|(?:\.\s*){3,}/;
 const BRACKET = /\[([^[\]]*)\]/g;
 /** A bracket that holds words, not a reference marker's numbers. */
-const LETTERED_BRACKET = /\[[^[\]]*\p{L}[^[\]]*\]/u;
+const LETTERED_BRACKET = /\[[^[\]\p{L}]*\p{L}[^[\]]*\]/u;
 const EDITORIAL_NOTE = /^\s*(?:sic!?|original emphasis|(?:emphasis|italics)(?: (?:added|mine|in original|original))?)\s*$/i;
 const WORDLIKE = /[\p{L}\p{N}]/u;
 
@@ -938,12 +932,10 @@ function bracketFits(src: QuoteSource, prevLast: number, first: number, held: Wa
   const tokens = src.keyed.tokens;
   for (let t = prevLast + 1; t < first; t += 1) if (/\p{N}/u.test(tokens[t]!.key)) return false;
   const source = watched(tokens, prevLast + 1, first, src.text);
-  let why = turnedRound(held, source) ?? unlike(held.listed, source.listed, 'the source words it stands for');
-  if (why === null && held.degrees.length > 0 !== source.degrees.length > 0) {
-    why = source.degrees.length > 0
-      ? `the bracket would stand in for "${source.degrees[0]}"`
-      : `the bracket holds "${held.degrees[0]}", which the source words it stands for do not`;
-  }
+  const beside = 'the source words it stands for';
+  const why = turnedRound(held, source) ?? unlike(held.listed, source.listed, beside) ?? degreeAdded(held, source, beside) ?? (
+    held.degrees.length === 0 && source.degrees.length > 0 ? `the bracket would stand in for "${source.degrees[0]}"` : null
+  );
   if (why !== null) refuse(why);
   return why === null;
 }
@@ -968,30 +960,29 @@ function edgeFits(src: QuoteSource, at: number, dir: -1 | 1, held: Watched, refu
   let numberBetween = false;
   // Whether a number lies before the nearest listed word there, once one is found.
   let pastNumber: boolean | undefined;
-  let degree = false;
   for (let k = 0; k < MAX_BRACKET_WORDS; k += 1) {
     const next = t + dir;
     if (next < 0 || next >= tokens.length) break;
     const [a, b] = dir < 0 ? [tokens[next]!, tokens[t]!] : [tokens[t]!, tokens[next]!];
     if (CLAUSE_MARK.test(src.text.slice(a.end, b.start))) break;
     t = next;
-    if (isReverser(tokens, t, src.text)) pastNumber ??= numberBetween;
+    if (listedAt(tokens, t, src.text)) pastNumber ??= numberBetween;
     if (/\p{N}/u.test(tokens[t]!.key)) numberBetween = true;
-    if (DEGREES.has(wordKey(tokens, t))) degree = true;
   }
   const [from, to] = dir < 0 ? [t, at] : [at + 1, t + 1];
   const near = watched(tokens, from, to, src.text);
   // The word a comma parts from them counts for its opposite alone ("[Fortunately]," for "Unfortunately,").
-  const beyond = dir < 0 ? from - 1 : to;
-  const parted = beyond >= 0 && beyond < tokens.length &&
-    src.text.slice(tokens[Math.min(beyond, t)]!.end, tokens[Math.max(beyond, t)]!.start).includes(',');
+  const beyond = t + dir;
+  let parted = false;
+  if (beyond >= 0 && beyond < tokens.length) {
+    const [a, b] = dir < 0 ? [tokens[beyond]!, tokens[t]!] : [tokens[t]!, tokens[beyond]!];
+    parted = src.text.slice(a.end, b.start).includes(',');
+  }
   const turned = turnedRound(held, parted ? addWatched(near, watched(tokens, beyond, beyond + 1, src.text)) : near);
-  const why = turned ?? unlike(held.listed, near.listed, 'the source words beside the quotation') ?? (
-    held.listed.length > 0 && pastNumber === true
-      ? `the bracket holds "${held.listed[0]!.shown}", which the source words beside the quotation do not`
-    : held.degrees.length > 0 && !degree
-      ? `the bracket holds "${held.degrees[0]}", which the source words beside the quotation do not`
-    : null);
+  const beside = 'the source words beside the quotation';
+  const why = turned ?? unlike(held.listed, near.listed, beside) ??
+    (held.listed.length > 0 && pastNumber === true ? notAmong(held.listed[0]!.shown, beside) : null) ??
+    degreeAdded(held, near, beside);
   if (why !== null) refuse(why);
   return why === null;
 }
@@ -1007,11 +998,10 @@ const NUMBER_AFTER = /^\.["”’')\]]*\s+\p{N}/u;
  * is left out with its whole sentence only between two of them; where an
  * ellipsis stops, any sentence end still counts (`sentenceEndBetween`).
  */
-function sureEnds(src: QuoteSource): number[] {
-  sentenceEndBetween(src, 0, 0);
-  return (src.sureEnds ??= src.sentenceEnds!.filter((at) =>
+function sureEnds(src: QuoteSource): Int32Array {
+  return (src.sureEnds ??= Int32Array.from(sentenceEndsOf(src).filter((at) =>
     src.text[at] !== '.' ||
-    !(DOTTED_BEFORE.test(src.text.slice(Math.max(0, at - 32), at)) || NUMBER_AFTER.test(src.text.slice(at, at + 40)))));
+    !(DOTTED_BEFORE.test(src.text.slice(Math.max(0, at - 32), at)) || NUMBER_AFTER.test(src.text.slice(at, at + 40))))));
 }
 
 /**
@@ -1030,14 +1020,15 @@ function elidedListed(src: QuoteSource, prevLast: number, first: number): Listed
     if (word) found.push({ t, word });
   }
   if (found.length === 0) return [];
-  const only = found[0]!.t;
-  if (found.length === 1 && isNotOnly(tokens, only) && tokens.slice(only + 2, first).some((tok) => tok.key === 'but')) return [];
+  const { t: only, word } = found[0]!;
+  // Only a spelled-out "not": a "didn't just ... but" is no such exception.
+  if (found.length === 1 && word.kind === 'not only' && tokens[only]!.key === 'not' &&
+    tokens.slice(only + 2, first).some((tok) => tok.key === 'but')) return [];
   const ends = sureEnds(src);
-  const endsBetween = (from: number, to: number): number[] => ends.slice(upperBound(ends, from - 1), upperBound(ends, to - 1));
   // A quoted question's mark does not part it from its answer: "Is it recovering? Hardly. Cover has changed".
   return found
-    .filter(({ t }) => !(endsBetween(tokens[prevLast]!.end, tokens[t]!.start).some((at) => src.text[at] !== '?') &&
-      endsBetween(tokens[t]!.end, tokens[first]!.start).length > 0))
+    .filter(({ t }) => !(between(ends, tokens[prevLast]!.end - 1, tokens[t]!.start).some((at) => src.text[at] !== '?') &&
+      between(ends, tokens[t]!.end - 1, tokens[first]!.start).length > 0))
     .map((f) => f.word);
 }
 
@@ -1055,11 +1046,8 @@ function ellipsisRefused(src: QuoteSource, prevLast: number, first: number, held
   // Without a bracket, there is nothing more to compare.
   if (held.forms.length === 0) return null;
   const left = watched(src.keyed.tokens, prevLast + 1, first, src.text);
-  const why = turnedRound(held, left) ?? unlike(held.listed, taken, 'the words the ellipsis leaves out');
-  if (why !== null) return why;
-  return held.degrees.length > 0 && left.degrees.length === 0
-    ? `the bracket holds "${held.degrees[0]}", which the words the ellipsis leaves out do not`
-    : null;
+  const beside = 'the words the ellipsis leaves out';
+  return turnedRound(held, left) ?? unlike(held.listed, taken, beside) ?? degreeAdded(held, left, beside);
 }
 
 /**
@@ -1074,7 +1062,7 @@ function cutFromPrefix(src: QuoteSource, first: number, before: Watched | undefi
   if (!prev || !(NEGATIONS.has(prev.key) || SPACED_PREFIXES.has(prev.key))) return null;
   if (before?.forms.some((f) => f.key === prev.key)) return null;
   const joint = src.text.slice(prev.end, t.start);
-  if (!PREFIX_HYPHEN.test(joint) && !(SPACED_PREFIXES.has(prev.key) && SPACED_HYPHEN.test(joint))) return null;
+  if (!(SPACED_PREFIXES.has(prev.key) ? SPACED_HYPHEN : PREFIX_HYPHEN).test(joint)) return null;
   return shown(src.text, prev, t);
 }
 

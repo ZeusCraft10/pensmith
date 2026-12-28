@@ -298,10 +298,10 @@ test('an ellipsis may leave out "not only ... but also", and the reason names a 
 });
 
 // A bracket is the author's words, so a "[not]" the source lacks reverses it.
-// An ellipsis that leaves out a negation in the same clause as a quoted part
-// reverses it too, however many words it leaves out; a whole clause set off by
-// commas or parentheses may go.
-test('a bracketed negation, or an ellipsis that leaves out a negation in a quoted clause, is NOT_FOUND', () => {
+// An ellipsis that leaves out a negation of a quoted sentence reverses it too,
+// however many words it leaves out: a listed word goes only with its whole
+// sentence, and a comma, a dash or a parenthesis ends none.
+test('a bracketed negation, or an ellipsis that leaves out a negation of a quoted sentence, is NOT_FOUND', () => {
   assert.equal(verdict('The treatment did [not] reduce mortality in patients', 'The treatment did reduce mortality in patients over 65.'), 'NOT_FOUND');
   assert.equal(verdict('The vaccine was ... safe for adults', 'The vaccine was not found to be safe for adults.'), 'NOT_FOUND');
   assert.equal(verdict('It is ... effective in adults', 'It is not, in our view, effective in adults.'), 'NOT_FOUND');
@@ -564,9 +564,8 @@ test('a range after a percent, per-mille or degree sign or a closing bracket is 
   assert.equal(matchQuote('a rise of 5% 10% in the final outcome here', 'a rise of 5%\u221210% in the final outcome here').found, false, 'a minus sign there is a sign');
 });
 
-// A dash is also the punctuation that sets a clause off, and a negation may be
-// left out of a quotation by an ellipsis only in such a clause. Reading a dash
-// as a minus must not stop it from being one.
+// A dash is also the punctuation that sets a clause off, which ends no
+// sentence. Reading a dash as a minus sign must not change that.
 test('dashes end no sentence: an ellipsis may not leave out a negation they set off', () => {
   const source = 'The vaccine—which was not tested in children—proved safe for adults.';
   assert.equal(verdict('The vaccine ... proved safe for adults', source), 'NOT_FOUND');

@@ -130,27 +130,29 @@ test('the reason of a quotation found across a gap says which', () => {
 // ---------------------------------------------------------------------------
 
 const BIB = VISIBLE_ISLANDS_BIB('islands') + WROCHNA_NOTE_BIB;
-const verify = (quote: string, key: string): ReturnType<typeof verifySection> =>
-  verifySection(`# Introduction\n\nThe authors write that "${quote}" [@${key}].\n`, BIB);
+/** One section that quotes each `[quote, citekey]` in a paragraph of its own. */
+const verify = (...quoted: ReadonlyArray<readonly [quote: string, key: string]>): ReturnType<typeof verifySection> =>
+  verifySection(`# Introduction\n${quoted.map(([quote, key]) => `\nThe authors write that "${quote}" [@${key}].\n`).join('')}`, BIB);
 
 test('verify blocks a bracket that turns the source round, and names the word', () => {
-  for (const [key, quote, word] of [
+  const cases = [
     ['wrochna2022', 'The problem with applying this directly is that there may be [few] disjoint', 'few'],
     ['islands', 'In this paper, we [hardly] study a relaxed version of this question', 'hardly'],
     ['islands', 'Unfortunately, Theorem 2 shows that this is not [impossible]', 'impossible'],
     ['islands', 'Unfortunately, Theorem 2 shows that this is not [im] possible', 'im'],
     ['islands', '[Fortunately], Theorem 2 shows that this is not possible', 'Fortunately'],
-  ] as const) {
-    const v = verify(quote, key);
-    assert.equal(v.status, 2, v.out);
-    assert.equal(v.record.status, 'failed', v.out);
-    assert.deepEqual(v.record.quotes.map((q) => q.verdict), ['NOT_FOUND'], v.out);
-    assert.ok(v.record.quotes[0]!.reason.includes(`"${word}"`), v.record.quotes[0]!.reason);
-  }
+  ] as const;
+  const v = verify(...cases.map(([key, quote]) => [quote, key] as const));
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed', v.out);
+  assert.deepEqual(v.record.quotes.map((q) => q.verdict), cases.map(() => 'NOT_FOUND'), v.out);
+  cases.forEach(([, quote, word], i) => {
+    assert.ok(v.record.quotes[i]!.reason.includes(`"${word}"`), `${quote}: ${v.record.quotes[i]!.reason}`);
+  });
 });
 
 test('verify passes a faithful ellipsis and bracket, and records what was bridged', () => {
-  const v = verify('In this paper, we study ... by replacing [the] holes with visible islands', 'islands');
+  const v = verify(['In this paper, we study ... by replacing [the] holes with visible islands', 'islands']);
   assert.equal(v.status, 0, v.out);
   assert.deepEqual(v.record.quotes.map((q) => q.verdict), ['OK'], v.out);
   assert.match(v.record.quotes[0]!.reason, /^quote found, with an elided passage and a bracketed insertion, checked against /);
