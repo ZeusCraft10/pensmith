@@ -29,6 +29,7 @@ import type { BudgetSpec } from '../budget.js';
 import type { LlmRole } from '../generator.js';
 import type { Ux02Verb } from '../verbs.js';
 import { atomicWriteFile, readFileGuardedSync } from '../atomic-write.js';
+import { styleForChecks } from '../citation-style.js';
 import { draftProblems, SectionDraftSchema, type SectionDraft } from '../drafter-input.js';
 import { drafterReads, drafterRequest, styleProfileFile, type DrafterRefusalCode } from '../drafter-request.js';
 import { libraryFile } from '../library.js';
@@ -259,6 +260,8 @@ interface DrafterContext {
   /** The plan's status as it was read. */
   status: string;
   title: string;
+  /** The paper's citation style, which the draft's check reads typed citations by. */
+  style: string | undefined;
 }
 
 /** GAPS.md: the claims a draft left out, for the author to read. The claims and reasons are the drafter's words. */
@@ -347,7 +350,10 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
           ...(assigned.length > 0 ? [libraryFile(paperRoot)] : []),
           ...(reads.profile ? [styleProfileFile(paperRoot)] : []),
         ].map((f) => relativeToPaper(paperRoot, f)),
-        context: { sourceKeys: input.sources.map((s) => s.citekey), status: plan.frontmatter.status, title: input.section.title },
+        context: {
+          sourceKeys: input.sources.map((s) => s.citekey), status: plan.frontmatter.status, title: input.section.title,
+          style: styleForChecks(paperRoot),
+        },
       },
     };
   },
@@ -376,7 +382,7 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
     });
   },
 
-  problems: (draft, context) => draftProblems(draft, context.sourceKeys),
+  problems: (draft, context) => draftProblems(draft, context.sourceKeys, context.style),
 
   async apply(paperRoot, request, draft, context) {
     const section = sectionOf(request);

@@ -43,6 +43,8 @@ export interface CheckTextOptions {
   bib: Bib;
   acknowledgements?: readonly Acknowledgement[];
   section?: number;
+  /** The paper's citation style, which decides what reads as a citation typed as text (styleForChecks). */
+  style?: string | undefined;
   /** False when the caller has already run Pass 3 on this exact text. */
   pass3?: boolean;
 }
@@ -154,6 +156,7 @@ export async function checkCitationsAndQuotes(text: string, opts: CheckTextOptio
   const pass1 = await runPass1(text, opts.bib, {
     ...(opts.acknowledgements ? { acknowledgements: opts.acknowledgements } : {}),
     ...(opts.section !== undefined ? { section: opts.section } : {}),
+    ...(opts.style !== undefined ? { style: opts.style } : {}),
     extraKeys: cross.pandocOnlyKeys,
     unconvertedMath: await unconverted,
     ...(reading.status === 'read' ? { pandocProse: reading.prose, pandocLinks: [...reading.links, ...reading.images] } : {}),

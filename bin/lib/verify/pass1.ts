@@ -52,7 +52,6 @@ import {
   ESCAPED_PUNCT,
   escapedAt,
   findCitations,
-  bracketEscape,
   findRawCitations,
   upperBound,
   findUnparseableCitations,
@@ -66,6 +65,8 @@ import {
   QUOTE_MARKERS,
   rawCitationsInProse,
   rawCitationsInTypedMath,
+  bareEscape,
+  escapeAdvice,
   volumesInFormulas,
   writtenAsExample,
   type PrintedProse,
@@ -520,14 +521,13 @@ const TYPED_WHAT: Readonly<Record<Exclude<RawCitationKind, 'reference'>, string>
   'arxiv': 'an arXiv ID typed as text',
   'pmid': 'a PubMed ID typed as text',
   'author-year': 'an author-year citation typed as text',
+  'author-page': 'an author-page citation typed as text',
+  'latex': 'a LaTeX citation command, which the export prints as typed',
   'numeric': 'a numeric citation marker typed as text',
 };
 
 const REFERENCE_REASON = `a reference list typed into the draft, which nothing checks — cite each work it lists as [@key] ${FROM_BIB} ` +
   `and leave it out: pensmith writes the reference list from CITATIONS.bib; ${NOT_A_REFERENCE_LIST}`;
-
-/** How to write an author and year with no bracket that only looks like a citation. */
-const A_WORD_BETWEEN = 'put a word between the name and the year';
 
 /**
  * Why `row`, a citation typed as text, blocks, and how to fix it. The way to
@@ -536,14 +536,11 @@ const A_WORD_BETWEEN = 'put a word between the name and the year';
  * bracket, a word between them; an escaped comma is advised only where it
  * clears the row (a name nothing marks as a work).
  */
-function rawReason(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork'>): string {
+function rawReason(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork' | 'inFormula'>): string {
   if (row.kind === 'reference') return REFERENCE_REASON;
   const what = TYPED_WHAT[row.kind];
-  if (isIdentifierKind(row.kind)) return typedReason(what, 'put it in backticks');
-  const bracket = row.bare ? null : bracketEscape(row.raw);
-  if (bracket !== null) return typedReason(what, `write its bracket as ${bracket}`);
-  const escape = row.bare && !row.namesWork ? `write \\, before the year, or ${A_WORD_BETWEEN}` : A_WORD_BETWEEN;
-  return typedReason(what, escape);
+  if (row.inFormula) return typedReason(what, 'take it out of the formula');
+  return typedReason(what, escapeAdvice(row) ?? bareEscape(row));
 }
 
 /**
@@ -564,7 +561,7 @@ const printedText = (s: string): string =>
  * read from Pandoc's prose or TeX is one a row already names: without a
  * heading's `#` marks or a list item's marker before it.
  */
-const asPrinted = (s: string): string => printedText(s.replace(LINE_MARKER, ''));
+const asPrinted = (s: string): string => printedText(s.replace(LINE_MARKER, '')).replace(/\s+/g, ' ');
 
 /** `s` with no space in it: Pandoc prints a line break, an escaped space or `&nbsp;` where a draft has a space, or the other way round. */
 const unspaced = (s: string): string => s.replace(/\s+/g, '');
@@ -848,7 +845,7 @@ export async function runPass1(
   // the draft holds it or as Pandoc prints it. `passes` says whether one
   // that no row names is no citation all the same.
   const named = rawRows.map((r) => asPrinted(oneLine(r.raw)));
-  const report = (row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork'>, where: string, passes?: (printed: string) => boolean): void => {
+  const report = (row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork' | 'inFormula'>, where: string, passes?: (printed: string) => boolean): void => {
     const { raw } = row;
     const printed = asPrinted(oneLine(raw));
     const parts = printed.split(OBJECT_MARK).map((part) => part.trim());
@@ -887,7 +884,7 @@ export async function runPass1(
     // second copy only Pandoc prints is read by what stands before it.
     let inFormulas: ((printed: string) => boolean) | undefined;
     const isInFormula = (printed: string): boolean => (inFormulas ??= passesOnce(volumesInFormulas(draftMd)))(printed);
-    const printedRows = rawCitationsInProse(prose, quotedInProse, isInFormula);
+    const printedRows = rawCitationsInProse(prose, quotedInProse, isInFormula, opts);
     const isQuoted = quotedMarkers(quotedInDraft, quotedInProse);
     const unheaded = headingsOfEscapedEntries(printedRows, draftMd);
     for (const raw of printedRows) {

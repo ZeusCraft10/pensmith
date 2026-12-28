@@ -3314,9 +3314,11 @@ export function sentenceSpan(
 /**
  * What kind of identifier or citation a RawCitation is: `numeric` is a marker
  * such as `[1]` or `[2-4]`, `reference` a reference list typed into the draft
- * (its heading or one of its entries).
+ * (its heading or one of its entries), `author-page` a work named with the
+ * page alone (`(Smith 45)`), and `latex` a LaTeX citation command
+ * (`\cite{key}`), which Pandoc prints as typed.
  */
-export type RawCitationKind = 'doi' | 'arxiv' | 'pmid' | 'author-year' | 'numeric' | 'reference';
+export type RawCitationKind = 'doi' | 'arxiv' | 'pmid' | 'author-year' | 'author-page' | 'numeric' | 'reference' | 'latex';
 
 /**
  * A citation typed as plain text: a DOI, arXiv ID or PMID, an author-year
@@ -3339,6 +3341,8 @@ export interface RawCitation {
    * work: an escaped comma does not make it text.
    */
   namesWork?: true;
+  /** A LaTeX command in a formula Pandoc prints as typed, where backticks break the formula. */
+  inFormula?: true;
   /**
    * On the row of the heading of a list of sources that may name something
    * else (`Sources`), which is read for the entries after it: where the
@@ -3355,6 +3359,51 @@ export interface RawCitationOptions {
    * commands it holds.
    */
   unconvertedMath?: ReadonlySet<string>;
+  /**
+   * The paper's citation style (citation-style.ts). Under `mla` a name and a
+   * page in parentheses (`(Smith 45)`) is a typed citation wherever it
+   * stands; under any other style only after a closing quotation mark.
+   */
+  style?: string;
+}
+
+/**
+ * How to write `row`, a citation typed as text that only looks like one, so
+ * that it is read as text: backticks for an identifier or a LaTeX command,
+ * `\(` or `\[` for a row with a bracket, and null for the rows whose advice
+ * is of another kind (an entry, or a name with no bracket).
+ */
+export function typedEscape(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'inFormula'>): '`' | '\\(' | '\\[' | null {
+  if (row.kind === 'reference' || row.bare || row.inFormula) return null;
+  if (isIdentifierKind(row.kind) || row.kind === 'latex') return '`';
+  return bracketEscape(row.raw);
+}
+
+/**
+ * How to write `row` so that it is read as text, in words, where typedEscape
+ * gives a way; null where it gives none.
+ */
+export function escapeAdvice(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'inFormula'>): string | null {
+  const escape = typedEscape(row);
+  if (escape === null) return null;
+  if (escape !== '`') return `write its bracket as ${escape}`;
+  return row.kind === 'latex' ? LATEX_ESCAPE : 'put it in backticks';
+}
+
+/**
+ * The way out of a LaTeX command that is no citation. Code over a line break
+ * is not read as code, and backticks make none inside a comment, a tag or a
+ * link's address.
+ */
+const LATEX_ESCAPE = 'put it in backticks, all on one line, or remove it from a comment, a tag or a link\'s address';
+
+/**
+ * How to write `row`, a name with no bracket of its own, when it is no
+ * citation. An escaped comma clears only a name nothing marks as a work.
+ */
+export function bareEscape(row: Pick<RawCitation, 'kind' | 'namesWork'>): string {
+  const between = `put a word between the name and the ${row.kind === 'author-page' ? 'page' : 'year'}`;
+  return row.namesWork ? between : `write \\, before the year, or ${between}`;
 }
 
 /**
@@ -3393,24 +3442,18 @@ const PARTICLE = String.raw`(?:(?:van|von|der|den|de|del|della|di|da|du|dos|das|
 // have a lower-case letter, so `World War II (1939)` is not a citation.
 const SURNAME_ANY = String.raw`${PARTICLE}${NOT_A_NAME}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}]`;
 const SURNAME_PROSE = String.raw`${PARTICLE}${NOT_A_NAME}\p{Lu}(?=[\p{L}\p{M}'’-]*\p{Ll})[\p{L}\p{M}'’-]*[\p{L}\p{M}]`;
+// `et al.`, in emphasis or not (`Smith *et al.*`).
+const ET_AL = String.raw`\s+[*_]{0,2}et\s+al[*_]{0,2}\.?[*_]{0,2}`;
 const authors = (name: string, more = '*'): string =>
-  String.raw`${name}(?:(?:,\s*|\s+)(?:and|&)\s+${name}|,\s+${name}|\s+et\s+al\.?)${more}`;
+  String.raw`${name}(?:(?:,\s*|\s+)(?:and|&)\s+${name}|,\s+${name}|${ET_AL})${more}`;
 // A pattern that may start at any name of a long list reads this many names
 // past its first, so a list with no year is not read again from every name to
 // its end. A longer list is still found, from a later name.
 const SOME_MORE_NAMES = '{0,60}';
-// One or more years (`2020`, `2020a`, `n.d.`, `in press`), comma-separated;
-// `range` is what may follow a year's digits.
-const years = (range: string): string => {
-  const year = String.raw`(?:(?:1[5-9]\d\d|20\d\d)${range}[a-z]?(?![\p{L}\p{N}])|n\.\s?d\.|in\s+press|forthcoming)`;
-  return String.raw`${year}(?:,\s*${year})*`;
-};
-// After a name in running text, single years only: a range there is far more
-// often a lifespan or a period (`Darwin (1809–1882)`, `Weimar Republic
-// (1919–1933)`) than a citation.
-const PROSE_YEARS = years('');
-// Inside an author-year bracket a year may be a range (`2019-2021`, `2018–19`).
-const CITED_YEARS = years(String.raw`(?:\s*[-–—]\s*(?:\d{4}|\d\d))?`);
+// A year (`2020`, `2020a`, `n.d.`, `in press`) inside an author-year bracket,
+// where it may be a range (`2019-2021`, `2018–19`); several are comma-separated.
+const CITED_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*[-–—]\s*(?:\d{4}|\d\d))?[a-z]?(?![\p{L}\p{N}])|n\.\s?d\.|in\s+press|forthcoming)`;
+const CITED_YEARS = String.raw`${CITED_YEAR}(?:,\s*${CITED_YEAR})*`;
 // A page after the year: `, p. 4`, `, ch. 2`, Harvard `: 45`, or a bare `, 45`.
 const PAGE_VALUE = String.raw`[\dIVXLCivxlc]+(?:\s*[-–—]\s*[\dIVXLCivxlc]+)?`;
 const PAGES = String.raw`(?:,\s*(?:pp?\.|paras?\.|chaps?\.|ch\.|sec\.|§)\s*${PAGE_VALUE}|:\s*\d+(?:\s*[-–—]\s*\d+)?|,\s*\d+(?:\s*[-–—]\s*\d+)?)?`;
@@ -3787,11 +3830,14 @@ const REFERENCE_HEADING_ONLY = new RegExp(headingLine(REFERENCE_HEADING_NAMES), 
 const MAYBE_REFERENCE_HEADING = new RegExp(headingLine(MAYBE_REFERENCE_HEADING_NAMES), 'iu');
 // An entry in one, in the forms that are never prose:
 //  - APA or Harvard authors with initials before the year: `Ghost, G., & Phantom, P. (2021)`;
-const INITIALS = String.raw`\p{Lu}\.(?:[ -]?\p{Lu}\.)*`;
+// Initials; `more` bounds how many follow the first.
+const initials = (more: string): string => String.raw`\p{Lu}\.(?:[ -]?\p{Lu}\.)${more}`;
+const INITIALS = initials('*');
 const INITIALED = String.raw`${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s*${INITIALS}`;
 // A place and the abbreviation that follows it (`Washington, D.C.`, `Albany,
 // N.Y.`) reads as a surname and its initials too: placeIsAuthor says which.
-const PLACE_ABBREVIATION = String.raw`(?:D\.C|N\.Y|L\.A|U\.K|U\.S(?:\.A)?)\.(?![ \t-]?\p{Lu}\.)`;
+const PLACES = String.raw`D\.C|N\.Y|L\.A|U\.K|U\.S(?:\.A)?`;
+const PLACE_ABBREVIATION = String.raw`(?:${PLACES})\.(?![ \t-]?\p{Lu}\.)`;
 const PLACE_AS_AUTHOR = String.raw`^${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s*${PLACE_ABBREVIATION}\s*\(`;
 const APA_ENTRY = String.raw`(?<![\p{L}\p{N}])${INITIALED}(?:,?\s*(?:&|and)\s+${INITIALED}|,\s*${INITIALED}|,?\s*(?:\.\.\.|…)\s*${INITIALED}|,?\s+et\s+al\.)*,?\s*\(\s*(?:(?:1[5-9]\d\d|20\d\d)[a-z]?|n\.\s?d\.)(?:,\s*[^()\n]{1,30})?\s*\)`;
 //  - Vancouver year;volume(issue):pages: `2020;4(1):11-20`;
@@ -3906,6 +3952,8 @@ interface RawPattern {
 
 /** The patterns findRawCitations reads a draft with. */
 interface TypedPatterns {
+  /** What reads one `;` part of a bracket (typedPart). */
+  part: PartPatterns;
   /**
    * In priority order: a match that overlaps an earlier one is dropped, so a
    * DOI inside a doi.org link is reported once, as the link. A bracket
@@ -3969,8 +4017,267 @@ const ADDRESS_START = String.raw`(?:${SCHEME}|${BEFORE_HOST})`;
 // bounded, so a long run of dotted names or path parts is read in linear time.
 const ADDRESS_WITH_DOI = String.raw`(?:${SCHEME}[^\s\/]{1,253}|${BEFORE_HOST}(?:[\p{L}\p{N}-][\p{L}\p{N}_-]{0,62}\.){1,8}(?:xn--[a-z\d-]{1,59}|\p{L}{2,24})\.?(?::\d{1,5})?)(?:\/[^\s\/]{0,200}){0,8}?\/${DOI_BODY}`;
 
+// A LaTeX citation command with its brace: the export prints it as typed. A
+// command with no brace names no work. A character reference prints as the
+// backslash or the brace it names, and a brace may open the next line.
+const TEX_BACKSLASH = String.raw`(?:\\+|&(?:#0{0,6}92|#[xX]0{0,6}5[cC]|bsol);)`;
+const TEX_BRACE = String.raw`(?:\\?\{|&(?:#0{0,6}123|#[xX]0{0,6}7[bB]|lbrace|lcub);)`;
+const TEX_CLOSE = String.raw`(?:\\\}|&(?:#0{0,6}125|#[xX]0{0,6}7[dD]|rbrace|rcub);)`;
+const TEX_COMMANDS_THAT_CITE = String.raw`(?:[Cc]ite(?:p|t|s|author|year|yearpar|alt|alp|num|title)?|nocite|(?:[Pp]aren|[Tt]ext|[Aa]uto|[Ff]oot|[Ss]uper|[Ss]mart)cites?|[Ff](?:oot(?:full)?|ull)cite)`;
+const LATEX_CITATION = new RegExp(
+  String.raw`(?<!\\)${TEX_BACKSLASH}${TEX_COMMANDS_THAT_CITE}\*?(?:[ \t]*\[[^[\]\n]{0,100}\]){0,2}[ \t]*(?:\r?\n[ \t]*)?${TEX_BRACE}(?:(?!${TEX_CLOSE})[^{}\n]){0,200}(?:\}|${TEX_CLOSE})?`,
+  'gu',
+);
+
+// ---------------------------------------------------------------------------
+// A bracket read part by part
+// ---------------------------------------------------------------------------
+
+// The patterns above take a bracket only when every work in it has one plain
+// shape, so one extra word (`Table 3`, `for a review`, a body's name) hid the
+// whole bracket, the plain works in it too. Here each `;` part of a bracket is
+// read on its own: a lead, the names, the year, and then nothing or what only
+// a citation puts there. A part is read from its start, so a date or a title
+// in parentheses (`Treaty of Versailles, 1919`, `Figure 2, Lyon 2019`) is
+// none; further in, only a shape prose does not take counts.
+
+// A round or square bracket holding no other of its own kind but a body's
+// initials. A round one after `]` is a link's address. The two are looked for
+// apart, so a round bracket inside a square one or an inline note
+// (`^[(Smith, 2020, Table 3)]`) is read as a bracket of its own. The last
+// pattern takes a round bracket that holds parentheses (`Fig. 2(a)`), after
+// the ones inside it have been read. The bound is past any real string of
+// works; each class stops at its own bracket, so the scan stays linear.
+const TYPED_BRACKETS = [
+  /(?<!\])\((?:[^()]|\(\p{Lu}{2,12}\)){1,5000}\)/gu,
+  new RegExp(String.raw`\[(?!\^)(?:[^[\]]|\[\p{Lu}{2,12}\]){1,5000}\]${NO_LINK_AFTER}`, 'gu'),
+  /(?<!\])\((?:[^()]{0,5000}\([^()]{0,100}\)){1,20}[^()]{0,5000}\)/gu,
+];
+// A parenthesis inside a bracket that is not a body's initials.
+const INNER_ASIDE = /\((?!\p{Lu}{2,12}\))[^()]*\)/gu;
+
+// A name a part may open with: initials before it or after a comma (but not a
+// place's or an era's: `Washington, D.C.`), `Van` or `Von`, `Jr.`.
+const PART_INITIALS = initials('{0,3}');
+const NOT_INITIALS = String.raw`(?!(?:${PLACES}|N\.J|N\.H|N\.C|N\.M|N\.D|S\.C|S\.D|R\.I|E\.U|B\.C|A\.D|a\.m|p\.m)\.)`;
+const PART_SURNAME = String.raw`(?:(?:Van|Von)\s+(?:(?:der|den|de)\s+)?)?${SURNAME_ANY}`;
+const PERSON = String.raw`(?:${PART_INITIALS}\s*)?${PART_SURNAME}(?:,?\s+(?:Jr|Sr)\.?(?!\p{L}))?(?:,\s*${NOT_INITIALS}${PART_INITIALS})?`;
+const OTHERS = String.raw`(?:,?\s+et\s+al\.?|,?\s+and\s+(?:colleagues|others|co-?authors)(?!\p{L}))`;
+const PEOPLE = String.raw`${PERSON}(?:(?:,\s*|,?\s+(?:and|&)\s+)${PERSON}){0,12}(?:${OTHERS})?`;
+
+// A year, maybe with its first printing's (`1900/1953`), a range or letters
+// (`2020a, b`), and several of them.
+const ONE_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?(?:\s*[-–—]\s*(?:\d{4}|\d\d))?(?:[a-z](?:,\s*[a-z](?![\p{L}\p{N}]))*)?(?![\p{L}\p{N}])|n\.\s?d\.(?:-[a-z])?|in\s+press|forthcoming)`;
+const PART_YEARS = String.raw`${ONE_YEAR}(?:,\s*${ONE_YEAR})*`;
+
+// What only a citation puts after its year: a locator with its value, a page
+// list to the end of the part, or a remark about the work.
+const PART_LOCATOR = String.raw`(?:(?:(?:[Pp]p?|[Pp]aras?|[Cc]haps?|[Cc]h|[Ss]ecs?|[Ss]ect|[Ff]igs?|[Tt]ab|[Aa]pp|[Ee]qs?|[Vv]ol|n)\.|(?:[Cc]hapters?|[Ss]ections?|[Ff]igures?|[Tt]ables?|[Aa]ppendix|[Ee]quations?|[Nn]otes?|[Tt]heorem|[Ll]emma|[Bb]ox|[Pp]anel|[Ll]ines?|[Ss]tud(?:y|ies)|[Ee]xperiments?|[Ff]ootnotes?|[Ss]upplement(?:ary|al) (?:[Tt]able|[Ff]igure|[Mm]aterial)s?)(?!\p{L})|§§?|¶)\s*(?=[\p{Lu}\d(]|[ivxl]+(?!\p{L}))|[Ss]upplement(?:ary|al) [Mm]aterials?(?!\p{L}))`;
+const PART_PAGES = String.raw`\d{1,4}(?:ff?\.?)?(?:\s*[-–—]\s*\d{1,4}(?:ff?\.?)?)?(?=\s*(?:,|$))`;
+const PART_REMARK = String.raw`(?:for (?:a |an |further |more )?(?:reviews?|overview|discussion|details|meta-analysis)(?!\p{L})|among others|emphasis (?:added|in (?:the )?original|mine)|italics (?:added|in (?:the )?original|mine)|my (?:translation|emphasis|italics)|translation mine|see also|as (?:cited|quoted) in|(?:cited|quoted) in|personal communication|this volume)`;
+const PART_END = String.raw`(?=$|\s*[,:]\s*(?:${PART_LOCATOR}|${PART_PAGES}|${PART_REMARK})|\s+${PART_LOCATOR}|\s+as (?:cited|quoted) in )`;
+
+// The words a part may open with before its first name. `after` and
+// `following` are none: a date follows them as often (`after Waterloo, 1815`).
+const PART_LEAD = String.raw`(?:see(?:,? for (?:example|instance)| also| especially| esp\.)?|but see|citing|according to|cf\.|compare|contra|also|e\.g\.|i\.e\.|especially|esp\.|(?:as )?(?:cited|quoted|reviewed) (?:in|by)|as (?:reported|discussed|summari[sz]ed|noted|shown|argued|described) (?:in|by)|(?:adapted|modified|reproduced|redrawn) from|for (?:a |an )?(?:recent |full )?(?:reviews?|overview|discussion|meta-analysis|survey)(?: of)?|reviews? (?:in|by)|qtd\. in)`;
+const PART_LEADS = new RegExp(String.raw`^(?:${PART_LEAD}(?!\p{L})[ ,:]*)*`, 'iu');
+// A lead further in, after a comma or a dash, which starts the names again.
+const LATER_LEAD = /(?:,|—|–| -)\s*(?=(?:see|but see|citing|cf\.|as (?:cited|quoted) in|(?:cited|quoted|reviewed) in)(?!\p{L}))/giu;
+
+// A body that signs its own work: words with one that says it is a body.
+const BODY_WORD = String.raw`\p{Lu}[\p{L}\p{M}'’.-]*`;
+const BODY_PART = new RegExp(
+  String.raw`^(?:[Tt]he )?(?<body>${BODY_WORD}(?:(?: (?:of|for|the|on|and|&|in)){0,3} ${BODY_WORD}){1,9})(?: ?(?:\[\p{Lu}{2,12}\]|\(\p{Lu}{2,12}\)))?(?:,\s*|\s+)(?:(?:19|20)\d\d(?:\s*/\s*\d{4})?[a-z]?(?![\p{L}\p{N}])|n\.\s?d\.|in\s+press|forthcoming)${PART_END}`,
+  'u',
+);
+// An event, a text or a place that a year dates, which a body's word may stand in.
+const NO_BODY = /(?<!\p{L})(?:Treaty|Act|War|Battle|Conference|Congress|Summit|Agreement|Accord|Convention|Declaration|Charter|Protocol|Revolution|Prize|Award|Games|Olympics|Cup|Law|Massacre|Crisis|Election|League|Founding|Trade Cent(?:er|re)|Shopping Cent(?:er|re)|(?:West|East|Left|South) Bank|Great Society|Vatican Council|Electoral College|Post Office|Control Panel)(?!\p{L})/u;
+// A body named by its last word (`World Bank`) or by one before what it is
+// for (`Department of Health`); `Council of Trent` is named by neither.
+const BODY_LAST = /(?:^United Nations(?!\p{L})| (?:Council|Organi[sz]ation|Association|Society|Institute|Institution|Foundation|Agency|Commission|Committee|Bureau|Department|Ministry|Office|Bank|Cent(?:er|re)|University|College|Academy|Consortium|Laborator(?:y|ies)|Observatory|Panel|Fund|Trust|Corporation|Collaboration|Coalition|International|Board|Health Service|Drug Administration)$)/u;
+const BODY_FOR = /(?<!\p{L})(?:Department|Ministry|Office|Bureau|Institutes?|Institution|Cent(?:er|re)s?|Academy|Society|Association|Organi[sz]ation|University|College|Bank|Committee|Commission|Foundation|Agency|Panel|Fund|(?<=\p{L} )(?:Council|Board)) (?:of|for|on) /u;
+
+/** What makes a part a citation: from its start (`work`, `authorPage`) or further in (`within`). */
+interface PartPatterns {
+  work: RegExp;
+  /**
+   * Further in: names with `et al.` or `&`, or a year with a page after it.
+   * Not `&` after a small word (`a subsidiary of Procter & Gamble, 2005`),
+   * which a firm's name takes as often as an author's.
+   */
+  within: RegExp;
+  authorPage: RegExp;
+}
+
+// A first word before a number that names no one: a part of a text, a thing
+// that is numbered, a book of the Bible that no one is named after, a word
+// that measures.
+const NO_AUTHOR = new RegExp(String.raw`^(?:${[
+  'Table', 'Figure', 'Fig', 'Chapter', 'Ch', 'Section', 'Sec', 'Step', 'Part', 'Vol', 'Volume', 'Phase', 'Study', 'Group',
+  'Appendix', 'Annex', 'Equation', 'Eq', 'Box', 'Panel', 'Line', 'Page', 'Item', 'Question', 'Model', 'Experiment', 'Sample',
+  'Cohort', 'Wave', 'Grade', 'Level', 'Type', 'Class', 'Stage', 'Unit', 'Room', 'Apartment', 'Apt', 'Suite', 'Port', 'Gate', 'Goal', 'Target', 'Objective', 'Task', 'Day', 'Week', 'Month', 'Season', 'Episode',
+  'Book', 'Scene', 'Canto', 'Stanza', 'Verse', 'Sonnet', 'Article', 'Art', 'Rule', 'Case', 'Theorem', 'Lemma', 'Definition',
+  'Proposition', 'Corollary', 'Example', 'Exhibit', 'Scheme', 'Algorithm', 'Listing', 'Plate', 'Poster', 'Gallery', 'Track',
+  'Map', 'Chart', 'Graph', 'Column', 'Row', 'Option', 'Scenario', 'Condition', 'Session', 'Round', 'Iteration', 'Build',
+  'Windows', 'Android', 'Python', 'Java', 'Apollo', 'Boeing', 'Covid', 'Route', 'Highway', 'Interstate', 'Clause',
+  'Paragraph', 'Axis', 'Cluster', 'Factor', 'Component', 'Block', 'Site', 'Subject', 'Participant', 'Patient', 'Respondent',
+  'Category', 'Tier', 'Zone', 'District', 'Ward', 'Area', 'Number', 'Sector', 'Terminal', 'Title', 'Schedule',
+  'Amendment', 'Psalm', 'Genesis', 'Exodus', 'Leviticus', 'Deuteronomy', 'Proverbs', 'Isaiah', 'Jeremiah', 'Ezekiel',
+  'Romans', 'Corinthians', 'Galatians', 'Ephesians', 'Revelation', 'Top', 'Only', 'About', 'Over', 'Under',
+  'Approximately', 'Nearly', 'Some', 'Total', 'Mean', 'Median', 'Range', 'Age', 'Aged', 'Score', 'Max', 'Min', 'Almost',
+  'Roughly', 'Around', 'Another', 'Just', 'Exactly', 'Each', 'All', 'Both', 'Every', 'Per',
+  // Who or what an excerpt quoted before the bracket comes from.
+  'Interview', 'Interviewee', 'Informant', 'Int', 'Resp', 'Response', 'Teacher', 'Student', 'Pupil', 'Lecturer', 'Instructor',
+  'Nurse', 'Doctor', 'Physician', 'Clinician', 'Therapist', 'Parent', 'Mother', 'Father', 'Carer', 'Caregiver', 'Child',
+  'Adult', 'Boy', 'Girl', 'Woman', 'Women', 'Man', 'Men', 'Male', 'Female', 'Family', 'Household', 'Manager', 'Director',
+  'Supervisor', 'Leader', 'Employee', 'Worker', 'Staff', 'Officer', 'Volunteer', 'Resident', 'Client', 'User', 'Speaker',
+  'Theme', 'Hypothesis', 'Reviewer', 'Expert', 'Rater', 'Coder', 'Time', 'Company', 'Firm', 'Hospital', 'Clinic',
+  'Village', 'Region', 'Trial', 'Version', 'Draft', 'Professor', 'Engineer',
+  'Witness', 'School', 'Team', 'Survey', 'Questionnaire', 'Transcript', 'Document', 'Letter', 'Memo', 'Email', 'Diary',
+  'Note', 'Fieldnote', 'Footnote', 'Endnote', 'Comment', 'Post', 'Excerpt', 'Extract', 'Quote', 'Source', 'Entry', 'Observation',
+  // Roles of a quoted speaker or informant. Those that are common surnames
+  // (Judge, Farmer, Baker) are left to be read as names.
+  'Midwife', 'Midwives', 'Researcher', 'Member', 'Founder', 'Principal', 'Tutor', 'Learner', 'Trainee', 'Facilitator',
+  'Moderator', 'Practitioner', 'Administrator', 'Coordinator', 'Consultant', 'Pharmacist', 'Surgeon', 'Dentist',
+  'Psychologist', 'Counsellor', 'Counselor', 'Paramedic', 'Assistant', 'Owner', 'Colleague', 'Customer', 'Survivor',
+  'Veteran', 'Activist', 'Journalist', 'Editor', 'Author', 'Lawyer', 'Attorney', 'Policymaker', 'Official',
+  'Headteacher', 'Interviewer', 'Narrator', 'Attendee', 'Applicant', 'Tenant', 'Farmworker',
+].join('|')})s?(?![\p{L}\p{N}])`, 'u');
+
+/** The part reader's patterns, compiled with the rest (typedCitationPatterns). */
+function partPatterns(): PartPatterns {
+  const pageName = String.raw`(?:${PART_INITIALS}\s*)?(?:(?:Van|Von)\s+)?${SURNAME_PROSE}`;
+  const pages = String.raw`\d{1,4}(?:ff?\.?|n\d{0,3})?(?:\s*[-–—]\s*\d{1,4}(?:ff?\.?)?)?`;
+  return {
+    work: new RegExp(String.raw`^(?:${PEOPLE}(?:,\s*|\s+)${PART_YEARS}${PART_END}|${PEOPLE},\s*personal communication(?!\p{L}))`, 'u'),
+    within: new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${PERSON},?\s+et\s+al\.?,?\s*${PART_YEARS}|(?<!(?<!\p{L})(?:of|with|by|at|from|for|and|the|to|between)\s)${PERSON}\s*&\s*${PERSON},\s*${PART_YEARS}|${PERSON},\s*${ONE_YEAR},\s*pp?\.\s*\d)`, 'u'),
+    authorPage: new RegExp(String.raw`^${pageName}(?:(?:,\s*|,?\s+(?:and|&)\s+)${pageName}){0,3}(?:,?\s+et\s+al\.?)?\s+${pages}(?:\s*,\s*${pages})*(?:\s*,\s*${PART_REMARK})?$`, 'u'),
+  };
+}
+
+// What every form with a year holds, so a part without one is not read for them.
+const PART_DATED = /(?:1[5-9]|20)\d\d|n\.\s?d|in\s+press|forthcoming|personal/u;
+
+/** The kind of citation one `;` part of a bracket is, or null; `pages` where a name and a page alone count. */
+function typedPart(part: string, pages: boolean, patterns: PartPatterns): 'author-year' | 'author-page' | null {
+  // Every form names someone.
+  const dated = PART_DATED.test(part);
+  if (!(dated || (pages && /\d/u.test(part))) || !/\p{Lu}/u.test(part)) return null;
+  const isWork = (from: string): boolean => {
+    const names = from.replace(PART_LEADS, '');
+    if (patterns.work.test(names)) return true;
+    const body = BODY_PART.exec(names)?.groups!['body'];
+    return body !== undefined && !NO_BODY.test(body) && (BODY_LAST.test(body) || BODY_FOR.test(body));
+  };
+  const whole = part.trim();
+  if (dated) {
+    if (isWork(whole) || patterns.within.test(whole)) return 'author-year';
+    for (const m of whole.matchAll(LATER_LEAD)) if (isWork(whole.slice(m.index + m[0].length))) return 'author-year';
+  }
+  if (!pages) return null;
+  const names = whole.replace(PART_LEADS, '');
+  return !NO_AUTHOR.test(names) && patterns.authorPage.test(names) ? 'author-page' : null;
+}
+
+// `et al.` in emphasis. The marks are bounded: an unbounded run of them before
+// `et` is read again from every place in it.
+const EMPHASISED_ET_AL = /(?<![\p{L}\p{N}])[*_]{0,3}et(\s+)al[*_]{0,3}(\.?)[*_]{0,3}/gu;
+
+/** `part` as the reader of a part takes it: `et al.` with no emphasis, each run of white space one space. */
+const plainPart = (part: string): string => part.replace(EMPHASISED_ET_AL, 'et al$2').replace(/\s+/g, ' ');
+
+// Words in emphasis inside a bracket. Pandoc prints them bare, so a name or a
+// locator set so is read as it prints; where one run of emphasis holds every
+// letter of a bracket beside a year it is a title (`*Hamlet*, 1603`), as
+// Pandoc's reading takes it.
+const EMPHASIS = /(?<![\p{L}\p{N}])([*_]{1,3})(?=[^\s*_])([^*_]{1,200})(?<=\S)\1(?![\p{L}\p{N}])/gu;
+
+// What may stand between a closing quotation mark and the bracket that cites
+// it: a stop, emphasis, a footnote's mark or `[sic]`, and one line break.
+const AFTER_QUOTE = String.raw`[*_]{0,3}[.,;:]?[*_]{0,3}(?:[ \t]*(?:\[\^[^\]\n]{1,40}\]|\[sic\])[.,;:]?)?[ \t]*(?:\r?\n[ \t]*)?[*_]{0,3}$`;
+// A closing quotation mark right before a bracket. An apostrophe after an `s`
+// is a possessive (`the students' (Grade 5) work`) unless a single mark opened
+// a quotation that nothing has closed since.
+const QUOTE_BEFORE = new RegExp(String.raw`(?:["”“»]|(?<![sS])['’]|&(?:rdquo|quot|raquo);)${AFTER_QUOTE}`, 'u');
+const QUOTE_AFTER_S = new RegExp(String.raw`(?<=[sS])['’]${AFTER_QUOTE}`, 'u');
+const OPEN_SINGLE_QUOTE = /(?<![\p{L}\p{N}])[‘'](?=\p{L})(?:[^‘'’\n]|(?<=\p{L})['’](?=\p{L})|\n(?![ \t]*\r?\n))*$/u;
+
+/** Whether a quotation closes right before `at`. */
+function quoteCloses(text: string, at: number): boolean {
+  const from = Math.max(0, at - 64);
+  const near = text.slice(from, at);
+  if (QUOTE_BEFORE.test(near)) return true;
+  const m = QUOTE_AFTER_S.exec(near);
+  return m !== null && OPEN_SINGLE_QUOTE.test(text.slice(Math.max(0, from + m.index - 600), from + m.index));
+}
+
+/** The brackets of `text` in which some part is a citation, each given to `add` as `r` reads it; `rowed` says where a row already stands. */
+function typedBrackets(
+  text: string,
+  r: TypedReading,
+  patterns: PartPatterns,
+  rowed: (start: number, end: number) => boolean,
+  add: (kind: RawCitationKind, start: number, raw: string, opts?: { bare?: boolean; namesWork?: boolean }) => void,
+): void {
+  for (const m of TYPED_BRACKETS.flatMap((re) => [...text.matchAll(re)])) {
+    const inner = m[0].slice(1, -1);
+    // Every form names someone, and holds a digit but `personal communication`
+    // and a work with no year yet; a character reference may spell either.
+    if (!(inner.includes('&') || (/\p{Lu}/u.test(inner) && /\d|personal|n\.\s?d|in\s+press|forthcoming/u.test(inner)))) continue;
+    if (/\n[ \t]*\r?\n/.test(inner)) continue;
+    // A citation's own text is read between its keys (bareWorks).
+    if (r.inCitation(m.index)) continue;
+    const cluster = inner.includes('@');
+    // A row the patterns above gave the bracket, or a part of it, stands.
+    if (!cluster && rowed(m.index, m.index + m[0].length)) continue;
+    // The work a bracket cites is read with its asides left out (`2020 (Table 3)`);
+    // a name and a page alone are not read across one.
+    const bare = inner.replace(INNER_ASIDE, '');
+    const pages = m[0].startsWith('(') && bare === inner && (r.style === 'mla' || quoteCloses(text, m.index));
+    // A bracket with a key in it (`(see [@a]; Smith, 2019)`) cannot be one
+    // row, as a key's own text is taken: each typed part of it is a row.
+    if (cluster) {
+      if (m[0].startsWith('[')) continue;
+      let at = m.index + 1;
+      for (const part of inner.split(';')) {
+        const typed = part.trim();
+        const kind = typed.includes('@') ? null : typedPart(plainPart(typed.replace(EMPHASIS, '$2')), pages, patterns);
+        if (kind !== null) add(kind, at + part.indexOf(typed), typed, { bare: true, namesWork: true });
+        at += part.length + 1;
+      }
+      continue;
+    }
+    const printed = r.escapes && /[\\&]|--/.test(bare) ? printedGap(bare).read : bare;
+    // Asked only of a part with a year, and once.
+    let title: boolean | undefined;
+    const isTitle = (): boolean =>
+      title ??= [...printed.matchAll(EMPHASIS)].some((span) => !/\p{L}/u.test(printed.replace(span[0], '')));
+    for (const part of plainPart(printed.replace(EMPHASIS, '$2')).split(';')) {
+      const kind = typedPart(part, pages, patterns);
+      if (kind === null || (kind === 'author-year' && isTitle())) continue;
+      add(kind, m.index, m[0]);
+      break;
+    }
+  }
+}
+
+// What the parenthesis after a name in running text holds for one work: its
+// years, maybe with a first printing's or letters (`1900/1953`, `2020a, b`),
+// a page, and a locator or a remark as a bracket's part takes them. Single
+// years only: a range there is far more often a lifespan or a period
+// (`Darwin (1809–1882)`, `Weimar Republic (1919–1933)`) than a citation.
+const NARRATIVE_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?[a-z]?(?![\p{L}\p{N}])(?:(?<=\d[a-z]),\s*[a-z](?![\p{L}\p{N}]))*|n\.\s?d\.|in\s+press|forthcoming)`;
+const NARRATIVE_WORK = String.raw`${NARRATIVE_YEAR}(?:,\s*${NARRATIVE_YEAR})*${PAGES}(?:\s*,\s*(?:${PART_LOCATOR}|${PART_REMARK})[^();]{0,60})?`;
+
+// Two years on end with a slash are a season or a school year (`2019/2020`),
+// not a work and its first printing.
+function notTwoSeasons(text: string, start: number, end: number): boolean {
+  return [...text.slice(start, end).matchAll(/(\d{4})\s*\/\s*(\d{4})/g)].every((m) => Number(m[2]) - Number(m[1]) > 1);
+}
+
 function typedCitationPatterns(): TypedPatterns {
   return typedPatterns ??= {
+    part: partPatterns(),
     raw: [
       // An identifier's own host, with its scheme or without (`doi.org/10.1234/x`).
       { kind: 'doi', re: new RegExp(String.raw`${ADDRESS_START}(?:www\.|dx\.)?doi\.org\/\S+`, 'giu') },
@@ -3993,7 +4300,9 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'author-year', re: new RegExp(String.raw`\(\s*${ONE_WORK}(?:\s*;\s*${ONE_WORK})*\s*\)`, 'gu') },
       // `[Smith, 2020]`, but not a link (`[Smith, 2020](url)`, `[...][ref]`, `[...]: url`).
       { kind: 'author-year', re: new RegExp(String.raw`\[\s*${ONE_WORK}(?:\s*;\s*${ONE_WORK})*\s*\]${NO_LINK_AFTER}`, 'gu') },
-      { kind: 'author-year', re: new RegExp(String.raw`(?<![\p{L}\p{N}])(?=\p{L})${NOT_AFTER}${authors(SURNAME_PROSE, SOME_MORE_NAMES)}\s+\(\s*${PROSE_YEARS}${PAGES}\s*\)`, 'gu') },
+      { kind: 'author-year', re: new RegExp(String.raw`(?<![\p{L}\p{N}])(?=\p{L})${NOT_AFTER}${authors(SURNAME_PROSE, SOME_MORE_NAMES)}(?:['’]s)?\s+\(\s*${NARRATIVE_WORK}(?:\s*;\s*${NARRATIVE_WORK}){0,12}\s*\)`, 'gu'), accept: notTwoSeasons },
+      // In a formula `\\` is a line break, so `\\cite` there names no command.
+      { kind: 'latex', re: LATEX_CITATION, mathlike: true, accept: (text, start, _end, r) => !(text.startsWith('\\\\', start) && r.numericInMath(start)) },
       { kind: 'numeric', re: NUMERIC_MARKER },
     ],
     listEntry: new RegExp(String.raw`${LIST_MARKER}(?<authors>${ENTRY_AUTHORS})(?<rest>${ENTRY_TAIL})`, 'gmu'),
@@ -4616,6 +4925,8 @@ interface TypedReading {
   inQuotation(i: number): boolean;
   /** Whether `i` stands in a citation's own text. */
   inCitation(i: number): boolean;
+  /** The paper's citation style (RawCitationOptions). */
+  style: string | undefined;
   /** The citation texts in which an author and year with no bracket count, each with the keys it holds; `led` where a lead stands just before it. */
   texts(): Array<{ start: number; end: number; keys: Range[]; led?: boolean }>;
   /** Whether a bracket escaped as `\(` or `\[` says the text is no citation: Pandoc's printed text holds no escape. */
@@ -4671,6 +4982,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       ...(opts.scopeEnd !== undefined ? { scopeEnd: opts.scopeEnd } : {}),
       ...(opts.bare ? { bare: true as const } : {}),
       ...(opts.namesWork ? { namesWork: true as const } : {}),
+      ...(kind === 'latex' && r.numericInMath(start) ? { inFormula: true as const } : {}),
     });
     taken.splice(firstEndingAfter(taken, start), 0, [start, end]);
   };
@@ -4753,6 +5065,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     add('reference', m.index + m[0].indexOf(entry), entry, { whole: true });
   }
   for (const m of text.matchAll(PASTED_MARKER)) add('numeric', m.index, m[0]);
+  typedBrackets(text, r, patterns.part, overlaps, add);
   // An author and year written in a citation's own text, between its keys.
   const bare = patterns.bareWork;
   for (const t of r.texts()) {
@@ -4798,6 +5111,7 @@ export function rawCitationsInProse(
   prose: PrintedProse,
   quotedMarkers?: string[],
   volumeInDraftMath?: (printed: string) => boolean,
+  opts: Pick<RawCitationOptions, 'style'> = {},
 ): RawCitation[] {
   const { text, citationTexts, quotations, elements, tables } = prose;
   // Whether an inline element holds every letter of the text from `start` to
@@ -4813,6 +5127,7 @@ export function rawCitationsInProse(
     inTable: (i) => inRanges(tables, i),
     inQuotation: (i) => inRanges(quotations, i),
     inCitation: (i) => inRanges(citationTexts, i),
+    style: opts.style,
     texts: () => citationTexts.map(([start, end]) => ({ start, end, keys: [] })),
     escapes: false,
     mayHead: (i) => !inRanges(tables, i),
@@ -4863,6 +5178,7 @@ export function rawCitationsInTypedMath(tex: string): RawCitation[] {
     inTable: () => false,
     inQuotation: () => false,
     inCitation: () => false,
+    style: undefined,
     texts: () => [],
     escapes: true,
     mayHead: () => true,
@@ -5149,6 +5465,7 @@ export function findRawCitations(
     inTable: (i) => inRanges(tables, i),
     inQuotation: (i) => inRanges(quoted ??= quotations(), i),
     inCitation: (i) => cites.some((c) => i >= c.start && i < c.end),
+    style: opts.style,
     // A citation's own text, and a bracket that is no cluster around a
     // narrative citation, read between their keys.
     texts: () => {

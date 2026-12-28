@@ -58,12 +58,17 @@ function strictConfiguredStyle(paperRoot: string): string | null {
  * @throws PaperLinkError — it is a link out of .paper/
  */
 export function resolveCitationStyle(paperRoot: string): ResolvedStyle {
+  return pickStyle(paperRoot, strictConfiguredStyle);
+}
+
+/** The first usable choice in the order above, with config.toml read by `configured`. */
+function pickStyle(paperRoot: string, configured: (paperRoot: string) => string | null): ResolvedStyle {
   // The intake's answer: INTAKE.json's, or (for a paper an older intake
   // wrote) INTAKE.md's "Citation style:" line (intake-record.ts readIntake).
   const stored = readIntake(paperRoot);
   const warnings: string[] = [];
   const choices: Array<[string | null, ResolvedStyle['source']]> = [
-    [strictConfiguredStyle(paperRoot), 'config.toml'],
+    [configured(paperRoot), 'config.toml'],
     [stored?.citation_style ?? null, stored?.intake ? 'INTAKE.json' : 'INTAKE.md'],
   ];
   for (const [choice, source] of choices) {
@@ -81,4 +86,26 @@ export function resolveCitationStyle(paperRoot: string): ResolvedStyle {
     source: 'discipline preset',
     ...(warnings.length > 0 ? { warning: `${warnings.join(' ')} Using '${preset}', the discipline default.` } : {}),
   };
+}
+
+/**
+ * The paper's style for the checks that read it as they read a draft (an
+ * author-page citation blocks under `mla`), which refuse nothing over it: a
+ * config.toml that cannot be read gives the intake's style or the
+ * discipline's, and undefined when none can be read. The export reads the
+ * style by resolveCitationStyle, which refuses such a file.
+ */
+export function styleForChecks(paperRoot: string): string | undefined {
+  const configured = (): string | null => {
+    try {
+      return configuredStyle(paperRoot);
+    } catch {
+      return null; // a link out of .paper/: the export refuses it, the checks go on
+    }
+  };
+  try {
+    return pickStyle(paperRoot, configured).style;
+  } catch {
+    return undefined;
+  }
 }

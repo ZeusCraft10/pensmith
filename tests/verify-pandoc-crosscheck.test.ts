@@ -1159,11 +1159,11 @@ test("Pass 1 reads no typed citation in Pandoc's prose that the draft escapes, q
   // all the same: `et al.` in italics, or the year in emphasis.
   assert.deepEqual(
     await rawKeysWith('Smith *et al.* (2020) found it.\n', proseWith('Smith et al. (2020) found it.', {}, ['et al.'])),
-    ['Smith et al. (2020)'],
+    ['Smith *et al.* (2020)'],
   );
   assert.deepEqual(
     await rawKeysWith('It holds (Doe *et al.*, 2019) and for Roe *(2018)*.\n', proseWith('It holds (Doe et al., 2019) and for Roe (2018).', {}, ['et al.', '(2018)'])),
-    ['(Doe et al., 2019)', 'Roe (2018)'],
+    ['(Doe *et al.*, 2019)', 'Roe (2018)'],
   );
   // A numeric marker or a volume and its pages is one in emphasis too (a
   // volume in italics, as APA sets it): Pandoc prints it whole, so it blocks.
