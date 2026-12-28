@@ -366,14 +366,22 @@ export function pensmithStateIdAt(file: string, role: StateRole): string | null 
   return text === null ? null : pensmithStateId(text);
 }
 
+/** Whether this system's file names ignore letter case by default, as those of Windows and macOS do. */
+export function systemFoldsCase(): boolean {
+  return process.platform === 'win32' || process.platform === 'darwin';
+}
+
+/** Whether `name` is the paper folder's name where letter case is ignored (`foldsCase`) or tells names apart. */
+export function spellsPaperFolder(name: string, foldsCase: boolean): boolean {
+  return (foldsCase ? name.toLowerCase() : name) === '.paper';
+}
+
 /**
  * Whether a part of a path names a paper folder: `.paper`, or on Windows and
- * macOS, whose filesystems ignore case by default, any spelling of it
- * (`.Paper` is the same folder there).
+ * macOS any spelling of it (`.Paper` is the same folder there).
  */
 export function isPaperFolderName(name: string): boolean {
-  if (name === '.paper') return true;
-  return (process.platform === 'win32' || process.platform === 'darwin') && name.toLowerCase() === '.paper';
+  return spellsPaperFolder(name, systemFoldsCase());
 }
 
 /** Whether `p` is a folder named .paper (pensmith's or not) or anything in one. */

@@ -18,9 +18,13 @@
   `status`, `--version`, `submit`, `verify`, `compile`, `done`) and no wider
   one, while the skill is active (in a live session that was the turn that
   invoked it; after the user's next message the command asked for permission
-  again). Any other pensmith command asks the user first: a rule cannot say
-  "with no option", so `gate answer` has none, and `add`, `ack`, `new` and
-  `done --yolo` are left to the user's own prompt. The `scripts/` shims are for
+  again). For every turn the guard hook (`decideBash` in
+  `hooks/guard-rules.ts`) approves `next --json`, `status`, `submit <id>`,
+  `gate answer <ref>` with no option (a rule cannot say "with no option") and
+  the step the last line of `.paper/ACTIONS.log` issued, for the main session
+  outside plan mode. Any other pensmith command asks the user first: `add`,
+  `ack`, `new`, `done --yolo` and `gate answer` with an option are left to the
+  user's own prompt. The `scripts/` shims are for
   a terminal only.
 - `templates/`, `references/` — prompt templates, CSL styles, presets and
   locked user-facing copy, read at run time (and copied into `plugin/`).

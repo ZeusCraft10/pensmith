@@ -52,12 +52,17 @@ its arguments: `pensmith next --json` is that command followed by `next --json`.
 Keep the double quotes: the path may hold spaces. While this skill is active,
 the engine commands `submit` and `verify` (with their arguments), and
 `next --json`, `status`, `--version`, `compile` and `done` (followed by nothing),
-run without asking the user for permission, in this spelling. Any other pensmith
-command asks the user first: Claude Code shows them the command and they answer
-(`gate answer`, `research` and `outline` are among them), and a session with no
-one to ask denies it. The approval ends with the turn that invoked the skill, so
-after the user's next message the same command may ask them to approve it. That
-is expected: keep the spelling and let them answer.
+run without asking the user for permission, in this spelling. The plugin's guard
+hook also approves, in every turn, `next --json`, `status`, `submit <id>`,
+`gate answer <ref>` with no option, and the `verb` and `args` of the `run`
+action the last `next --json` printed: for this session only, not for an agent,
+and not in plan mode. Any other pensmith command asks the user first: Claude
+Code shows them the command and they answer (`add` and `gate answer` with an
+option are among them), and a session with no one to ask denies it. The skill's
+own approval ends with the turn that invoked the skill, so after the user's next
+message the same command may ask them to approve it where the hook does not (with
+hooks switched off, for one). That is expected: keep the spelling and let them
+answer.
 
 - Never type a bare pensmith command. This plugin puts none on PATH, and one
   found there belongs to another install.
@@ -143,11 +148,10 @@ same bound below. A `run` action whose verb is `gate` finishes a decision the
 user answered: run it as given. Read the exit status (see "Exit codes"), tell
 the user what the step did, and ask for the next action.
 
-`verify`, `compile`, `done` and `submit` are among the commands that run
-without asking. A `run` of `outline`, `research` or `gate` is not: Claude Code
-asks the user to allow it, and shows them the command. That is expected: wait
-for their answer. If they refuse, the step did not run: tell them so and end the
-turn.
+Run it in this spelling and as the action gave it: the guard hook approves the
+step the last `next --json` printed, `outline` and `research` among them. If
+Claude Code asks the user about it all the same, wait for their answer. If they
+refuse, the step did not run: tell them so and end the turn.
 
 ### For an `agent` action
 
@@ -213,9 +217,9 @@ A decision only the user can make is waiting.
    `pensmith gate answer <ref> 'Keep recommended'`: the labels have spaces
    ("Keep recommended", "Scope 1"), and without the quotes the command takes the
    first word and refuses it. An apostrophe inside the label is written
-   `'\''`. This command is not one of the commands that run without asking:
-   Claude Code asks the user to allow it, and shows them the command with the
-   option in it, where you pass one. Their yes there is theirs: wait for it. A session with no one
+   `'\''`. With an option in it, this command is not one of the commands that
+   run without asking: Claude Code asks the user to allow it, and shows them the command with the
+   option in it. Their yes there is theirs: wait for it. A session with no one
    to ask (plain `claude -p`) denies the command, and the question stays open:
    tell the user so, and end the turn.
 5. If the command exited 2 and printed `The decision is still waiting`,
