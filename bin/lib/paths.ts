@@ -198,17 +198,27 @@ export function pensmithLockDir(): string {
 /**
  * Returns `<pensmithDataDir>/sessions`. What the global session log spills
  * from a record too long for one line is kept there, as `<run id>/<n>.json`
- * (bin/lib/session-log.ts). The hooks' records, one `<session id>.json` per
- * Claude Code session, are to be kept there too; no hook writes one yet. Both
- * are written by pensmith's own code only: the file-tool guard denies every
- * write to the folder by Claude's file tools.
+ * (bin/lib/session-log.ts). So are the hooks' records, one `<session id>.json`
+ * per Claude Code session (hooks/session-record.ts). Both are written by
+ * pensmith's own code only: the file-tool guard denies every write to the
+ * folder by Claude's file tools.
  */
 export function pensmithSessionsDir(): string {
   return path.join(pensmithDataDir(), 'sessions');
 }
 
-/** `<pensmithDataDir>/sessions/<id>.json`: where the hooks are to keep their record of the Claude Code session whose id is `id` (none writes it yet). */
+/**
+ * Whether `id` can name a session's record. A session id is text from
+ * outside, and it becomes a file name: letters, digits, `-` and `_` only,
+ * so that it can leave no folder, and no name Windows keeps for a device.
+ */
+export function isSessionId(id: unknown): id is string {
+  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id) && !/^(?:con|prn|aux|nul|com\d|lpt\d)$/i.test(id);
+}
+
+/** `<pensmithDataDir>/sessions/<id>.json`: where the hooks keep their record of the Claude Code session whose id is `id`. */
 export function pensmithSessionRecord(id: string): string {
+  if (!isSessionId(id)) throw new Error('not a Claude Code session id');
   return path.join(pensmithSessionsDir(), `${id}.json`);
 }
 

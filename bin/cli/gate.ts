@@ -18,8 +18,8 @@
 //   outside Claude Code, from a script or a pipe    command_line
 //   with --yolo, in a terminal, and no option       yolo: what the flag approves (gates.ts)
 //   inside Claude Code, the question handed out
-//     with pensmith's hooks running                 refused: it is answered in the dialog
-//   inside Claude Code, with no hooks               model_attested, for a decision whose
+//     with a hook that records dialog answers       refused: it is answered in the dialog
+//   inside Claude Code, with no such hook           model_attested, for a decision whose
 //                                                   relayed answer may be taken; refused
 //                                                   for the export
 //
