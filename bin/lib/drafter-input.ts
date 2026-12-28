@@ -239,9 +239,11 @@ function definitionLine(md: string, from: number): string {
 
 /** How to write `row`, which the verifier reads as a citation typed as text, when it is none. */
 function notACitation(row: RawCitation): string {
+  if (row.inFormula) return '; if it is not a citation, take it out of the formula and put it in backticks';
   const escape = typedEscape(row);
   if (escape === null) return '';
-  return `; if it is not a citation, ${escape === '`' ? 'put it in backticks' : `write its bracket as ${escape}`}`;
+  const backticks = row.kind === 'latex' ? 'put it in backticks, all on one line' : 'put it in backticks';
+  return `; if it is not a citation, ${escape === '`' ? backticks : `write its bracket as ${escape}`}`;
 }
 
 /** Every reason `d` cannot be saved as the section's draft; empty when it can. */

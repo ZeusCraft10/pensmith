@@ -30,3 +30,25 @@ inBothReadings(needsTool('pandoc'))('verify blocks a LaTeX citation command and 
   const cleared = verifyWritten(writtenSection(draftOf([...PASSES, ...TYPED.map((t) => `See \`${t}\` here.`)]), VISIBLE_ISLANDS_BIB('islands')), env);
   assert.deepEqual(rawKeys(cleared), [], cleared.out);
 });
+
+// Each escape a reason names has to work where the command stands: backticks
+// break a formula, and a code span over a line break is not read as code.
+const HARD = ['$\\cite{a}$', '$$x \\cite{a}$$', '`\\citep{smith2020,\njones2019}`'];
+
+test('a command in a formula or in code over two lines names an escape that can be typed there', () => {
+  const reason = (s: string): string => draftProblems({ draft: draftOf([s]), gaps: [] }, ['islands']).join('\n');
+  for (const s of HARD.slice(0, 2)) assert.match(reason(`Such islands are rare ${s}.`), /take it out of the formula/, s);
+  assert.match(reason(`Such islands are rare ${HARD[2]}.`), /put it in backticks, all on one line/);
+  assert.deepEqual(reason('Such islands are rare `\\cite{a}` and `\\citep{smith2020, jones2019}`.'), '');
+});
+
+inBothReadings(needsTool('pandoc'))('verify names those escapes too, and they clear the row', (env) => {
+  const blocked = verifyWritten(writtenSection(draftOf(HARD.map((s) => `Such islands are rare ${s}.`)), VISIBLE_ISLANDS_BIB('islands')), env);
+  assert.equal(blocked.status, 2, blocked.out);
+  const reasons = JSON.stringify(blocked.record);
+  assert.match(reasons, /take it out of the formula/);
+  assert.match(reasons, /all on one line/);
+  const cleared = ['Such islands are rare `\\cite{a}` and `\\citep{smith2020, jones2019}`.'];
+  const v = verifyWritten(writtenSection(draftOf(cleared), VISIBLE_ISLANDS_BIB('islands')), env);
+  assert.deepEqual(rawKeys(v), [], v.out);
+});

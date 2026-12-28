@@ -59,8 +59,9 @@ test('every row reads the same from the draft and from the text Pandoc prints', 
     const style = { style: styleOf(r) };
     const inProse = reading.status === 'read' && rawCitationsInProse(reading.prose, undefined, undefined, style).length > 0;
     const inDraft = findRawCitations(r.text, undefined, style).length > 0;
-    // Pandoc prints an escaped bracket bare; Pass 1 reads the escape in the draft.
-    if (inProse !== inDraft && !r.text.includes('\\')) differ.push(`draft ${inDraft}: ${r.text}`);
+    // Pandoc prints an escaped bracket bare, and a key inside a bracket as a
+    // block of its own; `verify` reads the draft too, which finds both.
+    if (inProse !== inDraft && !r.text.includes('\\') && !r.text.includes('[@')) differ.push(`draft ${inDraft}: ${r.text}`);
   });
   assert.deepEqual(differ, []);
 });
@@ -105,7 +106,8 @@ function escaped(text: string, style: string): string {
     if (escape === null) return out;
     const at = escape === '`' ? row.start : out.indexOf(escape.slice(1), row.start);
     out = escape === '`'
-      ? `${out.slice(0, row.start)}\`${out.slice(row.start, row.end)}\`${out.slice(row.end)}`
+      // A command's reason asks for one line: code over a line break is not read as code.
+      ? `${out.slice(0, row.start)}\`${out.slice(row.start, row.end).replace(/\n/g, ' ')}\`${out.slice(row.end)}`
       : `${out.slice(0, at)}\\${out.slice(at)}`;
   }
   return out;
@@ -132,6 +134,12 @@ bothReadings('verify passes each row once the escape its reason names is typed',
     const v = verifyRows(texts, style, env);
     assert.deepEqual(rawKeys(v), [], `${style}: ${v.out}`);
   }
+});
+
+bothReadings('a citation typed with a character reference is reported once', (env) => {
+  const v = verifyRows(['Such islands are rare (Smith&nbsp;45).', 'They stay rare as &#92;cite{a} shows.'], 'mla', env);
+  assert.equal(v.status, 2, v.out);
+  assert.deepEqual(rawKeys(v), ['(Smith&nbsp;45)', '&#92;cite{a}']);
 });
 
 // ---- write and submit read the paper's style ----

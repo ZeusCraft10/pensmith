@@ -538,11 +538,13 @@ const A_WORD_BETWEEN = 'put a word between the name and the year';
  * bracket, a word between them; an escaped comma is advised only where it
  * clears the row (a name nothing marks as a work).
  */
-function rawReason(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork'>): string {
+function rawReason(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork' | 'inFormula'>): string {
   if (row.kind === 'reference') return REFERENCE_REASON;
   const what = TYPED_WHAT[row.kind];
+  if (row.inFormula) return typedReason(what, 'take it out of the formula');
   const bracket = typedEscape(row);
-  if (bracket === '`') return typedReason(what, 'put it in backticks');
+  // Code over a line break is not read as code.
+  if (bracket === '`') return typedReason(what, row.kind === 'latex' ? 'put it in backticks, all on one line' : 'put it in backticks');
   if (bracket !== null) return typedReason(what, `write its bracket as ${bracket}`);
   const escape = row.bare && !row.namesWork ? `write \\, before the year, or ${A_WORD_BETWEEN}` : A_WORD_BETWEEN;
   return typedReason(what, escape);
@@ -566,7 +568,7 @@ const printedText = (s: string): string =>
  * read from Pandoc's prose or TeX is one a row already names: without a
  * heading's `#` marks or a list item's marker before it.
  */
-const asPrinted = (s: string): string => printedText(s.replace(LINE_MARKER, ''));
+const asPrinted = (s: string): string => printedText(s.replace(LINE_MARKER, '')).replace(/\s+/g, ' ');
 
 /** `s` with no space in it: Pandoc prints a line break, an escaped space or `&nbsp;` where a draft has a space, or the other way round. */
 const unspaced = (s: string): string => s.replace(/\s+/g, '');
@@ -850,7 +852,7 @@ export async function runPass1(
   // the draft holds it or as Pandoc prints it. `passes` says whether one
   // that no row names is no citation all the same.
   const named = rawRows.map((r) => asPrinted(oneLine(r.raw)));
-  const report = (row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork'>, where: string, passes?: (printed: string) => boolean): void => {
+  const report = (row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork' | 'inFormula'>, where: string, passes?: (printed: string) => boolean): void => {
     const { raw } = row;
     const printed = asPrinted(oneLine(raw));
     const parts = printed.split(OBJECT_MARK).map((part) => part.trim());
