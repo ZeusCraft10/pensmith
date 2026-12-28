@@ -2,7 +2,7 @@
 
 > **For agentic workers:** implement this plan task by task, in the wave order that "Order and lanes" gives. Every task starts with the failing test it names, and that test drives the real CLI, the real library entry point or the real hook script. One implementer per task, then a task review and a bounded fix loop. Do not start a task whose "waits for" is not merged.
 >
-> **Status (2026-12-25):** put together from eight area plans, each written against HEAD `698e9e8`. It is built in a third lane, wave by wave, beside the Phase 2 lanes. All 46 of its tasks are built: R-grammar-1, R-drafting-5, R-drafting-4 and R-router-1 (wave 1), R-verifier-2, R-sources-1, R-router-2 and R-drafting-3 (wave 2), R-verifier-1, R-sources-3, R-verifier-3 and R-router-3 (wave 3, built in the second fix lane), R-drafting-1, R-sources-4, R-verifier-6 and R-sources-8 (wave 4), R-llm-1, R-sources-5 and R-drafting-2 (wave 5), R-sources-2, R-verifier-4 and R-drafting-6 (wave 6), R-packaging-2, R-sources-6 and R-verifier-5 (wave 7), R-packaging-1, R-router-4 and R-sources-7 (wave 8), R-llm-6, R-compile-2 and R-grammar-3 (wave 9), R-compile-5 and R-compile-1 (wave 10), R-llm-2, R-compile-4 and R-compile-3 (wave 11), R-llm-5 (wave 12), R-compile-6 (wave 13), R-llm-3 and R-packaging-3 (wave 14), R-llm-4 and R-verifier-7 (wave 15), R-drafting-7 (wave 16) and R-grammar-5 (wave 17); the citation lane built R-grammar-4 (wave 12), R-grammar-2 (wave 13) and R-grammar-5 together. Each has an "As built" or "Built" note under it that says where the code differs from its steps, and `CLAUDE.md`'s status paragraph says what each fixed. The three follow-ups at the end of the tasks, which are not among the 46 (R-verifier-7b, E2E-checker and R-compile-4b), are all built and merged. Questions Q1 to Q6 are open for the owner; the plan's tasks need none of their answers to start, and the owner may reverse any of the choices listed after Q6.
+> **Status (2026-12-25):** put together from eight area plans, each written against HEAD `698e9e8`. It is built in a third lane, wave by wave, beside the Phase 2 lanes. All 46 of its tasks are built: R-grammar-1, R-drafting-5, R-drafting-4 and R-router-1 (wave 1), R-verifier-2, R-sources-1, R-router-2 and R-drafting-3 (wave 2), R-verifier-1, R-sources-3, R-verifier-3 and R-router-3 (wave 3, built in the second fix lane), R-drafting-1, R-sources-4, R-verifier-6 and R-sources-8 (wave 4), R-llm-1, R-sources-5 and R-drafting-2 (wave 5), R-sources-2, R-verifier-4 and R-drafting-6 (wave 6), R-packaging-2, R-sources-6 and R-verifier-5 (wave 7), R-packaging-1, R-router-4 and R-sources-7 (wave 8), R-llm-6, R-compile-2 and R-grammar-3 (wave 9), R-compile-5 and R-compile-1 (wave 10), R-llm-2, R-compile-4 and R-compile-3 (wave 11), R-llm-5 (wave 12), R-compile-6 (wave 13), R-llm-3 and R-packaging-3 (wave 14), R-llm-4 and R-verifier-7 (wave 15), R-drafting-7 (wave 16) and R-grammar-5 (wave 17); the citation lane built R-grammar-4 (wave 12), R-grammar-2 (wave 13) and R-grammar-5 together. Each has an "As built" or "Built" note under it that says where the code differs from its steps, and `CLAUDE.md`'s status paragraph says what each fixed. The three follow-ups at the end of the tasks, which are not among the 46 (R-verifier-7b, E2E-checker and R-compile-4b), are all built and merged. The owner answered questions Q1 to Q6 on 2026-12-28, which added six tasks ("Tasks from the owner's answers"); the 46 needed none of the answers to start, and the owner may reverse any of the choices listed after Q6.
 
 **Goal.** The 88 defects of the second review that the re-check of 2026-12-14 reproduced are fixed, and each fix is held by a regression test that fails on today's code. The 6 findings that wait on the owner are put to the owner as six questions (Q1 to Q6), each with its options, costs and a recommendation, and with the work that can be done under every answer.
 
@@ -168,7 +168,7 @@ The six findings that wait on the owner (2, 3, 4, 5, 23, 24) and their 12 duplic
 
 No task in this plan waits for an answer. Each question says what can be built under every answer, and which task an answer adds or changes. Every task an answer adds joins the queue of the file it edits, after the tasks named, and follows this plan's constraints.
 
-**Answers:** none yet.
+**Answers (owner, 2026-12-28, "go with your recommendations"):** each question's recommendation. Q1: b. Q2: b under every style, and c under the numeric styles. Q3: a, plus b's block for a quotation that a citation stands beside and the reader still cannot attribute. Q4: a. Q5: c. Q6: a, with the README listing the watched words. They are built as six tasks, under "Tasks from the owner's answers".
 
 **Q1. Author-year citations typed with extra words, MLA author-page citations and a literal `\cite` (2; also 18, 65 and 75).** Examples that pass today: `(Ghost & Phantom, 2021, Table 3)`, `(see Spook et al., 2022, for a review)`, `(as cited in X, 2021)`, `(National Research Council, 2012)`, `(World Health Organization, 2020)`, `(J. Smith, 2020)`, `(Freud, 1900/1953)`, `X et al.'s (2021)`, MLA `(Smith 142)` and `(Gonzalez and Lindqvist 112)`, and a literal `\cite{smith2020}`. The patterns must match the whole bracket (citation-grammar.ts:2131–2133), so 24 of 25 common forms are missed, and one unmatched member hides a matched one: `(Smith, 2020; World Health Organization, 2019)` flags nothing. An invented quotation under `(Smith 45)` gets no Pass 3 row at all. Which forms must block as `RAW_CITATION`?
 
@@ -4675,6 +4675,44 @@ Three tasks added after the plan was written: R-verifier-7b and E2E-checker by t
 - **So do the forms of R-compile-4's Carried that `READ_OTHERWISE` holds** (a lone `>`, a comment or `~~~` under text, a simple table's end rule, `IIII.` and others).
 - **Speed.** The last review's contrived 200 KB block (25,600 lines of `[x` under an empty bullet; 5.2 s) was fixed by the simplify commit, which scans it once: the join review timed `noteBodies` on it at 22 ms, against 4 ms at db8c80b and 4.1 s before the fix.
 - **The measurement covers generated drafts and is no proof.**
+
+## Tasks from the owner's answers (2026-12-28)
+
+Each builds the option its question's answer names; the question's own table, its "Under every answer" line and the findings it cites are the task's steps, and this section adds the order, the files and what a pass is. They are not among the 46. Order: R-grammar-6, R-grammar-7, R-grammar-8 and R-grammar-9 one after the other in the `citation-grammar.ts` queue; R-verifier-8 after R-grammar-9, because its note map reads the notes R-grammar-8 reads; R-verifier-9 at any time, since it edits `quote-match.ts` alone.
+
+All six hold these:
+
+- **What must not get worse.** A false block costs a writer a backslash and an invented citation costs the paper its honesty, but neither is free. Each task runs a corpus of ordinary prose beside its known-bad corpus and reports both counts at the base and at the head. A sentence that passed at the base and is not a citation still passes, or the task names it as a limit with the escape that works.
+- **Every reason names an escape that works,** with and without Pandoc, and a test types that escape.
+- **One reader.** `draftProblems` (so `write` and `submit`) and `verify` give the same answer for the same text, with and without Pandoc, or the task says where they differ.
+- **Speed.** A 200 KB draft is read in no more than one and a half times the base's time, and no pattern backtracks on a long run of one character.
+
+### R-grammar-6 — Author-year citations typed with extra words, MLA author-page forms and a literal `\cite` (M, Q1 option b)
+
+- **Step 0, the corpus (S):** `tests/fixtures/typed-citation-forms.json` holds the forms of findings 2, 18, 65 and 75, of Q2 (3 and 72) and of Q4 (5, 16, 17, 66 and 71), each with the verdict wanted and the citation style where the style decides, and beside them ordinary prose that must pass (`(Treaty of Versailles, 1919)` with its escape, `(Lyon, 2015)`, `(World War II, 1939–1945)`, `(Chapter 3)` under MLA, `(Table 2)`, dates, sample sizes, section numbers). One test runs every row through `draftProblems` and through the real verify CLI. A row for a later task states today's verdict and names the form, so that the later task changes data.
+- **Step 1, `\cite` and its family** outside code and math, in every style. It goes first, in a commit of its own.
+- **Step 2, the bracket scan** as option b says, and **step 3, MLA author-page** under the `mla` style, and after a closing quotation mark in every style, with the closed list of first words that are not names. The style comes from `.paper/config.toml` through `RawCitationOptions`; R-grammar-7 uses the same plumbing.
+- **Files:** `bin/lib/citation-grammar.ts`, its callers that pass the style (`findRawCitations`, the prose reading, `draftProblems`), `bin/lib/verify/pandoc-reading.ts` where it reads the printed prose with the same patterns, the drafter's prompt only if its rule names forms.
+
+### R-grammar-7 — Numeric markers with a locator, a lead or a list, and superscripts under numeric styles (M, Q2 options b and c)
+
+- **After R-grammar-6** (its corpus and the style plumbing). The bracket forms block under every style. Superscripts (`^3^`, `<sup>4</sup>`, `²`) and `(n)` block under AMA, Vancouver and IEEE only, with the exceptions option c names: exponents and units, an enumeration, an equation number. R-grammar-5's rule for chemistry names holds for the new bracket forms too.
+
+### R-grammar-8 — Typed notes, and lists under more kinds of heading (M, Q4 option a)
+
+- **After R-grammar-6 and R-grammar-7.** Every note definition and inline note is read with the shapes option a names; a heading is read as Pandoc prints it (a leading number, `{-}`, `{.unnumbered}`, `{#id}`, emphasis, a bold label with its colon, the qualifiers); Notes, Endnotes and Primary Sources are maybe-headings, under which an entry needs R-grammar-3's signs. `write`, and verify without Pandoc, refuse what verify with Pandoc blocks today.
+
+### R-grammar-9 — More quotation-mark styles, with Pandoc's reading behind them (M, Q5 option c)
+
+- **After R-grammar-8.** The styles option a names are read (`markOpeningAt`, `markClosesAt`, `QUOTE_MARKS`), and the backstop of option b in `bin/lib/verify/pandoc-reading.ts` covers a span of three or more words between typographic marks that no grammar quotation covers. An apostrophe, a prime, an inch mark, a scare-quoted word and a lone closing mark open nothing.
+
+### R-verifier-8 — A quotation credited through a note, a dash line or a comma introduction (M, Q3 option a, with b's block)
+
+- **After R-grammar-9.** `inlineAttribution` and `blockAttribution` follow a note's label to its definition and check the quotation against that note's first citation; a dash line under a block quotation and an introduction that ends in a comma credit theirs. A quotation that a citation stands beside, where a reader takes it as the source, and that the reader still cannot attribute, blocks as `UNPARSEABLE` and says where to put the citation. A quotation with a note that holds no citation stays unattributed, at any length, and is listed. The verify-level test the question names is the first failing test.
+
+### R-verifier-9 — An ellipsis or a bracket that reverses a claim (M, Q6 option a)
+
+- **`bin/lib/verify/quote-match.ts` alone, and README's list.** The watched words are one list that `elidedNegation`, `bracketFits` and `edgeFits` read; a bracket of no word that holds one is refused; the reason names the word. The OK reason of a quotation found across an ellipsis or a bracket says so. The first failing tests are the question's sentences for findings 23, 24 and 31.
 
 ## Not planned
 
