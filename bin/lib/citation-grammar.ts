@@ -3960,12 +3960,14 @@ const NUMERIC_STYLES: ReadonlySet<string> = new Set(['ama', 'vancouver', 'ieee']
 // The numbers a marker lists: `3`, `1,3`, `2-5`, with a space after a
 // separator, typed or escaped (`1,\ 3`, as a superscript takes one).
 const NUMBER_RUN = String.raw`[1-9]\d{0,2}(?:(?:,|;|–|—|-{1,3})(?:\\?[ \u00a0])?[1-9]\d{0,2}){0,30}`;
-const ONE_NUMBER_RUN = new RegExp(`^${NUMBER_RUN}$`, 'u');
+// AMA's page after a superscript number: `^3(p4)^`, `^3(pp4-6)^`.
+const RAISED_PAGE = String.raw`(?:\(pp?\.?(?:\\?[ \u00a0])?\d{1,5}(?:(?:-{1,3}|–|—)\d{1,5})?\))?`;
+const ONE_NUMBER_RUN = new RegExp(`^${NUMBER_RUN}${RAISED_PAGE}$`, 'u');
 // What may not follow a superscript marker: a letter, where the superscript
 // opens a word (`^14^C`, an isotope; `^3^H`), in a script that spaces its words.
 const NOT_OPENING_A_WORD = String.raw`(?!(?!${UNSPACED_SCRIPT})[\p{L}])`;
 // Pandoc's `^3^` (`^**3**^` prints the same) and the HTML tag.
-const RAISED_NUMBERS = String.raw`(?:\(${NUMBER_RUN}\)|${NUMBER_RUN})`;
+const RAISED_NUMBERS = String.raw`(?:\(${NUMBER_RUN}\)|${NUMBER_RUN}${RAISED_PAGE})`;
 const CARET_MARKER = new RegExp(String.raw`(?<!\^)\^[*_]{0,3}${RAISED_NUMBERS}[*_]{0,3}\^${NOT_OPENING_A_WORD}`, 'gu');
 const TAG_MARKER = new RegExp(String.raw`<[Ss][Uu][Pp](?:\s[^<>]{0,100})?>\s{0,3}[*_]{0,3}${RAISED_NUMBERS}[*_]{0,3}\s{0,3}</[Ss][Uu][Pp]\s{0,3}>${NOT_OPENING_A_WORD}`, 'gu');
 // Superscript digits, joined as a list or a range (`¹,³`, `²⁻⁵`); one that runs
@@ -4020,7 +4022,8 @@ function raisedAsMarker(text: string, start: number, raw: string): boolean {
     .replace(/(?:[ \t]|\r?\n(?![ \t]*\r?\n))+$/, '');
   const last = before.at(-1);
   if (last === undefined) return false;
-  if ('.,;:!?"”’\'»'.includes(last) || NUMBERED_NAME.test(before)) return true;
+  // A dash typed as `--` or `---` prints as one.
+  if ('.,;:!?"”’\'»…—–'.includes(last) || before.endsWith('--') || NUMBERED_NAME.test(before)) return true;
   if (last === ')' || last === ']') {
     const open = opensAt(before);
     if (open === -1) return true;
