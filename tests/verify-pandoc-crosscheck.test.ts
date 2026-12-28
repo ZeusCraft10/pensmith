@@ -58,7 +58,7 @@ const crossRows = (v: VerifiedSection): VerifiedSection['record']['citations'] =
   v.record.citations.filter((c) => c.verdict === 'UNPARSEABLE');
 
 /** Pandoc's prose that is `text` alone: no citation, quotation or inline element in it. */
-const printedAs = (text: string): PrintedProse => ({ text, citationTexts: [], quotations: [], plainQuotations: [], elements: [], tables: [] });
+const printedAs = (text: string): PrintedProse => ({ text, citationTexts: [], quotations: [], plainQuotations: [], elements: [], superscripts: [], tables: [] });
 
 /** The rows Pass 1 gives `md`, with `opts` and no bibliography, for citations typed as text. */
 const rawRows = async (md: string, opts: Pass1Options): Promise<Pass1Result[]> =>
@@ -1099,6 +1099,7 @@ test("Pass 1 reads no typed citation in Pandoc's prose that the draft escapes, q
       quotations: (spans.quotations ?? []).map(at),
       elements: elements.map(at),
       plainQuotations: [],
+      superscripts: [],
       tables: [],
     };
   };

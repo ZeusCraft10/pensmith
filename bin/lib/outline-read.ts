@@ -17,7 +17,7 @@ import { existsSync } from 'node:fs';
 import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomic-write.js';
 import path from 'node:path';
 import { z } from 'zod';
-import { bracketEscape, citationsInFragment, findRawCitations, findUnparseableCitations, isReferenceHeading } from './citation-grammar.js';
+import { citationsInFragment, findRawCitations, findUnparseableCitations, isReferenceHeading, typedEscape, escapeAdvice } from './citation-grammar.js';
 import { insideClaudeCode } from './host.js';
 import { parseOutline, type ParsedOutline, type ParsedOutlineSection } from './outline-parse.js';
 import { paperDir, paperOutlineFile, SLUG_MAX, SLUG_RE } from './paths.js';
@@ -101,14 +101,19 @@ function structureProblems(sections: readonly CheckedSection[]): string[] {
   return problems;
 }
 
-/** Why `text` cannot be a heading: it holds a citation, which no heading's check ever verifies. */
-export function citationIn(text: string): string | null {
+/**
+ * Why `text` cannot be a heading: it holds a citation, which no heading's check
+ * ever verifies. `style` is the paper's citation style, under which a number in
+ * a heading may read as a marker (RawCitationOptions).
+ */
+export function citationIn(text: string, style?: string): string | null {
+  const opts = style === undefined ? {} : { style };
   const cites = citationsInFragment(text);
   if (cites.length > 0) return `holds the citation ${cites[0]!.raw}`;
-  const raw = findRawCitations(text, cites)[0];
+  const raw = findRawCitations(text, cites, opts)[0];
   if (raw) {
-    const escape = escapeThatClears(text);
-    return `reads as a citation (${raw.kind}: ${raw.raw})${escape === null ? '' : `; if it is not a citation, write its bracket as ${escape}`}`;
+    const way = wayToClear(text, opts) ?? (typedEscape(raw) === null ? escapeAdvice(raw) : null);
+    return `reads as a citation (${raw.kind}: ${raw.raw})${way === null ? '' : `; if it is not a citation, ${way}`}`;
   }
   const broken = findUnparseableCitations(text, cites)[0];
   if (broken) return `holds a citation bracket (${broken.raw})`;
@@ -116,20 +121,23 @@ export function citationIn(text: string): string | null {
 }
 
 /**
- * How to write the brackets of `text`, a heading that reads as a typed
- * citation, so that it holds none, or null where no escaped bracket does that.
+ * How to write `text`, a heading that reads as a typed citation, so that it
+ * holds none, in words, or null where no escaped bracket or caret does that.
  */
-function escapeThatClears(text: string): string | null {
+function wayToClear(text: string, opts: { style?: string }): string | null {
   const escapes = new Set<string>();
   let escaped = text;
   // A heading holds few brackets: each round escapes one.
   for (let round = 0; round < 10; round += 1) {
     const cites = citationsInFragment(escaped);
     if (cites.length > 0 || findUnparseableCitations(escaped, cites).length > 0) return null;
-    const row = findRawCitations(escaped, cites)[0];
-    if (row === undefined) return [...escapes].map((e) => `\`${e}\``).join(' or ');
-    const escape = bracketEscape(row.raw);
-    if (escape === null) return null;
+    const row = findRawCitations(escaped, cites, opts)[0];
+    if (row === undefined) {
+      const named = [...escapes].map((e) => `\`${e}\``).join(' or ');
+      return `write its ${escapes.has('\\^') ? 'first caret' : 'bracket'} as ${named}`;
+    }
+    const escape = typedEscape(row);
+    if (escape === null || escape === '`') return null;
     const at = row.start + row.raw.indexOf(escape[1]!);
     escaped = `${escaped.slice(0, at)}\\${escaped.slice(at)}`;
     escapes.add(escape);
@@ -138,9 +146,9 @@ function escapeThatClears(text: string): string | null {
 }
 
 /** Why the paper's title or a section title cannot be a heading. */
-export function headingProblems(title: string, sections: readonly CheckedSection[]): string[] {
+export function headingProblems(title: string, sections: readonly CheckedSection[], style?: string): string[] {
   const problems: string[] = [];
-  const titleProblem = citationIn(title);
+  const titleProblem = citationIn(title, style);
   if (titleProblem) problems.push(`the paper's title "${title}" ${titleProblem}; a title may not hold a citation`);
   for (const s of sections) {
     if (/[|\r\n]/.test(s.title)) problems.push(`section ${s.n} (${s.slug}): the title may not contain "|" or a line break`);
@@ -149,7 +157,7 @@ export function headingProblems(title: string, sections: readonly CheckedSection
       problems.push(`section ${s.n} (${s.slug}): the title "${s.title}" names a reference list; the reference list is written from the library, so the outline needs no References section; drop it`);
       continue;
     }
-    const tp = citationIn(s.title);
+    const tp = citationIn(s.title, style);
     if (tp) problems.push(`section ${s.n} (${s.slug}): the title "${s.title}" ${tp}; a heading is never verified, so it may not hold a citation`);
   }
   return problems;
@@ -161,8 +169,8 @@ export function headingProblems(title: string, sections: readonly CheckedSection
  * way, whether it comes from `pensmith outline`, OUTLINE.json or an
  * OUTLINE.md table.
  */
-export function listProblems(title: string, sections: readonly CheckedSection[]): string[] {
-  return [...structureProblems(sections), ...headingProblems(title, sections)];
+export function listProblems(title: string, sections: readonly CheckedSection[], style?: string): string[] {
+  return [...structureProblems(sections), ...headingProblems(title, sections, style)];
 }
 
 /** Why `sections` assign a source `libraryKeys` does not hold. */

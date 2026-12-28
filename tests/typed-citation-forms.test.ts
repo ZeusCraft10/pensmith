@@ -18,9 +18,10 @@ import { draftProblems } from '../bin/lib/drafter-input.js';
 import { readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
 import { cpuMs } from './lib/cpu-ms.js';
-import { inBothReadings, needsTool, runCli } from './lib/export-fixture.js';
+import { inBothReadings, needsTool, projectWith, runCli } from './lib/export-fixture.js';
 import { mapPool } from './lib/map-pool.js';
 import { asAgent, nextAction } from './lib/next-action.js';
+import { outlineTable } from './lib/outline-fixture.js';
 import { newPaper } from './lib/planned-paper.js';
 import { rawKeys, verifyWritten, VISIBLE_ISLANDS_BIB, writtenSection, type VerifiedSection } from './lib/verify-cli.js';
 import { answer, printed } from './lib/worker-answer.js';
@@ -121,7 +122,7 @@ test('the drafter’s reason names an escape, and typing it clears the row', () 
   assert.ok(ESCAPABLE.length >= 100, String(ESCAPABLE.length));
   for (const r of ESCAPABLE) {
     const reason = typedProblems(r.text, styleOf(r)).join('\n');
-    assert.match(reason, /write its bracket as \\[([]|put it in backticks/, r.text);
+    assert.match(reason, /write its bracket as \\[([]|write its first caret as \\\^|put it in backticks/, r.text);
     const fixed = escaped(r.text, styleOf(r));
     assert.deepEqual(typedProblems(fixed, styleOf(r)), [], fixed);
   }
@@ -247,4 +248,55 @@ test('a long run of one character inside a bracket costs no more than the same t
     }
   }
   assert.deepEqual(slow, []);
+});
+
+// ---- titles under a numeric style ----
+
+/** A paper in `style` whose hand-written outline gives its one section the title `title`. */
+function titled(title: string, style: string): string {
+  const root = projectWith('pensmith-numbered-title-');
+  writeFileSync(join(root, '.paper', 'config.toml'), `[project]\ncitation_style = "${style}"\n`);
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), outlineTable([{ n: 1, slug: 'intro', title }]));
+  return root;
+}
+const outlined = (title: string, style: string): { status: number | null; out: string } => {
+  const r = runCli(['outline', '--yolo'], titled(title, style));
+  return { status: r.status, out: r.stdout + r.stderr };
+};
+
+test('`outline` in a numeric style refuses a title that reads as a marker, with an escape that clears it', () => {
+  const refused = outlined('Phase 2 (1)', 'ieee');
+  assert.equal(refused.status, 2, refused.out);
+  assert.match(refused.out, /"Phase 2 \(1\)" reads as a citation .*write its bracket as `\\\(`/);
+  for (const [title, style] of [['Phase 2 \\(1)', 'ieee'], ['Phase 2 (1)', 'apa'], ['CO² uptake', 'ieee'], ['CO² uptake', 'vancouver']] as const) {
+    const r = outlined(title, style);
+    assert.equal(r.status, 0, `${style} ${title}: ${r.out}`);
+  }
+});
+
+test('`outline` names the way out of a raised number in a title, and it works', () => {
+  const caret = outlined('Early trials^2^', 'ama');
+  assert.equal(caret.status, 2, caret.out);
+  assert.match(caret.out, /write its first caret as `\\\^`/);
+  assert.equal(outlined('Early trials\\^2^', 'ama').status, 0);
+  const raised = outlined('Early trials²', 'ama');
+  assert.equal(raised.status, 2, raised.out);
+  assert.match(raised.out, /write the number as an exponent in a formula/);
+  assert.equal(outlined('Early trials $x^{2}$', 'ama').status, 0);
+});
+
+// ---- the way out of a raised number ----
+
+const RAISED = ['Such islands are rare.²', 'They stay rare.<sup>4</sup>', 'So it is said^3^ here.'];
+const UNRAISED = ['Such islands are rare $x^{2}$.', 'They stay rare $x^{4}$.', 'So it is said\\^3^ here.'];
+
+bothReadings('verify passes a raised number once it is written as its reason says', (env) => {
+  const before = verifyRows(RAISED, 'ieee', env);
+  assert.equal(before.status, 2, before.out);
+  assert.equal(rawKeys(before).length, RAISED.length, before.out);
+  const verification = readFileSync(join(before.root, '.paper', 'sections', '01-intro', 'VERIFICATION.md'), 'utf8');
+  assert.match(verification, /write the number as an exponent in a formula/);
+  assert.match(verification, /write its first caret as \\\^/);
+  const after = verifyRows(UNRAISED, 'ieee', env);
+  assert.deepEqual(rawKeys(after), [], after.out);
 });
