@@ -33,14 +33,16 @@
 // own, to show its user).
 
 import path from 'node:path';
-import { removePath } from '../atomic-write.js';
+import { PaperLinkError, removePath } from '../atomic-write.js';
 import { deepEqual } from '../deep-equal.js';
+import { readSectionDraft } from '../router.js';
 import { checkModelJson } from '../schemas/model-json.js';
 import { sha256 } from '../verify/verification-record.js';
 import { ASK_AGAIN, OUTPUT_WORDS, readAnswerFile, type OutputRead, type SubmitRefusalCode } from './answer-file.js';
 import { repairPrompt } from './brief.js';
 import { roleNamed, type Role } from './roles.js';
 import {
+  answerWritten,
   bindingOf,
   briefFile,
   briefIntact,
@@ -77,6 +79,33 @@ const refused = (code: SubmitRefusalCode, message: string): SubmitOutcome => ({ 
 /** The answer file of the current attempt of `record`, read whole. */
 export function readOutput(paperRoot: string, record: ActionRecord): OutputRead {
   return readAnswerFile(paperRoot, outputFile(paperRoot, record), OUTPUT_WORDS);
+}
+
+/**
+ * What `submit` can do with the open action `record` as its files stand, found
+ * by the reads it makes itself, and with nothing written:
+ *
+ *   none     no answer is written yet (or a worker is still writing it)
+ *   written  an answer is there for it to judge
+ *   stuck    it can only refuse with exit 2 and leave the action open: the
+ *            output is not a file that can be read as an answer, the answer's
+ *            brief was changed or is gone, or a draft has nowhere to be kept
+ */
+export function heldAnswer(paperRoot: string, record: ActionRecord): 'none' | 'written' | 'stuck' {
+  try {
+    // A draft is kept at the section's DRAFT.md: a folder there, or a link out of `.paper/`, is refused by name.
+    if (record.role === 'section-drafter' && record.section !== null) readSectionDraft(paperRoot, record.section.n, record.section.slug);
+    const intact = briefIntact(paperRoot, record);
+    const output = readOutput(paperRoot, record);
+    // A brief that changed before any answer was written is replaced when the work is next issued.
+    if (output.ok) return intact ? 'written' : 'stuck';
+    // `output_missing` is also what a file that cannot be opened reads as.
+    if (output.code === 'output_empty' || (output.code === 'output_missing' && !answerWritten(outputFile(paperRoot, record)))) return 'none';
+    return 'stuck';
+  } catch (e) {
+    if (e instanceof PaperLinkError) return 'stuck';
+    throw e;
+  }
 }
 
 // ---- steps 5 to 8: the answer ----

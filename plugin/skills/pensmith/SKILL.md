@@ -190,7 +190,7 @@ or a section's plan or draft. The worker does it, not you.
    describes for an exit 1: it printed a line of JSON. Ask for the next action,
    which is a stop (after the work of other sections that is still open), and
    tell the user the path in its `report` without reading the file. Exit 2, with one sentence on stderr, means no answer was judged
-   (the agent left no usable file): the same action comes again.
+   (the agent left no usable file): the same action comes again, after any other open work of its wave.
 5. The bound: when `submit` exits 2 twice running for the same action `id`,
    stop and tell the user the sentence it printed. Do not start the agent a
    third time. The same goes for a `run` action whose verb is `submit` that is

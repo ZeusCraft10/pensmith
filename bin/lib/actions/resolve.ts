@@ -37,6 +37,7 @@
 //
 //   an open action whose answer is written     → run submit <id>
 //   an open action with no answer yet          → that action again
+//   one submit could only refuse as it stands  → last, after the rest of its wave
 //   router plan n or write n, whose last
 //     action of that role failed               → stop failed, until --retry
 //   router new, nothing kept, no file          → converse (the assignment)
@@ -115,6 +116,7 @@ import { attentionStop, continueOn, inTerminal, retry, sectionWords, whereAmI, w
 import { assertAnswersCanBeTaken, converseFor, guardRefusesAnswers } from './converse.js';
 import { roleNamed, type Refusal, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
 import { questionFor } from './show.js';
+import { heldAnswer } from './submit.js';
 import {
   allActionRecords,
   answerWritten,
@@ -389,39 +391,55 @@ function actionFailed(paperRoot: string, record: ActionRecord & { role: RoleName
   };
 }
 
+/** The hand-in of the answer written for the open action `record`. */
+function handIn(paperRoot: string, record: ActionRecord & { role: RoleName }): Resolved {
+  const folder = record.section?.folder ?? null;
+  // A draft is kept at the section's DRAFT.md, and `submit` cannot keep it where a folder (or a link out of
+  // `.paper/`) is: that is refused here, by name, as the write of the same section refuses it, not handed out
+  // for the hand-in to fail on again and again.
+  if (record.role === 'section-drafter' && record.section) readSectionDraft(paperRoot, record.section.n, record.section.slug);
+  return afterTable(paperRoot, withoutDecision(run('submit', [record.id], `An answer to the work for a model on ${workWhere(record.section)} is written, and is handed in next.`), folder));
+}
+
+/** The work of the open action `record`, asked again. */
+const askAgain = (paperRoot: string, record: ActionRecord & { role: RoleName }): Resolved =>
+  afterTable(paperRoot, withoutDecision(pendingFrom(record), record.section?.folder ?? null));
+
 /**
  * The open agent action that comes next, as the next step. An answer that is
  * written is handed in first, whichever open action it is for: several can be
  * open at once (parallelWork), and their workers finish in any order. With no
- * answer written it is the same work again, of the action issued first. Null
- * when no action is open.
+ * answer written it is the same work again, of the action issued first.
+ *
+ * An action `submit` could only refuse as it stands (heldAnswer: stuck) would
+ * be given again on every call, and nothing behind it would ever be reached.
+ * So it comes last: after the other open actions, and after the sections of
+ * its wave that are not issued yet. Then it is given as it is, for `submit` or
+ * the step itself to say what is wrong. Null when no action is open.
  */
-function openAction(paperRoot: string): Resolved | null {
+async function openAction(paperRoot: string): Promise<Resolved | null> {
   const records = openActionRecords(paperRoot);
   if (records.length === 0) return null;
   // The outline is read once for all of them, and the records are looked at until a current one has its answer.
   const outline = outlineOnce(paperRoot);
-  let first: ReturnType<typeof current> = null;
-  let answered: ReturnType<typeof current> = null;
+  let waiting: ReturnType<typeof current> = null;
+  const stuck: Array<ActionRecord & { role: RoleName }> = [];
   for (const record of records) {
     const one = current(paperRoot, record, outline);
     if (one === null) continue;
-    first ??= one;
-    if (!answerWritten(outputFile(paperRoot, one))) continue;
-    answered = one;
-    break;
+    const held = heldAnswer(paperRoot, one);
+    if (held === 'written') return handIn(paperRoot, one);
+    if (held === 'stuck') stuck.push(one);
+    else waiting ??= one;
   }
-  const open = answered ?? first;
-  if (open === null) return null;
-  const folder = open.section?.folder ?? null;
-  if (answered !== null) {
-    // A draft is kept at the section's DRAFT.md, and `submit` cannot keep it where a folder (or a link out of
-    // `.paper/`) is: that is refused here, by name, as the write of the same section refuses it, not handed out
-    // for the hand-in to fail on again and again.
-    if (open.role === 'section-drafter' && open.section) readSectionDraft(paperRoot, open.section.n, open.section.slug);
-    return afterTable(paperRoot, withoutDecision(run('submit', [open.id], `An answer to the work for a model on ${workWhere(open.section)} is written, and is handed in next.`), folder));
+  if (waiting !== null) return askAgain(paperRoot, waiting);
+  for (const one of stuck) {
+    const [unissued] = await parallelWork(paperRoot, pendingFrom(one));
+    if (unissued !== undefined) return afterTable(paperRoot, withoutDecision(unissued, unissued.section?.folder ?? null));
   }
-  return afterTable(paperRoot, withoutDecision(pendingFrom(open), folder));
+  const answered = stuck.find((one) => answerWritten(outputFile(paperRoot, one)));
+  if (answered !== undefined) return handIn(paperRoot, answered);
+  return stuck[0] === undefined ? null : askAgain(paperRoot, stuck[0]);
 }
 
 /**
@@ -883,7 +901,7 @@ export async function resolveAction(paperRoot: string, opts: ResolveActionOption
   if (opts.request) return checkedWork(paperRoot, await targeted(paperRoot, opts.request, opts));
   const waiting = waitingDecision(paperRoot, opts.yolo === true);
   if (waiting !== null) return waiting;
-  const open = openAction(paperRoot);
+  const open = await openAction(paperRoot);
   if (open !== null) return checkedWork(paperRoot, open);
   const decision = await routerDecision(paperRoot, opts);
   return checkedWork(paperRoot, (PAST_OUTLINE.has(decision.verb) ? unapprovedTable(paperRoot) : null) ?? actionFor(paperRoot, decision));
@@ -933,7 +951,8 @@ const PARALLEL_VERB: Partial<Record<RoleName, 'plan' | 'write'>> = {
  * A section is left out when a section it depends on is not through
  * verification, when its next step is another one, when its last such action
  * failed, when it has an open action of another kind (issuing over it would
- * close that one), or when the work would be refused. With waves that cannot
+ * close that one) or one that cannot take an answer as it stands, or when the
+ * work would be refused. With waves that cannot
  * be told (a cycle, or a `wave:` number the dependencies rule out) none is
  * listed.
  */
@@ -971,7 +990,9 @@ export async function parallelWork(paperRoot: string, work: PendingAgent): Promi
     if (r.corrupt || needsRealPlan(r) || sectionVerb(r.status, sectionHasAuthorDraft(paperRoot, s.n, s.slug, r.status)) !== verb) return null;
     const section = { n: s.n, slug: s.slug, folder: sectionFolderName(s.n, s.slug, paperRoot) };
     if (failedWork(paperRoot, work.role, section.folder) !== null || !s.depends_on.every(through)) return null;
-    if (open.some((o) => o.section?.folder === section.folder && (o.role !== work.role || o.force || o.no_counter === true))) return null;
+    // Nor is a worker started for one whose open action cannot take an answer as it stands.
+    const bars = (o: ActionRecord): boolean => o.role !== work.role || o.force || o.no_counter === true || heldAnswer(paperRoot, o) === 'stuck';
+    if (open.some((o) => o.section?.folder === section.folder && bars(o))) return null;
     const peer = pendingAgent(work.role, section, false);
     return (await checkedWork(paperRoot, withoutDecision(peer, section.folder))).action.type === 'pending_agent' ? peer : null;
   };

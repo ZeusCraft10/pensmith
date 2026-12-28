@@ -13,7 +13,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { actionRecordFile } from '../bin/lib/paths.js';
@@ -314,6 +314,90 @@ test('a refused answer or a failed section hides none of the other sections\' op
   }
   const stop = nextEnvelope(root);
   assert.deepEqual([stop.action.type, stop.action.type === 'stop' && stop.action.code, stop.parallel], ['stop', 'action_failed', []]);
+});
+
+// ---- an answer that cannot be taken ----
+
+/** Three drafts are open, section 2's answer is written and `spoil` then makes it one `submit` can only refuse. */
+async function secondSpoiled(spoil: (root: string, second: AgentAction) => void): Promise<{ root: string; second: AgentAction }> {
+  const root = await threePlanned();
+  const second = handedOut(nextEnvelope(root))[1]!;
+  answer(second, draftOf(2));
+  spoil(root, second);
+  return { root, second };
+}
+
+const recordStatus = (root: string, n: number, id: string): unknown =>
+  (JSON.parse(readFileSync(actionRecordFile(id, folder(n), root), 'utf8')) as { status: unknown }).status;
+
+/** Sections 1 and 3 are handed out beside each other and accepted, with section 2's action left as it is. */
+function othersGoOn(root: string, second: AgentAction): void {
+  const others = handedOut(nextEnvelope(root));
+  assert.deepEqual(sectionsOf(others), [1, 3], 'the answer that cannot be taken is neither first nor listed');
+  for (const a of others) {
+    answer(a, draftOf(a.section!.n));
+    assert.equal(submit(root, a.id)['accepted'], true);
+  }
+  assert.equal(recordStatus(root, 2, second.id), 'open');
+}
+
+/** Then section 2's hand-in comes, and is refused as it is. */
+function refusedAtTheEnd(root: string, second: AgentAction, why: RegExp): void {
+  const last = nextEnvelope(root);
+  assert.deepEqual([last.action.type === 'run' && last.action.args, last.parallel], [[second.id], []]);
+  const r = cli(root, ['submit', second.id]);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, why);
+  assert.equal(recordStatus(root, 2, second.id), 'open');
+}
+
+test('an answer over the size cap comes after the rest of the wave', async () => {
+  const { root, second } = await secondSpoiled((_, a) => writeFileSync(a.output, 'x'.repeat(2 * 1024 * 1024 + 1)));
+  othersGoOn(root, second);
+  refusedAtTheEnd(root, second, /larger than 2 MiB/);
+});
+
+test('an answer whose brief was changed after the issue comes after the rest of the wave', async () => {
+  const { root, second } = await secondSpoiled((_, a) => appendFileSync(a.brief, 'changed\n'));
+  othersGoOn(root, second);
+  assert.equal(existsSync(second.output), true, 'the answer is left where it is');
+  refusedAtTheEnd(root, second, /brief of this action was changed/);
+});
+
+test('a folder where a section\'s draft belongs stops only that section, and only once the others are done', async () => {
+  const { root, second } = await secondSpoiled((at) => mkdirSync(draftFile(at, 2)));
+  othersGoOn(root, second);
+  const last = cli(root, ['next', '--json']);
+  assert.equal(last.status, 2, last.stdout + last.stderr);
+  assert.match(last.stderr, /DRAFT\.md: it is a folder/);
+});
+
+test('with no answer written, work whose answer could not be taken is not handed to a worker while the others are open', async () => {
+  // A folder where section 1's draft belongs, and one where section 2's answer belongs.
+  const root = await threePlanned();
+  const [, second] = handedOut(nextEnvelope(root));
+  mkdirSync(draftFile(root, 1));
+  assert.deepEqual(sectionsOf(handedOut(nextEnvelope(root))), [2, 3]);
+  mkdirSync(second!.output);
+  assert.deepEqual(sectionsOf(handedOut(nextEnvelope(root))), [3]);
+});
+
+test('sections of the wave not issued yet are handed out before an answer that cannot be taken', async () => {
+  const slugs = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+  const root = await paperIn(emptyFolder(), slugs.map((slug) => ({ slug, title: `Part ${slug}`, keys: ['numpy-braced'] })), ['numpy-braced']);
+  const issued = handedOut(nextEnvelope(root));
+  const work = { draft: 'One [@numpy-braced].\n', gaps: [] };
+  for (const a of issued) answer(a, work);
+  writeFileSync(issued[1]!.output, 'x'.repeat(2 * 1024 * 1024 + 1));
+  for (const a of issued.filter((_, i) => i !== 1)) assert.equal(submit(root, a.id)['accepted'], true);
+  const rest = handedOut(nextEnvelope(root));
+  assert.deepEqual(sectionsOf(rest), [6, 7]);
+  for (const a of rest) {
+    answer(a, work);
+    assert.equal(submit(root, a.id)['accepted'], true);
+  }
+  const last = nextEnvelope(root);
+  assert.deepEqual(last.action.type === 'run' && last.action.args, [issued[1]!.id]);
 });
 
 // ---- what closes an open action ----
