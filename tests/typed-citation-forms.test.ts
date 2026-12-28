@@ -223,3 +223,21 @@ test('a long draft full of brackets, and long runs of one character, are read in
     assert.ok(ms < 6000, `${draft.slice(0, 20)}: ${ms}ms`);
   }
 });
+
+// The same text cut into brackets of 490 and of 4,900 characters: a pattern
+// that rescans a run from every place in it costs ten times as much on the long
+// ones, whatever the machine's load does to both.
+test('a long run of one character inside a bracket costs no more than the same text in short brackets', () => {
+  const read = (draft: string): number =>
+    Math.min(...[0, 1, 2].map(() => cpuMs(() => findRawCitations(draft, undefined, { style: 'mla' }))));
+  const slow: string[] = [];
+  for (const unit of ['*', '_', '*_', ' ', '-', '–', '.', ',', ';', '(', '[', '’', '&', '1', 'A', 'a', 'é']) {
+    for (const bracket of [(run: string) => `(${run}2019 A)`, (run: string) => `“x” (${run}A)`, (run: string) => `[A${run}]`]) {
+      const draft = (length: number, count: number): string => Array(count).fill(bracket(unit.repeat(length / unit.length))).join('\n\n');
+      const short = read(draft(490, 200));
+      const long = read(draft(4900, 20));
+      if (long > 2.5 * short + 40) slow.push(`${JSON.stringify(unit)} ${bracket('')}: ${short.toFixed(0)} then ${long.toFixed(0)} ms`);
+    }
+  }
+  assert.deepEqual(slow, []);
+});

@@ -4155,9 +4155,12 @@ function typedPart(part: string, pages: boolean): 'author-year' | 'author-page' 
   return !NO_AUTHOR.test(names) && patterns.authorPage.test(names) ? 'author-page' : null;
 }
 
+// `et al.` in emphasis. The marks are bounded: an unbounded run of them before
+// `et` is read again from every place in it.
+const EMPHASISED_ET_AL = /(?<![\p{L}\p{N}])[*_]{0,3}et(\s+)al[*_]{0,3}(\.?)[*_]{0,3}/gu;
+
 /** `part` as the reader of a part takes it: `et al.` with no emphasis, each run of white space one space. */
-const plainPart = (part: string): string =>
-  part.replace(/(?<![\p{L}\p{N}])[*_]*et(\s+)al[*_]*(\.?)[*_]*/gu, 'et al$2').replace(/\s+/g, ' ');
+const plainPart = (part: string): string => part.replace(EMPHASISED_ET_AL, 'et al$2').replace(/\s+/g, ' ');
 
 // Words in emphasis inside a bracket. Pandoc prints them bare, so a name or a
 // locator set so is read as it prints; where one run of emphasis holds every
