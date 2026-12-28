@@ -31,6 +31,7 @@ import {
   findUnparseableCitations,
   lineAt,
   linkDestinations,
+  NOT_A_NOTE_REFERENCE,
   NOT_A_REFERENCE_LIST,
 } from './citation-grammar.js';
 import { findMetadataBlocks } from './metadata-block.js';
@@ -270,7 +271,9 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[], st
   }
   const raw = findRawCitations(d.draft, cites, { ...(style === undefined ? {} : { style }) });
   for (const r of raw) {
-    problems.push(r.kind === 'reference'
+    problems.push(r.note
+      ? `it types a reference list entry in a note, "${r.raw.slice(0, QUOTED)}"; cite the work as [@citekey] (a note may hold [@citekey, p. 45]); ${NOT_A_NOTE_REFERENCE}`
+      : r.kind === 'reference'
       ? `it types a reference list, "${r.raw.slice(0, QUOTED)}"; leave it out (the reference list is written from the sources) and cite each source as [@citekey] where it supports a claim; ${NOT_A_REFERENCE_LIST}`
       : `it writes a citation as text, "${r.raw.slice(0, QUOTED)}"; cite a source as [@citekey], or leave the claim out and list it in gaps${notACitation(r)}`);
   }

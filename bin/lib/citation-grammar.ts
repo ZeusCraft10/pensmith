@@ -3345,6 +3345,8 @@ export interface RawCitation {
   raised?: true;
   /** A LaTeX command in a formula Pandoc prints as typed, where backticks break the formula. */
   inFormula?: true;
+  /** A reference typed in a note, or under a heading that holds notes (noteEntries). */
+  note?: true;
   /**
    * On the row of the heading of a list of sources that may name something
    * else (`Sources`), which is read for the entries after it: where the
@@ -3435,6 +3437,10 @@ export function bareEscape(row: Pick<RawCitation, 'kind' | 'namesWork'>): string
  */
 export const NOT_A_REFERENCE_LIST =
   'if it is not a reference list, write a backslash before its opening bracket, `\\(`, or before the full stop after the first words of the item, `Group A\\.`';
+
+/** How to write an ordinary note or line that has the shape of a reference: each escape makes the reader pass it over. */
+export const NOT_A_NOTE_REFERENCE =
+  'if it is not a reference, write a backslash before the bracket that holds its year, `\\(`, or before the comma or full stop after its first words, `Smith\\,`';
 
 // The months, and their abbreviations before a full stop.
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -3851,12 +3857,32 @@ const REFERENCE_HEADING_NAMES = [
 // archival "Sources", a bibliometric paper's "Citations", and the German
 // "Literatur" and "Quellen" and the Dutch "Literatuur" and "Bronnen"
 // (literature, sources). Each heads a reference list only when entries follow it.
-const MAYBE_REFERENCE_HEADING_NAMES = ['sources', 'citations', 'literatur', 'quellen', 'literatuur', 'bronnen'].join('|');
+const SOURCE_HEADING_NAMES = ['sources', 'citations', 'literatur', 'quellen', 'literatuur', 'bronnen'].join('|');
+// And headings that hold notes or a paper's primary sources as often as a list
+// of works: what stands under one is an entry only when it is shaped like a
+// reference with the signs of one (noteEntries).
+const NOTES_HEADING_NAMES = ['notes', 'endnotes', 'end notes', 'primary sources'].join('|');
+const MAYBE_REFERENCE_HEADING_NAMES = `${SOURCE_HEADING_NAMES}|${NOTES_HEADING_NAMES}`;
+// A section's number before the name (`6.`, `2.1`, `VI.`), and what Pandoc
+// does not print after it (`{-}`, `{.unnumbered}`, `{#refs}`).
+const HEADING_NUMBER = String.raw`(?:\d{1,3}(?:\.\d{1,3}){0,3}\.?|[ivxl]{1,6}\.)[ \t]+`;
+const HEADING_ATTRIBUTES = String.raw`(?:[ \t]*\{[^{}\n]{0,80}\})?`;
+const EMPHASIS_MARK = String.raw`(?:\*\*|__|\*|_)`;
+/**
+ * A line that is a heading named one of `names`, as Pandoc prints it: after
+ * `#` marks, in bold or emphasis, with a number (only there: a bare `3.
+ * References` opens a list item), a colon, or the words that qualify a list
+ * (Key, Selected, List of, and Further Reading, the style it follows).
+ */
 const headingLine = (names: string): string =>
-  String.raw`^ {0,3}(?:#{1,6}[ \t]+)?(?:\*\*|__)?(?:${names})(?:\*\*|__)?:?(?:[ \t]+#+)?[ \t]*$`;
+  String.raw`^ {0,3}(?:#{1,6}[ \t]+${EMPHASIS_MARK}?(?:${HEADING_NUMBER})?${EMPHASIS_MARK}?|\*\*|__|[*_])?`
+  + String.raw`(?:(?:key|selected|list[ \t]+of)[ \t]+)?(?:${names})(?:[ \t]+and[ \t]+further[ \t]+reading)?`
+  + String.raw`(?:[ \t]+\((?:APA|MLA|Chicago|IEEE|AMA|Vancouver|Harvard)[^()\n]{0,20}\))?`
+  + String.raw`:?${EMPHASIS_MARK}?:?${HEADING_ATTRIBUTES}(?:[ \t]+#+)?${HEADING_ATTRIBUTES}[ \t]*$`;
 const REFERENCE_HEADING = new RegExp(headingLine(`${REFERENCE_HEADING_NAMES}|${MAYBE_REFERENCE_HEADING_NAMES}`), 'gimu');
 const REFERENCE_HEADING_ONLY = new RegExp(headingLine(REFERENCE_HEADING_NAMES), 'iu');
 const MAYBE_REFERENCE_HEADING = new RegExp(headingLine(MAYBE_REFERENCE_HEADING_NAMES), 'iu');
+const NOTES_HEADING = new RegExp(headingLine(NOTES_HEADING_NAMES), 'iu');
 // An entry in one, in the forms that are never prose:
 //  - APA or Harvard authors with initials before the year: `Ghost, G., & Phantom, P. (2021)`;
 // Initials; `more` bounds how many follow the first.
@@ -3907,6 +3933,100 @@ const AUTHOR_DATE_BODY = String.raw`${NAMES_FIRST}\.?(?<=\.)[ \t]+\(?(?:1[5-9]\d
 //  - a note-style entry, the names, then a title in emphasis or quotes, then
 //    a year (`Gerald Ghost, *Phantom Title* (Phantom Press, 2021).`).
 const NOTE_BODY = String.raw`${NAMES_FIRST},[ \t]+(?:[*_]{1,2}|["“])[^\n]*?(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])`;
+// ---- A reference typed in a note ----
+//
+// A footnote or an inline note that types a reference (`Gary Ghost, *Title*
+// (Press, 2021), 45.`) prints beside the real citations. A note also holds
+// ordinary remarks, so a shape counts only with the signs of an entry.
+
+// The names before a note's title: given first, one, a list or `et al.`, or as
+// an entry leads with them.
+const NOTE_NAMES = String.raw`(?:${ENTRY_AUTHORS}|${GIVEN_FIRST}(?:,[ \t]+${GIVEN_FIRST})*(?:,?[ \t]+(?:and|&)[ \t]+${GIVEN_FIRST})?(?:,?[ \t]+et[ \t]+al\.)?|${SURNAME_ANY}[ \t]+et[ \t]+al\.)`;
+// A title in emphasis or in quotation marks.
+const NOTE_TITLE = String.raw`(?:\*{1,2}[^*\n]{2,300}\*{1,2}|_{1,2}[^_\n]{2,300}_{1,2}|["“][^"“”\n]{2,300}["”])`;
+const NOTE_REFERENCE = new RegExp(String.raw`^${NOTE_NAMES},[ \t]+${NOTE_TITLE}`, 'u');
+const NOTE_YEAR = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])/u;
+// The words in small letters that the imprint between a title and its year holds.
+const IMPRINT_WORDS: ReadonlySet<string> = new Set(
+  'a an and by de der die das du e ed eds edn for in la le n no of on p pp press rd rev repr st nd th the to trans und van vol von y'.split(' '),
+);
+const TITLES_IN_TAIL = new RegExp(NOTE_TITLE, 'gu');
+// What stands right before an entry's year: a bracket, a comma, a colon, a
+// semicolon or a month.
+const BEFORE_AN_ENTRY_YEAR = new RegExp(String.raw`(?:[(,:;]|(?:${MONTHS.join('|')})(?:[ \t]+\d{1,2},?)?)[ \t]*$`);
+const NOTE_ENTRY = new RegExp(String.raw`^(?<authors>${ENTRY_AUTHORS})(?<rest>${ENTRY_TAIL})`, 'u');
+const NOTE_AUTHOR_DATE = new RegExp(String.raw`^${AUTHOR_DATE_BODY}`, 'u');
+// Chicago's journal tail: `3, no. 2 (2021): 1–10`.
+const JOURNAL_TAIL = /(?<![\p{L}\p{N}.])\d{1,4},[ \t]+no\.[ \t]*\d{1,4}(?:[ \t]*[-–][ \t]*\d{1,4})?[ \t]*\((?:\p{Lu}[\p{L}.]{2,10}[ \t]+(?:\d{1,2},?[ \t]+)?)?(?:1[5-9]|20)\d\d\)(?::[ \t]*\d{1,5}(?:[ \t]*[-–—]{1,2}[ \t]*\d{1,5})?)?/u;
+// Where a note's next work may start: after a semicolon, or a word that
+// sends the reader to one.
+const NEXT_WORK = /;[ \t]+|(?<![\p{L}])(?:see(?:[ \t]+also)?|cf\.|compare|quoted[ \t]+in|cited[ \t]+in)[ \t]+/giu;
+// What may lead a work where it starts.
+const WORK_LEAD = /^(?:(?:see(?:[ \t]+also)?|cf\.|compare|also|and|but|e\.g\.),?[ \t]+){0,3}/iu;
+// An escaped bracket in an entry says it is none.
+const ESCAPED_BRACKET = /\\[([]/;
+// How much of a note is read from each place a work may start, and how many
+// such places: a long note is read in time that grows with its length.
+const ENTRY_REACH = 600;
+const WORKS_PER_NOTE = 100;
+
+/** Whether the text after a note's title, `tail`, reads as an imprint with the year of an entry. */
+function imprintWithYear(tail: string): number {
+  const year = NOTE_YEAR.exec(tail.slice(0, 200));
+  if (year === null) return -1;
+  const before = tail.slice(0, year.index);
+  if (!BEFORE_AN_ENTRY_YEAR.test(before)) return -1;
+  const words = before.replace(TITLES_IN_TAIL, ' ').match(/(?<![\p{L}\p{N}])\p{Ll}[\p{L}]*/gu) ?? [];
+  return words.every((w) => IMPRINT_WORDS.has(w)) ? year.index + year[0].length : -1;
+}
+
+/** Where the reference that `work` opens with ends, or -1 where it opens with none. */
+function referenceEnd(work: string, authorUnit: RegExp): number {
+  const note = NOTE_REFERENCE.exec(work);
+  if (note) {
+    const year = imprintWithYear(work.slice(note[0].length));
+    if (year >= 0) return note[0].length + year;
+  }
+  const entry = NOTE_ENTRY.exec(work);
+  if (entry && isReferenceItem(authorUnit, entry.groups!['authors']!, entry.groups!['rest']!)) return entry[0].length;
+  const dated = NOTE_AUTHOR_DATE.exec(work);
+  // `New York. 1920.` is two sentences: names need a comma or an initial, or a title after the year.
+  if (dated && (/,|\p{Lu}\./u.test(dated[0]) || /^[ \t]*[*_"“]/u.test(work.slice(dated[0].length)))) return dated[0].length;
+  return -1;
+}
+
+/**
+ * The references typed in `note`, one paragraph of a note or of an entry under
+ * a heading that holds notes, as spans of it: at its start and after each
+ * place a next work may start, and each journal's tail.
+ */
+function noteEntries(note: string, authorUnit: RegExp): Range[] {
+  const starts = [0];
+  for (const m of note.matchAll(NEXT_WORK)) {
+    if (starts.push(m.index + m[0].length) >= WORKS_PER_NOTE) break;
+  }
+  const out: Range[] = [];
+  let read = 0;
+  for (let from of starts) {
+    from += /^[ \t]*/.exec(note.slice(from, from + 40))![0].length;
+    from += WORK_LEAD.exec(note.slice(from, from + 60))![0].length;
+    if (from < read) continue;
+    const work = note.slice(from, from + ENTRY_REACH);
+    const end = referenceEnd(work, authorUnit);
+    if (end < 0) continue;
+    // The rest of its sentence: the pages, the closing bracket.
+    const rest = /^[^;]{0,80}?(?:\.(?=\s|$)|(?=;)|$)/u.exec(work.slice(end))?.[0].length ?? 0;
+    read = from + end + rest;
+    if (!ESCAPED_BRACKET.test(note.slice(from, read))) out.push([from, read]);
+  }
+  const tail = JOURNAL_TAIL.exec(note);
+  if (tail && !out.some(([a, b]) => tail.index < b && tail.index + tail[0].length > a)) {
+    const to = tail.index + tail[0].length;
+    if (!ESCAPED_BRACKET.test(note.slice(0, to))) out.push([0, to]);
+  }
+  return out;
+}
+
 // Under a reference list's heading, a list item or a line with a year is an
 // entry; under one that may name something else, a list item or a line
 // shaped like an entry (`Smith, John. Ghost Title. Phantom Press, 2020.`),
@@ -5191,7 +5311,7 @@ function sentenceOpensAt(md: string, at: number): Opening {
 
 /** Whether `text`, one line, is the heading of a reference list (`References`, `## Bibliography`, `Works Cited`). */
 export function isReferenceHeading(text: string): boolean {
-  return REFERENCE_HEADING_ONLY.test(text.trim());
+  return REFERENCE_HEADING_ONLY.test(`# ${text.trim().replace(/^#{1,6}[ \t]+/, '')}`);
 }
 
 /**
@@ -5366,6 +5486,10 @@ export interface PrintedProse {
    * its number: the text no longer shows that an enumeration began there.
    */
   numberedItems: Array<[number, number]>;
+  /** The spans of the text of each note, in order: a reference typed in one is read in it. */
+  notes: Array<[number, number]>;
+  /** The spans Pandoc prints in italics or bold, whose marks the text does not hold. */
+  emphases: Array<[number, number]>;
 }
 
 /** What stands in PrintedProse's text where Pandoc prints something that is not prose: the object replacement character. */
@@ -5393,6 +5517,14 @@ interface TypedReading {
    * where a list item's `(1)` stood, which a mark of the same length names.
    */
   enumerationText: string;
+  /** The spans of `text` that are the text of a note, in order. */
+  notes: ReadonlyArray<readonly [number, number]>;
+  /**
+   * The text from `start` to `end` with the marks of its emphasis, which
+   * Pandoc's printed prose drops, and where each of its characters stands in
+   * `text`.
+   */
+  marked(start: number, end: number): { text: string; at(i: number): number };
   /** The spans of `text` a superscript of Pandoc's holds (PrintedProse's `superscripts`); none in a draft, whose own marks are read. */
   superscripts: ReadonlyArray<readonly [number, number]>;
   /** Whether a numeric marker at `i` stands in a quotation, where it is the source's own and is passed over. */
@@ -5437,7 +5569,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     kind: RawCitationKind,
     start: number,
     raw: string,
-    opts: { mathlike?: boolean; whole?: boolean; scopeEnd?: number; bare?: boolean; namesWork?: boolean; raised?: boolean } = {},
+    opts: { mathlike?: boolean; whole?: boolean; scopeEnd?: number; bare?: boolean; namesWork?: boolean; raised?: boolean; note?: boolean } = {},
   ): void => {
     const end = start + raw.length;
     if (raw.length === 0 || overlaps(start, end) || (opts.mathlike && r.inFormula(start))) return;
@@ -5457,9 +5589,26 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       ...(opts.bare ? { bare: true as const } : {}),
       ...(opts.namesWork ? { namesWork: true as const } : {}),
       ...(opts.raised ? { raised: true as const } : {}),
+      ...(opts.note ? { note: true as const } : {}),
       ...(kind === 'latex' && r.numericInMath(start) ? { inFormula: true as const } : {}),
     });
     taken.splice(firstEndingAfter(taken, start), 0, [start, end]);
+  };
+  // The references typed in the text from `start` to `end`, a note's or an
+  // entry's under a heading that holds notes, paragraph by paragraph.
+  const typedInNote = (start: number, end: number): Range[] => {
+    const marked = r.marked(start, end);
+    const out: Range[] = [];
+    let from = 0;
+    // A block quote's marks and the line breaks of a paragraph are spaces.
+    const quoted = marked.text.replace(/(?<=^|\n)(?:[ \t]*>)+/g, (marks) => ' '.repeat(marks.length));
+    for (const paragraph of quoted.split(/(\n[ \t\r]*\n)/)) {
+      for (const [a, b] of noteEntries(paragraph.replace(/[\r\n]/g, ' '), patterns.authorUnit)) {
+        out.push([marked.at(from + a), marked.at(from + b - 1) + 1]);
+      }
+      from += paragraph.length;
+    }
+    return out;
   };
   const numbered = r.style !== undefined && NUMERIC_STYLES.has(r.style);
   for (const p of patterns.raw) {
@@ -5480,7 +5629,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   // was reported with the patterns above.
   const headings = [...text.matchAll(REFERENCE_HEADING)]
     .filter((m) => r.mayHead(m.index) && opensBlock(text, m.index, m[0]))
-    .map((m) => ({ start: m.index, raw: m[0].trimEnd(), sure: !MAYBE_REFERENCE_HEADING.test(m[0]) }));
+    .map((m) => ({ start: m.index, raw: m[0].trimEnd(), sure: !MAYBE_REFERENCE_HEADING.test(m[0]), notes: NOTES_HEADING.test(m[0]) }));
   for (const [hi, h] of headings.entries()) {
     const from = h.start + h.raw.length;
     // Up to the next heading, or the next reference list's heading, whose
@@ -5511,8 +5660,15 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       const at = from + line.start + line.text.indexOf(trimmed);
       const item = LIST_ITEM_LINE.exec(trimmed);
       const body = item ? trimmed.slice(item[0].length) : trimmed;
-      const shaped = (): boolean =>
-        patterns.entryLine.test(body) || out.some((o) => o.kind === 'reference' && o.start >= at && o.start < from + line.end);
+      const flagged = (): boolean => out.some((o) => o.kind === 'reference' && o.start >= at && o.start < from + line.end);
+      // Pandoc's text holds no mark of the emphasis a note-style entry's title is in.
+      const bodyAt = at + trimmed.length - body.length;
+      const shaped = (): boolean => patterns.entryLine.test(r.marked(bodyAt, at + trimmed.length).text) || flagged();
+      // Under a heading that holds notes, only what has the signs of an entry is one.
+      if (h.notes) {
+        for (const [a, b] of typedInNote(bodyAt, at + trimmed.length)) add('reference', a, text.slice(a, b), { whole: true, note: true });
+        continue;
+      }
       // Under a heading that surely heads a reference list every list item
       // and every line with a year is an entry. Under one that may name
       // something else, a list item is one only when it is shaped like one
@@ -5541,6 +5697,9 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     if (!isReferenceItem(patterns.authorUnit, m.groups!['authors']!, m.groups!['rest']!)) continue;
     add('reference', m.index + m[0].indexOf(entry), entry, { whole: true });
   }
+  for (const [start, end] of r.notes) {
+    for (const [a, b] of typedInNote(start, end)) add('reference', a, text.slice(a, b), { whole: true, note: true });
+  }
   for (const [a, b] of numbered ? r.superscripts : []) {
     const inner = text.slice(a, b).replaceAll(OBJECT_MARK, '').trim();
     if (!ONE_NUMBER_RUN.test(inner) || OPENS_A_WORD_IN_PROSE.test(text.slice(b, b + 4)) || !raisedAsMarker(text, a, inner)) continue;
@@ -5566,6 +5725,26 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     }
   }
   return out.sort((a, b) => a.start - b.start);
+}
+
+/** A span of a draft, which holds its own marks. */
+const asTyped = (text: string, start: number, end: number): ReturnType<TypedReading['marked']> =>
+  ({ text: text.slice(start, end), at: (i) => start + i });
+
+/** The span of Pandoc's prose from `start` to `end`, with a `*` at each of `marks`, where an emphasis of it starts or ends. */
+function markedText(text: string, marks: readonly number[], start: number, end: number): ReturnType<TypedReading['marked']> {
+  let out = '';
+  let from = start;
+  // Where each `*` stands in the marked text.
+  const added: number[] = [];
+  for (let k = upperBound(marks, start - 1); k < marks.length && marks[k]! <= end; k += 1) {
+    out += text.slice(from, marks[k]);
+    from = marks[k]!;
+    added.push(out.length);
+    out += '*';
+  }
+  out += text.slice(from, end);
+  return { text: out, at: (i) => start + i - upperBound(added, i - 1) };
 }
 
 /**
@@ -5607,9 +5786,12 @@ export function rawCitationsInProse(
   for (const [at, n] of prose.numberedItems) {
     enumerationText = `${enumerationText.slice(0, at)}${ITEM_NUMBER_MARK}${String.fromCharCode(n)}${enumerationText.slice(at + 2)}`;
   }
+  const marks = prose.emphases.flatMap(([a, b]) => [a, b]).sort((a, b) => a - b);
   return readTypedCitations(text, {
     taken: [],
     enumerationText,
+    notes: prose.notes,
+    marked: (start, end) => markedText(text, marks, start, end),
     superscripts: prose.superscripts,
     inFormula: () => false,
     numericInMath: () => false,
@@ -5663,6 +5845,8 @@ export function rawCitationsInTypedMath(tex: string): RawCitation[] {
   return readTypedCitations(tex, {
     taken: [],
     enumerationText: tex,
+    notes: [],
+    marked: (start, end) => asTyped(tex, start, end),
     superscripts: [],
     inFormula: () => false,
     numericInMath: () => true,
@@ -5952,6 +6136,8 @@ export function findRawCitations(
   const typedRows = readTypedCitations(md, {
     taken,
     enumerationText: md,
+    notes: noteBodies(md).map((n): Range => [n.start, n.end]),
+    marked: (start, end) => asTyped(md, start, end),
     superscripts: [],
     inFormula,
     numericInMath: (i) => inSorted(math, i),

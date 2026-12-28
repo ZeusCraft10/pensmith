@@ -160,7 +160,7 @@ const INLINE_ELEMENTS = new Set(['Emph', 'Strong', 'Strikeout', 'Superscript', '
  * is given too (`inPlain`).
  */
 function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]; inPlain: Set<unknown> } {
-  const prose: PrintedProse = { text: '', citationTexts: [], quotations: [], plainQuotations: [], elements: [], superscripts: [], tables: [], numberedItems: [] };
+  const prose: PrintedProse = { text: '', citationTexts: [], quotations: [], plainQuotations: [], elements: [], superscripts: [], tables: [], numberedItems: [], notes: [], emphases: [] };
   // Where each quoted span's node starts and ends, its marks and any note in it included.
   const quotedSpans = new Map<unknown, readonly [number, number]>();
   // The marker of the list item whose first block is still to come, and its
@@ -232,7 +232,9 @@ function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]
     } else if (t === 'Note') {
       const start = prose.text.length;
       prose.text += ` ${OBJECT_MARK}`;
+      const body = prose.text.length;
       outOfQuotations(() => block(() => put(n.c)));
+      prose.notes.push([body, prose.text.length]);
       prose.text += OBJECT_MARK;
       notes.set(start, prose.text.length);
     } else if (INLINE_ELEMENTS.has(t)) {
@@ -241,6 +243,7 @@ function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]
       put(t === 'Link' || t === 'Image' ? c[1] : n.c);
       prose.elements.push([start, prose.text.length]);
       if (t === 'Superscript') prose.superscripts.push([start, prose.text.length]);
+      if (t === 'Emph' || t === 'Strong') prose.emphases.push([start, prose.text.length]);
     } else if (t === 'Quoted') {
       const start = prose.text.length;
       quotation(() => { prose.text += '“'; put(c[1]); prose.text += '”'; });

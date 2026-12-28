@@ -336,3 +336,33 @@ test('`outline` names every way out of a title with two kinds of marker', () => 
   assert.match(raised.out, /write its bracket as `\\\(` and write the number as an exponent in a formula/);
   assert.equal(outlined('Results \\(2) and trials $x^{2}$', 'ieee').status, 0);
 });
+
+// ---- the way out of a note that has the shape of a reference ----
+
+const NOTE = (body: string): string => `Such islands are rare.^[${body}]`;
+/** Ordinary notes with the shape of a reference, each with the escape typed. */
+const SHAPED_NOTES: ReadonlyArray<readonly [string, string]> = [
+  [NOTE('Charles Darwin, *The Voyage of the Beagle* (1839), disagrees.'), NOTE('Charles Darwin\\, *The Voyage of the Beagle* (1839), disagrees.')],
+  [NOTE('Gary Ghost, *The Book of Ghosts* (New York: Phantom Press, 2021), 45.'), NOTE('Gary Ghost, *The Book of Ghosts* \\(New York: Phantom Press, 2021), 45.')],
+  [NOTE('Paul Phantom, "Islands," *Phantom Letters* 3, no. 2 (2021): 1–10.'), NOTE('Paul Phantom, "Islands," *Phantom Letters* 3, no. 2 \\(2021): 1–10.')],
+  ['Such islands are rare.[^1]\n\n[^1]: Ghost, Gary. *The Book of Ghosts*. New York: Phantom Press, 2021.',
+    'Such islands are rare.[^1]\n\n[^1]: Ghost, Gary\\. *The Book of Ghosts*. New York: Phantom Press, 2021.'],
+  ['## Notes\n\n- Gary Ghost, *The Book of Ghosts* (Phantom Press, 2021).', '## Notes\n\n- Gary Ghost\\, *The Book of Ghosts* (Phantom Press, 2021).'],
+];
+
+test('the drafter’s reason for a reference in a note names an escape, and typing it clears it', () => {
+  for (const [typed, fixed] of SHAPED_NOTES) {
+    const reason = typedProblems(typed, 'chicago-notes-bib').join('\n');
+    assert.match(reason, /in a note.*write a backslash before the bracket that holds its year, `\\\(`, or before the comma or full stop/, typed);
+    assert.deepEqual(typedProblems(fixed, 'chicago-notes-bib'), [], fixed);
+  }
+});
+
+bothReadings('verify names the same escapes for a reference in a note, and passes each once typed', (env) => {
+  const notes = SHAPED_NOTES;
+  const before = verifyRows(notes.map(([typed]) => typed.replace('[^1]', '[^7]').replace('[^1]:', '[^7]:')), 'chicago-notes-bib', env);
+  assert.equal(before.status, 2, before.out);
+  assert.match(verificationMd(before), /a reference typed in a note or under a heading of notes.*write a backslash before the bracket/);
+  const after = verifyRows(notes.map(([, fixed]) => fixed.replace('[^1]', '[^7]').replace('[^1]:', '[^7]:')), 'chicago-notes-bib', env);
+  assert.deepEqual(rawKeys(after), [], after.out);
+});
