@@ -211,6 +211,25 @@ test('the session cwd comes from the hook input, not the hook process cwd', asyn
   assert.equal(r2.stdout, '');
 });
 
+test('a session opened through a link is told about the paper the link leads into, not the one it sits in', { skip: process.platform === 'win32' }, async () => {
+  // The engine stands in the real folder, so the text has to be about the paper it finds from there.
+  const around = await paperWorkspace(1);
+  const other = tmp('linked-to');
+  mkdirSync(join(other, '.paper', 'sections'), { recursive: true });
+  writeFileSync(join(other, '.paper', 'INTAKE.pending.json'), '{}');
+  mkdirSync(join(other, 'notes'));
+  const link = join(around, 'link');
+  symlinkSync(join(other, 'notes'), link);
+
+  const context = (cwd: string): string => {
+    const r = runHook({ processCwd: tmp('elsewhere'), stdin: hookInput(cwd), env: { PENSMITH_NO_LLM: '1' } });
+    assert.equal(r.status, 0, `stderr: ${r.stderr}`);
+    return parseContext(r.stdout);
+  };
+  assert.notEqual(context(other), context(around), 'the two papers must read differently');
+  assert.equal(context(link), context(other));
+});
+
 test('compact is handled like startup, so context survives /compact', async () => {
   const root = await paperWorkspace(1);
   const r = runHook({ processCwd: root, stdin: hookInput(root, 'compact') });
