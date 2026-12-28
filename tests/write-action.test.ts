@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ActionRecordSchema } from '../bin/lib/actions/store.js';
+import { EnvelopeSchema } from '../bin/lib/actions/types.js';
 import { actionRecordFile } from '../bin/lib/paths.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
 import { NOT_A_DRAFT } from './lib/draft-script.js';
@@ -234,21 +235,32 @@ test('a planned section gives the drafter action from `next --json`, and the sam
   }
 });
 
-test('issuing the drafter changes only that section\'s plan status, its work and action folders, the paper\'s logs, and .gitignore once', async () => {
+test('issuing the drafter changes only the plan status and the work and action folders of the sections it hands out, the paper\'s logs, and .gitignore once', async () => {
+  // THREE's sections are one wave: the second and third are handed out beside the first, and each changes only its own.
   const root = await newPaper(THREE, ['numpy-braced', 'encode-doi', 'salmonella']);
   const paper = join(root, '.paper');
   const changedSince = (before: Map<string, string>): string[] => changedFiles(before, fileHashes(paper));
-  const plan = planOf(root, 1, 'arrays');
-  const planBefore = readFileSync(plan, 'utf8');
+  const plans = THREE.map((s, i) => planOf(root, i + 1, s.slug));
+  const plansBefore = plans.map((plan) => readFileSync(plan, 'utf8'));
   const gitignoreBefore = existsSync(join(paper, '.gitignore')) ? readFileSync(join(paper, '.gitignore'), 'utf8') : '';
   const before = fileHashes(paper);
 
-  const action = asAgent(next(root));
-  const brief = relative(paper, action.brief).split(sep).join('/');
-  assert.match(brief, /^work\/sections\/01-arrays\/[0-9a-f]{32}\/BRIEF\.md$/);
-  assert.deepEqual(changedSince(before), ['.gitignore', 'ACTIONS.log', 'SESSION.log', `actions/sections/01-arrays/${action.id}.json`, brief, 'sections/01-arrays/PLAN.md'].sort());
-  // Of the plan only its status line changed, and .gitignore gained what keeps work folders out of git.
-  assert.equal(readFileSync(plan, 'utf8'), planBefore.replace(/^status: planned$/m, 'status: writing'));
+  const r = cli(root, ['next', '--json'], INSIDE_CLAUDE_CODE);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const envelope = EnvelopeSchema.parse(JSON.parse(r.stdout));
+  const action = asAgent(envelope.action);
+  const handed = [action, ...envelope.parallel];
+  const expected = ['.gitignore', 'ACTIONS.log', 'SESSION.log'];
+  for (const [i, one] of handed.entries()) {
+    const folder = `0${i + 1}-${THREE[i]!.slug}`;
+    const brief = relative(paper, one.brief).split(sep).join('/');
+    assert.match(brief, new RegExp(`^work/sections/${folder}/[0-9a-f]{32}/BRIEF\\.md$`));
+    expected.push(`actions/sections/${folder}/${one.id}.json`, brief, `sections/${folder}/PLAN.md`);
+  }
+  assert.equal(handed.length, 3);
+  assert.deepEqual(changedSince(before), expected.sort());
+  // Of each plan only its status line changed, and .gitignore gained what keeps work folders out of git.
+  for (const [i, plan] of plans.entries()) assert.equal(readFileSync(plan, 'utf8'), plansBefore[i]!.replace(/^status: planned$/m, 'status: writing'));
   assert.ok(readFileSync(join(paper, '.gitignore'), 'utf8').startsWith(gitignoreBefore));
 
   // Handed out again, only the logs grow.
