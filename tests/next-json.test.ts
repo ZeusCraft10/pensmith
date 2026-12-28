@@ -276,16 +276,10 @@ test('in a folder with no .paper/ it prints an action and creates nothing outsid
 
 // ---- the targeted requests ----
 
-test('the four targeted flags are parsed: --ack gives the temporary stop, and --replan, --redo and --retry do not', () => {
+test('the four targeted flags are parsed: --ack of a citation that is not retracted is a stop, and none of the four sends a step to a terminal for want of a role', () => {
   const root = paper();
-  const cases: Array<{ flags: string[]; verb: string; args: string[]; where: 'here' | 'terminal' }> = [
-    { flags: ['--ack', '1', 'a2020'], verb: 'ack', args: ['1', 'a2020'], where: 'terminal' },
-  ];
-  for (const c of cases) {
-    const stop = asStop(issue(root, c.flags, { CLAUDECODE: '1' }).action);
-    assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'role_not_migrated'], c.flags.join(' '));
-    assert.ok(offers(stop, c.verb, c.args, c.where), `${c.flags.join(' ')}: ${JSON.stringify(stop.user_can)}`);
-  }
+  const stop = asStop(issue(root, ['--ack', '1', 'a2020'], { CLAUDECODE: '1' }).action);
+  assert.deepEqual([stop.reason, stop.code], ['blocked', 'nothing_to_acknowledge']);
   // The stream answers these itself (tests/write-action.test.ts says how).
   for (const flags of [['--redo', '2'], ['--retry']]) {
     const { action } = issue(root, flags, { CLAUDECODE: '1' });
@@ -543,10 +537,9 @@ test('a slug longer than any the engine makes is not repeated in a stop, and the
     for (const s of stringsIn(action)) assert.ok(!s.includes('zebra-quagga') && !s.includes('ignore-previous'), s);
   };
 
-  // A step the stream cannot hand out yet.
+  // A question about a citation that is not retracted is not asked.
   const keep = asStop(issue(outlined(), ['--ack', '1', 'a2020'], { CLAUDECODE: '1' }).action);
-  assert.equal(keep.code, 'role_not_migrated');
-  assert.match(keep.message, /^Keeping a retracted source is recorded with your own reason/);
+  assert.equal(keep.code, 'nothing_to_acknowledge');
   silent(keep);
 
   // Inside Claude Code a table with a slug this long is not an outline the paper can use: the stop says so and repeats none of it.
@@ -1282,4 +1275,27 @@ test('`next` without --json is the terminal\'s: it still runs the step with the 
   assert.equal(inClaudeCode.status, 2);
   assert.match(inClaudeCode.stderr, /inside Claude Code pensmith does not call a model/);
   assert.deepEqual(actionLines(root), [], 'only the action stream writes the trace');
+});
+
+test('with nothing recommended, the choice of sources offers no label that keeps the recommended ones, on both tiers', async () => {
+  for (const env of [{}, { CLAUDECODE: '1' }]) {
+    const { root, record } = await candidatesWaiting(['a2020', 'b2021'], 'Tides', []);
+    const gate = asGate(issue(root, [], env).action);
+    assert.deepEqual(gate.ask.options.map((o) => o.label), ['Keep all', 'Keep none']);
+    assertWithinCaps(gate.ask, 'research-candidates with nothing recommended');
+    assert.equal(gate.yolo, 'never');
+
+    // A question kept from before, with the label that is gone, is asked again in the words of today.
+    const file = join(root, '.paper', 'gates', 'research-candidates.json');
+    const kept = gateRecord(root, record.id);
+    const old = { ...kept.issued!, options: [{ label: 'Keep recommended', description: 'Keeping the recommended ones keeps none.' }, ...kept.issued!.options] };
+    writeFileSync(file, JSON.stringify({ ...kept, issued: old }));
+    assert.deepEqual(asGate(issue(root, [], env).action).ask.options.map((o) => o.label), ['Keep all', 'Keep none']);
+    assert.deepEqual(gateRecord(root, record.id).issued?.options.map((o) => o.label), ['Keep all', 'Keep none']);
+
+    // The label that is not offered is refused by name.
+    const refused = cli(root, ['gate', 'answer', record.ref, 'Keep recommended'], env);
+    assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+    assert.match(refused.stderr, /not an option here: Keep recommended/);
+  }
 });

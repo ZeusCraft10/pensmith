@@ -1075,7 +1075,7 @@ export const doneCommand = defineCommand({
         // With no reason kept, the audit may have had no score for want of consent.
         const skip = kept.audit.honestySkip;
         if ((args.score === true || consentNow.given) && !keptGate.answer && (skip === undefined || CONSENT_SKIPS.has(skip))) {
-          process.stderr.write('pensmith done: your consent is what the kept audit had no score for; the audit runs again with it.\n');
+          process.stderr.write(`pensmith done: ${args.score === true ? '--score' : 'your answer'} gives the consent the kept audit had no score for; the audit runs again with it.\n`);
         } else {
           audit = {
             ...kept.audit,

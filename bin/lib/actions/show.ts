@@ -387,6 +387,8 @@ function candidatesQuestion(record: GateRecord): BuiltQuestion | null {
   const { candidates } = kept.data;
   const recommended = record.default;
   const [keepRecommended, keepAll, keepNone] = GATE_LABELS['research-candidates'];
+  // With nothing recommended the label that keeps the recommended ones is not offered (gates.ts).
+  const offered = gateLabels(record);
   const counts = recommended.length > 0
     ? `${candidates.length} found, ${recommended.length} recommended by the source evaluator.`
     : `${candidates.length} found. The source evaluator ${kept.data.evaluated === false && kept.data.kept_none === false ? 'gave no usable answer' : 'recommended none of them'}.`;
@@ -397,14 +399,15 @@ function candidatesQuestion(record: GateRecord): BuiltQuestion | null {
     'Which of the sources found should the paper keep?',
     record.ref,
     [
-      {
-        label: keepRecommended,
-        // The two counts and the recommended ids.
-        description: recommended.length > 0
-          ? fitList([counts], 'Recommended: ', recommended.map(fact), (hidden) => `and ${hidden} more (${IN_THE_TEXT_SHOWN})`, [typing])
-          : paragraph([counts, 'Keeping the recommended ones keeps none.', typing]),
-      },
-      { label: keepAll, description: 'Keep every source that was found.' },
+      ...(offered.includes(keepRecommended)
+        ? [{
+          label: keepRecommended,
+          // The two counts and the recommended ids.
+          description: fitList([counts], 'Recommended: ', recommended.map(fact), (hidden) => `and ${hidden} more (${IN_THE_TEXT_SHOWN})`, [typing]),
+        }]
+        : []),
+      // Where it comes first, its description also holds what the first one would have said.
+      { label: keepAll, description: offered[0] === keepAll ? paragraph([counts, 'Keep all keeps every source that was found.', typing]) : 'Keep every source that was found.' },
       { label: keepNone, description: 'Keep none of them. Nothing is added to the library.' },
     ],
     shownText([

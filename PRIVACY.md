@@ -39,7 +39,7 @@ on your own machine works.
 | `api.unpaywall.org` | Pass 3 of the verifier, to find open-access text for a quoted source when OpenAlex lists no PDF of it that can be read, only when `PENSMITH_CONTACT_EMAIL` is set | DOIs and your contact email (Unpaywall requires one). |
 | Publisher and repository hosts | Pass 3 (the open-access PDF an OpenAlex or Unpaywall record points to, the arXiv PDF of a source known by its arXiv ID at `arxiv.org`, and the redirects it follows from there) and `pensmith add <url>` (the page, and the redirects it follows from there) | A plain download request for that URL. Links to private or local addresses are refused. |
 | `html.duckduckgo.com` | The plagiarism check during `pensmith done` | Up to ten phrases of up to eight words, one per paragraph, each searched as an exact quoted phrase. A search DuckDuckGo blocks or does not answer is reported as not checked. |
-| `api.gptzero.me` | The AI-likelihood score during `pensmith done`, only with `GPTZERO_API_KEY` set and your consent: asked once per paper at a terminal (default no) or given with `pensmith done --score`, and kept in `.paper/config.toml`. `--yolo` never gives it, and `--no-score` skips the score | Your paper text, cut to 50 KB. |
+| `api.gptzero.me` | The AI-likelihood score during `pensmith done`, only with `GPTZERO_API_KEY` set and your consent: asked once per paper, at a terminal (default no) or in Claude Code's question dialog (`Do not send` first), or given with `pensmith done --score` in a terminal (refused inside Claude Code), and kept in `.paper/config.toml`. `--yolo` never gives it, and `--no-score` skips the score | Your paper text, cut to 50 KB. |
 
 The plugin's manifest (`plugin.json`) lists the hosts this table names under
 `network.hosts`, so `claude plugin validate` and anyone reading the manifest
@@ -74,13 +74,16 @@ message is written there.
 
 Each paper also keeps a list of the approvals it was given, in
 `.paper/APPROVALS.log`: an approved outline, a chosen search scope, the
-sources kept, an applied citation repair and a confirmed export. A line also
+sources kept, an applied citation repair, a confirmed export, a retracted source
+you kept and a consent to send the text to GPTZero (a refusal leaves no line).
+A line also
 holds a hash of what was approved (the outline's sections, the intake a search
 scope was chosen for, the works the library held once the sources were kept,
 or the exported draft). Inside Claude Code the plugin's capture hook keeps the
 question's reference, a hash of the question and your answer (the option you
 chose, or what you typed to name a scope, by its number or label, or the
-sources, by their ids or `all` or `none`) in the session's file in pensmith's
+sources, by their ids or `all` or `none`, or the reason you typed to keep a
+retracted source) in the session's file in pensmith's
 data folder, which is removed a week after it was last written. A line holds
 the time, which decision it was, the options chosen (the engine's own words
 for them, such as `approve`, `scope 2` or a source's citation key) and how the

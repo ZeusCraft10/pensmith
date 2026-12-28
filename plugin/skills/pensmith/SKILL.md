@@ -257,10 +257,13 @@ A decision only the user can make is waiting.
 
 ### For an `ack` action
 
-The user's own typed reason is the answer to it, and nothing settles it for them:
-never add `--yolo`. The stream does not hand one out in this alpha (keeping a
-retracted source is a stop that sends the user to a terminal); if one arrives,
-follow the `gate` rules.
+The user asked to keep a retracted source (`next --json --ack`). Show them what
+the file in `show` says, then ask the action's `ask` by the `gate` rules (steps
+1 to 3). Only a reason the user types as their own answer keeps the source;
+neither option does. Never suggest a reason, never write or reword one. Then
+run `pensmith gate answer <ref>` with no option. If they dismiss the dialog, run
+nothing: they have said no, and the question is not asked again unless they ask
+to keep the source again. Nothing else settles it, and you never add `--yolo`.
 
 ### For a `converse` action
 
@@ -349,8 +352,9 @@ and end the turn.
 
 If the command ran, follow the action it prints. In a terminal the same redo and
 replan are `pensmith write N --force` and `pensmith plan N --force`, which the
-terminal's own refusal names. In this alpha `--ack` ends in a stop that sends
-the user to a terminal for their typed reason. A change to OUTLINE.md, a plan or
+terminal's own refusal names. `--ack` asks the user for their own reason in the
+question dialog (see the `ack` section); where nothing can record their answer
+it is a stop that sends them to a terminal. A change to OUTLINE.md, a plan or
 a draft by hand is the user's, in their own editor: the guard refuses a write by
 this session to a file under `.paper/`.
 
@@ -438,11 +442,13 @@ Read the exit status of every pensmith command.
   `/pensmith --yolo` to skip the approval gates, which are the outline
   approval, research's choice of scope and of sources, the approval of a
   citation repair, and the export confirmation. It never waives a citation
-  check, and it never gives GPTZero consent. In this alpha it settles nothing
+  check, never gives GPTZero consent and never keeps a retracted source. In this alpha it settles nothing
   inside Claude Code yet: the envelope's `yolo` field says whether it is in
   force, and every question is asked while it says false.
-- Never add `--score`. The score from GPTZero is shown only after the user's
-  own consent in a terminal, where `pensmith done` asks for it.
+- Never add `--score`: inside Claude Code it is refused. With a GPTZero key
+  set, `pensmith done` asks the user for their consent itself, as a `gate`
+  action before the export, with `Do not send` first; only their own answer in the
+  dialog counts.
 
 ## Honesty
 
