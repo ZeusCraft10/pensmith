@@ -14,6 +14,8 @@ const PASSES = ['Write `\\cite{smith2020}` to cite in LaTeX.', 'The command `\\c
 const draftOf = (texts: readonly string[]): string =>
   `# Introduction\n\nVisible islands exist [@islands].\n\n${texts.join('\n\n')}\n`;
 const sentences = TYPED.map((t) => `Such islands are rare ${t}.`);
+/** Every reason the drafter's check gives for a draft of `sentence`, one per line. */
+const problemsOf = (sentence: string): string => draftProblems({ draft: draftOf([sentence]), gaps: [] }, ['islands']).join('\n');
 
 test('the drafter’s check refuses a LaTeX citation command, and takes one in code', () => {
   for (const s of sentences) {
@@ -36,10 +38,9 @@ inBothReadings(needsTool('pandoc'))('verify blocks a LaTeX citation command and 
 const HARD = ['$\\cite{a}$', '$$x \\cite{a}$$', '`\\citep{smith2020,\njones2019}`'];
 
 test('a command in a formula or in code over two lines names an escape that can be typed there', () => {
-  const reason = (s: string): string => draftProblems({ draft: draftOf([s]), gaps: [] }, ['islands']).join('\n');
-  for (const s of HARD.slice(0, 2)) assert.match(reason(`Such islands are rare ${s}.`), /take it out of the formula/, s);
-  assert.match(reason(`Such islands are rare ${HARD[2]}.`), /put it in backticks, all on one line/);
-  assert.deepEqual(reason('Such islands are rare `\\cite{a}` and `\\citep{smith2020, jones2019}`.'), '');
+  for (const s of HARD.slice(0, 2)) assert.match(problemsOf(`Such islands are rare ${s}.`), /take it out of the formula/, s);
+  assert.match(problemsOf(`Such islands are rare ${HARD[2]}.`), /put it in backticks, all on one line/);
+  assert.deepEqual(problemsOf('Such islands are rare `\\cite{a}` and `\\citep{smith2020, jones2019}`.'), '');
 });
 
 inBothReadings(needsTool('pandoc'))('verify names those escapes too, and they clear the row', (env) => {
@@ -61,9 +62,8 @@ const WAY_OUT = /remove it from a comment, a tag or a link's address/;
 const rare = (t: string): string => `Such islands are rare ${t}.`;
 
 test('a command in a comment, a tag or a link’s address is refused with a way out that works there', () => {
-  const problems = (t: string): string => draftProblems({ draft: draftOf([rare(t)]), gaps: [] }, ['islands']).join('\n');
-  for (const t of HIDDEN) assert.match(problems(t), WAY_OUT, t);
-  for (const t of REMOVED) assert.doesNotMatch(problems(t), /citation as text|LaTeX/, t);
+  for (const t of HIDDEN) assert.match(problemsOf(rare(t)), WAY_OUT, t);
+  for (const t of REMOVED) assert.doesNotMatch(problemsOf(rare(t)), /citation as text|LaTeX/, t);
 });
 
 inBothReadings(needsTool('pandoc'))('verify names that way out too, and taking the command out clears the row', (env) => {

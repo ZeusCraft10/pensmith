@@ -3380,11 +3380,22 @@ export function typedEscape(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'in
 }
 
 /**
+ * How to write `row` so that it is read as text, in words, where typedEscape
+ * gives a way; null where it gives none.
+ */
+export function escapeAdvice(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'inFormula'>): string | null {
+  const escape = typedEscape(row);
+  if (escape === null) return null;
+  if (escape !== '`') return `write its bracket as ${escape}`;
+  return row.kind === 'latex' ? LATEX_ESCAPE : 'put it in backticks';
+}
+
+/**
  * The way out of a LaTeX command that is no citation. Code over a line break
  * is not read as code, and backticks make none inside a comment, a tag or a
  * link's address.
  */
-export const LATEX_ESCAPE = 'put it in backticks, all on one line, or remove it from a comment, a tag or a link\'s address';
+const LATEX_ESCAPE = 'put it in backticks, all on one line, or remove it from a comment, a tag or a link\'s address';
 
 /**
  * How to write `row`, a name with no bracket of its own, when it is no
@@ -3439,14 +3450,10 @@ const authors = (name: string, more = '*'): string =>
 // past its first, so a list with no year is not read again from every name to
 // its end. A longer list is still found, from a later name.
 const SOME_MORE_NAMES = '{0,60}';
-// One or more years (`2020`, `2020a`, `n.d.`, `in press`), comma-separated;
-// `range` is what may follow a year's digits.
-const years = (range: string): string => {
-  const year = String.raw`(?:(?:1[5-9]\d\d|20\d\d)${range}[a-z]?(?![\p{L}\p{N}])|n\.\s?d\.|in\s+press|forthcoming)`;
-  return String.raw`${year}(?:,\s*${year})*`;
-};
-// Inside an author-year bracket a year may be a range (`2019-2021`, `2018–19`).
-const CITED_YEARS = years(String.raw`(?:\s*[-–—]\s*(?:\d{4}|\d\d))?`);
+// A year (`2020`, `2020a`, `n.d.`, `in press`) inside an author-year bracket,
+// where it may be a range (`2019-2021`, `2018–19`); several are comma-separated.
+const CITED_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*[-–—]\s*(?:\d{4}|\d\d))?[a-z]?(?![\p{L}\p{N}])|n\.\s?d\.|in\s+press|forthcoming)`;
+const CITED_YEARS = String.raw`${CITED_YEAR}(?:,\s*${CITED_YEAR})*`;
 // A page after the year: `, p. 4`, `, ch. 2`, Harvard `: 45`, or a bare `, 45`.
 const PAGE_VALUE = String.raw`[\dIVXLCivxlc]+(?:\s*[-–—]\s*[\dIVXLCivxlc]+)?`;
 const PAGES = String.raw`(?:,\s*(?:pp?\.|paras?\.|chaps?\.|ch\.|sec\.|§)\s*${PAGE_VALUE}|:\s*\d+(?:\s*[-–—]\s*\d+)?|,\s*\d+(?:\s*[-–—]\s*\d+)?)?`;
@@ -3823,11 +3830,14 @@ const REFERENCE_HEADING_ONLY = new RegExp(headingLine(REFERENCE_HEADING_NAMES), 
 const MAYBE_REFERENCE_HEADING = new RegExp(headingLine(MAYBE_REFERENCE_HEADING_NAMES), 'iu');
 // An entry in one, in the forms that are never prose:
 //  - APA or Harvard authors with initials before the year: `Ghost, G., & Phantom, P. (2021)`;
-const INITIALS = String.raw`\p{Lu}\.(?:[ -]?\p{Lu}\.)*`;
+// Initials; `more` bounds how many follow the first.
+const initials = (more: string): string => String.raw`\p{Lu}\.(?:[ -]?\p{Lu}\.)${more}`;
+const INITIALS = initials('*');
 const INITIALED = String.raw`${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s*${INITIALS}`;
 // A place and the abbreviation that follows it (`Washington, D.C.`, `Albany,
 // N.Y.`) reads as a surname and its initials too: placeIsAuthor says which.
-const PLACE_ABBREVIATION = String.raw`(?:D\.C|N\.Y|L\.A|U\.K|U\.S(?:\.A)?)\.(?![ \t-]?\p{Lu}\.)`;
+const PLACES = String.raw`D\.C|N\.Y|L\.A|U\.K|U\.S(?:\.A)?`;
+const PLACE_ABBREVIATION = String.raw`(?:${PLACES})\.(?![ \t-]?\p{Lu}\.)`;
 const PLACE_AS_AUTHOR = String.raw`^${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s*${PLACE_ABBREVIATION}\s*\(`;
 const APA_ENTRY = String.raw`(?<![\p{L}\p{N}])${INITIALED}(?:,?\s*(?:&|and)\s+${INITIALED}|,\s*${INITIALED}|,?\s*(?:\.\.\.|…)\s*${INITIALED}|,?\s+et\s+al\.)*,?\s*\(\s*(?:(?:1[5-9]\d\d|20\d\d)[a-z]?|n\.\s?d\.)(?:,\s*[^()\n]{1,30})?\s*\)`;
 //  - Vancouver year;volume(issue):pages: `2020;4(1):11-20`;
@@ -3942,6 +3952,8 @@ interface RawPattern {
 
 /** The patterns findRawCitations reads a draft with. */
 interface TypedPatterns {
+  /** What reads one `;` part of a bracket (typedPart). */
+  part: PartPatterns;
   /**
    * In priority order: a match that overlaps an earlier one is dropped, so a
    * DOI inside a doi.org link is reported once, as the link. A bracket
@@ -4046,16 +4058,19 @@ const INNER_ASIDE = /\((?!\p{Lu}{2,12}\))[^()]*\)/gu;
 
 // A name a part may open with: initials before it or after a comma (but not a
 // place's or an era's: `Washington, D.C.`), `Van` or `Von`, `Jr.`.
-const PART_INITIALS = String.raw`\p{Lu}\.(?:[ -]?\p{Lu}\.){0,3}`;
-const NOT_INITIALS = String.raw`(?!(?:D\.C|N\.Y|N\.J|N\.H|N\.C|N\.M|N\.D|S\.C|S\.D|R\.I|L\.A|U\.K|U\.S(?:\.A)?|E\.U|B\.C|A\.D|a\.m|p\.m)\.)`;
+const PART_INITIALS = initials('{0,3}');
+const NOT_INITIALS = String.raw`(?!(?:${PLACES}|N\.J|N\.H|N\.C|N\.M|N\.D|S\.C|S\.D|R\.I|E\.U|B\.C|A\.D|a\.m|p\.m)\.)`;
 const PART_SURNAME = String.raw`(?:(?:Van|Von)\s+(?:(?:der|den|de)\s+)?)?${SURNAME_ANY}`;
 const PERSON = String.raw`(?:${PART_INITIALS}\s*)?${PART_SURNAME}(?:,?\s+(?:Jr|Sr)\.?(?!\p{L}))?(?:,\s*${NOT_INITIALS}${PART_INITIALS})?`;
 const OTHERS = String.raw`(?:,?\s+et\s+al\.?|,?\s+and\s+(?:colleagues|others|co-?authors)(?!\p{L}))`;
 const PEOPLE = String.raw`${PERSON}(?:(?:,\s*|,?\s+(?:and|&)\s+)${PERSON}){0,12}(?:${OTHERS})?`;
 
 // A year, maybe with its first printing's (`1900/1953`), a range or letters
-// (`2020a, b`), and several of them.
-const ONE_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?(?:\s*[-–—]\s*(?:\d{4}|\d\d))?(?:[a-z](?:,\s*[a-z](?![\p{L}\p{N}]))*)?(?![\p{L}\p{N}])|n\.\s?d\.(?:-[a-z])?|in\s+press|forthcoming)`;
+// (`2020a, b`), and several of them. `range` is what may follow its digits,
+// `undated` what may follow `n.d.`.
+const oneYear = (range: string, undated: string): string =>
+  String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?${range}(?:[a-z](?:,\s*[a-z](?![\p{L}\p{N}]))*)?(?![\p{L}\p{N}])|n\.\s?d\.${undated}|in\s+press|forthcoming)`;
+const ONE_YEAR = oneYear(String.raw`(?:\s*[-–—]\s*(?:\d{4}|\d\d))?`, '(?:-[a-z])?');
 const PART_YEARS = String.raw`${ONE_YEAR}(?:,\s*${ONE_YEAR})*`;
 
 // What only a citation puts after its year: a locator with its value, a page
@@ -4097,8 +4112,6 @@ interface PartPatterns {
   authorPage: RegExp;
 }
 
-let partPatterns: PartPatterns | undefined;
-
 // A first word before a number that names no one: a part of a text, a thing
 // that is numbered, a book of the Bible that no one is named after, a word
 // that measures.
@@ -4111,7 +4124,7 @@ const NO_AUTHOR = new RegExp(String.raw`^(?:${[
   'Map', 'Chart', 'Graph', 'Column', 'Row', 'Option', 'Scenario', 'Condition', 'Session', 'Round', 'Iteration', 'Build',
   'Windows', 'Android', 'Python', 'Java', 'Apollo', 'Boeing', 'Covid', 'Route', 'Highway', 'Interstate', 'Clause',
   'Paragraph', 'Axis', 'Cluster', 'Factor', 'Component', 'Block', 'Site', 'Subject', 'Participant', 'Patient', 'Respondent',
-  'Category', 'Tier', 'Zone', 'District', 'Ward', 'Area', 'Number', 'Sector', 'Gate', 'Terminal', 'Title', 'Schedule',
+  'Category', 'Tier', 'Zone', 'District', 'Ward', 'Area', 'Number', 'Sector', 'Terminal', 'Title', 'Schedule',
   'Amendment', 'Psalm', 'Genesis', 'Exodus', 'Leviticus', 'Deuteronomy', 'Proverbs', 'Isaiah', 'Jeremiah', 'Ezekiel',
   'Romans', 'Corinthians', 'Galatians', 'Ephesians', 'Revelation', 'Top', 'Only', 'About', 'Over', 'Under',
   'Approximately', 'Nearly', 'Some', 'Total', 'Mean', 'Median', 'Range', 'Age', 'Aged', 'Score', 'Max', 'Min', 'Almost',
@@ -4134,10 +4147,11 @@ const NO_AUTHOR = new RegExp(String.raw`^(?:${[
   'Headteacher', 'Interviewer', 'Narrator', 'Attendee', 'Applicant', 'Tenant', 'Farmworker',
 ].join('|')})s?(?![\p{L}\p{N}])`, 'u');
 
-function partGrammar(): PartPatterns {
+/** The part reader's patterns, compiled with the rest (typedCitationPatterns). */
+function partPatterns(): PartPatterns {
   const pageName = String.raw`(?:${PART_INITIALS}\s*)?(?:(?:Van|Von)\s+)?${SURNAME_PROSE}`;
   const pages = String.raw`\d{1,4}(?:ff?\.?|n\d{0,3})?(?:\s*[-–—]\s*\d{1,4}(?:ff?\.?)?)?`;
-  return partPatterns ??= {
+  return {
     work: new RegExp(String.raw`^(?:${PEOPLE}(?:,\s*|\s+)${PART_YEARS}${PART_END}|${PEOPLE},\s*personal communication(?!\p{L}))`, 'u'),
     within: new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${PERSON},?\s+et\s+al\.?,?\s*${PART_YEARS}|(?<!(?<!\p{L})(?:of|with|by|at|from|for|and|the|to|between)\s)${PERSON}\s*&\s*${PERSON},\s*${PART_YEARS}|${PERSON},\s*${ONE_YEAR},\s*pp?\.\s*\d)`, 'u'),
     authorPage: new RegExp(String.raw`^${pageName}(?:(?:,\s*|,?\s+(?:and|&)\s+)${pageName}){0,3}(?:,?\s+et\s+al\.?)?\s+${pages}(?:\s*,\s*${pages})*(?:\s*,\s*${PART_REMARK})?$`, 'u'),
@@ -4148,11 +4162,10 @@ function partGrammar(): PartPatterns {
 const PART_DATED = /(?:1[5-9]|20)\d\d|n\.\s?d|in\s+press|forthcoming|personal/u;
 
 /** The kind of citation one `;` part of a bracket is, or null; `pages` where a name and a page alone count. */
-function typedPart(part: string, pages: boolean): 'author-year' | 'author-page' | null {
+function typedPart(part: string, pages: boolean, patterns: PartPatterns): 'author-year' | 'author-page' | null {
   // Every form names someone.
   const dated = PART_DATED.test(part);
   if (!(dated || (pages && /\d/u.test(part))) || !/\p{Lu}/u.test(part)) return null;
-  const patterns = partGrammar();
   const isWork = (from: string): boolean => {
     const names = from.replace(PART_LEADS, '');
     if (patterns.work.test(names)) return true;
@@ -4205,6 +4218,7 @@ function quoteCloses(text: string, at: number): boolean {
 function typedBrackets(
   text: string,
   r: TypedReading,
+  patterns: PartPatterns,
   rowed: (start: number, end: number) => boolean,
   add: (kind: RawCitationKind, start: number, raw: string, opts?: { bare?: boolean; namesWork?: boolean }) => void,
 ): void {
@@ -4216,30 +4230,34 @@ function typedBrackets(
     if (/\n[ \t]*\r?\n/.test(inner)) continue;
     // A citation's own text is read between its keys (bareWorks).
     if (r.inCitation(m.index)) continue;
+    const cluster = inner.includes('@');
+    // A row the patterns above gave the bracket, or a part of it, stands.
+    if (!cluster && rowed(m.index, m.index + m[0].length)) continue;
     // The work a bracket cites is read with its asides left out (`2020 (Table 3)`);
     // a name and a page alone are not read across one.
     const bare = inner.replace(INNER_ASIDE, '');
     const pages = m[0].startsWith('(') && bare === inner && (r.style === 'mla' || quoteCloses(text, m.index));
     // A bracket with a key in it (`(see [@a]; Smith, 2019)`) cannot be one
     // row, as a key's own text is taken: each typed part of it is a row.
-    if (inner.includes('@')) {
+    if (cluster) {
       if (m[0].startsWith('[')) continue;
       let at = m.index + 1;
       for (const part of inner.split(';')) {
         const typed = part.trim();
-        const kind = typed.includes('@') ? null : typedPart(plainPart(typed.replace(EMPHASIS, '$2')), pages);
+        const kind = typed.includes('@') ? null : typedPart(plainPart(typed.replace(EMPHASIS, '$2')), pages, patterns);
         if (kind !== null) add(kind, at + part.indexOf(typed), typed, { bare: true, namesWork: true });
         at += part.length + 1;
       }
       continue;
     }
-    // A row the patterns above gave the bracket, or a part of it, stands.
-    if (rowed(m.index, m.index + m[0].length)) continue;
     const printed = r.escapes && /[\\&]|--/.test(bare) ? printedGap(bare).read : bare;
-    const title = [...printed.matchAll(EMPHASIS)].some((span) => !/\p{L}/u.test(printed.replace(span[0], '')));
+    // Asked only of a part with a year, and once.
+    let title: boolean | undefined;
+    const isTitle = (): boolean =>
+      title ??= [...printed.matchAll(EMPHASIS)].some((span) => !/\p{L}/u.test(printed.replace(span[0], '')));
     for (const part of plainPart(printed.replace(EMPHASIS, '$2')).split(';')) {
-      const kind = typedPart(part, pages);
-      if (kind === null || (title && kind === 'author-year')) continue;
+      const kind = typedPart(part, pages, patterns);
+      if (kind === null || (kind === 'author-year' && isTitle())) continue;
       add(kind, m.index, m[0]);
       break;
     }
@@ -4251,11 +4269,8 @@ function typedBrackets(
 // a page, and a locator or a remark as a bracket's part takes them. Single
 // years only: a range there is far more often a lifespan or a period
 // (`Darwin (1809–1882)`, `Weimar Republic (1919–1933)`) than a citation.
-const NARRATIVE_YEAR = String.raw`(?:(?:1[5-9]\d\d|20\d\d)(?:\s*/\s*\d{4})?[a-z]?(?![\p{L}\p{N}])(?:(?<=\d[a-z]),\s*[a-z](?![\p{L}\p{N}]))*|n\.\s?d\.|in\s+press|forthcoming)`;
-
-/** Built with the patterns: the locator and remark lists are declared with the part reader. */
-const narrativeWork = (): string =>
-  String.raw`${NARRATIVE_YEAR}(?:,\s*${NARRATIVE_YEAR})*${PAGES}(?:\s*,\s*(?:${PART_LOCATOR}|${PART_REMARK})[^();]{0,60})?`;
+const NARRATIVE_YEAR = oneYear('', '');
+const NARRATIVE_WORK = String.raw`${NARRATIVE_YEAR}(?:,\s*${NARRATIVE_YEAR})*${PAGES}(?:\s*,\s*(?:${PART_LOCATOR}|${PART_REMARK})[^();]{0,60})?`;
 
 // Two years on end with a slash are a season or a school year (`2019/2020`),
 // not a work and its first printing.
@@ -4264,8 +4279,8 @@ function notTwoSeasons(text: string, start: number, end: number): boolean {
 }
 
 function typedCitationPatterns(): TypedPatterns {
-  const NARRATIVE_WORK = narrativeWork();
   return typedPatterns ??= {
+    part: partPatterns(),
     raw: [
       // An identifier's own host, with its scheme or without (`doi.org/10.1234/x`).
       { kind: 'doi', re: new RegExp(String.raw`${ADDRESS_START}(?:www\.|dx\.)?doi\.org\/\S+`, 'giu') },
@@ -5053,7 +5068,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     add('reference', m.index + m[0].indexOf(entry), entry, { whole: true });
   }
   for (const m of text.matchAll(PASTED_MARKER)) add('numeric', m.index, m[0]);
-  typedBrackets(text, r, overlaps, add);
+  typedBrackets(text, r, patterns.part, overlaps, add);
   // An author and year written in a citation's own text, between its keys.
   const bare = patterns.bareWork;
   for (const t of r.texts()) {
