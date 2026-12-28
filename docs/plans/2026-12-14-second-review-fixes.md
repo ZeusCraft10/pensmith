@@ -4694,6 +4694,27 @@ All six hold these:
 - **Step 2, the bracket scan** as option b says, and **step 3, MLA author-page** under the `mla` style, and after a closing quotation mark in every style, with the closed list of first words that are not names. The style comes from `.paper/config.toml` through `RawCitationOptions`; R-grammar-7 uses the same plumbing.
 - **Files:** `bin/lib/citation-grammar.ts`, its callers that pass the style (`findRawCitations`, the prose reading, `draftProblems`), `bin/lib/verify/pandoc-reading.ts` where it reads the printed prose with the same patterns, the drafter's prompt only if its rule names forms.
 
+**As built** (2026-12-28; `3b79eaf0` the `\cite` family first, then `6b9ec5b6` and `ec9307ac`).
+
+- **The bracket scan** (`typedBrackets`) reads each `;` part of a `(…)` or `[…]` on its own, and only a part the older patterns gave no row, so their rows and their text stand. A part is a citation only where it is names and a year, after a lead from a closed list, and goes on with nothing, a locator, a page list or a remark from a closed list. It is not the unanchored "name and year anywhere in the part" the option names: that blocked ordinary parentheses (`(data from Berlin, 1989)`), and the task says a shape that cannot be told from prose passes. A corporate author needs a word such as `Council` or `Office for` and one year from 1900 on; events, treaties and places with such a word are excluded by a list.
+- **MLA author-page** is read under `mla`, and after a closing quotation mark in every style. The closed list of first words that are not names is longer than the task's (products, rooms, ports, scripture and the like).
+- **The style.** `RawCitationOptions.style`, read by `styleForChecks` (`citation-style.ts`), which never refuses: over a `.paper/config.toml` that cannot be read it takes the intake's style or the discipline's, since `done` alone refuses over that file (R-llm-5). `draftProblems`, `verify`, `compile`'s re-check and `done`'s re-check pass it. `bin/lib/compile.ts`'s fingerprint, `done`'s non-Pandoc marks and the outline's section titles do not: a title written as `(Smith 45)` is accepted in the outline and blocks at `verify`.
+- **Escapes.** `typedEscape` gives the one escape for a row (backticks for a command or an identifier, else `\(` or `\[`), and the drafter's reason now names it, as `verify`'s does.
+- **`\cite` in a formula.** `\\cite` there is a line break and four letters and is not flagged; in prose it prints `\cite` and is.
+- **The drafter's prompt is unchanged.** Its rule already forbids a citation written as text, and an edit would move its hash pin and the recorded brief for no new rule.
+- **`bin/lib/verify/pandoc-reading.ts` is unchanged:** the prose reading is `rawCitationsInProse`, which takes the style as a fourth argument.
+- **Two tests changed with the behaviour.** The draft reading now reads `et al.` in emphasis, so that shape left `TYPED_AS_ONLY_PANDOC_READS` (as its comment asks), and two expected rows in `verify-pandoc-crosscheck` carry the draft's own spelling, one row each as before.
+- **The corpus** has 499 rows. The counts below are on 328 rows of ordinary prose and 156 typed forms, at BASE `72dd788b` and at the head: ordinary prose blocked 15 and 15 (the same rows: a place, a period or an event typed as a name and a year, such as `(Berlin, 1989)`, each cleared by `\(`), typed forms passed that should block 107 and 0. Rows marked `later` state today's verdict for R-grammar-7 and R-grammar-8; rows marked `limit` are the forms let through.
+- **Speed.** On 200 KB drafts with no other load, the whole corpus repeated read in 250 ms against 180, ordinary prose in 125 ms against 95, and plain prose in 130 ms against 124. A draft made almost wholly of brackets took 70 ms against 33, and one of `Aa’` runs in unclosed brackets 1.3 s against 0.7, both past the one and a half times the shared constraint sets; neither backtracks on a long run.
+
+**Carried** (limits, each in README beside the typed citations):
+
+- Two surnames with nothing between them (`(García Márquez, 2003)`, `(García Márquez 45)`), an emphasised name (`(*Ghost*, 2021)`), particles other than `Van` and `Von`.
+- A body with no body word (`(Human Rights Watch, 2019)`), one dated before 1900 or over a range of years, and `(Council of Europe, 2019)`.
+- A lead or a remark outside the two lists (`(after Smith, 2019)`, `(data from Smith, 2019)`), `Smith and colleagues (2021)` and `Jones' (2019)` in running text.
+- MLA forms with a quoted short title (`("Vision Survey" 12)`), a `p.` or a volume before the page; under another style an author and page with no quotation before it.
+- Flagged and cleared by `\(`: a body named in passing (`(University of Leeds, 2018)`) and, under `mla`, a numbered thing the word list lacks (`(Paris 8)`, `(John 3)`).
+
 ### R-grammar-7 — Numeric markers with a locator, a lead or a list, and superscripts under numeric styles (M, Q2 options b and c)
 
 - **After R-grammar-6** (its corpus and the style plumbing). The bracket forms block under every style. Superscripts (`^3^`, `<sup>4</sup>`, `²`) and `(n)` block under AMA, Vancouver and IEEE only, with the exceptions option c names: exponents and units, an enumeration, an equation number. R-grammar-5's rule for chemistry names holds for the new bracket forms too.
