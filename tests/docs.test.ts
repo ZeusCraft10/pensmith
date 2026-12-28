@@ -505,6 +505,7 @@ test('the skill says what to do with each type of action next --json hands out, 
   assert.match(gate, /Never choose for them/);
   assert.match(gate, /`ref`[^.]*`capture` is `model_attested`[^.]*`capture` is `hook`|`capture` is `model_attested`[\s\S]*`hook`/, 'the option goes back only where capture is model_attested');
   assert.match(gate, /no AskUserQuestion tool[^.]*do not ask in your own words and do not answer/, 'with no dialog the session does not ask or answer');
+  assert.match(gate, /A new `\/pensmith` is a new start, so a `gate` action is put to the dialog again, also when it was dismissed earlier in this session/, 'a dismissed question is asked in the dialog at the next start, not in the session\'s own words');
   assert.match(gate, /the same `id`\) with no agent between, the user's answer settled nothing[\s\S]*do not ask it again in this turn[\s\S]*end the turn/, 'a question the stream puts again with nothing between is not asked again in the turn');
   assert.match(SKILL, /\| `gate` \| [^|]*\| `pensmith gate answer <ref> \[<label>\]` \|/, 'the table gives the gate answer command with the ref');
 

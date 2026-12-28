@@ -217,7 +217,9 @@ A decision only the user can make is waiting.
    denied again, or the hook says the answer cannot be recorded, tell the user
    that they answer in a terminal Claude Code did not start, and end the turn.
    If they dismiss the dialog, run nothing: tell them the question is still
-   open and end the turn.
+   open and end the turn. A new `/pensmith` is a new start, so a `gate` action
+   is put to the dialog again, also when it was dismissed earlier in this
+   session.
 4. Run the command of the table with the action's `ref`: with the label of the
    option they chose (their own words, if they chose another answer) where
    `capture` is `model_attested`, with no option where it is `hook`. The label
