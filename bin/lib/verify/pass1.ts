@@ -520,6 +520,7 @@ const TYPED_WHAT: Readonly<Record<Exclude<RawCitationKind, 'reference'>, string>
   'arxiv': 'an arXiv ID typed as text',
   'pmid': 'a PubMed ID typed as text',
   'author-year': 'an author-year citation typed as text',
+  'latex': 'a LaTeX citation command, which the export prints as typed',
   'numeric': 'a numeric citation marker typed as text',
 };
 
@@ -539,7 +540,7 @@ const A_WORD_BETWEEN = 'put a word between the name and the year';
 function rawReason(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork'>): string {
   if (row.kind === 'reference') return REFERENCE_REASON;
   const what = TYPED_WHAT[row.kind];
-  if (isIdentifierKind(row.kind)) return typedReason(what, 'put it in backticks');
+  if (row.kind === 'latex' || isIdentifierKind(row.kind)) return typedReason(what, 'put it in backticks');
   const bracket = row.bare ? null : bracketEscape(row.raw);
   if (bracket !== null) return typedReason(what, `write its bracket as ${bracket}`);
   const escape = row.bare && !row.namesWork ? `write \\, before the year, or ${A_WORD_BETWEEN}` : A_WORD_BETWEEN;

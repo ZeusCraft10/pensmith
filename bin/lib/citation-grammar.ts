@@ -3316,7 +3316,7 @@ export function sentenceSpan(
  * such as `[1]` or `[2-4]`, `reference` a reference list typed into the draft
  * (its heading or one of its entries).
  */
-export type RawCitationKind = 'doi' | 'arxiv' | 'pmid' | 'author-year' | 'numeric' | 'reference';
+export type RawCitationKind = 'doi' | 'arxiv' | 'pmid' | 'author-year' | 'numeric' | 'reference' | 'latex';
 
 /**
  * A citation typed as plain text: a DOI, arXiv ID or PMID, an author-year
@@ -3969,6 +3969,10 @@ const ADDRESS_START = String.raw`(?:${SCHEME}|${BEFORE_HOST})`;
 // bounded, so a long run of dotted names or path parts is read in linear time.
 const ADDRESS_WITH_DOI = String.raw`(?:${SCHEME}[^\s\/]{1,253}|${BEFORE_HOST}(?:[\p{L}\p{N}-][\p{L}\p{N}_-]{0,62}\.){1,8}(?:xn--[a-z\d-]{1,59}|\p{L}{2,24})\.?(?::\d{1,5})?)(?:\/[^\s\/]{0,200}){0,8}?\/${DOI_BODY}`;
 
+// A LaTeX citation command with its brace: the export prints it as typed. A
+// command with no brace names no work.
+const LATEX_CITATION = /(?<!\\)\\+(?:[Cc]ite(?:p|t|author|year|yearpar|alt|alp)?|[Pp]arencite|[Tt]extcite|[Aa]utocite|[Ff]ootcite)\*?(?:[ \t]*\[[^[\]\n]{0,100}\]){0,2}[ \t]*\{[^{}\n]{0,200}\}?/gu;
+
 function typedCitationPatterns(): TypedPatterns {
   return typedPatterns ??= {
     raw: [
@@ -3994,6 +3998,8 @@ function typedCitationPatterns(): TypedPatterns {
       // `[Smith, 2020]`, but not a link (`[Smith, 2020](url)`, `[...][ref]`, `[...]: url`).
       { kind: 'author-year', re: new RegExp(String.raw`\[\s*${ONE_WORK}(?:\s*;\s*${ONE_WORK})*\s*\]${NO_LINK_AFTER}`, 'gu') },
       { kind: 'author-year', re: new RegExp(String.raw`(?<![\p{L}\p{N}])(?=\p{L})${NOT_AFTER}${authors(SURNAME_PROSE, SOME_MORE_NAMES)}\s+\(\s*${PROSE_YEARS}${PAGES}\s*\)`, 'gu') },
+      // In a formula `\\` is a line break, so `\\cite` there names no command.
+      { kind: 'latex', re: LATEX_CITATION, mathlike: true, accept: (text, start, _end, r) => !(text.startsWith('\\\\', start) && r.numericInMath(start)) },
       { kind: 'numeric', re: NUMERIC_MARKER },
     ],
     listEntry: new RegExp(String.raw`${LIST_MARKER}(?<authors>${ENTRY_AUTHORS})(?<rest>${ENTRY_TAIL})`, 'gmu'),
