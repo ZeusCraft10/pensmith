@@ -333,7 +333,7 @@ export function decideBash(
   const command = call.command;
   const start = engineCommandStarts(pluginRoot, sep).find((opening) => command.startsWith(opening));
   if (start === undefined) return NONE;
-  const words = call.command.slice(start.length);
+  const words = command.slice(start.length);
   if (isLoopCommand(words)) return allow(REASON.loop);
   return justIssued() === words ? allow(REASON.step) : NONE;
 }

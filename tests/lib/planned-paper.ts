@@ -25,6 +25,8 @@ export interface SectionSpec {
   keys: string[];
   /** The sources its plan assigns; the outline's by default. Null: the section is not planned. */
   assigned?: string[] | null;
+  /** The slugs of the sections it depends on; none by default. */
+  depends_on?: string[];
 }
 
 export const ONE = [{ slug: 'arrays', title: 'Array Computing', keys: ['numpy-braced'] }];
@@ -51,7 +53,7 @@ export async function paperIn(root: string, sections: readonly SectionSpec[], li
     title: 'Recorded Works',
     thesis: 'Each section draws on its own sources.',
     sections: sections.map((s, i) => ({
-      slug: s.slug, title: s.title, purpose: `Section ${i + 1}.`, depends_on: [], word_target: 300, assigned_sources: s.keys, counterargument: false,
+      slug: s.slug, title: s.title, purpose: `Section ${i + 1}.`, depends_on: s.depends_on ?? [], word_target: 300, assigned_sources: s.keys, counterargument: false,
     })),
   }));
   await updateLibrary(root, (lib, at) => importBibliography(lib, corpusEntries(library), at, 'refs.bib'));

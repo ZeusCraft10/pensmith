@@ -101,6 +101,7 @@ import {
   recordedSectionDecision,
   resolveNextAction,
   sectionHasAuthorDraft,
+  sectionVerb,
   type DoneCode,
   type RouterDecision,
   type SectionStateRead,
@@ -398,7 +399,7 @@ function actionFailed(paperRoot: string, record: ActionRecord & { role: RoleName
 function openAction(paperRoot: string): Resolved | null {
   const records = openActionRecords(paperRoot);
   if (records.length === 0) return null;
-  // The outline is read once for all of them, and the records are looked at only until one is current.
+  // The outline is read once for all of them, and the records are looked at until a current one has its answer.
   const outline = outlineOnce(paperRoot);
   let first: ReturnType<typeof current> = null;
   let answered: ReturnType<typeof current> = null;
@@ -910,11 +911,10 @@ export async function checkedWork(paperRoot: string, resolved: Resolved): Promis
 
 // ---- the rest of a wave ----
 
-/** The steps of one section that models may work on side by side: the plans of a wave's sections, or their drafts. */
-const PARALLEL_ROLES: Partial<Record<RoleName, (r: SectionStateRead, hasAuthorDraft: boolean) => boolean>> = {
-  // The same conditions the router reads for the step (resolveNextAction).
-  'section-planner': (r) => r.status === 'stub',
-  'section-drafter': (r, hasAuthorDraft) => (r.status === 'planned' || r.status === 'writing') && !hasAuthorDraft,
+/** The steps of one section that models may work on side by side, the plans of a wave's sections or their drafts, by the verb of each (sectionVerb). */
+const PARALLEL_VERB: Partial<Record<RoleName, 'plan' | 'write'>> = {
+  'section-planner': 'plan',
+  'section-drafter': 'write',
 };
 
 /**
@@ -938,8 +938,8 @@ const PARALLEL_ROLES: Partial<Record<RoleName, (r: SectionStateRead, hasAuthorDr
  * listed.
  */
 export async function parallelWork(paperRoot: string, work: PendingAgent): Promise<PendingAgent[]> {
-  const ready = PARALLEL_ROLES[work.role];
-  if (ready === undefined || work.section === null || work.force || work.noCounter === true) return [];
+  const verb = PARALLEL_VERB[work.role];
+  if (verb === undefined || work.section === null || work.force || work.noCounter === true) return [];
   const outline = lastCheckedOutline(paperRoot);
   if (outline === null) return [];
   const sections = [...outline.sections].sort((a, b) => a.n - b.n);
@@ -948,7 +948,14 @@ export async function parallelWork(paperRoot: string, work: PendingAgent): Promi
   if (wave === undefined) return [];
 
   const state = (n: number, slug: string): SectionStateRead => readSectionState(sectionPlan(n, slug, paperRoot), true);
+  // Each section is judged once: the sections of a wave mostly depend on the same ones.
+  const judged = new Map<string, boolean>();
   const through = (slug: string): boolean => {
+    let is = judged.get(slug);
+    if (is === undefined) judged.set(slug, (is = isThrough(slug)));
+    return is;
+  };
+  const isThrough = (slug: string): boolean => {
     const s = sections.find((o) => o.slug === slug);
     if (s === undefined) return true;
     const r = state(s.n, s.slug);
@@ -959,11 +966,11 @@ export async function parallelWork(paperRoot: string, work: PendingAgent): Promi
 
   /** Section `s`'s work, when it can be handed out beside `work`. */
   const peerOf = async (s: (typeof sections)[number]): Promise<PendingAgent | null> => {
-    if (s.slug === work.section!.slug || waves!.get(s.slug) !== wave || !s.depends_on.every(through)) return null;
+    if (s.slug === work.section!.slug || waves!.get(s.slug) !== wave) return null;
     const r = state(s.n, s.slug);
-    if (r.corrupt || needsRealPlan(r) || !ready(r, sectionHasAuthorDraft(paperRoot, s.n, s.slug, r.status))) return null;
-    const section = outlineSection(paperRoot, s.n, outline);
-    if (section === null || failedWork(paperRoot, work.role, section.folder) !== null) return null;
+    if (r.corrupt || needsRealPlan(r) || sectionVerb(r.status, sectionHasAuthorDraft(paperRoot, s.n, s.slug, r.status)) !== verb) return null;
+    const section = { n: s.n, slug: s.slug, folder: sectionFolderName(s.n, s.slug, paperRoot) };
+    if (failedWork(paperRoot, work.role, section.folder) !== null || !s.depends_on.every(through)) return null;
     if (open.some((o) => o.section?.folder === section.folder && (o.role !== work.role || o.force || o.no_counter === true))) return null;
     const peer = pendingAgent(work.role, section, false);
     return (await checkedWork(paperRoot, withoutDecision(peer, section.folder))).action.type === 'pending_agent' ? peer : null;

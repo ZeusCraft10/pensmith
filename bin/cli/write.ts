@@ -47,8 +47,6 @@ import { MAX_PARALLEL } from '../lib/scheduler.js';
 import { describeFailure } from '../lib/failure.js';
 import { quotedText } from '../lib/printable.js';
 
-const DEFAULT_MAX_PARALLEL = MAX_PARALLEL;
-
 /**
  * `--max-parallel` as a number of sections to draft at once (the default when
  * it is not given), or null when it is not a plain whole number from 1 to
@@ -56,7 +54,7 @@ const DEFAULT_MAX_PARALLEL = MAX_PARALLEL;
  * the default without a word, and `1e2` ran a hundred at once.
  */
 function maxParallelOf(raw: unknown): number | null {
-  if (raw === undefined) return DEFAULT_MAX_PARALLEL;
+  if (raw === undefined) return MAX_PARALLEL;
   return typeof raw === 'string' && /^[1-9]\d*$/.test(raw) ? parseSectionNumber(raw) : null;
 }
 
@@ -276,7 +274,7 @@ export const writeCommand = defineCommand({
     'max-parallel': {
       type: 'string',
       description:
-        `How many sections a wave write drafts at once, from 1 to ${MAX_SECTION} (default ${DEFAULT_MAX_PARALLEL}; 1 drafts them one after another).`,
+        `How many sections a wave write drafts at once, from 1 to ${MAX_SECTION} (default ${MAX_PARALLEL}; 1 drafts them one after another).`,
     },
     force: {
       type: 'boolean',

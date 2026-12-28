@@ -73,8 +73,7 @@ export const typedStep = (step: EngineStep): string => `\`pensmith ${[step.verb,
 /** The sentence that names the sections handed out beside the next step, or nothing when there is none. */
 function alsoHanded(beside: readonly number[]): string {
   if (beside.length === 0) return '';
-  const last = beside[beside.length - 1]!;
-  const named = beside.length === 1 ? `section ${last}` : `sections ${beside.slice(0, -1).join(', ')} and ${last}`;
+  const named = `${beside.length === 1 ? 'section' : 'sections'} ${andList(beside.map(String))}`;
   return ` The same step for ${named} is handed out beside it.`;
 }
 

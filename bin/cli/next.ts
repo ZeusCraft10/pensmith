@@ -43,7 +43,6 @@ import { parseSectionNumber } from '../lib/section-slug.js';
 import { TARGETED_FLAGS, typedTargetFlags } from '../lib/verbs.js';
 import { isPlainKey } from '../lib/verify/verdict-rows.js';
 import { issueResolved, parallelWork, type TargetedRequest } from '../lib/actions/resolve.js';
-import { issueAgentAction } from '../lib/actions/store.js';
 import { ActionLogError, recordIssued } from '../lib/actions/trace.js';
 import { EnvelopeSchema, PROTOCOL, type AgentAction, type Envelope } from '../lib/actions/types.js';
 
@@ -119,16 +118,12 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
   // The rest of the wave is issued beside it, in the order it is listed. A step
   // the user asked for by name is that one step.
   const parallel: AgentAction[] = [];
-  const sections: string[] = [];
   if (request === null && action.type === 'agent' && resolved.action.type === 'pending_agent') {
     for (const work of await parallelWork(paperRoot, resolved.action)) {
       // One that cannot be issued after all (the paper changed since it was looked at, or something stands where
       // its brief goes) is left for a later call: the action itself is issued, and is not lost with it.
-      const issued = await issueAgentAction(paperRoot, { role: work.role, section: { n: work.section!.n, slug: work.section!.slug }, force: false })
-        .catch(() => null);
-      if (issued === null || !issued.ok) continue;
-      parallel.push(issued.action);
-      sections.push(work.section!.folder);
+      const issued = await issueResolved(paperRoot, { action: work }).catch(() => null);
+      if (issued?.type === 'agent') parallel.push(issued);
     }
   }
   const envelope: Envelope = { protocol: PROTOCOL, tier, paper: paperRoot, yolo, action, parallel };
@@ -154,7 +149,7 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
     // One line for each action handed out. Only agent actions stand beside one
     // another, so a step to run is always the last line written.
     await recordIssued(paperRoot, envelope, section);
-    for (const [i, beside] of parallel.entries()) await recordIssued(paperRoot, { tier, action: beside }, sections[i]!);
+    for (const beside of parallel) await recordIssued(paperRoot, { tier, action: beside }, beside.section!.folder);
   } catch (e) {
     if (!(e instanceof ActionLogError)) throw e;
     return notIssued(e.message);

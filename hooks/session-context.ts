@@ -28,6 +28,7 @@ import { readOutline, tableKind, unapprovedTableRead } from '../bin/lib/outline-
 import { sectionFolderName } from '../bin/lib/paths.js';
 import { PAST_OUTLINE, type RouterDecision } from '../bin/lib/router.js';
 import { closeSessionLog } from '../bin/lib/session-log.js';
+import { andList } from '../bin/lib/verify/verdict-rows.js';
 import { routeNext } from '../bin/cli/goal-config.js';
 
 // The router takes the state lock; if a long-running pensmith command holds it,
@@ -111,9 +112,8 @@ function openWork(paperRoot: string): string | null {
   if (open.length === 0) return null;
   const work = open.map((r) => `${WORK[r.role as RoleName]}${r.section === null ? '' : ` of ${section(r.section.n, r.section.slug)}`}`);
   const roles = [...new Set(open.map((r) => r.role))];
-  const listed = work.length === 1 ? work[0]! : `${work.slice(0, -1).join(', ')} and ${work[work.length - 1]!}`;
   const as = open.length === 1 ? 'an `agent` action' : '`agent` actions';
-  return `Work for a model is open: ${listed} (${as}, ${roles.length === 1 ? 'role' : 'roles'} ${roles.join(' and ')}).`;
+  return `Work for a model is open: ${andList(work)} (${as}, ${roles.length === 1 ? 'role' : 'roles'} ${roles.join(' and ')}).`;
 }
 
 /** The roles whose failed work stops the stream until the user asks to try again, by the router's verb. */

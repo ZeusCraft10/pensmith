@@ -19,13 +19,12 @@ import { fileURLToPath } from 'node:url';
 import { actionRecordFile } from '../bin/lib/paths.js';
 import { withLock } from '../bin/lib/lock.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
-import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
 import { EnvelopeSchema, type AgentAction, type Envelope } from '../bin/lib/actions/types.js';
 import { claudeCodeClis, INSIDE_CLAUDE_CODE, PENSMITH_TS, scriptedCli, TSX } from './lib/cli-env.js';
 import { actionLines, changedFiles, fileHashes } from './lib/files.js';
-import { hookPayload, withToolPath } from './lib/hook-payload.js';
-import { runToolHook, toolDecision } from './lib/hook.js';
-import { callsFile } from './lib/next-action.js';
+import { hookPayload } from './lib/hook-payload.js';
+import { runToolHook, toolDecision, workerGuardDecision } from './lib/hook.js';
+import { asAgent, callsFile } from './lib/next-action.js';
 import { paperIn, planOf, sectionDir, statusOf, THREE, type SectionSpec } from './lib/planned-paper.js';
 import { planFor } from './lib/plan-script.js';
 import { loggedCalls } from './lib/scripted-model.js';
@@ -54,13 +53,8 @@ function nextEnvelope(root: string, flags: readonly string[] = []): Envelope {
   return EnvelopeSchema.parse(JSON.parse(r.stdout));
 }
 
-const agent = (a: Envelope['action'] | undefined): AgentAction => {
-  assert.equal(a?.type, 'agent', JSON.stringify(a));
-  return a as AgentAction;
-};
-
 /** `action` and `parallel` of an envelope that hands out work for a model, in order. */
-const handedOut = (e: Envelope): AgentAction[] => [agent(e.action), ...e.parallel];
+const handedOut = (e: Envelope): AgentAction[] => [asAgent(e.action), ...e.parallel];
 
 const sectionsOf = (actions: readonly AgentAction[]): number[] => actions.map((a) => a.section!.n);
 
@@ -70,7 +64,12 @@ const draftOf = (n: number): { draft: string; gaps: never[] } =>
 
 const draftFile = (root: string, n: number): string => join(sectionDir(root, n, SLUGS[n - 1]!), 'DRAFT.md');
 
-/** `submit <id>` as a process of its own, so that two run at the same time. */
+/**
+ * `submit <id>` as a process of its own, so that two run at the same time. It
+ * runs on this process's environment, not cliAsync's: that gives each process a
+ * home of its own, and the locks are files under the home, so two hand-ins (or
+ * one and the lock this test holds) would not see each other.
+ */
 function submitAsync(root: string, id: string): Promise<{ status: number | null; line: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
     const env: NodeJS.ProcessEnv = { ...process.env, ...INSIDE_CLAUDE_CODE, PENSMITH_TEST_CASSETTES: '1' };
@@ -135,17 +134,8 @@ test('a section of a later wave is not listed, nor one that waits for it', async
 });
 
 /** THREE's planned paper with its outline's dependencies as `dependsOn` gives them, by slug. */
-async function threeDepending(dependsOn: Record<string, string[]>): Promise<string> {
-  const root = await threePlanned();
-  await writeOutline(root, numberOutline({
-    title: 'Recorded Works',
-    thesis: 'Each section draws on its own sources.',
-    sections: THREE.map((s, i) => ({
-      slug: s.slug, title: s.title, purpose: `Section ${i + 1}.`, depends_on: dependsOn[s.slug] ?? [], word_target: 300, assigned_sources: s.keys, counterargument: false,
-    })),
-  }));
-  return root;
-}
+const threeDepending = (dependsOn: Record<string, string[]>): Promise<string> =>
+  threePlanned((s) => ({ ...s, depends_on: dependsOn[s.slug] ?? [] }));
 
 test('what a section depends on is through before it is listed, and waves that cannot be told list nothing', async () => {
   const waiting = await threeDepending({ encyclopedia: ['arrays'], genomes: ['arrays'] });
@@ -164,7 +154,7 @@ test('what a section depends on is through before it is listed, and waves that c
 
 test('once what they depend on is verified, the sections of the next wave are listed together, and the step to run is still the one the guard approves', async () => {
   const root = await threeDepending({ encyclopedia: ['arrays'], genomes: ['arrays'] });
-  const first = agent(nextEnvelope(root).action);
+  const first = asAgent(nextEnvelope(root).action);
   answer(first, draftOf(1));
   submit(root, first.id);
   const verify = nextEnvelope(root);
@@ -207,7 +197,7 @@ test('a step of the engine\'s own has an empty `parallel`, and so has a request 
   const verify = nextEnvelope(root);
   assert.deepEqual([verify.action.type, verify.parallel], ['run', []]);
   const redo = nextEnvelope(root, ['--redo', '2']);
-  assert.deepEqual([agent(redo.action).section!.n, redo.parallel], [2, []]);
+  assert.deepEqual([asAgent(redo.action).section!.n, redo.parallel], [2, []]);
   // The open redo is handed out again alone: a new draft was asked for, of that section only.
   assert.equal(nextEnvelope(root).parallel.length, 0);
 });
@@ -252,7 +242,7 @@ test('two `submit` processes started together for two sections both succeed, and
 
 test('two hand-ins of one action started together keep one draft, and the other is told it is already taken', async () => {
   const root = await threePlanned();
-  const first = agent(nextEnvelope(root).action);
+  const first = asAgent(nextEnvelope(root).action);
   answer(first, draftOf(1));
   const results = await Promise.all([submitAsync(root, first.id), submitAsync(root, first.id)]);
   assert.deepEqual(results.map((r) => r.status), [0, 0]);
@@ -263,11 +253,9 @@ test('two hand-ins of one action started together keep one draft, and the other 
 
 test('a second worker on an action whose answer is already taken is denied its write by the guard', async () => {
   const root = await threePlanned();
-  const first = agent(nextEnvelope(root).action);
+  const first = asAgent(nextEnvelope(root).action);
   const output = answer(first, draftOf(1));
-  const write = (): string => toolDecision(runToolHook({ built: 'dist/guard.mjs' },
-    JSON.stringify(withToolPath(hookPayload('pretooluse-write-worker-output.json', { project: root }), output)),
-    { pluginRoot: PLUGIN_DIR })).decision;
+  const write = (): string => workerGuardDecision(root, 'write', output);
   assert.equal(write(), 'allow', 'while the action is open');
   submit(root, first.id);
   assert.equal(write(), 'deny', 'once it is closed, its work folder holds no brief');
@@ -296,7 +284,7 @@ test('an agent\'s output written into the other section\'s work folder is refuse
   // Section 1's own answer is still taken, and section 2's repair is asked of a worker.
   assert.equal(submit(root, first!.id)['accepted'], true);
   const again = nextEnvelope(root);
-  assert.deepEqual([agent(again.action).id, agent(again.action).attempt], [second!.id, 2]);
+  assert.deepEqual([asAgent(again.action).id, asAgent(again.action).attempt], [second!.id, 2]);
 });
 
 test('an answer written while another worker still runs is handed in before that work is asked again', async () => {
