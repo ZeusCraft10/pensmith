@@ -247,16 +247,20 @@ function judge(call: GuardCall, place: GuardPlace): GuardVerdict {
 }
 
 /**
- * The opening of the engine command for the plugin installed at `root`, as the
- * skill spells it, up to its first word. Null for a folder whose command is
+ * The openings of the engine command for the plugin installed at `root`, as the
+ * skill spells it, up to its first word. None for a folder whose command is
  * not approved: one that is not absolute, or that holds a character a shell
  * reads inside the double quotes the command puts it in (on Windows a single
- * backslash separates folders, and only a doubled one is read).
+ * backslash separates folders, and only a doubled one is read). Where a
+ * backslash separates folders there are two: the folder as the hook's
+ * environment gives it, and with forward slashes, which is how the install
+ * path is put into the skill's text (scripts/skill-command.mjs).
  */
-function engineCommandStart(root: string | undefined, sep: string): string | null {
-  if (root === undefined || !isAbsoluteAsTyped(root, sep)) return null;
-  if (/["$`\p{Cc}]/u.test(root) || root.includes(sep === '/' ? '\\' : '\\\\')) return null;
-  return `node "${root}/dist/pensmith.mjs" `;
+function engineCommandStarts(root: string | undefined, sep: string): string[] {
+  if (root === undefined || !isAbsoluteAsTyped(root, sep)) return [];
+  if (/["$`\p{Cc}]/u.test(root) || root.includes(sep === '/' ? '\\' : '\\\\')) return [];
+  const spelled = sep === '\\' ? [root, root.replaceAll('\\', '/')] : [root];
+  return spelled.map((folder) => `node "${folder}/dist/pensmith.mjs" `);
 }
 
 // The forms the engine gives a gate's reference (bin/lib/gates.ts) and a
@@ -326,8 +330,9 @@ export function decideBash(
   justIssued: () => string | null,
 ): GuardVerdict {
   if (call.caller !== 'main' || call.plan || call.command === null) return NONE;
-  const start = engineCommandStart(pluginRoot, sep);
-  if (start === null || !call.command.startsWith(start)) return NONE;
+  const command = call.command;
+  const start = engineCommandStarts(pluginRoot, sep).find((opening) => command.startsWith(opening));
+  if (start === undefined) return NONE;
   const words = call.command.slice(start.length);
   if (isLoopCommand(words)) return allow(REASON.loop);
   return justIssued() === words ? allow(REASON.step) : NONE;
