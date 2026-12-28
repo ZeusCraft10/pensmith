@@ -256,17 +256,20 @@ const PORTABLE_HOOK_FIELDS = ['type', 'command', 'timeout', 'onFailure'];
 
 // Every hook the plugin registers, one line per matcher. A new hook adds a
 // line here. `onFailure: 'block'` marks a hook whose crash or timeout must
-// stop the tool call: one that guards what Claude may write or read.
+// stop the tool call: one that guards what Claude may write or read. 'continue'
+// marks one whose failure must not.
 interface HookRow {
   event: string;
   matcher: string;
   script: string;
-  onFailure?: 'block';
+  onFailure?: 'block' | 'continue';
 }
 const HOOKS: HookRow[] = [
   { event: 'SessionStart', matcher: 'startup|resume|compact', script: 'dist/hook.mjs' },
   { event: 'PreToolUse', matcher: 'Write|Edit|MultiEdit|NotebookEdit', script: 'dist/guard.mjs', onFailure: 'block' },
   { event: 'PreToolUse', matcher: 'Read', script: 'dist/guard.mjs', onFailure: 'block' },
+  // Approves the loop's own commands and refuses none: a guard that cannot start must not stop the user's shell.
+  { event: 'PreToolUse', matcher: 'Bash', script: 'dist/guard.mjs', onFailure: 'continue' },
 ];
 
 // Double quotes keep a plugin directory with a space in it one argument, in
@@ -1053,6 +1056,11 @@ test('each guard row of hooks.json runs the installed guard as Claude Code runs 
   assert.equal(decision('pretooluse-read-worker-outside.json'), 'deny');
   assert.equal(decision('pretooluse-read-worker-brief.json'), 'none');
   assert.equal(decision('pretooluse-read-main.json'), 'none');
+  // The recorded command names the plugin's folder, which the hook reads from its own environment.
+  const command = JSON.stringify(hookPayload('pretooluse-bash-next.json', { project, pluginRoot: root }));
+  const bash = guardRows.find((r) => r.matcher === 'Bash')!;
+  ran.add(bash);
+  assert.equal(toolDecision(runHookCommand(bash.script, root, project, command)).decision, 'allow');
   assert.deepEqual(guardRows.filter((row) => !ran.has(row)).map((row) => row.matcher), [], 'a guard row no recording here ran');
   assert.deepEqual(readdirSync(project), ['.paper'], 'the guard writes nothing');
 });

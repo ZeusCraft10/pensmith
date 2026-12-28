@@ -1,12 +1,21 @@
 // hooks/guard-rules.ts — what the guard decides, and how it finds where a
 // path really lands.
 //
-// The guard (hooks/guard.ts) runs before Claude's file tools. It answers one
-// of three things for a tool call: allow (no permission prompt), deny, or
-// nothing, which leaves the call to Claude Code's own permissions. It allows
-// two writes only: a worker agent's output file, and the main session's intake
-// answers file. Neither is allowed in plan mode, or for a path that is not
-// absolute as it was typed.
+// The guard (hooks/guard.ts) runs before Claude's file tools and before its
+// Bash tool. It answers one of three things for a tool call: allow (no
+// permission prompt), deny, or nothing, which leaves the call to Claude Code's
+// own permissions. It allows two writes only, a worker agent's output file and
+// the main session's intake answers file, and the loop's own engine commands.
+// Nothing is allowed in plan mode.
+//
+// A Bash command is never refused. It is allowed only where the whole string
+// is the engine command, as the skill spells it, followed by one of these:
+// `next --json`, `submit <an action id>`, `gate answer <a reference>` with no
+// option, `status`, or the step the engine just issued (the last line of the
+// paper's ACTIONS.log). The string is compared as it stands, with no reading
+// of shell syntax: anything added to it, joined to it or spelled otherwise is
+// left to the user. It is the main session's loop, so a subagent's command is
+// left to the user too.
 //
 //   - A worker agent (a caller whose agent type starts with `pensmith:`)
 //     writes exactly one kind of file, the output file of an action's work
@@ -39,13 +48,15 @@
 // inside one, leads out of the paper, and the name still says .paper. An
 // approval never does: it rests on the real path alone.
 //
-// The guard covers Claude's file tools only. A shell command or another
-// program can still write these files; what protects the paper then is that
-// pensmith checks every text it takes in and computes every verdict itself.
+// The guard keeps Claude's file tools off these files and no more. A shell
+// command or another program can still write them; what protects the paper
+// then is that pensmith checks every text it takes in and computes every
+// verdict itself. ACTIONS.log is such a file, so its line is read as data: it
+// can name only a step of a shape the engine issues.
 
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { WORK_ANSWERS, WORK_BRIEF, isWorkOutputName, pensmithSessionsDir, workFolderFile } from '../bin/lib/paths.js';
+import { WORK_ANSWERS, WORK_BRIEF, isWorkOutputName, parseActionId, pensmithSessionsDir, workFolderFile } from '../bin/lib/paths.js';
 
 /**
  * Who made a call: Claude Code's main session, one of pensmith's own agents, or
@@ -121,6 +132,8 @@ const REASON = {
     'pensmith\'s files change only through its own commands. Do not edit files under .paper/ directly: use the pensmith skill, whose commands check what they write. ' +
     'Where pensmith itself asked for a change by hand, that change is the user\'s to make, in their own editor: pass pensmith\'s message on to the user, and do not make the change another way.',
   sessions: 'pensmith\'s session records are written only by its own hooks.',
+  loop: 'pensmith: this is one of the engine\'s own commands of the loop.',
+  step: 'pensmith: this is the step the engine just issued.',
 } as const;
 
 const NONE: GuardVerdict = { decision: 'none', reason: '' };
@@ -234,6 +247,94 @@ function judge(call: GuardCall, place: GuardPlace): GuardVerdict {
   return approved ? allow(REASON.answers) : NONE;
 }
 
+/**
+ * The opening of the engine command for the plugin installed at `root`, as the
+ * skill spells it, up to its first word. Null for a folder whose command is
+ * not approved: one that is not absolute, or that holds a character a shell
+ * reads inside the double quotes the command puts it in (on Windows a single
+ * backslash separates folders, and only a doubled one is read).
+ */
+function engineCommandStart(root: string | undefined, sep: string): string | null {
+  if (root === undefined || !isAbsoluteAsTyped(root, sep)) return null;
+  if (/["$`\p{Cc}]/u.test(root) || root.includes(sep === '/' ? '\\' : '\\\\')) return null;
+  return `node "${root}/dist/pensmith.mjs" `;
+}
+
+// The forms the engine gives a gate's reference (bin/lib/gates.ts) and a
+// section's number. Both open with no dash, so neither can be read as a flag.
+const GATE_REF = /^[a-z]+(?:-[a-z]+)*(?:-\d{1,2})?-[0-9a-f]{12}$/;
+const SECTION_NUMBER = /^[1-9]\d?$/;
+// Far longer than any id the engine makes, and short of one that takes long to judge.
+const ACTION_ID_MAX = 200;
+const isActionId = (s: string): boolean => s.length <= ACTION_ID_MAX && parseActionId(s) !== null;
+
+const noArgs = (args: string[]): boolean => args.length === 0;
+
+/**
+ * The arguments the engine gives each verb of a `run` action
+ * (bin/lib/actions/resolve.ts). A line that names any other verb or shape is
+ * not one the engine wrote, and approves nothing.
+ */
+const RUN_SHAPES: Readonly<Record<string, (args: string[]) => boolean>> = {
+  verify: (a) => a.length === 1 && SECTION_NUMBER.test(a[0]!),
+  compile: noArgs,
+  done: noArgs,
+  outline: noArgs,
+  research: noArgs,
+  submit: (a) => a.length === 1 && isActionId(a[0]!),
+  gate: (a) => a.length === 2 && a[0] === 'answer' && GATE_REF.test(a[1]!),
+};
+
+/**
+ * The engine step a line of ACTIONS.log (bin/lib/actions/trace.ts) says was
+ * handed to this loop: an `issued` line of a `run` action, in the shape the
+ * engine gives one, written inside Claude Code. Null for anything else.
+ */
+export function issuedStep(line: string): { verb: string; args: string[] } | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== 'object') return null;
+  const { event, tier, type, verb, args } = parsed as Record<string, unknown>;
+  if (event !== 'issued' || tier !== 1 || type !== 'run') return null;
+  if (typeof verb !== 'string' || !Object.hasOwn(RUN_SHAPES, verb)) return null;
+  if (!Array.isArray(args) || !args.every((a): a is string => typeof a === 'string')) return null;
+  return RUN_SHAPES[verb]!(args) ? { verb, args } : null;
+}
+
+/** Whether `words`, after the engine command, is a command of the loop that is approved whatever the paper's log says. */
+function isLoopCommand(words: string): boolean {
+  if (words === 'next --json' || words === 'status') return true;
+  const id = /^submit ([^ ]+)$/.exec(words)?.[1];
+  if (id !== undefined) return isActionId(id);
+  const ref = /^gate answer ([^ ]+)$/.exec(words)?.[1];
+  return ref !== undefined && GATE_REF.test(ref);
+}
+
+/**
+ * The guard's answer for one Bash call: an approval or nothing, never a
+ * refusal. `pluginRoot` is where the hook's own environment says the plugin is
+ * installed, and `justIssued` the step the paper's log ends with, asked for
+ * only when the command is the engine's and is none of the loop's fixed ones.
+ */
+export function decideBash(
+  call: Extract<GuardInput, { kind: 'bash' }>,
+  pluginRoot: string | undefined,
+  sep: string,
+  justIssued: () => { verb: string; args: string[] } | null,
+): GuardVerdict {
+  if (call.caller !== 'main' || call.plan || call.command === null) return NONE;
+  const start = engineCommandStart(pluginRoot, sep);
+  if (start === null || !call.command.startsWith(start)) return NONE;
+  const words = call.command.slice(start.length);
+  if (isLoopCommand(words)) return allow(REASON.loop);
+  const step = justIssued();
+  return step !== null && words === [step.verb, ...step.args].join(' ') ? allow(REASON.step) : NONE;
+}
+
 /** The strictest of several answers: a denial wins, then no answer, then an allow. */
 export function strictest(verdicts: GuardVerdict[]): GuardVerdict {
   return (
@@ -314,6 +415,11 @@ export function guardPlace(): GuardPlace {
 export type GuardInput =
   /** Not a call the guard decides: another event, another tool, or a read by anyone but a worker agent. */
   | { kind: 'skip' }
+  /**
+   * A Bash call. `command` is null unless the tool's input asks for nothing
+   * but running it; `cwd` is the session's working folder as the input gives it.
+   */
+  | { kind: 'bash'; caller: GuardCaller; plan: boolean; command: string | null; cwd: string | null }
   /** Input that is no hook input the guard can read, or a call the guard decides whose path it could not find. */
   | { kind: 'unreadable'; caller: GuardCaller }
   /**
@@ -333,6 +439,27 @@ function callerOf(input: Record<string, unknown>): GuardCaller {
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
 /**
+ * The keys of the Bash tool's input an approved call may carry. A call that
+ * would run in the background or outside the sandbox, or that has a key this
+ * version does not know, asks for more than to run its command.
+ */
+const BASH_KEYS: Readonly<Record<string, (value: unknown) => boolean>> = {
+  command: (v) => typeof v === 'string',
+  description: (v) => typeof v === 'string',
+  timeout: (v) => typeof v === 'number',
+  run_in_background: (v) => v === false,
+  dangerouslyDisableSandbox: (v) => v === false,
+};
+
+/** The command of a Bash tool's input that asks for nothing but running it; null otherwise. */
+function plainCommand(input: unknown): string | null {
+  if (input === null || typeof input !== 'object') return null;
+  const plain = Object.entries(input).every(([key, v]) => Object.hasOwn(BASH_KEYS, key) && BASH_KEYS[key]!(v));
+  const command = (input as Record<string, unknown>)['command'];
+  return plain && typeof command === 'string' ? command : null;
+}
+
+/**
  * Read the JSON Claude Code gives a PreToolUse hook. Only the keys the guard
  * needs are looked at; newer versions and the terminal UI add others.
  */
@@ -342,6 +469,13 @@ export function readGuardInput(input: unknown): GuardInput {
   const caller = callerOf(o);
   const event = o['hook_event_name'];
   const toolName = o['tool_name'];
+  const plan = o['permission_mode'] === 'plan';
+  // Before anything can count as unreadable: a Bash call is never blocked, whatever else is wrong with it.
+  if (toolName === 'Bash') {
+    if (event !== 'PreToolUse') return { kind: 'skip' };
+    const cwd = o['cwd'];
+    return { kind: 'bash', caller, plan, command: plainCommand(o['tool_input']), cwd: typeof cwd === 'string' ? cwd : null };
+  }
   if (typeof event !== 'string') return { kind: 'unreadable', caller };
   if (event !== 'PreToolUse') return { kind: 'skip' };
   if (typeof toolName !== 'string') return { kind: 'unreadable', caller };
@@ -358,5 +492,5 @@ export function readGuardInput(input: unknown): GuardInput {
   if (paths.length === 0) return { kind: 'unreadable', caller };
   // A Write is Claude Code's Write with its one path key: with a notebook's key beside it, it is judged as an edit, which approves less.
   const tool = read ? 'read' : toolName === 'Write' && given['notebook_path'] === undefined ? 'write' : 'edit';
-  return { kind: 'call', tool, caller, plan: o['permission_mode'] === 'plan', paths, partial: paths.length < keys.length };
+  return { kind: 'call', tool, caller, plan, paths, partial: paths.length < keys.length };
 }

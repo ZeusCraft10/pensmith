@@ -73,6 +73,25 @@ export class DryRunWriteError extends Error {
 }
 
 /**
+ * What a refused write or read of a paper file through the link `link` says.
+ * Two returns and not one choice: the guard's bundle ships readable, and
+ * esbuild would print the two messages on one line.
+ */
+function linkRefusal(targetPath: string, link: string, op: 'write' | 'read'): string {
+  if (op === 'write') {
+    return (
+      `refused to write ${targetPath}: ${link} is a symbolic link, and pensmith never writes through a link ` +
+      'in .paper/ (it could point at any file). Replace the link with the real file or folder.'
+    );
+  }
+  return (
+    `refused to read ${targetPath}: ${link} is a symbolic link that leads out of .paper/, and pensmith never ` +
+    'reads a paper file from outside its .paper/ folder (the link could point at any of your files, and what ' +
+    'pensmith reads can go to the model or into an export). Replace the link with the real file or folder.'
+  );
+}
+
+/**
  * Thrown for a write under `.paper/` that would go through a symbolic link
  * (the paper folder itself, a folder in it, or the file written), or for a
  * read of a file under `.paper/` whose real path leaves the paper folder.
@@ -81,15 +100,7 @@ export class PaperLinkError extends Error {
   readonly code = 'PENSMITH_PAPER_LINK';
   readonly exitCode = EXIT_REFUSED;
   constructor(readonly targetPath: string, readonly link: string, readonly op: 'write' | 'read' = 'write', message?: string) {
-    super(
-      message ??
-        (op === 'write'
-          ? `refused to write ${targetPath}: ${link} is a symbolic link, and pensmith never writes through a link ` +
-            'in .paper/ (it could point at any file). Replace the link with the real file or folder.'
-          : `refused to read ${targetPath}: ${link} is a symbolic link that leads out of .paper/, and pensmith never ` +
-            'reads a paper file from outside its .paper/ folder (the link could point at any of your files, and what ' +
-            'pensmith reads can go to the model or into an export). Replace the link with the real file or folder.'),
-    );
+    super(message ?? linkRefusal(targetPath, link, op));
     this.name = 'PaperLinkError';
   }
 }
@@ -368,18 +379,20 @@ export const MAX_PLAIN_READ_BYTES = 256 * 1024;
 
 /**
  * The text of the regular file at `file`, or null for anything else: a link,
- * a pipe, a folder, a file larger than MAX_PLAIN_READ_BYTES, one that cannot
- * be read. For a file somebody else may own, where nothing may stop the
+ * a pipe, a folder, a file larger than `maxBytes` (MAX_PLAIN_READ_BYTES
+ * unless given), one that cannot be read, or, with `oneName`, a file that has
+ * a second name (a hard link). For a file somebody else may own, where nothing may stop the
  * reader: it is opened without following a link or waiting for a writer, and
  * its kind and size are read from what was opened, so a file swapped for a
  * pipe after it was looked at cannot hold it up. It never throws.
  */
-export function readRegularFileOrNullSync(file: string): string | null {
+export function readRegularFileOrNullSync(file: string, opts: { maxBytes?: number; oneName?: boolean } = {}): string | null {
   let fd: number | null = null;
   try {
     fd = openSync(file, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0) | (fsConstants.O_NOFOLLOW ?? 0));
     const stat = fstatSync(fd);
-    return stat.isFile() && stat.size <= MAX_PLAIN_READ_BYTES ? readFileSync(fd, 'utf8') : null;
+    if (!stat.isFile() || stat.size > (opts.maxBytes ?? MAX_PLAIN_READ_BYTES) || (opts.oneName === true && stat.nlink !== 1)) return null;
+    return readFileSync(fd, 'utf8');
   } catch {
     return null;
   } finally {
