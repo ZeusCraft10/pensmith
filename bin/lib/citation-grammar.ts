@@ -4004,7 +4004,7 @@ const ADDRESS_WITH_DOI = String.raw`(?:${SCHEME}[^\s\/]{1,253}|${BEFORE_HOST}(?:
 const TEX_BACKSLASH = String.raw`(?:\\+|&(?:#0{0,6}92|#[xX]0{0,6}5[cC]|bsol);)`;
 const TEX_BRACE = String.raw`(?:\\?\{|&(?:#0{0,6}123|#[xX]0{0,6}7[bB]|lbrace|lcub);)`;
 const TEX_CLOSE = String.raw`(?:\\\}|&(?:#0{0,6}125|#[xX]0{0,6}7[dD]|rbrace|rcub);)`;
-const TEX_COMMANDS_THAT_CITE = String.raw`(?:[Cc]ite(?:p|t|s|author|year|yearpar|alt|alp)?|(?:[Pp]aren|[Tt]ext|[Aa]uto|[Ff]oot|[Ss]uper|[Ss]mart)cites?|[Ff](?:oot(?:full)?|ull)cite)`;
+const TEX_COMMANDS_THAT_CITE = String.raw`(?:[Cc]ite(?:p|t|s|author|year|yearpar|alt|alp|num|title)?|nocite|(?:[Pp]aren|[Tt]ext|[Aa]uto|[Ff]oot|[Ss]uper|[Ss]mart)cites?|[Ff](?:oot(?:full)?|ull)cite)`;
 const LATEX_CITATION = new RegExp(
   String.raw`(?<!\\)${TEX_BACKSLASH}${TEX_COMMANDS_THAT_CITE}\*?(?:[ \t]*\[[^[\]\n]{0,100}\]){0,2}[ \t]*(?:\r?\n[ \t]*)?${TEX_BRACE}(?:(?!${TEX_CLOSE})[^{}\n]){0,200}(?:\}|${TEX_CLOSE})?`,
   'gu',
@@ -4053,17 +4053,17 @@ const PART_YEARS = String.raw`${ONE_YEAR}(?:,\s*${ONE_YEAR})*`;
 
 // What only a citation puts after its year: a locator with its value, a page
 // list to the end of the part, or a remark about the work.
-const PART_LOCATOR = String.raw`(?:(?:[Pp]p?|[Pp]aras?|[Cc]haps?|[Cc]h|[Ss]ecs?|[Ss]ect|[Ff]igs?|[Tt]ab|[Aa]pp|[Ee]qs?|[Vv]ol|n)\.|(?:[Cc]hapters?|[Ss]ections?|[Ff]igures?|[Tt]ables?|[Aa]ppendix|[Ee]quations?|[Nn]otes?|[Tt]heorem|[Ll]emma|[Bb]ox|[Pp]anel|[Ll]ines?)(?!\p{L})|§§?|¶)\s*(?=[\p{Lu}\d(]|[ivxl]+(?!\p{L}))`;
+const PART_LOCATOR = String.raw`(?:(?:(?:[Pp]p?|[Pp]aras?|[Cc]haps?|[Cc]h|[Ss]ecs?|[Ss]ect|[Ff]igs?|[Tt]ab|[Aa]pp|[Ee]qs?|[Vv]ol|n)\.|(?:[Cc]hapters?|[Ss]ections?|[Ff]igures?|[Tt]ables?|[Aa]ppendix|[Ee]quations?|[Nn]otes?|[Tt]heorem|[Ll]emma|[Bb]ox|[Pp]anel|[Ll]ines?|[Ss]tud(?:y|ies)|[Ee]xperiments?|[Ff]ootnotes?|[Ss]upplement(?:ary|al) (?:[Tt]able|[Ff]igure|[Mm]aterial)s?)(?!\p{L})|§§?|¶)\s*(?=[\p{Lu}\d(]|[ivxl]+(?!\p{L}))|[Ss]upplement(?:ary|al) [Mm]aterials?(?!\p{L}))`;
 const PART_PAGES = String.raw`\d{1,4}(?:ff?\.?)?(?:\s*[-–—]\s*\d{1,4}(?:ff?\.?)?)?(?=\s*(?:,|$))`;
-const PART_REMARK = String.raw`(?:for (?:a |an |further |more )?(?:reviews?|overview|discussion|details|meta-analysis)(?!\p{L})|among others|emphasis (?:added|in (?:the )?original|mine)|italics (?:added|in (?:the )?original|mine)|my (?:translation|emphasis|italics)|translation mine|see also|as (?:cited|quoted) in|(?:cited|quoted) in|personal communication)`;
+const PART_REMARK = String.raw`(?:for (?:a |an |further |more )?(?:reviews?|overview|discussion|details|meta-analysis)(?!\p{L})|among others|emphasis (?:added|in (?:the )?original|mine)|italics (?:added|in (?:the )?original|mine)|my (?:translation|emphasis|italics)|translation mine|see also|as (?:cited|quoted) in|(?:cited|quoted) in|personal communication|this volume)`;
 const PART_END = String.raw`(?=$|\s*[,:]\s*(?:${PART_LOCATOR}|${PART_PAGES}|${PART_REMARK})|\s+${PART_LOCATOR}|\s+as (?:cited|quoted) in )`;
 
 // The words a part may open with before its first name. `after` and
 // `following` are none: a date follows them as often (`after Waterloo, 1815`).
-const PART_LEAD = String.raw`(?:see(?:,? for (?:example|instance)| also| especially| esp\.)?|but see|according to|cf\.|compare|contra|also|e\.g\.|i\.e\.|especially|esp\.|(?:as )?(?:cited|quoted|reviewed) (?:in|by)|as (?:reported|discussed|summari[sz]ed|noted|shown|argued|described) (?:in|by)|(?:adapted|modified|reproduced|redrawn) from|for (?:a |an )?(?:recent |full )?(?:reviews?|overview|discussion|meta-analysis|survey)(?: of)?|reviews? (?:in|by)|qtd\. in)`;
+const PART_LEAD = String.raw`(?:see(?:,? for (?:example|instance)| also| especially| esp\.)?|but see|citing|according to|cf\.|compare|contra|also|e\.g\.|i\.e\.|especially|esp\.|(?:as )?(?:cited|quoted|reviewed) (?:in|by)|as (?:reported|discussed|summari[sz]ed|noted|shown|argued|described) (?:in|by)|(?:adapted|modified|reproduced|redrawn) from|for (?:a |an )?(?:recent |full )?(?:reviews?|overview|discussion|meta-analysis|survey)(?: of)?|reviews? (?:in|by)|qtd\. in)`;
 const PART_LEADS = new RegExp(String.raw`^(?:${PART_LEAD}(?!\p{L})[ ,:]*)*`, 'iu');
 // A lead further in, after a comma or a dash, which starts the names again.
-const LATER_LEAD = /(?:,|—|–| -)\s*(?=(?:see|cf\.|as (?:cited|quoted) in|(?:cited|quoted|reviewed) in)(?!\p{L}))/giu;
+const LATER_LEAD = /(?:,|—|–| -)\s*(?=(?:see|but see|citing|cf\.|as (?:cited|quoted) in|(?:cited|quoted|reviewed) in)(?!\p{L}))/giu;
 
 // A body that signs its own work: words with one that says it is a body.
 const BODY_WORD = String.raw`\p{Lu}[\p{L}\p{M}'’.-]*`;
@@ -4118,6 +4118,13 @@ const NO_AUTHOR = new RegExp(String.raw`^(?:${[
   'Village', 'Region', 'Trial', 'Version', 'Draft', 'Professor', 'Engineer',
   'Witness', 'School', 'Team', 'Survey', 'Questionnaire', 'Transcript', 'Document', 'Letter', 'Memo', 'Email', 'Diary',
   'Note', 'Fieldnote', 'Footnote', 'Endnote', 'Comment', 'Post', 'Excerpt', 'Extract', 'Quote', 'Source', 'Entry', 'Observation',
+  // Roles of a quoted speaker or informant. Those that are common surnames
+  // (Judge, Farmer, Baker) are left to be read as names.
+  'Midwife', 'Midwives', 'Researcher', 'Member', 'Founder', 'Principal', 'Tutor', 'Learner', 'Trainee', 'Facilitator',
+  'Moderator', 'Practitioner', 'Administrator', 'Coordinator', 'Consultant', 'Pharmacist', 'Surgeon', 'Dentist',
+  'Psychologist', 'Counsellor', 'Counselor', 'Paramedic', 'Assistant', 'Owner', 'Colleague', 'Customer', 'Survivor',
+  'Veteran', 'Activist', 'Journalist', 'Editor', 'Author', 'Lawyer', 'Attorney', 'Policymaker', 'Official',
+  'Headteacher', 'Interviewer', 'Narrator', 'Attendee', 'Applicant', 'Tenant', 'Farmworker',
 ].join('|')})s?(?![\p{L}\p{N}])`, 'u');
 
 function partGrammar(): PartPatterns {
