@@ -160,11 +160,13 @@ const INLINE_ELEMENTS = new Set(['Emph', 'Strong', 'Strikeout', 'Superscript', '
  * is given too (`inPlain`).
  */
 function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]; inPlain: Set<unknown> } {
-  const prose: PrintedProse = { text: '', citationTexts: [], quotations: [], plainQuotations: [], elements: [], superscripts: [], tables: [] };
+  const prose: PrintedProse = { text: '', citationTexts: [], quotations: [], plainQuotations: [], elements: [], superscripts: [], tables: [], numberedItems: [] };
   // Where each quoted span's node starts and ends, its marks and any note in it included.
   const quotedSpans = new Map<unknown, readonly [number, number]>();
-  // The marker of the list item whose first block is still to come.
+  // The marker of the list item whose first block is still to come, and its
+  // number where Pandoc read it as `(n)`.
   let marker = '';
+  let numbered = 0;
   let inTable = false;
   // Where each quotation still open began, or went on after a note in it.
   const quoted: number[] = [];
@@ -179,8 +181,11 @@ function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]
   const block = (read: () => void): void => {
     blockEdges.add(prose.text.length);
     if (inTable) objectLine();
-    prose.text += `\n${marker}`;
+    prose.text += '\n';
+    if (marker !== '' && numbered > 0) prose.numberedItems.push([prose.text.length, numbered]);
+    prose.text += marker;
     marker = '';
+    numbered = 0;
     read();
     prose.text += '\n';
     blockEdges.add(prose.text.length);
@@ -248,11 +253,14 @@ function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]
       block(() => { prose.text += `${'#'.repeat(Number(c[0]))} `; put(c[2]); });
     } else if (t === 'BulletList' || t === 'OrderedList') {
       block(() => {
-        for (const item of (t === 'OrderedList' ? c[1] : c) as unknown[]) {
+        const [start, , delimiter] = (t === 'OrderedList' ? c[0] : []) as [number?, unknown?, { t?: string }?];
+        ((t === 'OrderedList' ? c[1] : c) as unknown[]).forEach((item, k) => {
           marker = '- ';
+          numbered = delimiter?.t === 'TwoParens' ? Math.min(start! + k, 99) : 0;
           put(item);
           marker = '';
-        }
+          numbered = 0;
+        });
       });
     } else if (t === 'Table' || t === 'Figure') {
       const outer = inTable;

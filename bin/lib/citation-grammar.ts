@@ -4050,29 +4050,59 @@ const ITEM_FOLLOWS = new RegExp(String.raw`^[ \t\r\n]+${ITEM_OPENING}`, 'u');
 // What joins an enumeration's item to the one before it.
 const ITEM_JOINED = /(?:[,;:]|(?<!\p{L})(?:and|or|then|versus|vs\.)(?:[ \t\r\n]+(?:whether|that|to|then|finally|second(?:ly)?|third(?:ly)?|lastly|how|why|also))?)[ \t\r\n]*$/u;
 const SENTENCE_BETWEEN = /[.!?]["”’)\]]*\s+(?=[\p{Lu}(])/u;
+// What ends a sentence right before a number. A numeric style puts a citation
+// before the full stop, so a number there is no citation of that sentence.
+const AFTER_SENTENCE = /[.!?]["”’)\]]*[*_]{0,3}[ \t\r\n]+$/u;
+// What a first item opens after: a paragraph's, a line's or a sentence's
+// start, with a list's, a quotation's or a heading's marks, or a colon.
+const OPENS_A_RUN = new RegExp(String.raw`(?:^|\n[ \t>#]*(?:(?:${BULLET_OR_NUMBER})[ \t]+)?|[.!?:]["”’)\]]*[ \t\r\n]+)[*_]{0,3}$`, 'u');
+// A short item that the next number stands straight after (`(1) speed (2)
+// range`): a few words with no stop or mark among them, which do not open a
+// clause (`Rates fell (1) as costs rose (2)`, two citations).
+const SHORT_ITEM = /^[ \t\r\n]*(?!(?:as|while|when|whereas|because|but|which|that|where|who|although|though|before|after|since|until|so|in|on|at|of|for|to|by|with|from|than|is|are|was|were|has|have|had)(?![\p{L}\p{N}]))(?:[\p{L}\p{N}’'-]+[ \t\r\n]+){1,3}$/iu;
+// A number in parentheses, or the mark that stands for a list item's `(n)`
+// marker in the text Pandoc prints (enumerationText): `\u0001` and the number.
+const ENUMERATOR = /\((\d{1,2})\)|\u0001([\s\S])/g;
+const ITEM_NUMBER_MARK = '\u0001';
+// How far back the signs of an item are looked for.
+const ITEM_REACH = 60;
 
 /**
  * Where each number of an enumeration in `paragraph` stands (`we tested (1)
- * speed and (2) range`): `(1)`, `(2)` and so on in one sentence, each with its
- * item after it, and each after the first joined to the one before.
+ * speed and (2) range`): `(1)`, `(2)` and so on, each with its item after it,
+ * and each after the first joined to the one before, straight after its short
+ * item, or after a sentence's end where `(1)` opens a sentence too.
  */
 function enumerators(paragraph: string): ReadonlySet<number> {
   const out = new Set<number>();
   let run: number[] = [];
   let end = 0;
+  // Whether the run's first number opens a sentence or an item of its own.
+  let opens = false;
   const close = (): void => {
     if (run.length > 1) for (const at of run) out.add(at);
     run = [];
   };
-  for (const m of paragraph.matchAll(/\((\d{1,2})\)/g)) {
-    const n = Number(m[1]);
+  // The number the run's next one follows.
+  let last = 0;
+  for (const m of paragraph.matchAll(ENUMERATOR)) {
+    // A list item's own number, which Pandoc's text no longer holds (PrintedProse's `numberedItems`).
+    const marker = m[2] !== undefined;
+    const n = marker ? m[2]!.charCodeAt(0) : Number(m[1]);
     const after = m.index + m[0].length;
-    const item = ITEM_FOLLOWS.test(paragraph.slice(after, after + 20));
-    const joined = n === run.length + 1 && n > 1 && ITEM_JOINED.test(paragraph.slice(Math.max(0, m.index - 20), m.index)) &&
-      !SENTENCE_BETWEEN.test(paragraph.slice(end, m.index));
+    const item = marker || ITEM_FOLLOWS.test(paragraph.slice(after, after + 20));
+    const next = run.length > 0 && n === last + 1;
+    const before = next ? paragraph.slice(Math.max(0, m.index - 20), m.index) : '';
+    const joined = next && (
+      (ITEM_JOINED.test(before) && !SENTENCE_BETWEEN.test(paragraph.slice(end, m.index)))
+      // A sentence that is an item, or a short item before this one. Each
+      // needs its own item after it: a number with none is a citation.
+      || (item && ((opens && AFTER_SENTENCE.test(before)) || (m.index - end <= ITEM_REACH && SHORT_ITEM.test(paragraph.slice(end, m.index))))));
     if (!joined) close();
-    if (item && (joined || n === 1)) {
+    if (item && (joined || n === 1 || marker)) {
+      if (!joined) opens = marker || OPENS_A_RUN.test(paragraph.slice(Math.max(0, m.index - ITEM_REACH), m.index));
       run.push(m.index);
+      last = n;
       end = after;
     } else if (joined) {
       // Tested up to here, so a run of joined numbers with no item is read
@@ -4162,7 +4192,8 @@ const ENDS_DISPLAY = /(?:\$\$|\\\]|\\end\{[A-Za-z]{1,20}\*?\}|￼)[ \t]*[.,;:]?$
  * a list or of an enumeration. A table's cell is a line of its own, so a
  * number that opens one there opens no sentence.
  */
-function parenthesisedAsMarker(text: string, start: number, end: number, inTable: boolean): boolean {
+function parenthesisedAsMarker(text: string, start: number, end: number, r: TypedReading): boolean {
+  const inTable = r.inTable(start);
   // The line is searched for only as far back as anything below reads it: a
   // line of markers would otherwise be walked again from each of them.
   const from = Math.max(0, start - 301);
@@ -4195,7 +4226,7 @@ function parenthesisedAsMarker(text: string, start: number, end: number, inTable
     const rest = formulaLine.replace(/\${1,2}[^$]{0,300}\${1,2}/g, ` ${OBJECT_MARK} `);
     if (formulaLine.length <= 300 && /[$=≈≤≥￼]/u.test(formulaLine) && !/\p{L}{4}/u.test(rest)) return false;
   }
-  return !inParagraph(text, start, enumerators);
+  return !inParagraph(r.enumerationText, start, enumerators);
 }
 
 /**
@@ -4639,7 +4670,7 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'numeric', re: CARET_MARKER, numberedStylesOnly: true, accept: typedMarkupAccept },
       { kind: 'numeric', re: TAG_MARKER, numberedStylesOnly: true, accept: typedMarkupAccept },
       { kind: 'numeric', re: RAISED_MARKER, numberedStylesOnly: true, accept: raisedAccept },
-      { kind: 'numeric', re: PARENTHESISED_MARKER, numberedStylesOnly: true, accept: (text, start, end, r) => parenthesisedAsMarker(text, start, end, r.inTable(start)) },
+      { kind: 'numeric', re: PARENTHESISED_MARKER, numberedStylesOnly: true, accept: parenthesisedAsMarker },
     ],
     listEntry: new RegExp(String.raw`${LIST_MARKER}(?<authors>${ENTRY_AUTHORS})(?<rest>${ENTRY_TAIL})`, 'gmu'),
     authorUnit: new RegExp(String.raw`${NAME_FIRST}|${VANCOUVER_NAME}`, 'gu'),
@@ -5240,6 +5271,11 @@ export interface PrintedProse {
    * heading (a column named `Reference`, a caption `: Sources`).
    */
   tables: Array<[number, number]>;
+  /**
+   * Where the `- ` of each list item Pandoc read a `(n)` marker for stands, with
+   * its number: the text no longer shows that an enumeration began there.
+   */
+  numberedItems: Array<[number, number]>;
 }
 
 /** What stands in PrintedProse's text where Pandoc prints something that is not prose: the object replacement character. */
@@ -5262,6 +5298,11 @@ interface TypedReading {
   volumeInMath(start: number, end: number): boolean;
   /** Whether `i` stands in a table, where each cell is a line of its own in Pandoc's text. */
   inTable(i: number): boolean;
+  /**
+   * `text` as the enumerations in it are read: Pandoc's printed text holds `-`
+   * where a list item's `(1)` stood, which a mark of the same length names.
+   */
+  enumerationText: string;
   /** The spans of `text` a superscript of Pandoc's holds (PrintedProse's `superscripts`); none in a draft, whose own marks are read. */
   superscripts: ReadonlyArray<readonly [number, number]>;
   /** Whether a numeric marker at `i` stands in a quotation, where it is the source's own and is passed over. */
@@ -5472,8 +5513,13 @@ export function rawCitationsInProse(
   const nameInElement = (start: number, end: number): boolean =>
     elements.some(([a, b]) => b > start && a < end && (a > start || b < end)
       && !/\p{L}/u.test(text.slice(start, Math.max(start, a)) + text.slice(Math.min(end, b), end)));
+  let enumerationText = text;
+  for (const [at, n] of prose.numberedItems) {
+    enumerationText = `${enumerationText.slice(0, at)}${ITEM_NUMBER_MARK}${String.fromCharCode(n)}${enumerationText.slice(at + 2)}`;
+  }
   return readTypedCitations(text, {
     taken: [],
+    enumerationText,
     superscripts: prose.superscripts,
     inFormula: () => false,
     numericInMath: () => false,
@@ -5526,6 +5572,7 @@ export function volumesInFormulas(md: string): Map<string, number> {
 export function rawCitationsInTypedMath(tex: string): RawCitation[] {
   return readTypedCitations(tex, {
     taken: [],
+    enumerationText: tex,
     superscripts: [],
     inFormula: () => false,
     numericInMath: () => true,
@@ -5814,6 +5861,7 @@ export function findRawCitations(
     });
   const typedRows = readTypedCitations(md, {
     taken,
+    enumerationText: md,
     superscripts: [],
     inFormula,
     numericInMath: (i) => inSorted(math, i),
