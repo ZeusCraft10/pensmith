@@ -704,5 +704,21 @@
   {"text": "Yields rose (Supplementary Table 2 lists the 2019 values).", "want": "pass", "form": "ordinary prose beside the typed forms"},
   {"text": "Trade peaked (this volume was not reached again after 2019).", "want": "pass", "form": "ordinary prose beside the typed forms"},
   {"text": "Estimates differ (higher in 2019, but see below).", "want": "pass", "form": "ordinary prose beside the typed forms"},
-  {"text": "The mill shut that year (in 2019, citing high costs).", "want": "pass", "form": "ordinary prose beside the typed forms"}
+  {"text": "The mill shut that year (in 2019, citing high costs).", "want": "pass", "form": "ordinary prose beside the typed forms"},
+  {"text": "Such islands are rare (Smith, 2019, page 4).", "want": "block", "form": "a locator spelled out after a year"},
+  {"text": "Such islands are rare (Smith, 2019, pages 4-6).", "want": "block", "form": "a locator spelled out after a year"},
+  {"text": "Such islands are rare (Smith, 2019, fol. 3).", "want": "block", "form": "a locator spelled out after a year"},
+  {"text": "Such islands are rare (Smith, 2019, Page 4).", "want": "block", "form": "a locator spelled out after a year"},
+  {"text": "Such islands are rare (Smith, 2019, fols. 3–4).", "want": "block", "form": "a locator spelled out after a year"},
+  {"text": "Such islands are rare (Smith, 2019, paragraph 3).", "want": "block", "form": "a locator spelled out after a year"},
+  {"text": "Such islands are rare (Smith, 2019, vols. 2 and 3).", "want": "block", "form": "a locator spelled out after a year"},
+  {"text": "Such islands are rare (Smith, 2019, col. 2).", "want": "block", "form": "a locator spelled out after a year"},
+  {"text": "Such islands are rare (Smith, 2019, no. 4).", "want": "block", "form": "a locator spelled out after a year"},
+  {"text": "Such islands are rare (Ghost & Phantom, 2019, folio 12).", "want": "block", "form": "a locator spelled out after a year"},
+  {"text": "As Smith (2019, page 4) shows, islands are rare.", "want": "block", "form": "a locator spelled out after a year"},
+  {"text": "As Smith (2019, pages 4-6) shows, islands are rare.", "want": "block", "form": "a locator spelled out after a year"},
+  {"text": "As Smith (2019, fol. 3) shows, islands are rare.", "want": "block", "form": "a locator spelled out after a year"},
+  {"text": "The plan was agreed there (Lyon, 2015, book 3 of the minutes).", "want": "pass", "form": "ordinary"},
+  {"text": "The hall was rebuilt (Bristol, 1884, page by page).", "want": "pass", "form": "ordinary"},
+  {"text": "The records are bound (Leeds, 1901, part 2 was lost).", "want": "pass", "form": "ordinary"}
 ]
