@@ -300,7 +300,7 @@ function session(id = '5e551011-0000-4000-8000-000000000001') {
   const cli = claudeCodeClis(env);
   /** The built hook on `input`, for a session in `project`. */
   const run = (input: unknown, project: string): HookRun =>
-    runToolHook({ built: 'dist/hook.mjs' }, JSON.stringify(input), { cwd: project, env: { ...env, CLAUDE_PLUGIN_ROOT: PLUGIN_DIR } });
+    runToolHook({ built: 'dist/hook.mjs' }, JSON.stringify(input), { cwd: project, env, pluginRoot: PLUGIN_DIR });
   /** The built hook on the recording `fixture`, for a session in `project`. */
   const hook = (fixture: string, project: string, sessionId = id): HookRun => run(hookPayload(fixture, { project, sessionId }), project);
   /** The context the hook gives for `fixture` in `project`. */

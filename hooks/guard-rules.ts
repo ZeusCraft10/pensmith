@@ -1,11 +1,21 @@
 // hooks/guard-rules.ts — what the guard decides, and how it finds where a
 // path really lands.
 //
-// The guard (hooks/guard.ts) runs before Claude's file tools. It answers one
-// of three things for a tool call: allow (no permission prompt), deny, or
-// nothing, which leaves the call to Claude Code's own permissions. It allows
-// two writes only: a worker agent's output file, and the main session's intake
-// answers file.
+// The guard (hooks/guard.ts) runs before Claude's file tools and before its
+// Bash tool. It answers one of three things for a tool call: allow (no
+// permission prompt), deny, or nothing, which leaves the call to Claude Code's
+// own permissions. It allows two writes only, a worker agent's output file and
+// the main session's intake answers file, and the loop's own engine commands.
+// Nothing is allowed in plan mode.
+//
+// A Bash command is never refused. It is allowed only where the whole string
+// is the engine command, as the skill spells it, followed by one of these:
+// `next --json`, `submit <an action id>`, `gate answer <a reference>` with no
+// option, `status`, or the step the engine just issued (the last line of the
+// paper's ACTIONS.log). The string is compared as it stands, with no reading
+// of shell syntax: anything added to it, joined to it or spelled otherwise is
+// left to the user. It is the main session's loop, so a subagent's command is
+// left to the user too.
 //
 //   - A worker agent (a caller whose agent type starts with `pensmith:`)
 //     writes exactly one kind of file, the output file of an action's work
@@ -38,13 +48,16 @@
 // inside one, leads out of the paper, and the name still says .paper. An
 // approval never does: it rests on the real path alone.
 //
-// The guard covers Claude's file tools only. A shell command or another
-// program can still write these files; what protects the paper then is that
-// pensmith checks every text it takes in and computes every verdict itself.
+// The guard keeps Claude's file tools off these files and no more. A shell
+// command or another program can still write them; what protects the paper
+// then is that pensmith checks every text it takes in and computes every
+// verdict itself. ACTIONS.log is such a file, so its line is read as data: it
+// can name only a step of a shape the engine issues.
 
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { WORK_ANSWERS, WORK_BRIEF, isWorkOutputName, pensmithSessionsDir, workFolderFile } from '../bin/lib/paths.js';
+import type { RunVerb } from '../bin/lib/actions/resolve.js';
+import { WORK_ANSWERS, WORK_BRIEF, isWorkOutputName, parseActionId, pensmithSessionsDir, spellsPaperFolder, systemFoldsCase, workFolderFile } from '../bin/lib/paths.js';
 
 /**
  * Who made a call: Claude Code's main session, one of pensmith's own agents, or
@@ -61,6 +74,10 @@ export type GuardTool = 'write' | 'edit' | 'read';
 export interface GuardCall {
   tool: GuardTool;
   caller: GuardCaller;
+  /** Claude Code is in plan mode, in which nothing is approved. */
+  plan?: boolean;
+  /** The path as the tool input holds it. */
+  typed: string;
   /** The path as given, made absolute, with no link resolved. */
   given: string;
   /** The path as given, with every folder above its last component resolved. */
@@ -88,6 +105,8 @@ export interface GuardPlace {
   sep: string;
   /** The real path of pensmith's session records folder; null when it has none. */
   sessionsDir: string | null;
+  /** The system's file names ignore letter case (Windows and macOS as they ship), so .Paper is .paper. */
+  foldsCase: boolean;
 }
 
 export interface GuardVerdict {
@@ -114,6 +133,8 @@ const REASON = {
     'pensmith\'s files change only through its own commands. Do not edit files under .paper/ directly: use the pensmith skill, whose commands check what they write. ' +
     'Where pensmith itself asked for a change by hand, that change is the user\'s to make, in their own editor: pass pensmith\'s message on to the user, and do not make the change another way.',
   sessions: 'pensmith\'s session records are written only by its own hooks.',
+  loop: 'pensmith: this is one of the engine\'s own commands of the loop.',
+  step: 'pensmith: this is the step the engine just issued.',
 } as const;
 
 const NONE: GuardVerdict = { decision: 'none', reason: '' };
@@ -134,28 +155,49 @@ function opensPaperFolder(name: string): boolean {
 
 /**
  * Where `p` stands in a paper: the names below the outermost .paper folder,
- * or null when no folder on the path is one. `plain` says that folder is
- * spelled .paper (in any letter case) and nothing more.
+ * or null when no folder on the path is one. `name` is that folder's name as
+ * the path spells it.
  */
-function inPaper(p: string): { below: string[]; plain: boolean } | null {
+function inPaper(p: string): { below: string[]; name: string } | null {
   const parts = names(p);
   const at = parts.findIndex(opensPaperFolder);
   if (at < 0) return null;
-  return { below: parts.slice(at + 1), plain: /^\.paper$/i.test(parts[at]!) };
+  return { below: parts.slice(at + 1), name: parts[at]! };
 }
 
 /**
  * The file and its folder's scope, when `p` is a file directly in an action's work folder:
  * `.paper/work/paper/<token>/<file>` or `.paper/work/sections/<section>/<token>/<file>`.
- * Null for every other path. Exact spelling only: this is what an allow
- * rests on, so it errs towards no. The folder's shape is the engine's own
- * account of it (bin/lib/paths.ts), which is also what builds the folder.
+ * Null for every other path, a folder that only Windows would open as
+ * .paper (a trailing dot, a stream name) among them. The folder's shape is
+ * the engine's own account of it (bin/lib/paths.ts), which is also what
+ * builds the folder.
  */
 function workFile(p: string, place: GuardPlace): ReturnType<typeof workFolderFile> {
   // On POSIX a backslash is part of a name, not a separator.
   if (place.sep === '/' && p.includes('\\')) return null;
   const where = inPaper(p);
-  return where === null || !where.plain ? null : workFolderFile(where.below);
+  return where === null || !/^\.paper$/i.test(where.name) ? null : workFolderFile(where.below);
+}
+
+/**
+ * Whether `p` spells the paper's folder as this system takes it for one. An
+ * approval needs this: where letter case tells two folders apart, .Paper is
+ * not the folder pensmith made, and nothing in it is approved. A refusal
+ * never asks: every letter case is protected on every system.
+ */
+function namesPaperFolder(p: string, place: GuardPlace): boolean {
+  const name = inPaper(p)?.name;
+  return name !== undefined && spellsPaperFolder(name, place.foldsCase);
+}
+
+/**
+ * Whether `p` is absolute as it was written, for the system whose separator
+ * is `sep`. On Windows that takes a drive letter or a share: a path that
+ * only starts at a separator lands on whichever drive is current.
+ */
+export function isAbsoluteAsTyped(p: string, sep: string): boolean {
+  return sep === '\\' ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(p) : p.startsWith('/');
 }
 
 /** Whether `p` is `dir` or anything in it. Letter case is ignored, as Windows and macOS ignore it. */
@@ -166,8 +208,20 @@ function isUnder(p: string, dir: string | null): boolean {
   return outer.length > 0 && outer.length <= inner.length && outer.every((s, i) => s === inner[i]);
 }
 
-/** The guard's answer for one file-tool call. */
+/**
+ * The guard's answer for one file-tool call. A refusal stands as judge() gives
+ * it. An approval is taken back in plan mode, for a path that is not absolute
+ * as it was typed (it could not say which file it was for), and where the
+ * paper's folder is not spelled as this system takes it for one.
+ */
 export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
+  const verdict = judge(call, place);
+  if (verdict.decision !== 'allow') return verdict;
+  return call.plan !== true && isAbsoluteAsTyped(call.typed, place.sep) && namesPaperFolder(call.target, place) ? verdict : NONE;
+}
+
+/** What the call gets by its path and its caller. */
+function judge(call: GuardCall, place: GuardPlace): GuardVerdict {
   if (call.tool === 'read') {
     // Only a worker agent's reads are confined.
     if (call.caller !== 'pensmith') return NONE;
@@ -179,7 +233,8 @@ export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
   const work = call.link ? null : workFile(call.target, place);
   if (call.caller === 'pensmith') {
     // The shape of the path is not enough: without the engine's brief beside it, this is a folder anyone could name.
-    return work !== null && isWorkOutputName(work.file) && call.brief ? allow(REASON.output) : deny(REASON.agentWrite);
+    const own = work !== null && isWorkOutputName(work.file) && call.brief && namesPaperFolder(call.target, place);
+    return own ? allow(REASON.output) : deny(REASON.agentWrite);
   }
   // Under a paper by where it lands, by where its name stands, or by how it
   // was written. `work` is read off the real path only, so the last of the
@@ -189,6 +244,93 @@ export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
   // The engine asks the user from a work folder of the paper as a whole only, so no section's is approved.
   const approved = call.caller === 'main' && call.tool === 'write' && call.ownFile && work.sectionFolder === null;
   return approved ? allow(REASON.answers) : NONE;
+}
+
+/**
+ * The opening of the engine command for the plugin installed at `root`, as the
+ * skill spells it, up to its first word. Null for a folder whose command is
+ * not approved: one that is not absolute, or that holds a character a shell
+ * reads inside the double quotes the command puts it in (on Windows a single
+ * backslash separates folders, and only a doubled one is read).
+ */
+function engineCommandStart(root: string | undefined, sep: string): string | null {
+  if (root === undefined || !isAbsoluteAsTyped(root, sep)) return null;
+  if (/["$`\p{Cc}]/u.test(root) || root.includes(sep === '/' ? '\\' : '\\\\')) return null;
+  return `node "${root}/dist/pensmith.mjs" `;
+}
+
+// The forms the engine gives a gate's reference (bin/lib/gates.ts) and a
+// section's number. Both open with no dash, so neither can be read as a flag.
+const GATE_REF = /^[a-z]+(?:-[a-z]+)*(?:-\d{1,2})?-[0-9a-f]{12}$/;
+const SECTION_NUMBER = /^[1-9]\d?$/;
+// Far longer than any id the engine makes, and short of one that takes long to judge.
+const ACTION_ID_MAX = 200;
+const isActionId = (s: string): boolean => s.length <= ACTION_ID_MAX && parseActionId(s) !== null;
+
+const noArgs = (args: string[]): boolean => args.length === 0;
+
+/**
+ * The arguments the engine gives each verb of a `run` action
+ * (bin/lib/actions/resolve.ts). A line that names any other verb or shape is
+ * not one the engine wrote, and approves nothing.
+ */
+const RUN_SHAPES: Readonly<Record<RunVerb, (args: string[]) => boolean>> = {
+  verify: (a) => a.length === 1 && SECTION_NUMBER.test(a[0]!),
+  compile: noArgs,
+  done: noArgs,
+  outline: noArgs,
+  research: noArgs,
+  submit: (a) => a.length === 1 && isActionId(a[0]!),
+  gate: (a) => a.length === 2 && a[0] === 'answer' && GATE_REF.test(a[1]!),
+};
+
+/**
+ * The engine step a line of ACTIONS.log (bin/lib/actions/trace.ts) says was
+ * handed to this loop, as the words after the engine command: an `issued` line
+ * of a `run` action, in the shape the engine gives one, written inside Claude
+ * Code. Null for anything else.
+ */
+export function issuedStep(line: string): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== 'object') return null;
+  const { event, tier, type, verb, args } = parsed as Record<string, unknown>;
+  if (event !== 'issued' || tier !== 1 || type !== 'run') return null;
+  if (typeof verb !== 'string' || !Object.hasOwn(RUN_SHAPES, verb)) return null;
+  if (!Array.isArray(args) || !args.every((a): a is string => typeof a === 'string')) return null;
+  return RUN_SHAPES[verb as RunVerb](args) ? [verb, ...args].join(' ') : null;
+}
+
+/** Whether `words`, after the engine command, is a command of the loop that is approved whatever the paper's log says. */
+function isLoopCommand(words: string): boolean {
+  if (words === 'next --json' || words === 'status') return true;
+  // Split at single spaces, so an extra space is a word of its own and fits no shape.
+  const [verb, ...args] = words.split(' ');
+  return (verb === 'submit' || verb === 'gate') && RUN_SHAPES[verb](args);
+}
+
+/**
+ * The guard's answer for one Bash call: an approval or nothing, never a
+ * refusal. `pluginRoot` is where the hook's own environment says the plugin is
+ * installed, and `justIssued` the step the paper's log ends with, asked for
+ * only when the command is the engine's and is none of the loop's fixed ones.
+ */
+export function decideBash(
+  call: Extract<GuardInput, { kind: 'bash' }>,
+  pluginRoot: string | undefined,
+  sep: string,
+  justIssued: () => string | null,
+): GuardVerdict {
+  if (call.caller !== 'main' || call.plan || call.command === null) return NONE;
+  const start = engineCommandStart(pluginRoot, sep);
+  if (start === null || !call.command.startsWith(start)) return NONE;
+  const words = call.command.slice(start.length);
+  if (isLoopCommand(words)) return allow(REASON.loop);
+  return justIssued() === words ? allow(REASON.step) : NONE;
 }
 
 /** The strictest of several answers: a denial wins, then no answer, then an allow. */
@@ -239,11 +381,11 @@ function linkTarget(p: string): string | null {
  * relative path is resolved as the tool itself would resolve it, from this
  * process's working folder.
  */
-export function resolveToolPath(given: string): Pick<GuardCall, 'given' | 'entry' | 'target' | 'link'> {
+export function resolveToolPath(given: string): Pick<GuardCall, 'typed' | 'given' | 'entry' | 'target' | 'link'> {
   const abs = path.resolve(given);
   const parent = path.dirname(abs);
   const entry = parent === abs ? abs : path.join(realTarget(parent), path.basename(abs));
-  return { given: abs, entry, target: realTarget(abs), link: linkTarget(entry) !== null };
+  return { typed: given, given: abs, entry, target: realTarget(abs), link: linkTarget(entry) !== null };
 }
 
 /** The real path of the folder `dir`, for comparing with a resolved tool path; null stays null. */
@@ -264,13 +406,18 @@ export function guardPlace(): GuardPlace {
     // Windows with LOCALAPPDATA unset: pensmith cannot find the folder either, so nothing is kept there.
     sessions = null;
   }
-  return { sep: path.sep, sessionsDir: resolveFolder(sessions) };
+  return { sep: path.sep, sessionsDir: resolveFolder(sessions), foldsCase: systemFoldsCase() };
 }
 
 /** One hook input, read as far as the guard needs it. */
 export type GuardInput =
   /** Not a call the guard decides: another event, another tool, or a read by anyone but a worker agent. */
   | { kind: 'skip' }
+  /**
+   * A Bash call. `command` is null unless the tool's input asks for nothing
+   * but running it; `cwd` is the session's working folder as the input gives it.
+   */
+  | { kind: 'bash'; caller: GuardCaller; plan: boolean; command: string | null; cwd: string | null }
   /** Input that is no hook input the guard can read, or a call the guard decides whose path it could not find. */
   | { kind: 'unreadable'; caller: GuardCaller }
   /**
@@ -278,7 +425,7 @@ export type GuardInput =
    * another path key was there and could not be read: the paths are judged
    * all the same, and the call is treated as an unreadable one besides.
    */
-  | { kind: 'call'; tool: GuardTool; caller: GuardCaller; paths: string[]; partial: boolean };
+  | { kind: 'call'; tool: GuardTool; caller: GuardCaller; plan: boolean; paths: string[]; partial: boolean };
 
 /** Claude Code names an agent in `agent_type`, and a subagent in `agent_id` too; the main session has neither key. */
 function callerOf(input: Record<string, unknown>): GuardCaller {
@@ -290,6 +437,27 @@ function callerOf(input: Record<string, unknown>): GuardCaller {
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
 /**
+ * The keys of the Bash tool's input an approved call may carry. A call that
+ * would run in the background or outside the sandbox, or that has a key this
+ * version does not know, asks for more than to run its command.
+ */
+const BASH_KEYS: Readonly<Record<string, (value: unknown) => boolean>> = {
+  command: (v) => typeof v === 'string',
+  description: (v) => typeof v === 'string',
+  timeout: (v) => typeof v === 'number',
+  run_in_background: (v) => v === false,
+  dangerouslyDisableSandbox: (v) => v === false,
+};
+
+/** The command of a Bash tool's input that asks for nothing but running it; null otherwise. */
+function plainCommand(input: unknown): string | null {
+  if (input === null || typeof input !== 'object') return null;
+  const plain = Object.entries(input).every(([key, v]) => Object.hasOwn(BASH_KEYS, key) && BASH_KEYS[key]!(v));
+  const command = (input as Record<string, unknown>)['command'];
+  return plain && typeof command === 'string' ? command : null;
+}
+
+/**
  * Read the JSON Claude Code gives a PreToolUse hook. Only the keys the guard
  * needs are looked at; newer versions and the terminal UI add others.
  */
@@ -299,6 +467,13 @@ export function readGuardInput(input: unknown): GuardInput {
   const caller = callerOf(o);
   const event = o['hook_event_name'];
   const toolName = o['tool_name'];
+  const plan = o['permission_mode'] === 'plan';
+  // Before anything can count as unreadable: a Bash call is never blocked, whatever else is wrong with it.
+  if (toolName === 'Bash') {
+    if (event !== 'PreToolUse') return { kind: 'skip' };
+    const cwd = o['cwd'];
+    return { kind: 'bash', caller, plan, command: plainCommand(o['tool_input']), cwd: typeof cwd === 'string' ? cwd : null };
+  }
   if (typeof event !== 'string') return { kind: 'unreadable', caller };
   if (event !== 'PreToolUse') return { kind: 'skip' };
   if (typeof toolName !== 'string') return { kind: 'unreadable', caller };
@@ -315,5 +490,5 @@ export function readGuardInput(input: unknown): GuardInput {
   if (paths.length === 0) return { kind: 'unreadable', caller };
   // A Write is Claude Code's Write with its one path key: with a notebook's key beside it, it is judged as an edit, which approves less.
   const tool = read ? 'read' : toolName === 'Write' && given['notebook_path'] === undefined ? 'write' : 'edit';
-  return { kind: 'call', tool, caller, paths, partial: paths.length < keys.length };
+  return { kind: 'call', tool, caller, plan, paths, partial: paths.length < keys.length };
 }

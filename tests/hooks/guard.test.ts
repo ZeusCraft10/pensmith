@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { decide, resolveToolPath, type GuardCall } from '../../hooks/guard-rules.js';
 import { actionWorkDir, pensmithDataDir } from '../../bin/lib/paths.js';
 import { openSessionLog } from '../../bin/lib/session-log.js';
+import { makePipe, POSIX } from '../lib/named-pipe.js';
 import { builtPluginFile } from '../lib/built-plugin.js';
 import { runToolHook, toolDecision, type HookRun, type ToolDecision } from '../lib/hook.js';
 import { hookPayload, withToolPath, type HookPayload } from '../lib/hook-payload.js';
@@ -179,7 +180,7 @@ test('the folder the engine gives an action is one the guard knows: the worker w
   // token's length or in a folder's name, the worker's one write would be refused and no step that needs it would end.
   const root = project();
   const r = recorded(root);
-  const place = { sep: path.sep, sessionsDir: null };
+  const place = { sep: path.sep, sessionsDir: null, foldsCase: false };
   for (const section of [null, '02-methods']) {
     const dir = actionWorkDir(OTHER_TOKEN, section, root);
     mkdirSync(dir, { recursive: true });
@@ -575,6 +576,16 @@ test('any letter case of .paper is protected', () => {
   }
 });
 
+test('a work folder under .Paper is approved only where the system reads it as .paper', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-case-work-'));
+  const work = path.join(root, '.Paper', 'work', 'paper', TOKEN);
+  briefIn(work);
+  const r = recorded(root);
+  const folds = process.platform === 'win32' || process.platform === 'darwin';
+  assert.equal(ask(withToolPath(r.workerWrite, path.join(work, 'OUTPUT.json'))).decision, folds ? 'allow' : 'deny');
+  assert.equal(ask(withToolPath(r.mainWriteAnswers, path.join(work, 'ANSWERS.json'))).decision, folds ? 'allow' : 'none');
+});
+
 test('the session\'s cwd changes nothing: the path alone decides', () => {
   const root = project();
   const r = recorded(root);
@@ -590,6 +601,47 @@ test('the session\'s cwd changes nothing: the path alone decides', () => {
     assert.equal(moved(r.workerReadOutside).decision, 'deny', cwd);
     assert.equal(moved(r.workerReadBrief).decision, 'none', cwd);
   }
+});
+
+test('a path that is not absolute as it was typed is approved for no one', () => {
+  // synthetic: Claude Code hands a hook an absolute path. A relative one would be resolved from wherever the guard's
+  // own process stands, so the approval could not say which file it was for.
+  const root = project();
+  const r = recorded(root);
+  const output = path.join('.paper', 'work', 'sections', '01-intro', TOKEN, 'OUTPUT.json');
+  const answers = path.join('.paper', 'work', 'paper', TOKEN, 'ANSWERS.json');
+  assert.deepEqual(ask(withToolPath(r.workerWrite, output), { cwd: root }), { decision: 'none', reason: '' });
+  assert.deepEqual(ask(withToolPath(r.mainWriteAnswers, answers), { cwd: root }), { decision: 'none', reason: '' });
+  // The same two files by their absolute paths are approved, and a relative path is refused as it always was.
+  assert.equal(ask(withToolPath(r.workerWrite, path.join(root, output)), { cwd: root }).decision, 'allow');
+  assert.equal(ask(withToolPath(r.mainWriteAnswers, path.join(root, answers)), { cwd: root }).decision, 'allow');
+  assert.equal(ask(withToolPath(r.mainWriteDraft, path.join('.paper', 'OUTLINE.md')), { cwd: root }).decision, 'deny');
+  assert.equal(ask(withToolPath(r.workerWrite, 'notes.txt'), { cwd: root }).decision, 'deny');
+});
+
+test('in plan mode nothing is approved, and every refusal stands', () => {
+  const root = project();
+  const r = recorded(root);
+  // synthetic: the recordings with the permission mode a dialog recording carries while Claude Code plans.
+  const planning = (payload: HookPayload): HookPayload => ({ ...payload, permission_mode: 'plan' });
+  assert.deepEqual(ask(planning(r.workerWrite)), { decision: 'none', reason: '' });
+  assert.deepEqual(ask(planning(r.mainWriteAnswers)), { decision: 'none', reason: '' });
+  assert.equal(ask(planning(r.mainWriteDraft)).decision, 'deny');
+  assert.equal(ask(planning(r.workerReadOutside)).decision, 'deny');
+});
+
+test('the answers file is not approved where a pipe stands at its path', POSIX, () => {
+  const root = project();
+  const r = recorded(root);
+  makePipe(paperWork(root, TOKEN, 'ANSWERS.json'));
+  leftAlone(r.mainWriteAnswers, 'a pipe');
+});
+
+test('a section work folder\'s ANSWERS.json is not approved', () => {
+  const root = project();
+  const r = recorded(root);
+  // Built from the recorded Write by changing the path: the engine asks the user from a paper-level folder only.
+  leftAlone(withToolPath(r.mainWriteAnswers, sectionWork(root, TOKEN, 'ANSWERS.json')), 'a section folder');
 });
 
 // ---------------------------------------------------------------------------
@@ -702,9 +754,11 @@ test('the rules themselves, for the path forms of a system this test is not runn
   // Linux cannot be given Windows' separator, nor one on Windows POSIX's.
   // `brief` says the folder holds its brief, and `ownFile` that nothing else shares what stands at the path. Both are
   // true in every row but the ones that are about them.
-  const call = (over: Partial<GuardCall> & { target: string }): GuardCall => ({ tool: 'write', caller: 'main', link: false, brief: true, ownFile: true, given: over.target, entry: over.target, ...over });
-  const win = { sep: '\\', sessionsDir: 'C:\\Users\\dev\\AppData\\Local\\pensmith\\sessions' };
-  const posix = { sep: '/', sessionsDir: '/home/dev/.local/share/pensmith/sessions' };
+  const call = (over: Partial<GuardCall> & { target: string }): GuardCall => ({ tool: 'write', caller: 'main', link: false, brief: true, ownFile: true, typed: over.target, given: over.target, entry: over.target, ...over });
+  const win = { sep: '\\', sessionsDir: 'C:\\Users\\dev\\AppData\\Local\\pensmith\\sessions', foldsCase: true };
+  const posix = { sep: '/', sessionsDir: '/home/dev/.local/share/pensmith/sessions', foldsCase: false };
+  // macOS as it ships: POSIX separators, and a file system that reads .Paper and .paper as one folder.
+  const mac = { ...posix, foldsCase: true };
   const out = `C:\\Users\\dev\\thesis\\.paper\\work\\sections\\01-intro\\${TOKEN}\\OUTPUT.json`;
   assert.equal(decide(call({ caller: 'pensmith', target: out }), win).decision, 'allow');
   assert.equal(decide(call({ caller: 'pensmith', target: out }), posix).decision, 'deny', 'on POSIX a backslash is part of a name');
@@ -741,14 +795,40 @@ test('the rules themselves, for the path forms of a system this test is not runn
   assert.equal(decide(call({ tool: 'read', caller: 'pensmith', target: `/p/.paper/work/paper/${TOKEN}/ANSWERS.json` }), posix).decision, 'deny');
   assert.equal(decide(call({ tool: 'read', target: '/etc/passwd' }), posix).decision, 'none');
   // With no data folder to name (Windows with LOCALAPPDATA unset) there are no session records to protect.
-  assert.equal(decide(call({ target: '/home/dev/.local/share/pensmith/sessions/abc.json' }), { sep: '/', sessionsDir: null }).decision, 'none');
+  assert.equal(decide(call({ target: '/home/dev/.local/share/pensmith/sessions/abc.json' }), { sep: '/', sessionsDir: null, foldsCase: false }).decision, 'none');
   // A folder name Windows would open as .paper is protected, and is nobody's work folder as spelled.
   for (const name of ['.paper.', '.paper ', '.paper::$INDEX_ALLOCATION']) {
     assert.equal(decide(call({ target: `/p/${name}/STATE.json` }), posix).decision, 'deny', JSON.stringify(name));
     assert.equal(decide(call({ caller: 'pensmith', target: `/p/${name}/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'deny', JSON.stringify(name));
     assert.equal(decide(call({ target: `/p/${name}/work/paper/${TOKEN}/ANSWERS.json` }), posix).decision, 'deny', JSON.stringify(name));
   }
-  assert.equal(decide(call({ caller: 'pensmith', target: `/p/.Paper/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'allow', 'a paper folder may be spelled .Paper where case is ignored');
+  // A folder spelled .Paper is the paper's folder only where the file system ignores case. Elsewhere it is another
+  // folder, which pensmith made nothing in: it is still protected, and nothing in it is approved.
+  for (const name of ['.Paper', '.PAPER']) {
+    assert.equal(decide(call({ caller: 'pensmith', target: `/p/${name}/work/paper/${TOKEN}/OUTPUT.json` }), mac).decision, 'allow', name);
+    assert.equal(decide(call({ target: `/p/${name}/work/paper/${TOKEN}/ANSWERS.json` }), mac).decision, 'allow', name);
+    assert.equal(decide(call({ caller: 'pensmith', target: `/p/${name}/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'deny', name);
+    assert.equal(decide(call({ target: `/p/${name}/work/paper/${TOKEN}/ANSWERS.json` }), posix).decision, 'none', name);
+    assert.equal(decide(call({ target: `/p/${name}/STATE.json` }), posix).decision, 'deny', name);
+  }
+  // An approval needs the path as it was typed to be absolute, as that system writes one: a relative path, or one
+  // that leans on a current drive, lands wherever the process happens to stand.
+  const output = `/p/.paper/work/paper/${TOKEN}/OUTPUT.json`;
+  for (const typed of [`.paper/work/paper/${TOKEN}/OUTPUT.json`, `p/.paper/work/paper/${TOKEN}/OUTPUT.json`, `~/.paper/work/paper/${TOKEN}/OUTPUT.json`]) {
+    assert.equal(decide(call({ caller: 'pensmith', target: output, typed }), posix).decision, 'none', typed);
+    assert.equal(decide(call({ target: answers, typed }), posix).decision, 'none', typed);
+  }
+  for (const typed of [`.paper\\work\\paper\\${TOKEN}\\OUTPUT.json`, `\\p\\.paper\\work\\paper\\${TOKEN}\\OUTPUT.json`, `C:.paper\\work\\paper\\${TOKEN}\\OUTPUT.json`, output]) {
+    assert.equal(decide(call({ caller: 'pensmith', target: out, typed }), win).decision, 'none', typed);
+  }
+  for (const typed of [out, out.replaceAll('\\', '/'), `\\\\server\\share\\.paper\\work\\paper\\${TOKEN}\\OUTPUT.json`]) {
+    assert.equal(decide(call({ caller: 'pensmith', target: out, typed }), win).decision, 'allow', typed);
+  }
+  // Plan mode is the user's word that nothing is to change yet: nothing is approved in it, and every refusal stays.
+  assert.equal(decide(call({ caller: 'pensmith', target: output, plan: true }), posix).decision, 'none');
+  assert.equal(decide(call({ target: answers, plan: true }), posix).decision, 'none');
+  assert.equal(decide(call({ target: '/p/.paper/STATE.json', plan: true }), posix).decision, 'deny');
+  assert.equal(decide(call({ caller: 'pensmith', target: '/p/notes.txt', plan: true }), posix).decision, 'deny');
   // A link whose entry is outside a paper and whose target is inside one, and the reverse.
   assert.equal(decide(call({ entry: '/p/alias.md', target: '/p/.paper/sections/01-intro/DRAFT.md', link: true }), posix).decision, 'deny');
   assert.equal(decide(call({ entry: '/p/.paper/alias.md', target: '/p/notes.txt', link: true }), posix).decision, 'deny');
@@ -771,30 +851,30 @@ test('where a path really lands, asked of the resolver directly', () => {
   // The path as it was written (`given`) is kept beside them, no link resolved.
   const root = realpathSync.native(project());
   const draft = path.join(root, '.paper', 'sections', '01-intro', 'DRAFT.md');
-  assert.deepEqual(resolveToolPath(draft), { given: draft, entry: draft, target: draft, link: false });
+  assert.deepEqual(resolveToolPath(draft), { typed: draft, given: draft, entry: draft, target: draft, link: false });
   // A file that does not exist yet, in folders that do not exist yet: the names are kept as given.
   const fresh = path.join(root, 'a', 'b', 'new.md');
-  assert.deepEqual(resolveToolPath(fresh), { given: fresh, entry: fresh, target: fresh, link: false });
+  assert.deepEqual(resolveToolPath(fresh), { typed: fresh, given: fresh, entry: fresh, target: fresh, link: false });
   // A link as the last component.
   const alias = path.join(root, 'alias.md');
   symlinkSync(draft, alias);
-  assert.deepEqual(resolveToolPath(alias), { given: alias, entry: alias, target: draft, link: true });
+  assert.deepEqual(resolveToolPath(alias), { typed: alias, given: alias, entry: alias, target: draft, link: true });
   // A link to a file that does not exist is followed to where it points, a relative one from its own folder.
   const dangling = path.join(root, 'dangling.md');
   symlinkSync(path.join('.paper', 'sections', '02-new', 'DRAFT.md'), dangling);
-  assert.deepEqual(resolveToolPath(dangling), { given: dangling, entry: dangling, target: path.join(root, '.paper', 'sections', '02-new', 'DRAFT.md'), link: true });
+  assert.deepEqual(resolveToolPath(dangling), { typed: dangling, given: dangling, entry: dangling, target: path.join(root, '.paper', 'sections', '02-new', 'DRAFT.md'), link: true });
   // A folder that is a link: both answers are past it, for a file that exists and for one that does not.
   symlinkSync(path.join(root, '.paper', 'sections'), path.join(root, 'drafts'), 'dir');
   const through = path.join(root, 'drafts', '01-intro', 'DRAFT.md');
-  assert.deepEqual(resolveToolPath(through), { given: through, entry: draft, target: draft, link: false });
+  assert.deepEqual(resolveToolPath(through), { typed: through, given: through, entry: draft, target: draft, link: false });
   const deeper = path.join(root, '.paper', 'sections', '09-later', 'notes', 'x.md');
   const throughDeeper = path.join(root, 'drafts', '09-later', 'notes', 'x.md');
-  assert.deepEqual(resolveToolPath(throughDeeper), { given: throughDeeper, entry: deeper, target: deeper, link: false });
+  assert.deepEqual(resolveToolPath(throughDeeper), { typed: throughDeeper, given: throughDeeper, entry: deeper, target: deeper, link: false });
   // The other way round, a folder under .paper that is a link out of it: only the path as given still says .paper.
   const outside = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'pensmith-guard-outside-')));
   symlinkSync(outside, path.join(root, '.paper', 'sections', '03-y'), 'dir');
   const out = path.join(root, '.paper', 'sections', '03-y', 'DRAFT.md');
-  assert.deepEqual(resolveToolPath(out), { given: out, entry: path.join(outside, 'DRAFT.md'), target: path.join(outside, 'DRAFT.md'), link: false });
+  assert.deepEqual(resolveToolPath(out), { typed: out, given: out, entry: path.join(outside, 'DRAFT.md'), target: path.join(outside, 'DRAFT.md'), link: false });
   // Two links that point at each other: the resolver stops, and says it is a link.
   symlinkSync(path.join(root, 'loop-b'), path.join(root, 'loop-a'));
   symlinkSync(path.join(root, 'loop-a'), path.join(root, 'loop-b'));
