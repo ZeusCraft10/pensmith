@@ -3993,6 +3993,10 @@ function opensAt(before: string): number {
 const HOLDS_AN_OPERATOR = /[=+×÷*/<>^|−⁺⁻²³]| [-–] /u;
 const LETTERS_AND_NUMBERS_ALONE = /^(?:(?<!\p{L})\p{L}(?!\p{L})|\d+(?:\.\d+)?|[\s,.-])+$/u;
 
+// A name that ends in a number (`COVID-19`, `GPT-4`, `SARS-CoV-2`), which is
+// a word: a number raised right after it raises nothing.
+const NUMBERED_NAME = /(?<![\p{L}\p{N}])\p{L}{2,20}(?:[-‐‑]\p{L}{1,20}){0,3}[-‐‑]\d{1,4}$/u;
+
 /**
  * Whether the superscript number at `start` in `text` stands where a citation's
  * does: after a word or closing punctuation. After a digit, a unit, a variable
@@ -4005,7 +4009,7 @@ function raisedAsMarker(text: string, start: number, raw: string): boolean {
     .replace(/(?:[ \t]|\r?\n(?![ \t]*\r?\n))+$/, '');
   const last = before.at(-1);
   if (last === undefined) return false;
-  if ('.,;:!?"”’\'»'.includes(last)) return true;
+  if ('.,;:!?"”’\'»'.includes(last) || NUMBERED_NAME.test(before)) return true;
   if (last === ')' || last === ']') {
     const open = opensAt(before);
     if (open === -1) return true;
@@ -4024,14 +4028,14 @@ function raisedAsMarker(text: string, start: number, raw: string): boolean {
 // Words a number in parentheses names an equation after (`Eq. (3)`,
 // `Eqs. (1) and (2)`).
 const NAMES_AN_EQUATION = /(?<!\p{L})(?:[Ee]qs?\.?|[Ee]qns?\.?|[Ee]quations?|[Ff]ormula[es]?|[Ee]xpressions?|[Ii]nequalit(?:y|ies)|[Ii]dentit(?:y|ies))\s*(?:\(\d{1,3}\)\s*(?:,|and|&|to|or|[-–—]{1,2})\s*)*$/u;
-// A function applied to a number with no space (`O(1)`, `log(2)`).
-const APPLIED = /(?:(?<![\p{L}\p{M}])\p{L}|(?<!\p{L})(?:log|ln|lg|exp|sin|cos|tan|max|min|det|mod|var|std|sqrt|abs))$/u;
+// A function or a group applied to a number with no space (`O(1)`, `SU(2)`).
+const APPLIED = /(?:(?<![\p{L}\p{M}])\p{L}|(?<!\p{L})(?:log|ln|lg|exp|sin|cos|tan|max|min|det|mod|var|std|sqrt|abs|SO|SU|GL|SL|Sp|PSL|PGL))$/u;
 // A paragraph's lines, to read an enumeration and an equation in.
 const BLANK_LINE_BREAKS = /\n[ \t]*\r?\n/g;
 // What an enumeration's item opens with, after its number.
 const ITEM_FOLLOWS = /^[ \t\r\n]+(?!(?:and|or)(?!\p{L}))[\p{L}\p{N}"“‘$*_[]/u;
 // What joins an enumeration's item to the one before it.
-const ITEM_JOINED = /(?:[,;:]|(?<!\p{L})(?:and|or|then|versus|vs\.))[ \t\r\n]*$/u;
+const ITEM_JOINED = /(?:[,;:]|(?<!\p{L})(?:and|or|then|versus|vs\.)(?:[ \t\r\n]+(?:whether|that|to|then|finally|second(?:ly)?|third(?:ly)?|lastly|how|why|also))?)[ \t\r\n]*$/u;
 const SENTENCE_BETWEEN = /[.!?]["”’)\]]*\s+(?=[\p{Lu}(])/u;
 
 /**

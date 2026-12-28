@@ -979,5 +979,15 @@
   {"text": "Such islands are rare \\(2).", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"},
   {"text": "Such islands are rare\\^3^.", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"},
   {"text": "Such islands are rare $^{3}$.", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"},
-  {"text": "The water column $\\mathrm{CO}^{2}$ rose.", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"}
+  {"text": "The water column $\\mathrm{CO}^{2}$ rose.", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"},
+  {"text": "The spread of COVID-19^3^ was fast.", "want": "block", "form": "a superscript or a number in parentheses as a marker", "style": "ama"},
+  {"text": "Trials of GPT-4⁵ are common.", "want": "block", "form": "a superscript or a number in parentheses as a marker", "style": "vancouver"},
+  {"text": "Levels of IL-6^2,3^ rose.", "want": "block", "form": "a superscript or a number in parentheses as a marker", "style": "ieee"},
+  {"text": "Smith (1) and the others (2) agree.", "want": "block", "form": "a superscript or a number in parentheses as a marker", "style": "ieee"},
+  {"text": "The group SU(2) acts on the space.", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"},
+  {"text": "The symmetry SO(3) is broken.", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"},
+  {"text": "We ask whether (1) islands move and whether (2) they grow.", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"},
+  {"text": "The goals are (1) to map islands and then (2) to count them.", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"},
+  {"text": "First (1) we rinse, and second (2) we spin.", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"},
+  {"text": "The exponent in x-2^3^ is small.", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"}
 ]
