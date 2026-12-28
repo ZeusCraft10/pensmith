@@ -87,9 +87,6 @@ import { HOST_ENV_VARS } from './test-env.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** The command with any arguments, as one rule: wider than any rule the skill carries (see `claudeArgs`). */
-const STOPGAP_ALLOW_RULE = `Bash(${SKILL_COMMAND} *)`;
-
 /** The cases this script runs. */
 export const CASES = ['loop'];
 
@@ -305,14 +302,11 @@ export function withoutHostVariables(env) {
 export const engineCommandFor = (pluginDir) => withInstallPath(SKILL_COMMAND, pluginDir);
 
 /**
- * The arguments of the `claude` that runs the loop. The prompt comes first and
- * the variadic --allowedTools last, so that it cannot take the prompt for a
- * tool. The allow rule is the wide one (every pensmith command, with the
- * plugin's folder in it), wider than the skill's own list of rules, which
- * approves only the loop's commands for the turn that invokes the skill. It
- * stands in until the guard hook allows the engine's own steps for every turn.
- * So a run of this script does not show that the skill's list covers the loop:
- * it passes whether or not it does.
+ * The arguments of the `claude` that runs the loop. No rule and no permission
+ * mode is passed: what approves a call of the loop is what a user's session
+ * has, the skill's rules in the turn that invoked it and the plugin's guard
+ * hook in every turn after, so a command neither covers shows in the recording
+ * as a denial.
  */
 export function claudeArgs({ pluginDir, model, budget, settingSources = true }) {
   return [
@@ -324,7 +318,6 @@ export function claudeArgs({ pluginDir, model, budget, settingSources = true }) 
     '--max-budget-usd', String(budget),
     '--no-session-persistence',
     ...(settingSources ? ['--setting-sources', 'project,local'] : []),
-    '--allowedTools', withInstallPath(STOPGAP_ALLOW_RULE, pluginDir),
   ];
 }
 

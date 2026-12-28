@@ -1140,7 +1140,7 @@ test('it refuses an unknown case and each case of a later task, by name', () => 
   }
 });
 
-test('it starts `claude` as the plan says: the host variables removed, a small model by alias, a cap on cost and time, project and local settings only, and the engine command allowed by its path', SKIP_WINDOWS, () => {
+test('it starts `claude` as the plan says: the host variables removed, a small model by alias, a cap on cost and time, project and local settings only, and nothing but the plugin to approve a call', SKIP_WINDOWS, () => {
   const dir = mkdtempSync(join(tmpdir(), 'pensmith-e2e-args-'));
   const stub = stubClaude(dir, `${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, permission_denials: [], result: 'done' })}\n`);
   const out = join(dir, 'recording');
@@ -1162,8 +1162,8 @@ test('it starts `claude` as the plan says: the host variables removed, a small m
   assert.equal(value('--max-budget-usd'), '0.5');
   assert.ok(a.includes('--no-session-persistence'));
   assert.equal(value('--setting-sources'), 'project,local');
-  assert.equal(a.at(-2), '--allowedTools', 'the variadic flag is last, so it cannot take the prompt');
-  assert.equal(a.at(-1), `Bash(${e2e.engineCommandFor(PLUGIN_DIR)} *)`, 'the engine command by its absolute path, in the skill\'s spelling');
+  // Nothing but the plugin itself may approve a call: the skill's rules in the turn that invokes it, its guard hook after.
+  assert.deepEqual(a.filter((w) => /^--(allowedTools|allowed-tools|permission-mode|dangerously-skip-permissions|settings)/.test(w)), []);
   assert.ok(existsSync(join(out, 'stream.jsonl')) && existsSync(join(out, 'report.txt')), 'the recording is saved where --out says');
   assert.match(readFileSync(join(out, 'report.txt'), 'utf8'), /Only a real run shows:/);
 });
