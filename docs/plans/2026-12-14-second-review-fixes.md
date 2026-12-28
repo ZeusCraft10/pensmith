@@ -4742,6 +4742,25 @@ All six hold these:
 
 - **`bin/lib/verify/quote-match.ts` alone, and README's list.** The watched words are one list that `elidedNegation`, `bracketFits` and `edgeFits` read; a bracket of no word that holds one is refused; the reason names the word. The OK reason of a quotation found across an ellipsis or a bracket says so. The first failing tests are the question's sentences for findings 23, 24 and 31.
 
+**As built (2026-12-28).** `bin/lib/verify/quote-match.ts`, README's Pass 3 row, `tests/pass3-reversal-words.test.ts` and `tests/lib/reversal-quotations.ts`.
+
+- **The list.** `REVERSERS`: fail, fails, failed, failing, unable, lack, lacks, lacked, lacking, rarely, seldom, hardly, barely, scarcely, few, little, unlikely, held with the negations. `DEGREES`: much, many, read in brackets and in the words a bracket stands for, never for what an ellipsis takes out without a bracket. `NEGATIONS` and the word-spacing rules are unchanged, and so is the refusal of an ellipsis or a bracket over run-together text.
+- **The elision rule** (negations and reversing words alike): a watched word may be left out only as part of a whole clause, which punctuation sets off from both quoted parts and whose stretch says something besides the word and does not end in "to" or in rarely, seldom, hardly, barely or scarcely; or as part of a whole "not only ... but".
+- **Rulings** where the steps did not settle it:
+  - "fail(s/ed) to" is watched with or without "to".
+  - A negation between commas with nothing else (", not,") and a stretch such as "did, not, as hoped," are now judged by that rule, which is stricter for negations than before.
+  - A bracket holds as many negations and reversing words as the source words it stands for, not merely one or none: "[much]" for "little" and "[unlikely]" for "not unlikely" are refused. "much" and "many" may stand for each other.
+  - The prefixes are un, in, im, il, ir, non and dis ("impossible" is a form of "in-"), and the stem must have three letters or more, so "[into]" for "to" is no opposite.
+  - By an ellipsis, a bracket puts back exactly as many watched words as the ellipsis takes out of the quoted clause. Before, one negation anywhere in the elided words let any bracketed "not" through.
+  - No quotation starts, or goes on after an ellipsis or a bracket, right after the hyphen of "non-", "un-", "dis-" or a negation (the item carried above for this task), unless the bracket before it holds the prefix.
+  - The OK reason is "found, with an elided passage", "found, with a bracketed insertion", or both.
+- **Measured** on the 79 faithful and 32 reversing quotations of `tests/lib/reversal-quotations.ts`. At the base (c8447425) 31 of the 32 reversals were found and 2 faithful ones refused. At the head no reversal is found and 5 faithful ones are refused: "recommend[ed]" for "recommends" (as at the base), an ellipsis for "a few", one for "with little delay", one for "but failed in the upper house" with no comma, and a lead bracket where "failed" stands within three words with no punctuation between. "[cannot]" for "is unable to", refused at the base, is found. A 300 KB source and quotations of three ellipses took at most 9 ms each at the base and 17 ms at the head; preparing the source is unchanged.
+- **Left, with no task yet** (README names the first three):
+  - A watched word in a clause that commas only seem to set off ("In total, few of these, surprisingly, improved") is still left out, as a negation there was before.
+  - Opposites that are not a watched word or a prefixed form ("decrease" for "increase", "useless" for "useful", "[usually]" for "often").
+  - A quotation that starts or ends beside a negation or a watched word, with or without an ellipsis at its edge, is not judged.
+  - A bracket at the edge that holds no degree word may stand where the source has "much" or "many".
+
 ## Not planned
 
 Joined from the eight areas. Each item is left out on purpose, with the reason.
