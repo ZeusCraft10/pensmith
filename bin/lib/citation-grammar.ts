@@ -3889,7 +3889,9 @@ const NOTE_BODY = String.raw`${NAMES_FIRST},[ \t]+(?:[*_]{1,2}|["“])[^\n]*?(?<
 const LIST_ITEM_LINE = new RegExp(LIST_MARKER, 'u');
 const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])|\bn\.\s?d\./u;
 
-// A numeric citation marker: `[1]`, `[2-4]`, `[1, 4]`, `[8–10; 12]`. Numbering
+// A numeric citation marker: `[1]`, `[2-4]`, `[1, 4]`, `[8–10; 12]`, and with
+// a lead, a locator, a lettered entry or an `and` list (`[see 1]`,
+// `[2, p. 4]`, `[1a]`, `[1, 2, and 5]`: isNumberList). Numbering
 // starts at 1, so an interval `[0, 1]` is not one; a reference link
 // `[text][1]`, a definition `[1]: url` and a link `[1](url)` are not either.
 // Nor is a bracketed number that runs on into a chemistry name (`[2]rotaxane`,
@@ -3911,7 +3913,9 @@ const CAPITALISED = String.raw`\p{Lu}${NAME_REST}`;
 const ENTRY_SPACE = String.raw`(?:[ \t\u00a0]|&(?:nbsp|#160|#[xX]0*[aA]0);)`;
 const NAME_AND_YEAR = String.raw`${PARTICLE}${CAPITALISED}(?:${ENTRY_SPACE}+(?:and|&|et${ENTRY_SPACE}+al\.?|${PARTICLE}${CAPITALISED})){0,4}(?:,${ENTRY_SPACE}*|${ENTRY_SPACE}+)\(?(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])`;
 const ENTRY_OPENS = String.raw`${CAPITALISED}(?:[ \t]+${CAPITALISED}){0,5}(?:[,.](?=\s)|[ \t]+(?:and|&)[ \t]+\p{Lu})`;
-const NUMBERS_IN_BRACKETS = String.raw`(?<!\])\[\s*[1-9]\d{0,2}(?:\s*(?:[-–—,;]|and)\s*[1-9]\d{0,2})*\s*\]${NO_LINK_AFTER}`;
+// A bracket that may be a marker; isNumberList reads what it holds. It holds
+// no other bracket, so a long run of them is read once.
+const NUMBERS_IN_BRACKETS = String.raw`(?<!\])\[(?!\^)[^[\]]{1,2000}\]${NO_LINK_AFTER}`;
 // A marker glued to a pasted entry's name and year. It is read after the lines
 // of a reference list, whose own row stands where one holds it.
 const PASTED_MARKER = new RegExp(`${NUMBERS_IN_BRACKETS}(?=${NAME_AND_YEAR})`, 'gu');
@@ -4098,6 +4102,30 @@ const PART_LEAD = String.raw`(?:see(?:,? for (?:example|instance)| also| especia
 const PART_LEADS = new RegExp(String.raw`^(?:${PART_LEAD}(?!\p{L})[ ,:]*)*`, 'iu');
 // A lead further in, after a comma or a dash, which starts the names again.
 const LATER_LEAD = /(?:,|—|–| -)\s*(?=(?:see|but see|citing|cf\.|as (?:cited|quoted) in|(?:cited|quoted|reviewed) in)(?!\p{L}))/giu;
+
+// What a numeric marker holds, each run of white space one space: after its
+// leads, numbers from 1 to 999, each maybe lettered as one of a group's
+// entries (`1a`, `1a-c`; the letters stop at `c`, since `3d` and `12 h` are
+// ordinary) and maybe with locators, joined as a list or a range, then maybe
+// a remark. A number with a unit, a decimal or a word after it is none. A
+// locator's value stops before what joins the next number, so a list is read
+// one way only.
+const NUMBER_LEADS = new RegExp(String.raw`^(?:(?:${PART_LEAD}|(?:see )?refs?\.?)(?!\p{L})[ ,:]*){0,3}`, 'iu');
+const ENTRY_LETTER = String.raw`[a-c](?![\p{L}\p{N}])`;
+const MARKER_NUMBER = String.raw`[1-9]\d{0,2}(?![\p{N}])(?:${ENTRY_LETTER}(?: ?[-–—,] ?${ENTRY_LETTER}){0,3})?`;
+const MARKER_LOCATOR = String.raw`(?: ?, ?${PART_LOCATOR}(?:(?! and | & |[-–—] ?\d)[^;,]){1,30}(?=$| ?[;,&]| ?[-–—] ?\d| and ))`;
+const MARKER_ITEM = String.raw`${MARKER_NUMBER}${MARKER_LOCATOR}{0,4}`;
+const MARKER_JOIN = String.raw` ?(?:[,;] ?(?:and |& )?|[-–—&] ?|and ?)(?:(?:see also|see|cf\.) )?`;
+const MARKER_REMARK = String.raw`(?:,? ?(?:and )?(?:the )?references? (?:cited )?therein| for (?:a |an )?(?:[a-z]+ )?(?:reviews?|overview|details|discussion))`;
+const NUMBER_LIST = new RegExp(String.raw`^${MARKER_ITEM}(?:${MARKER_JOIN}${MARKER_ITEM})*${MARKER_REMARK}?$`, 'u');
+
+/** Whether `bracket`, a `[...]` as typed, holds a numeric marker. */
+function isNumberList(bracket: string): boolean {
+  const inner = bracket.slice(1, -1);
+  // Every marker holds a digit, and no blank line.
+  if (!/[1-9]/.test(inner) || /\n[ \t]*\r?\n/.test(inner)) return false;
+  return NUMBER_LIST.test(inner.replace(/\s+/g, ' ').trim().replace(NUMBER_LEADS, ''));
+}
 
 // A body that signs its own work: words with one that says it is a body.
 const BODY_WORD = String.raw`\p{Lu}[\p{L}\p{M}'’.-]{0,60}`;
@@ -4318,7 +4346,7 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'author-year', re: new RegExp(String.raw`(?<![\p{L}\p{N}])(?=\p{L})${NOT_AFTER}${authors(SURNAME_PROSE, SOME_MORE_NAMES)}(?:['’]s)?\s+\(\s*${NARRATIVE_WORK}(?:\s*;\s*${NARRATIVE_WORK}){0,12}\s*\)`, 'gu'), accept: notTwoSeasons },
       // In a formula `\\` is a line break, so `\\cite` there names no command.
       { kind: 'latex', re: LATEX_CITATION, mathlike: true, accept: (text, start, _end, r) => !(text.startsWith('\\\\', start) && r.numericInMath(start)) },
-      { kind: 'numeric', re: NUMERIC_MARKER },
+      { kind: 'numeric', re: NUMERIC_MARKER, accept: (text, start, end) => isNumberList(text.slice(start, end)) },
     ],
     listEntry: new RegExp(String.raw`${LIST_MARKER}(?<authors>${ENTRY_AUTHORS})(?<rest>${ENTRY_TAIL})`, 'gmu'),
     authorUnit: new RegExp(String.raw`${NAME_FIRST}|${VANCOUVER_NAME}`, 'gu'),
@@ -5079,7 +5107,9 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     if (!isReferenceItem(patterns.authorUnit, m.groups!['authors']!, m.groups!['rest']!)) continue;
     add('reference', m.index + m[0].indexOf(entry), entry, { whole: true });
   }
-  for (const m of text.matchAll(PASTED_MARKER)) add('numeric', m.index, m[0]);
+  for (const m of text.matchAll(PASTED_MARKER)) {
+    if (isNumberList(m[0])) add('numeric', m.index, m[0]);
+  }
   typedBrackets(text, r, patterns.part, overlaps, add);
   // An author and year written in a citation's own text, between its keys.
   const bare = patterns.bareWork;
