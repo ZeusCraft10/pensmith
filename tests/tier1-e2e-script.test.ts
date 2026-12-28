@@ -50,6 +50,8 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { asText, E2E_SCRIPT, loadE2e, loopEgress, loopRecording, readLoopRun, REAL_LOOP_DIR, REAL_PAPER, RECORDING_FILES, syntheticStream, toolResult, toolUse, type E2eScript, type Line, type LoopRecording } from './lib/loop-recording.js';
 import { PLUGIN_DIR } from './lib/built-plugin.js';
 import { withEnv } from './lib/env.js';
+import { claudeCodeClis } from './lib/cli-env.js';
+import { howToAnswer } from './lib/worker-answer.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
 import { EnvelopeSchema } from '../bin/lib/actions/types.js';
 import { FENCE_ID } from '../bin/lib/untrusted-fence.js';
@@ -1198,6 +1200,16 @@ test('where --setting-sources loses the sign-in, the run is repeated without it 
   assert.match(r.stdout, /the user's own settings and permission rules applied/);
   assert.equal(e2e.looksLikeLostSignIn(lost), true);
   assert.equal(e2e.looksLikeLostSignIn(`${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' })}\n`), false);
+});
+
+test('the fixture\'s source has an abstract, and the drafter\'s brief holds it', async () => {
+  const root = await e2e.plannedFixture();
+  const r = claudeCodeClis().source(root, ['next', '--json']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const { action } = EnvelopeSchema.parse(JSON.parse(r.stdout));
+  assert.equal(action.type === 'agent' && action.role, 'section-drafter', r.stdout);
+  if (action.type !== 'agent') return;
+  assert.match(howToAnswer(action).brief, /"abstract": "The article presents the NumPy array, a container/);
 });
 
 test('the host variables are removed from an environment, and nothing else', () => {

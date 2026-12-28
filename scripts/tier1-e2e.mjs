@@ -665,11 +665,25 @@ export function reportOf(checked, notes = []) {
 
 // ---- the real run ----
 
+// The fixture's one source, described in our own words. With no abstract the drafter has nothing to support the
+// plan's claim with: it rightly cites nothing, the check refuses the draft, and the case never reaches the loop's
+// later steps.
+const FIXTURE_ABSTRACT =
+  'The article presents the NumPy array, a container that holds numbers of one type in any number of dimensions, ' +
+  'and shows how numerical code in Python can be made fast with it: by working on whole arrays instead of looping ' +
+  'over their elements, by avoiding copies of data in memory, and by doing no more operations than a result needs.';
+
 /** A paper in a new folder whose section 1 is planned and not drafted: the fixture the stream starts from. */
 export async function plannedFixture() {
   const { tsImport } = await import('tsx/esm/api');
-  const { newPaper } = await tsImport(pathToFileURL(path.join(repoRoot, 'tests', 'lib', 'planned-paper.ts')).href, import.meta.url);
-  return newPaper();
+  const load = (...file) => tsImport(pathToFileURL(path.join(repoRoot, ...file)).href, import.meta.url);
+  const { newPaper } = await load('tests', 'lib', 'planned-paper.ts');
+  const { updateLibrary } = await load('bin', 'lib', 'library.ts');
+  const root = await newPaper();
+  await updateLibrary(root, (library) => {
+    library.entries[0].abstract = FIXTURE_ABSTRACT;
+  });
+  return root;
 }
 
 /** `claude` run once for the loop case in `cwd`. */
