@@ -250,6 +250,15 @@ test('a long run of one character inside a bracket costs no more than the same t
   assert.deepEqual(slow, []);
 });
 
+// The same markers on one line and cut into short lines: a reader that walks
+// its line from every marker costs many times as much on the one.
+test('a line made of numbers in parentheses costs no more than the same text in short lines', () => {
+  const read = (draft: string): number => cpuMs(() => findRawCitations(draft, undefined, { style: 'ieee' }));
+  const short = read('see (1) '.repeat(40).concat('\n').repeat(2500));
+  const long = read('see (1) '.repeat(100_000));
+  assert.ok(long < 3 * short + 500, `${short.toFixed(0)} then ${long.toFixed(0)} ms`);
+});
+
 // ---- titles under a numeric style ----
 
 /** A paper in `style` whose hand-written outline gives its one section the title `title`. */
@@ -299,4 +308,15 @@ bothReadings('verify passes a raised number once it is written as its reason say
   assert.match(verification, /write its first caret as \\\^/);
   const after = verifyRows(UNRAISED, 'ieee', env);
   assert.deepEqual(rawKeys(after), [], after.out);
+});
+
+// A superscript whose digits are typed as character references holds no digit
+// in the draft: only what Pandoc prints shows the number raised.
+test('a number only Pandoc prints raised is read from its text', needsTool('pandoc'), () => {
+  const rows = ['Visible islands are rare.^&#51;^', 'They stay rare.<sup>&#52;</sup>'];
+  const numbered = verifyRows(rows, 'ieee', {});
+  assert.equal(numbered.status, 2, numbered.out);
+  assert.equal(rawKeys(numbered).length, rows.length, numbered.out);
+  const other = verifyRows(rows, 'apa', {});
+  assert.deepEqual(rawKeys(other), [], other.out);
 });
