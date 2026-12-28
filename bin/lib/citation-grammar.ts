@@ -3403,7 +3403,7 @@ const RAISED_ESCAPE = 'write the number as an exponent in a formula, such as $x^
 
 /** Whether `raw` is a raised number typed as superscript digits or a tag. */
 function isRaised(raw: string): boolean {
-  return raw.startsWith('<') || /^[⁰¹²³⁴⁵⁶⁷⁸⁹]/u.test(raw);
+  return raw.startsWith('<') || /^[⁽⁰¹²³⁴⁵⁶⁷⁸⁹]/u.test(raw);
 }
 
 /**
@@ -3948,8 +3948,9 @@ const NUMERIC_MARKER = new RegExp(
 // are exponents, counts and numbers, and are not read.
 const NUMERIC_STYLES: ReadonlySet<string> = new Set(['ama', 'vancouver', 'ieee']);
 
-// The numbers a marker lists: `3`, `1,3`, `2-5`.
-const NUMBER_RUN = String.raw`[1-9]\d{0,2}(?:(?:,|;|–|—|-{1,3})[ ]?[1-9]\d{0,2}){0,30}`;
+// The numbers a marker lists: `3`, `1,3`, `2-5`, with a space after a
+// separator, typed or escaped (`1,\ 3`, as a superscript takes one).
+const NUMBER_RUN = String.raw`[1-9]\d{0,2}(?:(?:,|;|–|—|-{1,3})(?:\\?[ \u00a0])?[1-9]\d{0,2}){0,30}`;
 const ONE_NUMBER_RUN = new RegExp(`^${NUMBER_RUN}$`, 'u');
 // What may not follow a superscript marker: a letter, where the superscript
 // opens a word (`^14^C`, an isotope; `^3^H`), in a script that spaces its words.
@@ -3961,11 +3962,11 @@ const TAG_MARKER = new RegExp(String.raw`<[Ss][Uu][Pp](?:\s[^<>]{0,100})?>\s{0,3
 // on into a charge (`Fe³⁺`) is none.
 const SUPERSCRIPT_DIGITS = '[⁰¹²³⁴⁵⁶⁷⁸⁹]';
 const RAISED_MARKER = new RegExp(
-  String.raw`(?<!${SUPERSCRIPT_DIGITS})${SUPERSCRIPT_DIGITS}+(?:(?:,[ ]?|⁻|–|-)${SUPERSCRIPT_DIGITS}+){0,30}(?![⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻])${NOT_OPENING_A_WORD}`,
+  String.raw`(?<!${SUPERSCRIPT_DIGITS}|⁽)⁽?${SUPERSCRIPT_DIGITS}+(?:(?:,[ ]?|⁻|–|-)${SUPERSCRIPT_DIGITS}+){0,30}(?![⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻])⁾?${NOT_OPENING_A_WORD}`,
   'gu',
 );
-// `(2)`, `(1, 2)`, `(3-5)`, `(1 and 2)`.
-const PARENTHESISED_MARKER = /\(\s{0,3}[1-9]\d{0,2}(?:\s{0,3}(?:,|;|–|—|-{1,3}|and|&)\s{0,3}[1-9]\d{0,2}){0,30}\s{0,3}\)/gu;
+// `(2)`, `(1, 2)`, `(3-5)`, `(1 and 2)`, `(Ref. 3)`.
+const PARENTHESISED_MARKER = /\(\s{0,3}(?:[Rr]efs?\.?\s{0,3})?[1-9]\d{0,2}(?:\s{0,3}(?:,|;|–|—|-{1,3}|and|&)\s{0,3}[1-9]\d{0,2}){0,30}\s{0,3}\)/gu;
 
 // Words a number is raised after as a power or an index: units, functions and
 // the few formulas of two capitals a subscript is mistyped in (`CO²`).
