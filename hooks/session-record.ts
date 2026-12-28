@@ -7,9 +7,11 @@
 //
 // Every hook writes through mergeSessionRecord, so the merge rule is one:
 // under the record's lock, read what is kept, change only the keys the hook
-// owns, keep every other key (another hook's, or a newer version's), and put
-// the whole file in place at once. A record that cannot be believed is
-// replaced by a new one, which says nothing the user did.
+// owns, keep every other key (another hook's), and put the whole file in
+// place at once. A record that cannot be believed is replaced by a new one,
+// which says nothing the user did. A record of another schema version is one
+// of those, so keys a later plugin adds are kept only while it keeps the
+// version.
 //
 // Its imports stay small: every hook bundles it, and no hook may reach the
 // network.
@@ -70,8 +72,10 @@ function recordId(name: string): string | null {
 
 /**
  * Remove the records nobody has written for a week, but never the one of the
- * session `current`. The folder also holds folders of the session log, which
- * are left alone, as is any other file.
+ * session `current`. A file is taken for a record by its name alone
+ * (`<id>.json`, or the temporary file of a write of it), whatever it holds.
+ * The folder also holds folders of the session log: those are left alone, as
+ * is a file of any other name.
  */
 export async function pruneSessionRecords(current: string): Promise<void> {
   const dir = pensmithSessionsDir();

@@ -124,7 +124,7 @@ function insteadOf(paperRoot: string, d: RouterDecision): string | null {
   const takeIn = d.verb === 'outline'
     ? tableKind(readOutline(paperRoot)) === 'edited'
     : PAST_OUTLINE.has(d.verb) && unapprovedTableRead(paperRoot) !== null;
-  if (takeIn) return "Pensmith's next step is to take in the table of sections in OUTLINE.md (the `outline` step).";
+  if (takeIn) return 'OUTLINE.md holds a table of sections, which the outline step reads (the `outline` step).';
   if (d.verb !== 'outline' && d.verb !== 'plan' && d.verb !== 'write') return null;
   if (d.verb === 'plan' && d.revise) return null;
   const folder = d.verb === 'outline' ? null : sectionFolderName(d.n, d.slug, paperRoot);

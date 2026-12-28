@@ -16,9 +16,10 @@
 // without redoing the work. A record whose files changed since is dropped and
 // the work done afresh. Nothing here ever suggests --yolo.
 //
-// Inside Claude Code a decision that takes no answer given there (the export,
-// with pensmith's hooks not running) is kept for a terminal instead: step 1
-// ends with the words the action stream's stop uses, no JSON line naming
+// Inside Claude Code a decision that takes no answer given there is kept for
+// a terminal instead: the export, where no hook of the session records the
+// answers given in the dialog and the question was not handed to a session
+// whose hook did. Step 1 then ends with the words the action stream's stop uses, no JSON line naming
 // `gate answer`, and exit 2.
 //
 // `pensmith next --json` hands a waiting decision out as a question
@@ -457,8 +458,8 @@ export function terminalOnlyWords(record: GateRecord): string {
  * Stop the verb for the person's answer: `note` (one line, saying why) on
  * stderr, the decision line (`pendingDecision`) on stdout, exit 3.
  *
- * Inside Claude Code a decision no answer given there is taken for (the
- * export, with pensmith's hooks not running) is kept for a terminal instead:
+ * Inside Claude Code a decision no answer given there is taken for
+ * (insideCapture: `terminal_only`) is kept for a terminal instead:
  * `note` and the stream's words for it on stderr, no decision line (its
  * `how_to_answer` names `gate answer`, which would be refused there), and
  * exit 2, a refusal the session reports as it is said, not a question it asks.

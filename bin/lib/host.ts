@@ -57,7 +57,9 @@ export function claudeSessionId(): string | null {
  * What pensmith's hooks keep about one Claude Code session, in the file
  * pensmithSessionRecord() names. Only the hooks write it
  * (hooks/session-record.ts); the engine reads it here and never writes it.
- * A record may hold keys this version does not know: a writer keeps them.
+ * A record of schema version 1 may hold keys this code does not know, and a
+ * writer keeps them. A record of another version is not believed, so the
+ * next write replaces it: a new key is added without raising the version.
  */
 export interface SessionRecord {
   $schemaVersion: 1;

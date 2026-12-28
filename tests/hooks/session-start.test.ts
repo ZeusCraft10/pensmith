@@ -471,7 +471,7 @@ test('the context says what the stream hands out: a failed draft, a table to tak
   await initState(table, { paperId: 'hook-table' });
   writeFileSync(join(table, '.paper', 'RESEARCH.md'), '# Research\n');
   writeFileSync(join(table, '.paper', 'OUTLINE.md'), TABLE_MD);
-  assert.match(s.context('sessionstart-compact.json', table), /take in the table of sections in OUTLINE\.md/);
+  assert.match(s.context('sessionstart-compact.json', table), /OUTLINE\.md holds a table of sections, which the outline step reads/);
 
   const { root: outline } = await outlineWaiting();
   assert.match(s.context('sessionstart-compact.json', outline), /A decision only the user can make is waiting \(outline\)/);
