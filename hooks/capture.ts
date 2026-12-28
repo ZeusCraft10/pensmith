@@ -26,10 +26,9 @@
 // never loads the network code. A shell command can write that record too:
 // what stands in the way of that is the user's own permission prompt.
 
-import path from 'node:path';
 import { QuestionSchema } from '../bin/lib/actions/types.js';
 import { dialogAnswer, questionSha256, readGateByRef, refIn, type GateRecord } from '../bin/lib/gates.js';
-import { findPaperRoot, isSessionId } from '../bin/lib/paths.js';
+import { isSessionId, paperOfHookFolder } from '../bin/lib/paths.js';
 import { callerOf } from './guard-rules.js';
 import { decidePreToolUse, readStdin } from './hook-io.js';
 import { mergeSessionRecord } from './session-record.js';
@@ -87,9 +86,8 @@ function isIssued(asked: Fields, issued: NonNullable<GateRecord['issued']>): boo
 /** The decision waiting under `ref` in the paper the session is in; null for none, or one that cannot be read. */
 function decisionFor(ref: string, cwd: unknown): GateRecord | null {
   for (const from of [cwd, process.env['CLAUDE_PROJECT_DIR']]) {
-    if (typeof from !== 'string' || !path.isAbsolute(from)) continue;
     try {
-      const root = findPaperRoot(from);
+      const root = paperOfHookFolder(from);
       const record = root === null ? null : readGateByRef(root, ref);
       if (record !== null) return record;
     } catch {

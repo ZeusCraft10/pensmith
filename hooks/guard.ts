@@ -25,10 +25,10 @@
 //
 // Nothing printed here repeats the path or any other text from the call.
 
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { readRegularFileOrNullSync } from '../bin/lib/atomic-write.js';
-import { WORK_BRIEF, findPaperRoot, paperActionsLog, paperDir } from '../bin/lib/paths.js';
+import { WORK_BRIEF, paperActionsLog, paperDir, paperOfHookFolder } from '../bin/lib/paths.js';
 import { decide, decideBash, guardPlace, isAbsoluteAsTyped, issuedStep, readGuardInput, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
 import { decidePreToolUse, finish, readStdin } from './hook-io.js';
 
@@ -86,20 +86,16 @@ const ACTIONS_LOG_MAX = 4 * 1024 * 1024;
 
 /**
  * The step the paper's ACTIONS.log ends with, for a session standing in `cwd`:
- * the paper is the one the engine would work on from there. The engine finds it
- * from the folder as the system gives it, with every link resolved, so `cwd` is
- * resolved first: read as written, a link inside one paper's folder that leads
- * into another's would take the first one's log for a step the engine runs on
- * the second. (A folder that is itself under a linked one, as a temporary
- * folder is on macOS, resolves to the same paper.) Null when there is
- * no paper, or when its log is not a plain file of its own in a real .paper
+ * the paper is the one the engine would work on from there (paperOfHookFolder),
+ * so a linked folder cannot borrow another paper's log for a step the engine
+ * runs there. Null when there is no paper, or when its log is not a plain file of its own in a real .paper
  * folder, is too large, cannot be read, or does not end with a whole line that
  * issued a step.
  */
 function lastIssuedStep(cwd: string | null): string | null {
   if (cwd === null || !isAbsoluteAsTyped(cwd, path.sep)) return null;
   try {
-    const root = findPaperRoot(realpathSync.native(cwd));
+    const root = paperOfHookFolder(cwd);
     if (root === null) return null;
     const file = paperActionsLog(root);
     // Both looked at before the read: Windows has no flag that refuses a link.

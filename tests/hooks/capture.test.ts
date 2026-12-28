@@ -13,7 +13,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { answered, ask, capture, type Question } from '../lib/dialog.js';
@@ -245,4 +245,21 @@ test('input that is no call of the dialog is left alone', () => {
     const r = capture(input, k);
     assert.deepEqual([r.status, r.stdout], [0, ''], JSON.stringify(input));
   }
+});
+
+test('a session standing in a linked folder is asked about the paper the link leads into, the one the engine works on from there', { skip: process.platform === 'win32' }, () => {
+  const k = waiting();
+  // Another paper, which holds no such question, with a link into the folder of the one that does.
+  const around = mkdtempSync(join(tmpdir(), 'pensmith-around-'));
+  mkdirSync(join(around, '.paper'));
+  writeFileSync(join(around, '.paper', 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'around', createdAt: new Date().toISOString(), sections: [] }));
+  mkdirSync(join(k.project, 'notes'));
+  const link = join(around, 'link');
+  symlinkSync(join(k.project, 'notes'), link);
+
+  const linked = (p: HookPayload): HookPayload => ({ ...p, cwd: link });
+  const pre = feed(`${PRE}.ui.json`, k, linked);
+  assert.deepEqual([pre.status, pre.stdout], [0, ''], `no decision: ${pre.stdout}${pre.stderr}`);
+  feed(`${POST}.ui.json`, k, linked);
+  assert.deepEqual(answersOf(k.session), ['Approve']);
 });

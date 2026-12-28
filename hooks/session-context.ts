@@ -118,11 +118,11 @@ function openWork(paperRoot: string): string | null {
 
 /**
  * The sources after which an agent this session started can still be running:
- * a compaction forgets which were started and stops none, and a fork
- * (/branch) keeps them. A resume does not: a background agent ends with the
- * process that ran it, and waiting for its notice would stall the session.
+ * a compaction forgets which were started and stops none. A resume does not:
+ * a background agent ends with the process that ran it, and waiting for its
+ * notice would stall the session.
  */
-const AGENTS_MAY_RUN: ReadonlySet<string> = new Set(['compact', 'fork']);
+const AGENTS_MAY_RUN: ReadonlySet<string> = new Set(['compact']);
 
 const WAIT_FOR_NOTICE =
   'An agent started earlier in this session may still be running, so wait for its notice before starting one for the same `id` again.';

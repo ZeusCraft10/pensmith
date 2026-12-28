@@ -231,6 +231,12 @@ test('a session opened through a link is told about the paper the link leads int
   assert.equal(context(link), linkedTo);
 });
 
+test('a folder that cannot be resolved is in no paper, whatever stands above the path as written', async () => {
+  const root = await paperWorkspace(1);
+  const r = runHook({ processCwd: tmp('elsewhere'), stdin: hookInput(join(root, 'gone', 'deeper')) });
+  assert.deepEqual([r.status, r.stdout], [0, ''], r.stderr);
+});
+
 test('compact is handled like startup, so context survives /compact', async () => {
   const root = await paperWorkspace(1);
   const r = runHook({ processCwd: root, stdin: hookInput(root, 'compact') });
@@ -376,7 +382,7 @@ test('a record\'s hooks mark and keys another hook wrote survive every source, a
   const s = session();
   s.keep({ yolo: true });
   const project = tmp('plain');
-  const r = s.run({ ...hookPayload('sessionstart-startup.json', { project, sessionId: s.id }), source: 'fork' }, project);
+  const r = s.run({ ...hookPayload('sessionstart-startup.json', { project, sessionId: s.id }), source: 'a-source-not-yet-known' }, project);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(s.kept()['yolo'], false);
 });
@@ -457,9 +463,9 @@ test('with open work for a model, only a session that may still have an agent ru
   const root = await newPaper(five, ['numpy-braced']);
   assert.equal(s.next(root).type, 'agent');
   const mayRun = /An agent started earlier in this session may still be running, so wait for its notice before starting one for the same `id` again\./;
-  // Compaction keeps the session and its agents, and so does a fork (/branch). A resume has lost them: Claude
+  // Compaction keeps the session and its agents. A resume has lost them: Claude
   // Code's docs say a background agent ends with the process that ran it. A new start and /clear have none.
-  const bySource: Array<[string, boolean]> = [['startup', false], ['resume', false], ['clear', false], ['compact', true], ['fork', true]];
+  const bySource: Array<[string, boolean]> = [['startup', false], ['resume', false], ['clear', false], ['compact', true]];
   for (const [source, told] of bySource) {
     const r = s.run({ ...hookPayload('sessionstart-compact.json', { project: root, sessionId: s.id }), source }, root);
     assert.equal(r.status, 0, `${source}: ${r.stderr}`);

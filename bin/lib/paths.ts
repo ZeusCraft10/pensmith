@@ -570,6 +570,27 @@ export function findPaperRoot(start?: string, opts?: PaperSearchOptions): string
   return searchPaperRoot(start, opts).root;
 }
 
+/**
+ * The paper of the folder a hook's input names (`cwd`): the one the engine
+ * works on from there, for every hook. The engine stands in the real folder,
+ * so links are resolved first: read as written, a link inside one paper's
+ * folder that leads into another's would name the wrong paper. (A folder
+ * that is itself under a linked one, as a temporary folder is on macOS,
+ * resolves to the same paper.) Null when `cwd` is not an absolute path,
+ * cannot be resolved, or is in no paper: a folder that cannot be resolved is
+ * one the engine cannot stand in.
+ */
+export function paperOfHookFolder(cwd: unknown): string | null {
+  if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return null;
+  let real: string;
+  try {
+    real = realpathSync.native(cwd);
+  } catch {
+    return null;
+  }
+  return findPaperRoot(real);
+}
+
 /** What projectRoot() found, and the current and home folders it was found for. */
 let foundRoot: { key: string; root: string; passedOver: PassedOver | null } | undefined;
 
