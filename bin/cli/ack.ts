@@ -26,10 +26,20 @@ import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { readAcknowledgements, recordAcknowledgement } from '../lib/verify/acknowledgements.js';
 import { retractedCitation } from '../lib/retracted-citation.js';
+import type { ArgumentChecks } from '../lib/section-slug.js';
 import { insideClaudeCode } from '../lib/host.js';
 import { closeGate, reasonProblem, readGate, type GateRecord } from '../lib/gates.js';
 import { gateAppliesNow } from '../lib/gate-binding.js';
 import { capturedByOf, recordApproval } from '../lib/approvals.js';
+
+/** The words `ack` refuses before it reads anything (a dry run asks the same). */
+export const argumentChecks: ArgumentChecks = {
+  refusals: (args) =>
+    insideClaudeCode() && typeof args['reason'] === 'string'
+      ? 'pensmith ack: inside Claude Code a retracted source is kept only with the reason you type yourself in the question dialog, so --reason is refused here and nothing was read or written. ' +
+        'Ask for that question with `pensmith next --json --ack <section> <key>`, or run `pensmith ack <section> <key> --reason "<why the paper cites it>"` in a terminal that Claude Code did not start.'
+      : null,
+};
 
 export const ackCommand = defineCommand({
   meta: {
@@ -64,14 +74,15 @@ export const ackCommand = defineCommand({
       process.exitCode = EXIT_REFUSED;
       return { ok: false, status: 'refused' };
     };
+    const root = projectRoot();
     // The reason recorded is the user's own, and it is what lets compile and
     // export pass a RETRACTED verdict. Whoever types it on a command line
     // inside Claude Code is not the user, so nothing is read or written there.
-    if (inside && typeof args.reason === 'string') {
-      return refuse(
-        'inside Claude Code a retracted source is kept only with the reason you type yourself in the question dialog, so --reason is refused here and nothing was read or written. ' +
-          'Ask for that question with `pensmith next --json --ack <section> <key>`, or run `pensmith ack <section> <key> --reason "<why the paper cites it>"` in a terminal that Claude Code did not start.',
-      );
+    const refused = argumentChecks.refusals(args, root);
+    if (refused !== null) {
+      process.stderr.write(`${refused}\n`);
+      process.exitCode = EXIT_REFUSED;
+      return { ok: false, status: 'refused' };
     }
     const n = sectionNumberArg('ack', args.n);
     if (n === null) return { ok: false, status: 'invalid-input' };
@@ -79,7 +90,6 @@ export const ackCommand = defineCommand({
     // `@key` as the draft writes it names the same key.
     const citekey = typed.startsWith('@') ? typed.slice(1) : typed;
     if (!citekey) return refuse('name the citation to acknowledge: pensmith ack <n> <citekey> --reason "<why>"');
-    const root = projectRoot();
 
     // The reason: given on the command line in a terminal, else what the user
     // answered to the kept question, which `gate answer` runs this step for.

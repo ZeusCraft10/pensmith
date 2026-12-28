@@ -132,6 +132,8 @@ const ARGUMENT_CHECKS: Partial<Record<Ux02Verb, () => Promise<ArgumentChecks>>> 
   plan: () => import('./cli/plan.js').then((m) => m.argumentChecks),
   write: () => import('./cli/write.js').then((m) => m.argumentChecks),
   verify: () => import('./cli/verify.js').then((m) => m.argumentChecks),
+  done: () => import('./cli/done.js').then((m) => m.argumentChecks),
+  ack: () => import('./cli/ack.js').then((m) => m.argumentChecks),
 };
 
 export const REAL_VERB_LOADERS: Partial<Record<Ux02Verb, () => Promise<AnyCommandDef>>> = {

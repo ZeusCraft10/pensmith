@@ -297,14 +297,17 @@ export function describeStep(target: DryRunTarget, paperRoot: string, tier: Tier
  * `--score` is the answer and `--no-score` skips the score; nothing is asked
  * offline), and then to confirm the export. A `--yolo` the user typed skips the
  * confirmation and never answers the consent question. Inside Claude Code a
- * `--yolo` is not the user's and no terminal asks anything, so the
- * confirmation is kept for a terminal.
+ * `--yolo` is not the user's and no terminal asks anything: the consent is
+ * asked in the question dialog, and the export's confirmation there or, with
+ * no hook to record it, in a terminal.
  */
 function doneAsks(args: Record<string, unknown>, paperRoot: string, tier: Tier): { asks: string } | Record<string, never> {
-  const asksConsent = tier === 2 &&
+  const asksConsent =
     gptzeroConsentStage(paperRoot, { score: typeof args['score'] === 'boolean' ? args['score'] : undefined, offline: realRunNetworkMode() === 'offline' }) === 'ask';
   const asks = [
-    ...(asksConsent ? ['whether to send the paper text to GPTZero (asked once per paper; --score gives it and --no-score skips the score)'] : []),
+    ...(asksConsent
+      ? [`whether to send the paper text to GPTZero (asked once per paper${tier === 1 ? ', in the question dialog)' : '; --score gives it and --no-score skips the score)'}`]
+      : []),
     ...(tier === 2 && args['yolo'] === true ? [] : ['confirm the export']),
   ];
   return asks.length === 0 ? {} : { asks: asks.join('; then ') };

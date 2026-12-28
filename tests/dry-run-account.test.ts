@@ -116,8 +116,11 @@ test('`done --dry-run` names the GPTZero consent question whenever the real done
     writeFileSync(join(kept, '.paper', 'config.toml'), `[honesty]\ngptzero_consent = ${answer}\n`);
     assert.equal(doneAsks(kept, ['--yolo'], GPTZERO_KEY), null, `an answer of ${answer} is kept`);
   }
-  // Inside Claude Code nothing is asked of a terminal: the consent is skipped, with the way to give it.
-  assert.equal(doneAsks(root, ['--yolo'], { ...INSIDE_CLAUDE_CODE, ...GPTZERO_KEY }), 'confirm the export');
+  // Inside Claude Code the consent is asked in the question dialog, and --yolo does not answer it.
+  assert.equal(
+    doneAsks(root, ['--yolo'], { ...INSIDE_CLAUDE_CODE, ...GPTZERO_KEY }),
+    'whether to send the paper text to GPTZero (asked once per paper, in the question dialog); then confirm the export',
+  );
 });
 
 test('a bare `pensmith --dry-run --yolo` at the export step says what `pensmith --yolo` does', async () => {

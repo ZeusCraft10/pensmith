@@ -57,6 +57,7 @@ import { resolveCitationStyle } from '../lib/citation-style.js';
 import { isPandocPresent } from '../lib/ecosystem-presence.js';
 import { atomicWriteFile, PaperLinkError, readdirOrNullSync, readFileGuardedSync, readFileOrNullSync, removePath } from '../lib/atomic-write.js';
 import { confirmOrNo, type PromptQuestion } from '../lib/prompts.js';
+import type { ArgumentChecks } from '../lib/section-slug.js';
 import { insideClaudeCode, typedByUser } from '../lib/host.js';
 import {
   citedKeys,
@@ -855,6 +856,15 @@ function reportExportFailure(err: ExportError, lead: string): { ok: false; expor
   return { ok: false, exportFailed: err.kind };
 }
 
+/** The words `done` refuses before it reads anything (a dry run asks the same). */
+export const argumentChecks: ArgumentChecks = {
+  refusals: (args) =>
+    args['score'] === true && insideClaudeCode()
+      ? 'pensmith done: inside Claude Code, consent to send the text to GPTZero is taken only from your own answer in the question dialog, ' +
+        'so --score is refused here and nothing was read, sent or written. Without it, done asks for your consent first.'
+      : null,
+};
+
 export const doneCommand = defineCommand({
   meta: {
     name: 'done',
@@ -888,11 +898,9 @@ export const doneCommand = defineCommand({
     // Consent to send the text to GPTZero is the user's own. Inside Claude Code
     // the session holds the command line, so a --score there is not their word:
     // the run is refused before anything is read, and the dialog asks instead.
-    if (args.score === true && insideClaudeCode()) {
-      process.stderr.write(
-        'pensmith done: inside Claude Code, consent to send the text to GPTZero is taken only from your own answer in the question dialog, ' +
-          'so --score is refused here and nothing was read, sent or written. Without it, done asks for your consent first.\n',
-      );
+    const refused = argumentChecks.refusals(args, paperRoot);
+    if (refused !== null) {
+      process.stderr.write(`${refused}\n`);
       process.exitCode = EXIT_REFUSED;
       return { ok: false };
     }

@@ -310,3 +310,19 @@ test('a terminal that lacks consent says what is missing and names no command, a
   assert.equal(consented(other), true);
   assert.equal(sentToDetector(other), 1);
 });
+
+// ---- what a dry run says ----
+
+test('a dry run inside Claude Code says that --score and --reason are refused there, and that consent is asked in the dialog', async () => {
+  const s = session(null);
+  const root = await readyToExport();
+  for (const args of [['done', '--score', '--dry-run'], ['ack', '1', 'wakefield1998', '--reason', 'x', '--dry-run']]) {
+    const r = s.cli(root, args, WITH_KEY);
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /would be refused with exit 2/, r.stdout);
+  }
+  const plain = s.cli(root, ['done', '--dry-run'], WITH_KEY);
+  assert.equal(plain.status, 0, `${plain.stdout}${plain.stderr}`);
+  assert.match(plain.stdout, /whether to send the paper text to GPTZero \(asked once per paper, in the question dialog\)/, plain.stdout);
+  assert.equal(consented(root), null);
+});

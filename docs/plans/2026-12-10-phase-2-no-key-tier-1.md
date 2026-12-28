@@ -1245,6 +1245,29 @@ Sizes: S is up to half a day, M about a day, L about two days, each including it
 - **From T10:** SKILL.md sends the user to a terminal for both, in two places each: its Exit-2 text says a flagged citation is repaired there with `pensmith plan N --revise`, and its table of what the user can ask for lists `--ack N K` as the one request that `next --json --ack` turns into the stop `role_not_migrated`. Its Flags section has "Never add `--score`", not the old `--score` bullet this task's files list names; reword that bullet to the consent gate when it exists, and change the two texts above when `ack` works inside Claude Code. `tests/docs.test.ts` holds the sentences.
 - **Exit:** tests pass.
 
+**As built** (2026-12-28; the task's text above is left as it was).
+
+What differs from the steps:
+
+- `ack` keeps a source from two places: in a terminal with `--reason`, as before, and inside Claude Code only through the `ack` action that `next --json --ack <n> <key>` issues, whose typed answer the capture hook records and `gate answer <ref>` (no option) applies. `ack --reason` stays refused inside Claude Code (the decision the 2026-12-14 note asked for). The stop `role_not_migrated` for `--ack` is gone; a citation that is not RETRACTED is the stop `nothing_to_acknowledge`.
+- The consent is a gate of its own, `gptzero-consent` (`Do not send` first, then `Send`), opened by `run done` after the trial export and before the export question, and bound to the compiled draft. `done --score` inside Claude Code is refused (exit 2) before anything is read, with or without a key.
+- Point 5 of the lane's brief: with no recommended source, the research-candidates question offers `Keep all` and `Keep none` only.
+- `done --dry-run` inside Claude Code now names the consent question, and the dry runs of `done --score` and `ack --reason` say they would be refused (both used to say "would run").
+
+Rulings:
+
+- The only check `ack` had on a reason was that it is not empty. No minimum length existed and none was added. A reason that holds a control character or a line break is now refused in the terminal and in the dialog alike.
+- A dismissed or label-answered retraction question is not asked again unasked: an `ack` gate with no answer is left out of the action stream, the session-start text, `status` and `gate list`. `next --json --ack` asks it again.
+- A rejection keeps no line in `APPROVALS.log`. A kept reason is recorded there as `ack` with the option `acknowledge`, never the reason's text.
+- The message for a missing consent names no command, so `tests/gptzero-consent.test.ts` and `tests/next-json.test.ts` changed the assertions that expected `--score` and the `role_not_migrated` stop. `tests/dry-run-account.test.ts` changed the one that expected no consent question inside Claude Code.
+- `--yolo` answers neither question. A `--yolo` typed inside Claude Code is T13's.
+
+Left for later:
+
+- T13: the typed `--yolo`; neither of these two questions may ever take it.
+- The repair of a flagged citation is still a terminal's (SKILL.md's Exit-2 text is unchanged there).
+- `tests/lib/tier1-sim.ts` still throws on an `ack` action; the loop never issues one unasked.
+
 ### P2-T13 — `--yolo` only when the user typed it (M)
 
 **Goal:** inside Claude Code the flag counts only from a typed slash command.
