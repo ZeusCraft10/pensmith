@@ -17,6 +17,7 @@ import { RUN_TOGETHER, matchQuote, prepareSource, runsTogether, wordLengths } fr
 import { extractPdfText } from '../bin/lib/pdf-text.js';
 import { LIGATURE_SPLIT_LINES } from './lib/ligature-split-lines.js';
 import { opening } from './lib/pdf-openings.js';
+import { cpuMs } from './lib/cpu-ms.js';
 
 // The verdict Pass 3 gives once it has the source's text (runPass3 calls matchQuote).
 const verdict = (quote: string, source: string): string => (matchQuote(quote, source).found ? 'OK' : 'NOT_FOUND');
@@ -905,9 +906,7 @@ test('a 400-page source text is matched in well under a second per quotation', (
     ['Across all twelve cohorts, the treatment did not reduce mortality ... although it shortened the hospital stay', 'OK'],
   ];
   for (const [q, expected] of quotes) {
-    const t0 = performance.now();
-    assert.equal(verdict(q, text), expected, q);
-    const ms = performance.now() - t0;
+    const ms = cpuMs(() => assert.equal(verdict(q, text), expected, q));
     assert.ok(ms < 1000, `${ms.toFixed(0)} ms for: ${q}`);
   }
 });
@@ -929,9 +928,7 @@ test('a quotation whose first part is common is matched in well under a second o
     ['The cohorts differed [in] age and baseline mortality', repeated, false],
   ];
   for (const [q, source, found] of cases) {
-    const t0 = performance.now();
-    assert.equal(matchQuote(q, source).found, found, q);
-    const ms = performance.now() - t0;
+    const ms = cpuMs(() => assert.equal(matchQuote(q, source).found, found, q));
     assert.ok(ms < 500, `${ms.toFixed(0)} ms for: ${q}`);
   }
 });
@@ -941,10 +938,10 @@ test('a quotation whose first part is common is matched in well under a second o
 // seconds when every position read on to the end of the run.
 test('a source with long runs of dashes is prepared in well under a second', () => {
   for (const dash of ['\u2014', '-', '\u2013', '-\u2013']) {
-    const t0 = performance.now();
-    const src = prepareSource(`The estimate was ${dash.repeat(20000)} 0.42 units in the ${dash.repeat(20000)} trial.`);
-    const ms = performance.now() - t0;
+    const text = `The estimate was ${dash.repeat(20000)} 0.42 units in the ${dash.repeat(20000)} trial.`;
+    let src: ReturnType<typeof prepareSource> | undefined;
+    const ms = cpuMs(() => { src = prepareSource(text); });
     assert.ok(ms < 1000, `${ms.toFixed(0)} ms for runs of ${JSON.stringify(dash)}`);
-    assert.equal(matchQuote('the estimate was 0.42 units in the trial', src).found, true, JSON.stringify(dash));
+    assert.equal(matchQuote('the estimate was 0.42 units in the trial', src!).found, true, JSON.stringify(dash));
   }
 });
