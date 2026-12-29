@@ -44,29 +44,29 @@ export async function renderVerbTable(): Promise<string> {
 }
 
 /** Where the table sits between the markers, or null when they are missing or out of order. */
-function tableBounds(readme: string): { start: number; end: number } | null {
-  const marker = readme.indexOf(TABLE_START);
-  const end = readme.indexOf(TABLE_END);
+function tableBounds(page: string): { start: number; end: number } | null {
+  const marker = page.indexOf(TABLE_START);
+  const end = page.indexOf(TABLE_END);
   if (marker === -1 || end === -1 || end < marker) return null;
   return { start: marker + TABLE_START.length, end };
 }
 
 /** The section between the markers, or null when the markers are missing. */
-export function extractTable(readme: string): string | null {
-  const bounds = tableBounds(readme);
-  return bounds ? readme.slice(bounds.start, bounds.end).trim() : null;
+export function extractTable(page: string): string | null {
+  const bounds = tableBounds(page);
+  return bounds ? page.slice(bounds.start, bounds.end).trim() : null;
 }
 
-const readmeUrl = new URL('../docs/guide/commands.md', import.meta.url);
+const pageUrl = new URL('../docs/guide/commands.md', import.meta.url);
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const readme = readFileSync(readmeUrl, 'utf8');
-  const bounds = tableBounds(readme);
+  const page = readFileSync(pageUrl, 'utf8');
+  const bounds = tableBounds(page);
   if (!bounds) {
     console.error(`docs/guide/commands.md has no ${TABLE_START} … ${TABLE_END} block`);
     process.exit(1);
   }
-  const next = `${readme.slice(0, bounds.start)}\n${await renderVerbTable()}\n${readme.slice(bounds.end)}`;
-  writeFileSync(readmeUrl, next);
+  const next = `${page.slice(0, bounds.start)}\n${await renderVerbTable()}\n${page.slice(bounds.end)}`;
+  writeFileSync(pageUrl, next);
   console.log('docs/guide/commands.md command table regenerated');
 }

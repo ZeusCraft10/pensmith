@@ -1,5 +1,7 @@
 # Compile and export
 
+`pensmith done --format docx|pdf|latex|md` picks the format. The default is docx when Pandoc is installed, otherwise md. The files go to `.paper/export/`.
+
 ## The verdicts are data, and the export is bound to them
 
 `pensmith verify` records each section's verdicts in its `VERIFICATION.json`. The record also holds:
@@ -20,6 +22,8 @@ Before it exports, `pensmith done` refuses a compiled draft, section, verdict fi
 - Each work's retraction status is read fresh, not from an earlier run's cache. A retraction that an earlier run saw within the last day is not forgotten when its registry cannot be reached now.
 - A work retracted since, or an acknowledgement withdrawn, blocks the export.
 - A new expression of concern, or a quote whose source text can no longer be read, is reported in the export confirmation too.
+
+`done` also refuses a `.paper/config.toml` it cannot parse, because the citation style is read from it. It does so whether or not it goes on to ask a model, with exit 2 and before it exports or asks anything, `--yolo` or not.
 
 Offline, with `--offline`, nothing can be checked, so `done` will not export a paper that cites anything.
 

@@ -2,9 +2,11 @@
 
 In Claude Code you need one command, `/pensmith`. The rest of this page is for a terminal.
 
+A command that works on a paper takes the nearest one at or above the current folder. `pensmith new` starts one in the current folder, and refuses where a paper above holds that folder.
+
 `pensmith next` handles the order for you, and `pensmith status` shows where the paper is and what comes next. The other commands jump to a specific step. The table is generated from each command's own help text.
 
-A bare `pensmith` prints which step it is taking, and why, before each one. It stops at a question, a stop (a flagged citation to repair, say), a refusal or a failure, and its exit status is the last step's (3 when a question is waiting).
+A bare `pensmith` prints which step it is taking, and why, before each one. It stops at a question, a stop (a flagged citation to repair, say), a refusal or a failure, and its exit status is the last step's (3 when a question is waiting). How a script answers a question is under [Approvals](claude-code.md#approvals).
 
 A command you name (`pensmith plan 2`, `write 1`, `verify 1`, `compile`, `done`) still takes that one step. The sections of a wave are taken one after the other here; `pensmith write` with no number drafts them side by side.
 

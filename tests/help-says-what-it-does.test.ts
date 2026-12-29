@@ -98,11 +98,11 @@ test('--yolo: the help of bare pensmith, next and resume names every gate it set
   assert.doesNotMatch(root, /outline \+ export/, 'the two-gate wording is gone');
 });
 
-test('--yolo: the README and the skill name the same gates as the help', () => {
-  const readme = repoFile('docs/guide/configuration.md').split('\n').find((l) => l.startsWith('- `--yolo`:'));
-  assert.ok(readme, 'the configuration page lists --yolo among the global flags');
-  namesEveryGate('docs/guide/configuration.md', readme);
-  for (const [verb, word] of Object.entries(ASKED_BY_ONE_COMMAND)) assert.match(readme, word, `docs/guide/configuration.md must say what --yolo settles in \`pensmith ${verb}\``);
+test('--yolo: the settings page and the skill name the same gates as the help', () => {
+  const bullet = repoFile('docs/guide/configuration.md').split('\n').find((l) => l.startsWith('- `--yolo`:'));
+  assert.ok(bullet, 'the configuration page lists --yolo among the global flags');
+  namesEveryGate('docs/guide/configuration.md', bullet);
+  for (const [verb, word] of Object.entries(ASKED_BY_ONE_COMMAND)) assert.match(bullet, word, `docs/guide/configuration.md must say what --yolo settles in \`pensmith ${verb}\``);
 
   // The skill's flag list: from "Never add `--yolo` yourself" to the next bullet. The skill never adds the flag; it tells the
   // user they can type it, and what it settles and never settles. Inside Claude Code it settles nothing yet, which it says.

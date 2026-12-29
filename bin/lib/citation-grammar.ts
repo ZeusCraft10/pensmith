@@ -7581,7 +7581,7 @@ const CLAUSE_JOINER = /(?<![\p{L}\p{N}])(?:and|but|whereas|while)(?![\p{L}\p{N}]
  * these signs is read as running on from the credited work. A quotation of the
  * later work in it is then blocked against the credited one, and a quotation
  * of the credited work verifies although the sentence credits it to the later
- * one: a limit the README states.
+ * one: a limit docs/guide/verifier.md and docs/guide/verifier-rules.md state.
  */
 function ambiguousCredit(
   md: string,

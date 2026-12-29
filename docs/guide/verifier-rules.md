@@ -183,95 +183,7 @@ Every Pandoc citation form is read: `[@key, p. 4]`, `[see @a; @b]`, `[-@key]` an
 - A second key inside other brackets: `[@a, p. 3 [emphasis added], and @b]`. Pandoc reads it as a citation within a citation that the export neither renders nor lists. Write `[@a; @b]`.
 - Where Pandoc is installed, a quotation Pandoc prints that the verifier [did not read as one](#the-full-check-needs-pandoc).
 
-### `RAW_CITATION`: a citation typed as text
-
-These typed as text are `RAW_CITATION`:
-
-| Typed as text | Example |
-| --- | --- |
-| A DOI, arXiv ID or PMID | `doi:10.1000/xyz` |
-| An author and year | `(Author, 2020)` |
-| An author and page, under `mla` or after a quotation | `(Smith 45)` |
-| A LaTeX citation command | `\cite{key}` |
-| A numeric marker | `[1]` |
-
-The forms that are read, and those that pass, are under [Citations typed as text](#citations-typed-as-text). This holds in the prose and in a citation's own prefix or suffix, with a bracket or without: `[@key, see (Smith, 2020)]`, `[@key, see Smith, 2020]`. There, a single name and year right after a word such as `for`, `on` or `of` is taken as a topic and [not checked](#a-year-in-a-citations-own-words).
-
-#### A reference list typed into a section
-
-It is `RAW_CITATION` too. Pensmith writes the reference list itself, so an outline section titled References is refused as well.
-
-A list is found in two places:
-
-1. Under a heading such as References, Further Reading or Bibliographie.
-2. Outside such a heading, as list items shaped as an entry that show a sign of one.
-
-Signs of an entry include:
-
-- two or more author names
-- `et al.`
-- a sentence that holds the year and reads as a publication's: `Phantom Press, 2020`, `London: Phantom Press, 2020`, `pp. 3-10, 2020`, `PhD diss., University of Hull, 2021`.
-
-Two kinds of list item are not read as entries outside a reference heading:
-
-- Prose that only opens with a short name and a full stop and holds a year later: `- Group A. Participants were recruited. They were followed until 2021.`
-- An author-date item with initials, whatever else it shows: `Ghost, G. 2020. A title.`
-
-#### Headings that may name something else
-
-Sources, Citations and Literatur may head something else. Such a heading counts only when list items or lines shaped like entries follow it. Author-date lines and note-style lines count as such: `Ghost, G. 2021.`, `Gerald Ghost, *Title* (Press, 2021).`
-
-Under such a heading:
-
-- A list item counts only when it is shaped like an entry, begins with title-like words or ends in a source, such as `, 1840-1855`.
-- The lines with a year after it count until the first paragraph that holds no entry.
-- Once an entry has been read, a heading-like line also ends them: a setext heading or a short bold line.
-
-Under a heading that surely heads a reference list, such as References, every list item and every line with a year counts, up to the next `#` heading.
-
-A heading is read as Pandoc prints it. All of these are still headings:
-
-- with a section's number: `## 6. References`
-- with attributes: `{-}`, `{.unnumbered}`, `{#refs}`
-- in bold or italics, or with a colon
-- with the words Key, Selected or List of, or as Further Reading
-- with a style's name: `References (APA 7th)`.
-
-#### Notes, footnotes and inline notes
-
-Notes, Endnotes and Primary Sources hold remarks as often as works. Under them, as in every footnote and inline note, only a reference with the signs of one is flagged, at the note's start or after a semicolon or a word such as `see`.
-
-| Flagged in a note | Example |
-| --- | --- |
-| Names and a title in italics or quotation marks, with the year of its imprint | `Gary Ghost, *Title* (Press, 2021), 45.` |
-| An entry | `Ghost, Gary. *Title*. Press, 2021.` or `Ghost, G. 2021. Title.` |
-| A journal's volume and issue | `*Journal* 3, no. 2 (2021): 1-10` |
-
-- A remark about a book in that shape is flagged too. A `\(` before the bracket that holds the year, or a `\,` or `\.` after its first words, clears it, with or without Pandoc.
-- A note that cites with `[@key]` may hold `[@key, p. 45]`.
-
-Not read in a note:
-
-- a short note with no year: `Smith, *Title*, 47.`
-- an organisation as the author of a title, though a bracket such as `(WHO, 2021)` is still flagged
-- names typed given name first before a full stop: `Gary Ghost. *Title*.`
-- the forms of physics journals and Nature: `Phys. Rev. Lett. 116, 061102 (2016)`.
-
-A numbered or MLA-style list under no heading is read only where the entry signs above show it.
-
-#### A volume and its pages
-
-A volume and its pages count as an entry in three places:
-
-- after a title or a name: `See Phantom Letters, vol. 3, pp. 1-10`
-- in a bracket of their own
-- with a year.
-
-They do not count in running prose: `Kant argues, vol. 2, p. 45, that …`
-
-### Example list labels
-
-The label of an example list is no citation where the list surely starts. A label is as in `(@good) The cat sat.`, then `as (@good) shows`. It is read as a citation anywhere else: see [Example lists and code fences](#example-lists-and-code-fences).
+A citation typed by hand is `RAW_CITATION`: see [Citations typed as text](#citations-typed-as-text).
 
 ## Pass 3: quotations
 
@@ -782,6 +694,92 @@ To make the verifier read it as text:
 
 A section title that only looks like a citation, `The Paris Commune (1871)`, is written the same way: `The Paris Commune \(1871)`. It prints as typed without the backslash. The outline's refusal names the escape, and a section command on a paper whose outline cannot be used says why.
 
+### `RAW_CITATION`: a citation typed as text
+
+These typed as text are `RAW_CITATION`:
+
+| Typed as text | Example |
+| --- | --- |
+| A DOI, arXiv ID or PMID | `doi:10.1000/xyz` |
+| An author and year | `(Author, 2020)` |
+| An author and page, under `mla` or after a quotation | `(Smith 45)` |
+| A LaTeX citation command | `\cite{key}` |
+| A numeric marker | `[1]` |
+
+The forms that are read, and those that pass, are in the sections below. This holds in the prose and in a citation's own prefix or suffix, with a bracket or without: `[@key, see (Smith, 2020)]`, `[@key, see Smith, 2020]`. There, a single name and year right after a word such as `for`, `on` or `of` is taken as a topic and [not checked](#a-year-in-a-citations-own-words).
+
+#### A reference list typed into a section
+
+It is `RAW_CITATION` too. Pensmith writes the reference list itself, so an outline section titled References is refused as well.
+
+A list is found in two places:
+
+1. Under a heading such as References, Further Reading or Bibliographie.
+2. Outside such a heading, as list items shaped as an entry that show a sign of one.
+
+Signs of an entry include:
+
+- two or more author names
+- `et al.`
+- a sentence that holds the year and reads as a publication's: `Phantom Press, 2020`, `London: Phantom Press, 2020`, `pp. 3-10, 2020`, `PhD diss., University of Hull, 2021`.
+
+Two kinds of list item are not read as entries outside a reference heading:
+
+- Prose that only opens with a short name and a full stop and holds a year later: `- Group A. Participants were recruited. They were followed until 2021.`
+- An author-date item with initials, whatever else it shows: `Ghost, G. 2020. A title.`
+
+#### Headings that may name something else
+
+Sources, Citations and Literatur may head something else. Such a heading counts only when list items or lines shaped like entries follow it. Author-date lines and note-style lines count as such: `Ghost, G. 2021.`, `Gerald Ghost, *Title* (Press, 2021).`
+
+Under such a heading:
+
+- A list item counts only when it is shaped like an entry, begins with title-like words or ends in a source, such as `, 1840-1855`.
+- The lines with a year after it count until the first paragraph that holds no entry.
+- Once an entry has been read, a heading-like line also ends them: a setext heading or a short bold line.
+
+Under a heading that surely heads a reference list, such as References, every list item and every line with a year counts, up to the next `#` heading.
+
+A heading is read as Pandoc prints it. All of these are still headings:
+
+- with a section's number: `## 6. References`
+- with attributes: `{-}`, `{.unnumbered}`, `{#refs}`
+- in bold or italics, or with a colon
+- with the words Key, Selected or List of, or as Further Reading
+- with a style's name: `References (APA 7th)`.
+
+#### Notes, footnotes and inline notes
+
+Notes, Endnotes and Primary Sources hold remarks as often as works. Under them, as in every footnote and inline note, only a reference with the signs of one is flagged, at the note's start or after a semicolon or a word such as `see`.
+
+| Flagged in a note | Example |
+| --- | --- |
+| Names and a title in italics or quotation marks, with the year of its imprint | `Gary Ghost, *Title* (Press, 2021), 45.` |
+| An entry | `Ghost, Gary. *Title*. Press, 2021.` or `Ghost, G. 2021. Title.` |
+| A journal's volume and issue | `*Journal* 3, no. 2 (2021): 1-10` |
+
+- A remark about a book in that shape is flagged too. A `\(` before the bracket that holds the year, or a `\,` or `\.` after its first words, clears it, with or without Pandoc.
+- A note that cites with `[@key]` may hold `[@key, p. 45]`.
+
+Not read in a note:
+
+- a short note with no year: `Smith, *Title*, 47.`
+- an organisation as the author of a title, though a bracket such as `(WHO, 2021)` is still flagged
+- names typed given name first before a full stop: `Gary Ghost. *Title*.`
+- the forms of physics journals and Nature: `Phys. Rev. Lett. 116, 061102 (2016)`.
+
+A numbered or MLA-style list under no heading is read only where the entry signs above show it.
+
+#### A volume and its pages
+
+A volume and its pages count as an entry in three places:
+
+- after a title or a name: `See Phantom Letters, vol. 3, pp. 1-10`
+- in a bracket of their own
+- with a year.
+
+They do not count in running prose: `Kant argues, vol. 2, p. 45, that …`
+
 ### Author and year
 
 #### In a bracket
@@ -1038,9 +1036,9 @@ When a reason names a reference list that is none, write a backslash before the 
 
 ## Example lists and code fences
 
-An example list defines a label: `(@good) The cat sat.`, `@good. …` or `@good) …`. Pandoc prints the example's number at the marker and at each reference to it, before the list or after it.
+An example list defines a label: `(@good) The cat sat.`, `@good. …` or `@good) …`. The text then refers to it, as in `as (@good) shows`. Pandoc prints the example's number at the marker and at each reference to it, before the list or after it.
 
-The verifier reads the label as no citation only where the list surely starts. Write it like this:
+The verifier reads the label as no citation only where the list surely starts, and as a citation anywhere else. Write the list like this:
 
 - Start the marker at the margin. It goes on the first line of the section, after a blank line, under a `#` heading of plain words, or right under another marker of the same style that holds no `<` and no unpaired backtick.
 - Put text after the marker, on its line.

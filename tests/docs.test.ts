@@ -1,7 +1,7 @@
 // tests/docs.test.ts
 //
 // The user-facing docs must say what the code does:
-//   - README's command table is generated from each verb's own CLI definition
+//   - the command table of docs/guide/commands.md is generated from each verb's own CLI definition
 //     (scripts/verb-table.ts) and must match it exactly;
 //   - README states the alpha status, that Tier-1 drafting needs an API key in
 //     this phase, and install steps that match the plugin layout;
@@ -22,6 +22,7 @@ import { insideClaudeCodeRefusal } from '../bin/lib/host.js';
 import { RUN_VERBS } from '../bin/lib/actions/resolve.js';
 import { ActionSchema } from '../bin/lib/actions/types.js';
 import { PLUMBING_VERBS } from '../bin/lib/verbs.js';
+import { filesUnder } from './lib/files.js';
 import { LABEL_HEADING, section } from './lib/skill.js';
 import {
   parseVerdictRows,
@@ -39,9 +40,7 @@ const readme = read('README.md');
 const WRITING_HEADING = 'Inside Claude Code your own session does the writing';
 const privacy = read('PRIVACY.md');
 /** The guide pages, which hold what the README leaves out. */
-const GUIDE_PAGES = existsSync(path.join(repoRoot, 'docs/guide'))
-  ? readdirSync(path.join(repoRoot, 'docs/guide')).filter((f) => f.endsWith('.md')).sort().map((f) => `docs/guide/${f}`)
-  : [];
+const GUIDE_PAGES = readdirSync(path.join(repoRoot, 'docs/guide')).filter((f) => f.endsWith('.md')).sort().map((f) => `docs/guide/${f}`);
 /** One guide page by its file name. */
 const page = (name: string): string => read(`docs/guide/${name}`);
 /** The README and every guide page, each with its name. */
@@ -55,16 +54,13 @@ test('the command table of the guide matches the CLI verb definitions', async ()
   assert.equal(table, await renderVerbTable(), 'the command table is stale: run `npm run docs:verbs`');
 });
 
-/** Every file under `dir`, as repository-relative paths. */
-const filesUnder = (dir: string): string[] =>
-  readdirSync(path.join(repoRoot, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? filesUnder(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
-
 test('an address of this repository in a text the CLI ships names a heading that exists', () => {
   // A warning that sends the reader to a section that has moved points nowhere.
   const address = /https:\/\/github\.com\/ZeusCraft10\/pensmith(?![\w-])[^\s)"'`>\]]*/g;
   let anchored = 0;
   const broken: string[] = [];
-  for (const file of ['references', 'templates', 'bin'].flatMap(filesUnder)) {
+  const shipped = ['references', 'templates', 'bin'].flatMap((dir) => filesUnder(path.join(repoRoot, dir)));
+  for (const file of shipped.map((f) => path.relative(repoRoot, f).split(path.sep).join('/'))) {
     for (const [found] of read(file).matchAll(address)) {
       const link = found.replace(/[.,;:]+$/, '');
       const [base = '', anchor] = link.split('#');
@@ -89,10 +85,13 @@ test('the warning about the contact address points at the heading that holds the
   assert.match(section(md, heading.slice(3)), /^\| `PENSMITH_CONTACT_EMAIL`/m);
 });
 
+/** `md` without its fenced code blocks. */
+const withoutFences = (md: string): string => md.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*$/gm, '');
+
 /** The sentences of a page's prose: code blocks, tables and headings left out, each list item and paragraph on its own. */
 function sentencesOf(md: string): string[] {
   const blocks: string[] = [''];
-  for (const line of md.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*$/gm, '').split('\n').map((l) => l.trim())) {
+  for (const line of withoutFences(md).split('\n').map((l) => l.trim())) {
     if (line === '' || line.startsWith('|') || line.startsWith('#') || line.startsWith('<!--')) blocks.push('');
     else if (/^(?:[-*+]|\d+\.)\s/.test(line)) blocks.push(line.replace(/^\S+\s+/, ''));
     else blocks[blocks.length - 1] += ` ${line}`;
@@ -102,14 +101,14 @@ function sentencesOf(md: string): string[] {
 
 const wordsOf = (s: string): number => s.split(/\s+/).filter(Boolean).length;
 
-test('the verifier page a writer reads is short, and no guide page has a sentence too long to follow', () => {
+test('the verifier page a writer reads is short, and no guide page or the plugin README has a sentence too long to follow', () => {
   const words = wordsOf(page('verifier.md'));
   assert.ok(words <= 2600, `docs/guide/verifier.md is ${words} words; an exact rule belongs in verifier-rules.md`);
   assert.ok(linksIn(page('verifier.md')).some((l) => l.startsWith('verifier-rules.md#')), 'and it links the exact rules');
   // The one sentence that is a list of words, which tests/work-match.test.ts holds to the code.
   const wordList = /^These small words count neither way/;
-  const long = ['verifier.md', 'verifier-rules.md', 'how-it-works.md', 'adding-sources.md', 'export.md', 'configuration.md']
-    .flatMap((name) => sentencesOf(page(name)).filter((s) => wordsOf(s) > 40 && !wordList.test(s)).map((s) => `${name}: (${wordsOf(s)}) ${s.slice(0, 80)}`));
+  const long = [...GUIDE_PAGES, 'plugin/README.md']
+    .flatMap((name) => sentencesOf(read(name)).filter((s) => wordsOf(s) > 40 && !wordList.test(s)).map((s) => `${name}: (${wordsOf(s)}) ${s.slice(0, 80)}`));
   assert.deepEqual(long, []);
 });
 
@@ -141,7 +140,7 @@ test('the README quick start names no command but /pensmith', () => {
 });
 
 test('the README is short enough to read in a few minutes', () => {
-  const words = readme.split(/\s+/).filter(Boolean).length;
+  const words = wordsOf(readme);
   assert.ok(words <= 2000, `README.md is ${words} words; move detail to docs/guide/`);
 });
 
@@ -161,7 +160,7 @@ const anchorOf = (heading: string): string =>
 function anchorsIn(md: string): Set<string> {
   const out = new Set<string>();
   const seen = new Map<string, number>();
-  for (const line of md.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*$/gm, '').split('\n')) {
+  for (const line of withoutFences(md).split('\n')) {
     const heading = /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line)?.[1];
     if (heading === undefined) continue;
     const slug = anchorOf(heading);
@@ -174,7 +173,7 @@ function anchorsIn(md: string): Set<string> {
 
 /** The link targets of a Markdown file, code left out: inline links, reference definitions and HTML href/src. */
 function linksIn(md: string): string[] {
-  const prose = md.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*$/gm, '').replace(/(`+)(?:(?!\1)[\s\S])*?\1/g, '');
+  const prose = withoutFences(md).replace(/(`+)(?:(?!\1)[\s\S])*?\1/g, '');
   return [
     ...[...prose.matchAll(/\]\(\s*<?([^)\s>]+)>?[^)]*\)/g)].map((m) => m[1]!),
     ...[...prose.matchAll(/^\[[^\]^]+\]:\s*(\S+)/gm)].map((m) => m[1]!),
@@ -204,7 +203,7 @@ test('every relative link and anchor of the documents resolves', () => {
 
 test('the plugin README links the guide with absolute URLs, since the plugin ships without docs/', () => {
   const links = linksIn(read('plugin/README.md'));
-  assert.ok(links.some((l) => l.startsWith(`${REPO_BLOB}docs/guide/`)) || read('plugin/README.md').includes(`${REPO_BLOB}docs/guide/`), 'it points at the guide');
+  assert.ok(links.some((l) => l.startsWith(`${REPO_BLOB}docs/guide/`)), 'it points at the guide');
   assert.deepEqual(links.filter((l) => !/^https:\/\//.test(l)), [], 'no relative link');
 });
 
@@ -324,10 +323,10 @@ test('the README, the guide and the skill, its reference files included, do not 
   }
   const row = (verb: string): string => page('commands.md').split('\n').find((l) => l.startsWith(`| \`pensmith ${verb}`)) ?? '';
   for (const verb of ['open', 'resume', 'next', 'status']) {
-    assert.match(row(verb), /current folder/, `README's ${verb} row must say the verbs work on the paper in the current folder`);
+    assert.match(row(verb), /current folder/, `the command table's ${verb} row must say the verbs work on the paper in the current folder`);
   }
   for (const verb of ['next', 'status']) {
-    assert.doesNotMatch(row(verb), /active paper/, `README's ${verb} row must not name an active paper: open's pointer is read by no verb`);
+    assert.doesNotMatch(row(verb), /active paper/, `the command table's ${verb} row must not name an active paper: open's pointer is read by no verb`);
   }
 });
 
@@ -349,7 +348,7 @@ function blocks(verdict: string): boolean {
   return parseVerdictRows(rows).length > 0;
 }
 
-test('README names exactly the verdicts that block compile and export', () => {
+test('README and the verifier page name exactly the verdicts that block compile and export', () => {
   const verifier = page('verifier.md');
   const candidates = [...new Set([...KNOWN_VERDICTS, ...verdictsIn(verifier)])];
   const blocking = candidates.filter(blocks);
@@ -381,7 +380,7 @@ test('README names exactly the verdicts that block compile and export', () => {
   }
 });
 
-test('README says research does not read from Zotero yet', () => {
+test('the settings page says research does not read from Zotero yet', () => {
   const row = page('configuration.md').split('\n').find((l) => l.startsWith('| `ZOTERO_API_KEY`'));
   assert.ok(row, 'the configuration page must document ZOTERO_API_KEY');
   assert.match(row, /research does not read from Zotero yet/i);

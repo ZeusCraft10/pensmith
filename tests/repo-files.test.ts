@@ -111,18 +111,18 @@ test('PRIVACY and README-DEV structure checks (README stubs removed — Phase 16
 // "impersonate" / "evade detection" / "undetectable", even in negation). It
 // used to pass whenever the section was missing.
 test('STYL-04: the style-match dual-use disclosure is present + honest', () => {
-  const readme = read('docs/guide/configuration.md');
-  assert.match(readme, /##\s*Style Match/i, 'README has its Style Match disclosure section');
-  assert.match(readme, /match your.*voice|established voice/i,
+  const settings = read('docs/guide/configuration.md');
+  assert.match(settings, /##\s*Style Match/i, 'the settings page has its Style Match disclosure section');
+  assert.match(settings, /match your.*voice|established voice/i,
     'STYL-04: disclosure must frame the feature as matching the user\'s own/established voice');
   // The page that holds the disclosure, and the README with it, never promise more.
-  const both = readme + read('README.md');
+  const both = settings + read('README.md');
   assert.ok(!/impersonate/i.test(both),
-    'STYL-04: README must NOT frame style-match as impersonation');
+    'STYL-04: the settings page and the README must NOT frame style-match as impersonation');
   assert.ok(!/evade detection/i.test(both),
-    'STYL-04: README must NOT claim detection evasion');
+    'STYL-04: the settings page and the README must NOT claim detection evasion');
   assert.ok(!/undetectable/i.test(both),
-    'STYL-04: README must NOT claim undetectability');
+    'STYL-04: the settings page and the README must NOT claim undetectability');
 });
 
 test('directory contract from D-21', () => {
