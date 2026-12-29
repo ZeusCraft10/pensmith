@@ -1451,5 +1451,12 @@
   {"text": "The parts are:\n\n- *References*\n\n- The harbour wall.", "want": "pass", "form": "an ordinary list of names"},
   {"text": "6. **References**\n\nThe list is made at the end.", "want": "pass", "form": "an ordinary list of names"},
   {"text": "6. **References**\n\nSmith, John. Ghost Title. Phantom Press, 2020.", "want": "block", "form": "a reference list under a name with a list’s mark"},
-  {"text": "- **References**\n\n    - Smith, John. Ghost Title. Phantom Press, 2020.", "want": "block", "form": "a reference list under a name with a list’s mark"}
+  {"text": "- **References**\n\n    - Smith, John. Ghost Title. Phantom Press, 2020.", "want": "block", "form": "a reference list under a name with a list’s mark"},
+  {"text": "## Notes\n\n1. Gary Ghost, *The Book of Ghosts*\n   (New York: Phantom Press, 2021), 45.", "want": "block", "form": "an entry under a heading of notes, wrapped", "style": "chicago-notes-bib"},
+  {"text": "## Notes\n\n1. Gary Ghost, *The Book of Ghosts*\n   (New York: Phantom Press, 2021), 45.", "want": "block", "form": "an entry under a heading of notes, wrapped"},
+  {"text": "## Notes\n\nGary Ghost, *The Book of Ghosts*\n(Phantom Press, 2021), 45.", "want": "block", "form": "an entry under a heading of notes, wrapped", "style": "chicago-notes-bib"},
+  {"text": "## Notes\n\n- See Gary Ghost,\n  *The Book of Ghosts* (Phantom Press, 2021), 45.", "want": "block", "form": "an entry under a heading of notes, wrapped", "style": "chicago-notes-bib"},
+  {"text": "## Notes\n\n1. The harbour wall was rebuilt, as the\n   *census* of 1881 shows.\n2. The count was repeated in 2021\n   by the same two readers.", "want": "pass", "form": "an ordinary list under Notes", "style": "chicago-notes-bib"},
+  {"text": "## Notes\n\n1. The harbour wall was rebuilt, as the\n   *census* of 1881 shows.\n2. The count was repeated in 2021\n   by the same two readers.", "want": "pass", "form": "an ordinary list under Notes"},
+  {"text": "## Notes\n\nThe count was made by Gary Ghost,\nwho read *The Book of Ghosts* aloud.\n\nIt ended in 2021.", "want": "pass", "form": "an ordinary list under Notes", "style": "chicago-notes-bib"}
 ]

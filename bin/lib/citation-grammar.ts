@@ -5935,6 +5935,15 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     let blockStart = true;
     // Whether a line read so far is an entry.
     let listed = false;
+    // Under a heading of notes, the list item or paragraph being read, from its
+    // words' start to its last line's end: a reference may run over its lines.
+    let block: { from: number; to: number } | undefined;
+    const readBlock = (): void => {
+      for (const [a, b] of block === undefined ? [] : typedInNote(block.from, block.to)) {
+        add('reference', a, text.slice(a, b), { whole: true, note: true });
+      }
+      block = undefined;
+    };
     for (const [i, line] of rows.entries()) {
       if (ATX_HEADING.test(line.text)) break;
       const trimmed = line.text.trim();
@@ -5947,6 +5956,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       // the list (`**Books**`, `Primary Sources`). A reference list's own
       // heading is divided by such labels, so only a `#` heading ends it.
       if (blockStart && !h.sure && listed && endsHeadingScope(rows, i) && !entryFollows(rows, i)) break;
+      const afterBlank = blockStart;
       if (blockStart) paragraph += 1;
       blockStart = false;
       const at = from + line.start + line.text.indexOf(trimmed);
@@ -5958,7 +5968,12 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       const shaped = (): boolean => isEntryLine(r.marked(bodyAt, at + trimmed.length).text) || flagged();
       // Under a heading that holds notes, only what has the signs of an entry is one.
       if (h.notes) {
-        for (const [a, b] of typedInNote(bodyAt, at + trimmed.length)) add('reference', a, text.slice(a, b), { whole: true, note: true });
+        // A blank line or a list's mark ends the text; any other line goes on with it.
+        if (block !== undefined && !afterBlank && item === null) block.to = at + trimmed.length;
+        else {
+          readBlock();
+          block = { from: bodyAt, to: at + trimmed.length };
+        }
         continue;
       }
       // Under a heading that surely heads a reference list every list item
@@ -5971,6 +5986,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       listed ||= entry;
       lines.push({ at, text: trimmed, entry, paragraph });
     }
+    readBlock();
     if (!h.sure && listed) {
       const last = lines.at(-1)!;
       add('reference', h.start, h.raw, { whole: true, scopeEnd: last.at + last.text.length });
