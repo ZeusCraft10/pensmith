@@ -1592,6 +1592,12 @@ A permission denial followed by a recovery is a warning in the report, not a fai
   - `submit` of a draft with gaps prints `gaps_file`, SKILL.md says to name it, and `status` lists each section's count and file.
   - `status` prints the paper's title before its id, in a terminal only: inside Claude Code status repeats nothing a model or a file wrote.
   - The nightly's pin (2.1.341) stays: loop, approve-for-me, write-outside-work and no-trigger pass on it.
+- **From a real session's export question** (2026-12-29): it counted "2 advisory issue(s)" and never said they were two sentences that make a claim and cite nothing.
+  - The summary, the description, the file shown first and the terminal's list say each kind of finding in plain words with its number. The file lists the unsupported claims, the uncited sentences (with their section) and the phrases found on the web with their pages; a heading stands only over a list. `done`'s JSON line keeps its field names and adds `found` (what the counts stand for) and `gaps`, each only when there is something.
+  - The claims the drafts left out for want of a source are said, with the section whose GAPS.md lists them. They are information and no warning. A question whose gap count differs is asked again, as for any other fact it shows: the question and the hashed file are built from the kept record, so a kept count would be told to the user as this run's.
+  - A question kept by an earlier build shows its counts and says what was not kept. Its summary's words differ, so the next `done` asks it again, and an answer given under it is not taken.
+  - The terminal's loop read a step's words with a table of its own and dropped `--no-counter` from an outline cut short; it reads them by the verb's declaration now.
+  - SKILL.md says next to the first step that a typed `--yolo` is never passed on, and in the journey a `--yolo` on a command Claude Code refused is a warning.
 
 ### P2-T23 — Documents and PRD edits (M)
 
