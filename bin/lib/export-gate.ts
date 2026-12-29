@@ -158,11 +158,6 @@ export async function runExportBlockingGate(paperRoot: string, compiled?: Buffer
   for (const { section: s, draft, record } of sections) {
     const where = `section ${s.n} (${s.slug})`;
     const before = reasons.length;
-    const counted = (): void => {
-      if (reasons.length === before) return;
-      failing.add(s.n);
-      inSections += reasons.length - before;
-    };
     if ('error' in draft) {
       reasons.push(`${where}: DRAFT.md could not be read (${draft.error}) — ${RECOMPILE}`);
     } else {
@@ -175,18 +170,20 @@ export async function runExportBlockingGate(paperRoot: string, compiled?: Buffer
     }
     if (!record.ok) {
       reasons.push(`${where}: its recorded verdicts are ${record.problem === 'missing' ? 'missing' : `unreadable (${record.detail})`} — run 'pensmith verify ${s.n}' and ${RECOMPILE}`);
-      counted();
-      continue;
+    } else {
+      if (record.sha256 !== s.verification_sha256) {
+        reasons.push(`${where}: VERIFICATION.json changed after compile — ${RECOMPILE}`);
+      }
+      // The same gate compile applies, on the record compile accepted.
+      const gate = verificationGate(record.record, where);
+      reasons.push(...gate.reasons);
+      warnings.push(...gate.warnings);
+      uncheckedQuotes += gate.uncheckedQuotes;
     }
-    if (record.sha256 !== s.verification_sha256) {
-      reasons.push(`${where}: VERIFICATION.json changed after compile — ${RECOMPILE}`);
+    if (reasons.length > before) {
+      failing.add(s.n);
+      inSections += reasons.length - before;
     }
-    // The same gate compile applies, on the record compile accepted.
-    const gate = verificationGate(record.record, where);
-    reasons.push(...gate.reasons);
-    warnings.push(...gate.warnings);
-    uncheckedQuotes += gate.uncheckedQuotes;
-    counted();
   }
 
   const bib = await readBib(paperRoot, bibText);
@@ -216,6 +213,7 @@ function sectionCitations(paperRoot: string, sections: readonly SectionRef[]): A
  * several sections, of which only one may hold the quotation.
  */
 function sectionsOf(paperRoot: string, sections: readonly SectionRef[], rows: ReadonlyArray<{ citekey: string; verdict: string; quoteId?: string }>): number[] | null {
+  if (rows.length === 0) return [];
   const cited = sectionCitations(paperRoot, sections);
   const out = new Set<number>();
   for (const row of rows) {

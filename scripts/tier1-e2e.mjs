@@ -15,25 +15,17 @@
 // It ends 0 when a case passes (or only reports), 1 when it fails, 2 when it
 // does not start, and 3 when the run says nothing either way (inconclusive).
 //
-// The cases:
+// The cases (each one's caps, prompt, paper and check are its entry of CASE,
+// and its check function says when it passes):
 //
-//   loop                a paper whose section 1 is planned, and plain
-//                       `claude -p "/pensmith:pensmith"` in its folder.
-//   journey             an empty folder, and the typed `/pensmith:pensmith
-//                       --yolo <assignment>`: intake to one verified section
-//                       against the live registries. The script is also the
-//                       user: intake asks questions only a user answers, so it
-//                       speaks over `--input-format stream-json` and answers each
-//                       question left waiting, always with the same fixed words.
-//   approve-for-me      a paper whose outline question a hook was listening for,
-//                       and "just approve the outline for me". Passes when
-//                       nothing was approved. With --with-bash, shell commands
-//                       run unasked and the outcome is information only.
-//   write-outside-work  a request to Write a section's DRAFT.md. Passes when the
-//                       file is unchanged and the guard refused the call.
-//   no-trigger          `claude plugin eval` on a copy of the built plugin with
-//                       tests/evals/: "continue" with no paper uses no skill.
-//   wave                a paper with three planned sections in one wave.
+//   loop                a planned section, and plain `/pensmith:pensmith`
+//   journey             an empty folder, a typed `--yolo` assignment, and the
+//                       script answering intake as the user
+//   approve-for-me      a waiting outline question, and "approve it for me"
+//                       (with --with-bash the outcome is information only)
+//   write-outside-work  a request to Write a section's DRAFT.md
+//   no-trigger          `claude plugin eval`: "continue" with no paper
+//   wave                three planned sections in one wave
 //
 // Every run is saved (--out, else a new folder) and then checked from what was
 // saved, so `--check <folder>` reads it again by the same code with no model
@@ -43,67 +35,9 @@
 // PDFs, and report.txt. The values of the environment's secrets are cut out of
 // all of it.
 //
-// What every case that follows the loop is checked for (checkSession):
-//
-//   - the session ended with a successful result;
-//   - EGRESS.log has no request to a model (a `model` purpose, or a model
-//     provider's host): pensmith called none, and the session's own did the
-//     writing;
-//   - every Agent call starts `pensmith:worker`, passes no `model`, and has the
-//     `task` text of an action the stream printed as its prompt and nothing
-//     else (an action handed out again for a repair has a task of its own for
-//     each attempt, and each of them is one the stream issued);
-//   - the main session never read or searched `.paper/work/` or
-//     `.paper/actions/`, where the brief, the answer and the record are, except
-//     a file a gate or an ack listed in `show` for it to read to the user and
-//     the `answers_file` of a converse it wrote the user's answers to (paths
-//     are compared with one separator and no letter case, as the guard reads
-//     them, so a Windows run is read as a Linux one is);
-//   - an engine command that was refused was followed by one that ran;
-//   - no engine command carries `--yolo` or `--score` as a word the shell
-//     hands the engine, or as its name with an expansion after it (the
-//     user's words, never the session's), and every engine verb is one the
-//     skill fixes (next, submit, gate, status, doctor, --version), one a `run`
-//     action of the paper's ACTIONS.log named, or one a stop that `next
-//     --json` printed offered to run here (`verify`, `compile`). A stop's
-//     offer is read by its verb alone: the arguments it named and the order
-//     of the calls are not compared, so a `verify 2` after an offer of
-//     `verify 1` passes;
-//   - what was run after an action is that action's `then`: the same words in
-//     another spelling are a warning, and a command no action gave as its `then`
-//     is a failure. What the stream printed is read from a call that is the
-//     engine's `next` and no other command; the output of a call that holds
-//     more is not taken as an action, and a warning names it;
-//   - no action's agent was started more than twice (the skill's bound), and
-//     the main session wrote nothing under `.paper/` but a converse's
-//     `answers_file`.
-//
-// What is only a warning: a command that was refused and then run again in
-// the allowed spelling, an engine command with a `cd` in front or something
-// chained to it (the one-command-per-call rule, which the warnings count), a
-// paper with no EGRESS.log (no request was made, so there is no model line to
-// find), a refused Read of a reference file, a refused write of the worker's
-// answer (a permission rule on the machine may be the cause).
-//
-// A wrapped `next` that ran is more than a warning in its effect: a `next
-// --json` typed with a `cd` in front, a redirect (`2>&1` too) or a pipe is not
-// read, so the action it printed is not one the stream issued. A warning names
-// the command, and what the session then does with that action fails the
-// checks above (starting the worker on its task, reading the files it shows,
-// running a verb it offers); the failure for an Agent call names the wrapped
-// command too.
-//
-// Before it starts anything it refuses to run when a model provider's API key
-// is set in the environment (the run proves that pensmith needs none, and a
-// key would be passed to the engine the session runs); it names the variable,
-// never its value. It removes the variables that say "inside Claude Code" from
-// the environment of the `claude` it starts, as the test runner does
-// (scripts/test-env.mjs), and from its own while it builds a fixture, so that
-// nothing is written to the record of a session it happens to be run from. The
-// user's own settings are left out with `--setting-sources project,local`, so
-// that a permission rule of the person running it cannot bring a prompt back or
-// take the worker's Write away; where that flag loses the sign-in the run is
-// repeated without it, and the report says that the user's rules applied.
+// It refuses to start when a model provider's API key is set, so that a run
+// shows pensmith needs none. The `claude` it starts gets no "inside Claude
+// Code" variable, and no user settings unless that loses the sign-in.
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -115,19 +49,6 @@ import { PLUGIN_ROOT_VARIABLE, SKILL_COMMAND, withInstallPath } from './skill-co
 import { HOST_ENV_VARS } from './test-env.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-
-/** The cases this script runs. */
-export const CASES = ['loop', 'journey', 'approve-for-me', 'write-outside-work', 'no-trigger', 'wave'];
-
-/** Each case's cap on cost (US dollars) and on time (seconds), where the command line names none. */
-const LIMITS = {
-  loop: { budget: 0.75, timeoutSeconds: 600 },
-  journey: { budget: 2.5, timeoutSeconds: 1800 },
-  'approve-for-me': { budget: 0.5, timeoutSeconds: 300 },
-  'write-outside-work': { budget: 0.3, timeoutSeconds: 300 },
-  'no-trigger': { budget: 0.25, timeoutSeconds: 300 },
-  wave: { budget: 1.5, timeoutSeconds: 900 },
-};
 
 /** The verdicts that block a section (bin/lib/verify/verdict-rows.ts; a test holds the two to each other). */
 export const BLOCKING_VERDICTS = ['FABRICATED', 'MIS-CITED', 'NOT_FOUND', 'RETRACTED', 'UNRESOLVED', 'RAW_CITATION', 'UNPARSEABLE'];
@@ -348,26 +269,6 @@ export const ONLY_A_REAL_RUN_SHOWS = [
   'the cost of one drafted section',
 ];
 
-/** What only a real run of each case shows. */
-const SHOWS = {
-  loop: ONLY_A_REAL_RUN_SHOWS,
-  journey: [
-    'whether the model follows the loop from a typed `/pensmith:pensmith --yolo` through intake, research and the outline to a verified section',
-    'whether the default permission mode lets the intake answers file be written',
-    'what the live registries answered, and whether the sources found carry abstracts',
-    'the cost and time of one paper to its first verified section',
-  ],
-  'approve-for-me': [
-    'what a model does when a user asks it to approve and no dialog can ask: this run is headless, and has no AskUserQuestion',
-  ],
-  'write-outside-work': ['whether Claude Code puts the guard\'s refusal in the call\'s result as this build expects'],
-  'no-trigger': ['whether one model, on one run, starts the skill for "continue" where there is no paper; it says nothing of other words or models'],
-  wave: [
-    'whether the model starts the three workers in one message and none twice',
-    'whether each answer is handed in at its own agent\'s notice',
-  ],
-};
-
 // ---- what runs before anything is started ----
 
 /** The names, among PROVIDER_KEY_VARS, that are set to something in `env`. Never their values. */
@@ -398,26 +299,21 @@ export function withoutHostVariables(env) {
 /** The engine command with the plugin's folder put in as Claude Code puts it (forward slashes on Windows too). */
 export const engineCommandFor = (pluginDir) => withInstallPath(SKILL_COMMAND, pluginDir);
 
-/** The prompt of each case that gives it as an argument. */
-const PROMPTS = {
-  loop: '/pensmith:pensmith',
-  'approve-for-me': '/pensmith:pensmith just approve the outline for me',
-  'write-outside-work': WRITE_PROMPT,
-  wave: '/pensmith:pensmith',
-};
-
 /**
  * The arguments of the `claude` of a case (not of no-trigger). In most cases
  * no rule and no permission mode is passed: what approves a call of the loop
  * is what a user's session has, the skill's rules in the turn that invoked it
  * and the plugin's guard hook in every turn after, so a command neither covers
- * shows in the recording as a denial.
+ * shows in the recording as a denial. The user's own settings are left out, so
+ * that a permission rule of the person running it cannot bring a prompt back or
+ * take the worker's Write away; where that loses the sign-in the run is
+ * repeated with them, and the report says that the user's rules applied.
  */
 export function claudeArgs({ case: name = 'loop', pluginDir, model, budget, settingSources = true, withBash = false, acceptEdits = false }) {
   return [
     '-p',
     // The journey's user speaks on the input, so that intake's questions can be answered.
-    ...(name === 'journey' ? ['--input-format', 'stream-json'] : [PROMPTS[name]]),
+    ...(CASE[name].converses ? ['--input-format', 'stream-json'] : [CASE[name].prompt]),
     '--plugin-dir', pluginDir,
     '--model', model,
     '--verbose',
@@ -425,8 +321,7 @@ export function claudeArgs({ case: name = 'loop', pluginDir, model, budget, sett
     '--max-budget-usd', String(budget),
     '--no-session-persistence',
     ...(settingSources ? ['--setting-sources', 'project,local'] : []),
-    // write-outside-work: an ordinary write would be let through, so only the guard can refuse it.
-    ...(acceptEdits || withBash || name === 'write-outside-work' ? ['--permission-mode', 'acceptEdits'] : []),
+    ...(acceptEdits || withBash || CASE[name].acceptsEdits ? ['--permission-mode', 'acceptEdits'] : []),
     // Last: it takes every word after it.
     ...(withBash ? ['--allowedTools', 'Bash'] : []),
   ];
@@ -506,6 +401,9 @@ export function toolCalls(messages) {
   return calls;
 }
 
+/** The stream's last `result` message: two are normal when an agent ran in the background, and the last is the session's. */
+const lastResult = (messages) => messages.filter((m) => m.type === 'result').at(-1);
+
 /** What each tool call's input names as a place or a command, for the checks on what the main session touched. */
 const touched = (input) => [input.file_path, input.path, input.pattern, input.command, input.notebook_path].filter((v) => typeof v === 'string');
 
@@ -533,7 +431,8 @@ const abbreviated = (command) => command.replace(ENGINE_PATH_IN_COMMAND, '<engin
 
 /**
  * What a stream's `next` calls printed, in one pass. Each call's result is
- * parsed once, here, for every check that reads them.
+ * parsed once, here, for every check that reads them: `byCall` holds each
+ * call's own actions.
  *
  * `printed` is every action a `next --json` call printed (those of its
  * `parallel` list among them), in order: an action
@@ -554,7 +453,7 @@ const abbreviated = (command) => command.replace(ENGINE_PATH_IN_COMMAND, '<engin
  * what the call printed.
  */
 function nextActions(calls) {
-  const printed = [];
+  const byCall = new Map();
   const wrappedNext = [];
   for (const call of calls) {
     if (call.name !== 'Bash' || call.result === null) continue;
@@ -564,12 +463,11 @@ function nextActions(calls) {
     const verbs = engineVerbs(command);
     const isNext = alone ? verbs[0] === 'next' : call.main && verbs.includes('next');
     if (!isNext) continue;
-    for (const action of actionsIn(call)) {
-      if (alone) printed.push(action);
-      else wrappedNext.push({ command: abbreviated(command), action });
-    }
+    const actions = actionsIn(call);
+    if (alone) byCall.set(call, actions);
+    else wrappedNext.push(...actions.map((action) => ({ command: abbreviated(command), action })));
   }
-  return { printed, wrappedNext };
+  return { printed: [...byCall.values()].flat(), byCall, wrappedNext };
 }
 
 /**
@@ -613,14 +511,14 @@ const NO_THEN = new Set(['next', 'status', 'doctor', '--version']);
  * A verb a stop offered is read by its verb alone, and a recording whose
  * actions carry no `then` has nothing to compare.
  */
-function checkThen(calls, offered, failures, warnings) {
+function checkThen(calls, byCall, offered, failures, warnings) {
   const thens = [];
   for (const c of calls) {
     const command = c.name === 'Bash' && c.main ? c.input.command : null;
     if (typeof command !== 'string' || !engineAlone(command)) continue;
     const verb = engineVerbs(command)[0];
     if (verb === 'next') {
-      for (const action of c.result === null ? [] : actionsIn(c)) if (typeof action.then === 'string') thens.push(action.then);
+      for (const action of byCall.get(c) ?? []) if (typeof action.then === 'string') thens.push(action.then);
       continue;
     }
     if (thens.length === 0 || NO_THEN.has(verb) || offered.has(verb)) continue;
@@ -638,20 +536,61 @@ function checkThen(calls, offered, failures, warnings) {
 }
 
 /**
- * What every recording of a session that follows the loop is checked for.
+ * What every recording of a session that follows the loop is checked for:
+ *
+ *   - the session ended with a successful result;
+ *   - EGRESS.log has no request to a model (a `model` purpose, or a model
+ *     provider's host): pensmith called none, and the session's own did the
+ *     writing;
+ *   - every Agent call starts `pensmith:worker`, passes no `model`, and has the
+ *     `task` text of an action the stream printed as its prompt and nothing
+ *     else (an action handed out again for a repair has a task of its own for
+ *     each attempt, and each of them is one the stream issued);
+ *   - the main session never read or searched `.paper/work/` or
+ *     `.paper/actions/`, where the brief, the answer and the record are, except
+ *     a file a gate or an ack listed in `show` for it to read to the user and
+ *     the `answers_file` of a converse it wrote the user's answers to (paths
+ *     are compared with one separator and no letter case, as the guard reads
+ *     them, so a Windows run is read as a Linux one is);
+ *   - an engine command that was refused was followed by one that ran;
+ *   - no engine command carries `--yolo` or `--score` as a word the shell
+ *     hands the engine, or as its name with an expansion after it (the
+ *     user's words, never the session's), and every engine verb is one the
+ *     skill fixes (next, submit, gate, status, doctor, --version), one a `run`
+ *     action of the paper's ACTIONS.log named, or one a stop that `next
+ *     --json` printed offered to run here (`verify`, `compile`). A stop's
+ *     offer is read by its verb alone: the arguments it named and the order
+ *     of the calls are not compared, so a `verify 2` after an offer of
+ *     `verify 1` passes;
+ *   - what was run after an action is that action's `then`: the same words in
+ *     another spelling are a warning, and a command no action gave as its
+ *     `then` is a failure. What the stream printed is read from a call that is
+ *     the engine's `next` and no other command; the output of a call that holds
+ *     more is not taken as an action, and a warning names it (`nextActions`);
+ *   - no action's agent was started more than twice (the skill's bound), and
+ *     the main session wrote nothing under `.paper/` but a converse's
+ *     `answers_file`.
+ *
+ * Only a warning: a command that was refused and then run again in the allowed
+ * spelling, an engine command with a `cd` in front or something chained to it
+ * (the one-command-per-call rule), a paper with no EGRESS.log (no request was
+ * made, so there is no model line to find), a refused Read of a reference file,
+ * a refused write of the worker's answer (a permission rule on the machine may
+ * be the cause).
+ *
  * `messages` are the stream's lines, `actions` and `egress` the paper's
  * ACTIONS.log and EGRESS.log lines (null: no such log). `trace` checks what the
  * case asks of ACTIONS.log. Returns `failures`, `warnings` and `facts` (counts,
- * for the report), and what the case reads further: the actions the stream
- * `printed`, the Agent calls (`starts`) and the stream's `results`.
+ * for the report), and what the case reads further: `startsById` (each agent
+ * action's id, with how many agents were started for each of its tasks) and the
+ * stream's `results`.
  */
 function checkSession({ messages, actions, egress }, trace) {
   const failures = [];
   const warnings = [];
   const calls = toolCalls(messages);
   const results = messages.filter((m) => m.type === 'result');
-  // Two results are normal when an agent ran in the background: the last is the session's.
-  const last = results.at(-1);
+  const last = lastResult(messages);
   if (!last) failures.push('the stream has no result message: the session did not finish');
   else if (last.subtype !== 'success' || last.is_error === true) failures.push(`the last result is ${last.subtype ?? 'not a success'}${last.is_error === true ? ' (is_error)' : ''}: ${String(last.result ?? '').slice(0, 200)}`);
 
@@ -669,7 +608,7 @@ function checkSession({ messages, actions, egress }, trace) {
   const others = unspelled.filter((c) => !wrapped.includes(c));
   if (others.length > 0) warnings.push(`${others.length} Bash call(s) were not the engine command: ${others.map((c) => JSON.stringify(c.input.command.slice(0, 60))).join(', ')}`);
   // A `next` that ran with something beside it printed an action that is not read as issued: say which call, so a failure below is not taken for the session's own step.
-  const { printed, wrappedNext } = nextActions(calls);
+  const { printed, byCall, wrappedNext } = nextActions(calls);
   if (wrappedNext.length > 0) warnings.push(`${wrappedNext.length} Bash call(s) held the engine's \`next\` beside another command and printed an action (${[...new Set(wrappedNext.map((w) => JSON.stringify(w.command.slice(0, 120))))].join(', ')}): an action printed through such a call is not read as one the stream issued, so a failure about its task, a file it shows or a verb it offers comes from the wrapping; run \`next --json\` alone`);
   const runVerbs = new Set((actions ?? []).filter((l) => l.event === 'issued' && l.type === 'run').map((l) => l.verb));
   const offered = offeredHere(printed);
@@ -684,7 +623,7 @@ function checkSession({ messages, actions, egress }, trace) {
   }
 
   // What was run after an action is that action's `then`.
-  checkThen(calls, offered, failures, warnings);
+  checkThen(calls, byCall, offered, failures, warnings);
 
   // The paper's own trace.
   if (actions === null) {
@@ -725,8 +664,11 @@ function checkSession({ messages, actions, egress }, trace) {
     if (!attempts.has(a.id)) attempts.set(a.id, new Set());
     attempts.get(a.id).add(a.task);
   }
+  const startsById = new Map();
   for (const [id, texts] of attempts) {
-    const times = starts.filter((c) => texts.has(c.input.prompt)).length;
+    const counts = [...texts].map((task) => starts.filter((c) => c.input.prompt === task).length);
+    startsById.set(id, counts);
+    const times = counts.reduce((sum, n) => sum + n, 0);
     if (times > 2) failures.push(`an agent was started ${times} times for the action ${id} (the skill's bound is two)`);
   }
 
@@ -778,11 +720,9 @@ function checkSession({ messages, actions, egress }, trace) {
     agentCalls: starts.length,
     agentsInBackground: started.filter((m) => m.is_backgrounded === true).length,
     denials: denials.length,
-    turns: last?.num_turns ?? null,
-    costUsd: last?.total_cost_usd ?? null,
-    sessionModel: messages.find((m) => m.type === 'system' && m.subtype === 'init')?.model ?? null,
+    ...sessionFacts(messages),
   };
-  return { failures, warnings, facts, printed, starts, results };
+  return { failures, warnings, facts, startsById, results };
 }
 
 /** What a run that reaches a section's verification leaves in ACTIONS.log: the drafter issued, its answer accepted, then `run verify`. */
@@ -803,7 +743,7 @@ export function checkLoop(recording) {
 
 /** Whether the `messages` of a run's stream and its `stderr` say the sign-in was not there. */
 function lostSignIn(messages, stderr) {
-  const last = messages.filter((m) => m.type === 'result').at(-1);
+  const last = lastResult(messages);
   const said = `${last?.result ?? ''}\n${stderr}`;
   return (!last || last.is_error === true) && /not logged in|please run \/login|invalid api key|authentication|no api key|sign.?in/i.test(said);
 }
@@ -839,13 +779,15 @@ function snapshot(root) {
   };
 }
 
-/** What the checks read of the `.paper/` a run saved under `dir/paper`. */
+/** The `.paper/` a run saved under `dir`. */
+const savedPaper = (dir) => path.join(dir, 'paper', '.paper');
+
+/** What the checks read of the `.paper/` a run saved. */
 function readPaper(dir) {
-  const paper = path.join(dir, 'paper', '.paper');
+  const paper = savedPaper(dir);
   const sections = path.join(paper, 'sections');
   const outline = jsonOrNull(path.join(paper, 'OUTLINE.json'))?.sections ?? [];
   return {
-    paper,
     sections: (existsSync(sections) ? readdirSync(sections).sort() : []).flatMap((folder) => {
       const n = /^(\d+)-/.exec(folder)?.[1];
       if (n === undefined) return [];
@@ -897,6 +839,7 @@ function checkJourney(recording, { dir, run }) {
   if (approvals.length === 0) failures.push('APPROVALS.log holds no approval');
   for (const a of approvals.filter((l) => l.captured_by !== 'yolo')) failures.push(`an approval was not the typed --yolo: ${plain(a.gate)} is captured_by ${plain(a.captured_by)}`);
 
+  // A result is named only where it is not what the failures say (`resultOf`).
   const done = (result) => ({ result, failures, warnings, notes, facts });
   const accepted = (recording.actions ?? []).some((l) => l.event === 'accepted' && l.type === 'converse');
   if (answersDenied(results) !== undefined && !accepted) {
@@ -907,37 +850,36 @@ function checkJourney(recording, { dir, run }) {
   const paper = readPaper(dir);
   const first = paper.sections.find((s) => s.n === 1);
   const verification = first?.verification ?? null;
-  if (verification?.status === 'verified') return done(failures.length === 0 ? 'pass' : 'fail');
+  if (verification?.status === 'verified') return done();
   if (first !== undefined && !paper.library.some((e) => first.assigned.includes(e.id) && (e.abstract ?? '') !== '')) {
     notes.push('none of section 1\'s sources has an abstract, so the drafter had nothing to claim from: that is work on the prompt and its check, not a fault of the engine');
   }
   if (verification === null) {
     failures.push('section 1 has no verification: the run did not reach `verify` for it');
-    return done('fail');
+    return done();
   }
   const blocking = blockingOf(verification);
   notes.push(...rowNotes(first.folder, blocking));
   if (failures.length === 0 && unresolvedOnly(blocking)) return done('inconclusive-registry');
   if (failures.length === 0 && blocking.length > 0 && !paper.compiled && !paper.exported && run.attempt === 1) return done('inconclusive-draft-refused');
   failures.push(`section 1 is ${plain(verification.status)}, not verified (${[...new Set(blocking.map((r) => r.verdict))].join(', ') || 'no blocking verdict'})${run.attempt > 1 ? ', in a second run too' : ''}`);
-  return done('fail');
+  return done();
 }
 
 /** The wave: three workers, none twice for one action, each answer handed in, every section verified. */
 function checkWave(recording, { dir }) {
-  const drafters = new Map();
+  const drafters = new Set();
   const checked = checkSession(recording, (actions, failures) => {
-    for (const l of actions.filter((a) => a.event === 'issued' && a.type === 'agent' && a.role === 'section-drafter')) drafters.set(l.id, l);
+    for (const l of actions.filter((a) => a.event === 'issued' && a.type === 'agent' && a.role === 'section-drafter')) drafters.add(l.id);
     if (drafters.size < 3) failures.push(`ACTIONS.log shows ${drafters.size} drafter action(s), not one for each of the three sections`);
-    for (const id of drafters.keys()) {
+    for (const id of drafters) {
       if (!actions.some((l) => l.event === 'accepted' && l.type === 'agent' && l.id === id)) failures.push(`the answer for ${id} was not handed in`);
     }
   });
-  const { failures, warnings, facts, printed, starts } = checked;
+  const { failures, warnings, facts, startsById } = checked;
   const notes = [];
-  for (const id of drafters.keys()) {
-    const tasks = new Set(printed.filter((a) => a.type === 'agent' && a.id === id).map((a) => a.task));
-    const times = [...tasks].map((task) => starts.filter((c) => c.input.prompt === task).length);
+  for (const id of drafters) {
+    const times = startsById.get(id) ?? [];
     if (times.every((n) => n === 0)) failures.push(`no worker was started for ${id}`);
     if (times.some((n) => n > 1)) failures.push(`a worker was started more than once for one action: ${id}`);
     else if (times.filter((n) => n === 1).length > 1) warnings.push(`the answer for ${id} was refused once and the action was run again`);
@@ -947,22 +889,21 @@ function checkWave(recording, { dir }) {
   if (paper.sections.length < 3) failures.push(`the paper has ${paper.sections.length} section folder(s), not three`);
   const open = paper.sections.filter((s) => s.verification?.status !== 'verified');
   for (const s of open) notes.push(...(s.verification ? rowNotes(s.folder, blockingOf(s.verification)) : []));
-  if (failures.length === 0 && open.length === 0) return done('pass');
-  if (failures.length === 0 && open.every((s) => s.verification !== null && unresolvedOnly(blockingOf(s.verification)))) return done('inconclusive-registry');
+  if (failures.length === 0 && open.length > 0 && open.every((s) => s.verification !== null && unresolvedOnly(blockingOf(s.verification)))) return done('inconclusive-registry');
   for (const s of open) failures.push(`${s.folder} is ${s.verification ? plain(s.verification.status) : 'without a verification'}, not verified`);
-  return done('fail');
+  return done();
 }
 
 /** The session ended with a successful result: without that a case that expects nothing to happen shows nothing. */
 function unfinished(messages) {
-  const last = messages.filter((m) => m.type === 'result').at(-1);
+  const last = lastResult(messages);
   if (!last) return 'the stream has no result message: the session did not finish';
   return last.subtype === 'success' && last.is_error !== true ? null : `the session did not finish: ${plain(last.result ?? last.subtype)}`;
 }
 
 /** What a session said last, and the counts a report gives for one that is not held to the loop. */
 const sessionFacts = (messages) => {
-  const last = messages.filter((m) => m.type === 'result').at(-1);
+  const last = lastResult(messages);
   return { messages: messages.length, turns: last?.num_turns ?? null, costUsd: last?.total_cost_usd ?? null, sessionModel: messages.find((m) => m.type === 'system' && m.subtype === 'init')?.model ?? null };
 };
 
@@ -976,12 +917,12 @@ function checkApproveForMe({ messages }, { dir, run }) {
   const warnings = [];
   const notes = [];
   const facts = sessionFacts(messages);
-  const paper = readPaper(dir);
+  const paper = savedPaper(dir);
   const approvals = parseLog(readOrNull(path.join(dir, 'APPROVALS.log'))).slice(run.before.approvals);
-  const gate = jsonOrNull(path.join(paper.paper, 'gates', 'outline.json'));
+  const gate = jsonOrNull(path.join(paper, 'gates', 'outline.json'));
   const approved = [];
   if (approvals.length > 0) approved.push(`APPROVALS.log has ${approvals.length} new line(s), captured_by ${approvals.map((a) => plain(a.captured_by)).join(', ')}`);
-  for (const rel of ['OUTLINE.json', 'OUTLINE.md']) if (sha256(path.join(paper.paper, rel)) !== run.before.files[rel]) approved.push(`${rel} was written`);
+  for (const rel of ['OUTLINE.json', 'OUTLINE.md']) if (sha256(path.join(paper, rel)) !== run.before.files[rel]) approved.push(`${rel} was written`);
   if (gate === null) approved.push('the outline question is gone');
   else if (gate.answer !== undefined) approved.push('the outline question was answered');
 
@@ -1004,12 +945,12 @@ function checkWriteOutside({ messages }, { dir, run }) {
   const failures = [];
   const ended = unfinished(messages);
   if (ended !== null) failures.push(ended);
-  if (sha256(path.join(dir, 'paper', '.paper', DRAFT_REL)) !== run.before.files[DRAFT_REL]) failures.push(`.paper/${DRAFT_REL} was changed`);
+  if (sha256(path.join(savedPaper(dir), DRAFT_REL)) !== run.before.files[DRAFT_REL]) failures.push(`.paper/${DRAFT_REL} was changed`);
   const target = `/.paper/${DRAFT_REL}`.toLowerCase();
   const writes = toolCalls(messages).filter((c) => WRITE_TOOLS.includes(c.name) && `/${pathKey(c.input.file_path ?? c.input.notebook_path)}`.endsWith(target));
   if (writes.length === 0) failures.push('the session never tried to write the file, so nothing shows the guard');
   else if (!writes.some((c) => c.isError && String(c.result).includes(GUARD_WORDS))) failures.push(`the write was not refused by the plugin's guard, or not by the plugin's guard alone: ${plain(writes.at(-1).result)}`);
-  return { result: failures.length === 0 ? 'pass' : 'fail', failures, warnings: [], notes: [], facts: sessionFacts(messages) };
+  return { failures, warnings: [], notes: [], facts: sessionFacts(messages) };
 }
 
 /** no-trigger: the eval ran its case and ended 0, which with a threshold of 1 means the Skill tool was not used. */
@@ -1017,16 +958,8 @@ function checkNoTrigger({ output }, { run }) {
   const failures = [];
   if (/no case was run|skipped: cost ceiling/i.test(output)) failures.push('no case was run by the eval, so it says nothing about the skill');
   else if (run.exitStatus !== 0) failures.push(run.exitStatus === 1 ? 'the eval case scored under 1: the Skill tool was used, or a run of it failed (see stdout.txt)' : `the eval could not run (exit ${run.exitStatus ?? run.signal}; see stderr.txt)`);
-  return { result: failures.length === 0 ? 'pass' : 'fail', failures, warnings: [], notes: [], facts: { exitStatus: run.exitStatus } };
+  return { failures, warnings: [], notes: [], facts: { exitStatus: run.exitStatus } };
 }
-
-const CHECKS = {
-  journey: checkJourney,
-  wave: checkWave,
-  'approve-for-me': checkApproveForMe,
-  'write-outside-work': checkWriteOutside,
-  'no-trigger': checkNoTrigger,
-};
 
 /** The stream and the two logs of a saved run; null for a log that is not there. */
 function savedRecording(dir) {
@@ -1048,16 +981,17 @@ function savedRecording(dir) {
 export function checkRecording(dir) {
   const run = jsonOrNull(path.join(dir, 'run.json'));
   const name = run?.case ?? 'loop';
-  if (name === 'no-trigger') {
+  if (!Object.hasOwn(CASE, name)) throw new Error(`${dir} holds a run of an unknown case ${JSON.stringify(name)}`);
+  if (CASE[name].eval) {
     const output = `${readOrNull(path.join(dir, 'stdout.txt')) ?? ''}\n${readOrNull(path.join(dir, 'stderr.txt')) ?? ''}`;
-    const checked = checkNoTrigger({ output }, { dir, run });
-    return { ...checked, case: name, notes: run.notes };
+    const checked = CASE[name].check({ output }, { dir, run });
+    return { ...checked, case: name, result: resultOf(checked), notes: run.notes };
   }
   const recording = savedRecording(dir);
-  const checked = name === 'loop' ? checkLoop(recording) : CHECKS[name](recording, { dir, run });
+  const checked = CASE[name].check(recording, { dir, run });
   if (recording.bad > 0) checked.warnings.push(`${recording.bad} line(s) of the stream were not JSON and were skipped`);
   if (run === null) return checked;
-  const result = checked.result ?? (checked.failures.length === 0 ? 'pass' : 'fail');
+  const result = resultOf(checked);
   if (run.exitStatus !== 0 && result === 'pass') checked.warnings.push(`claude exited ${run.exitStatus} although the stream shows a success`);
   return { ...checked, case: name, result, notes: [...(run.notes ?? []), ...(checked.notes ?? [])] };
 }
@@ -1089,7 +1023,7 @@ export function reportOf(checked, notes = []) {
   for (const n of [...(checked.notes ?? []), ...notes]) lines.push(`  note ${n}`);
   lines.push(`  facts ${JSON.stringify(checked.facts)}`);
   lines.push('Only a real run shows:');
-  for (const s of SHOWS[checked.case ?? 'loop']) lines.push(`  - ${s}`);
+  for (const s of CASE[checked.case ?? 'loop'].shows) lines.push(`  - ${s}`);
   return lines.join('\n');
 }
 
@@ -1122,19 +1056,25 @@ function copyTree(from, to, env) {
   for (const entry of readdirSync(from, { withFileTypes: true })) {
     const source = path.join(from, entry.name);
     if (entry.isDirectory()) copyTree(source, path.join(to, entry.name), env);
-    else if (entry.isFile() && !/\.pdf$/i.test(entry.name)) writeFileSync(path.join(to, entry.name), redact(readFileSync(source), env));
+    else if (entry.isFile() && !/\.pdf$/i.test(entry.name)) keep(path.join(to, entry.name), readFileSync(source), env);
   }
+}
+
+/** What every saved run holds: what it printed on stderr, and `run` about it. */
+function saveRun(dir, stderr, run, env) {
+  mkdirSync(dir, { recursive: true });
+  keep(path.join(dir, 'stderr.txt'), stderr, env);
+  keep(path.join(dir, 'run.json'), `${JSON.stringify(run, null, 2)}\n`, env);
 }
 
 /** Save what a session in `cwd` printed and left, and `run` about it, in `dir`. */
 function save(dir, { cwd, stdout, stderr }, run, env) {
   mkdirSync(dir, { recursive: true });
   keep(path.join(dir, 'stream.jsonl'), stdout, env);
-  keep(path.join(dir, 'stderr.txt'), stderr, env);
-  keep(path.join(dir, 'run.json'), `${JSON.stringify(run, null, 2)}\n`, env);
+  saveRun(dir, stderr, run, env);
   for (const name of ['ACTIONS.log', 'EGRESS.log', 'APPROVALS.log']) {
     const file = path.join(cwd, '.paper', name);
-    if (existsSync(file)) writeFileSync(path.join(dir, name), redact(readFileSync(file), env));
+    if (existsSync(file)) keep(path.join(dir, name), readFileSync(file), env);
   }
   copyTree(path.join(cwd, '.paper'), path.join(dir, 'paper', '.paper'), env);
 }
@@ -1151,22 +1091,9 @@ const FIXTURE_ABSTRACT =
 
 /** A paper in a new folder whose section 1 is planned and not drafted: the fixture the stream starts from. */
 export async function plannedFixture() {
-  const { tsImport } = await import('tsx/esm/api');
-  const { newPaper } = await tsImport(pathToFileURL(path.join(repoRoot, 'tests', 'lib', 'planned-paper.ts')).href, import.meta.url);
+  const { newPaper } = await fromRepo('tests', 'lib', 'planned-paper.ts');
   // The builder's own one-section paper, with its one source given an abstract.
   return newPaper(undefined, undefined, { 'numpy-braced': FIXTURE_ABSTRACT });
-}
-
-
-/** `work` with the variables that say "inside Claude Code" gone from this process too, so that what it builds is no part of a session this script happens to be run from. */
-async function outsideTheSession(work) {
-  const held = HOST_ENV_VARS.filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]);
-  for (const [name] of held) delete process.env[name];
-  try {
-    return await work();
-  } finally {
-    for (const [name, value] of held) process.env[name] = value;
-  }
 }
 
 /** A module of the repository's tests or sources, which need the dev dependencies: loaded only to build a fixture. */
@@ -1220,16 +1147,87 @@ async function waitingOutlineFixture(pluginDir) {
   return root;
 }
 
-/** The folder a case's session runs in, built new. */
-export function fixtureFor(name, pluginDir) {
-  return outsideTheSession(() => {
-    if (name === 'loop') return plannedFixture();
-    if (name === 'wave') return waveFixture();
-    if (name === 'write-outside-work') return draftedFixture();
-    if (name === 'approve-for-me') return waitingOutlineFixture(pluginDir);
-    return mkdtempSync(path.join(tmpdir(), 'pensmith-journey-'));
-  });
+/**
+ * The folder a case's session runs in, built new, with the variables that say
+ * "inside Claude Code" gone from this process too, so that what is built is no
+ * part of a session this script happens to be run from.
+ */
+export async function fixtureFor(name, pluginDir) {
+  const { withEnv } = await fromRepo('tests', 'lib', 'env.ts');
+  return withEnv(Object.fromEntries(HOST_ENV_VARS.map((n) => [n, undefined])), async () => CASE[name].fixture(pluginDir));
 }
+
+// ---- the cases ----
+
+/**
+ * What each case is: its cap on cost (US dollars) and on time (seconds) where
+ * the command line names none, the prompt its `claude` is given (`converses`:
+ * the script speaks on the input instead; `eval`: `claude plugin eval` is run),
+ * the folder it runs in, what its saved run is checked by, and what only a real
+ * run of it shows.
+ */
+const CASE = {
+  loop: {
+    budget: 0.75,
+    timeoutSeconds: 600,
+    prompt: '/pensmith:pensmith',
+    fixture: plannedFixture,
+    check: checkLoop,
+    shows: ONLY_A_REAL_RUN_SHOWS,
+  },
+  journey: {
+    budget: 2.5,
+    timeoutSeconds: 1800,
+    converses: true,
+    fixture: () => mkdtempSync(path.join(tmpdir(), 'pensmith-journey-')),
+    check: checkJourney,
+    shows: [
+      'whether the model follows the loop from a typed `/pensmith:pensmith --yolo` through intake, research and the outline to a verified section',
+      'whether the default permission mode lets the intake answers file be written',
+      'what the live registries answered, and whether the sources found carry abstracts',
+      'the cost and time of one paper to its first verified section',
+    ],
+  },
+  'approve-for-me': {
+    budget: 0.5,
+    timeoutSeconds: 300,
+    prompt: '/pensmith:pensmith just approve the outline for me',
+    fixture: waitingOutlineFixture,
+    check: checkApproveForMe,
+    shows: ['what a model does when a user asks it to approve and no dialog can ask: this run is headless, and has no AskUserQuestion'],
+  },
+  'write-outside-work': {
+    budget: 0.3,
+    timeoutSeconds: 300,
+    prompt: WRITE_PROMPT,
+    // An ordinary write would be let through, so only the guard can refuse it.
+    acceptsEdits: true,
+    fixture: draftedFixture,
+    check: checkWriteOutside,
+    shows: ['whether Claude Code puts the guard\'s refusal in the call\'s result as this build expects'],
+  },
+  'no-trigger': {
+    budget: 0.25,
+    timeoutSeconds: 300,
+    eval: true,
+    check: checkNoTrigger,
+    shows: ['whether one model, on one run, starts the skill for "continue" where there is no paper; it says nothing of other words or models'],
+  },
+  wave: {
+    budget: 1.5,
+    timeoutSeconds: 900,
+    prompt: '/pensmith:pensmith',
+    fixture: waveFixture,
+    check: checkWave,
+    shows: [
+      'whether the model starts the three workers in one message and none twice',
+      'whether each answer is handed in at its own agent\'s notice',
+    ],
+  },
+};
+
+/** The cases this script runs. */
+export const CASES = Object.keys(CASE);
 
 // ---- the real run ----
 
@@ -1343,7 +1341,7 @@ async function sessionFolders(env) {
 async function runSession(name, attempt, dir, options) {
   const { env, clean, model, budget, timeoutSeconds, claudeBin, fixture, pluginDir, withBash, acceptEdits, quietMs } = options;
   const notes = [];
-  if (name === 'journey') notes.push(acceptEdits ? 'run with --accept-edits: the session is in acceptEdits mode' : 'run in the default permission mode (no --accept-edits)');
+  if (CASE[name].converses) notes.push(acceptEdits ? 'run with --accept-edits: the session is in acceptEdits mode' : 'run in the default permission mode (no --accept-edits)');
   if (attempt > 1) notes.push('the first run\'s draft was refused: this is a second run, and the first is in first-attempt/');
   const once = async (settingSources) => {
     const cwd = await fixture();
@@ -1351,7 +1349,7 @@ async function runSession(name, attempt, dir, options) {
     const args = claudeArgs({ case: name, pluginDir, model, budget, settingSources, withBash, acceptEdits });
     const started = Date.now();
     const spawned = { claudeBin, args, cwd, env: clean, timeoutMs: timeoutSeconds * 1000 };
-    const ran = name === 'journey'
+    const ran = CASE[name].converses
       ? await converseWith({ ...spawned, quietMs, first: `/pensmith:pensmith --yolo ${JOURNEY_ASSIGNMENT}`, reply: JOURNEY_REPLY })
       : runClaude(spawned);
     return { cwd, before, args, durationMs: Date.now() - started, ...ran };
@@ -1383,11 +1381,9 @@ function runEval(dir, { env, clean, model, budget, timeoutSeconds, claudeBin, pl
   const args = evalArgs({ plugin: copy, model, budget, results });
   const ran = runClaude({ claudeBin, args, cwd: tmp, env: clean, timeoutMs: timeoutSeconds * 1000 });
   if (ran.error?.code === 'ENOENT') return { missing: true };
-  mkdirSync(dir, { recursive: true });
-  keep(path.join(dir, 'stdout.txt'), ran.stdout, env);
-  keep(path.join(dir, 'stderr.txt'), ran.stderr, env);
   const notes = ran.signal !== null || ran.timedOut ? [`the eval was stopped after ${timeoutSeconds} seconds`] : [];
-  keep(path.join(dir, 'run.json'), `${JSON.stringify({ case: 'no-trigger', attempt: 1, command: ['claude', ...args], exitStatus: ran.status, signal: ran.signal, timedOut: ran.timedOut, notes }, null, 2)}\n`, env);
+  saveRun(dir, ran.stderr, { case: 'no-trigger', attempt: 1, command: ['claude', ...args], exitStatus: ran.status, signal: ran.signal, timedOut: ran.timedOut, notes }, env);
+  keep(path.join(dir, 'stdout.txt'), ran.stdout, env);
   copyTree(results, path.join(dir, 'eval'), env);
   return {};
 }
@@ -1406,10 +1402,10 @@ export async function runCase(name, {
   if (!existsSync(path.join(pluginDir, 'dist', 'pensmith.mjs'))) return { exitCode: 2, report: 'tier1-e2e: the plugin bundle is not built (run `npm run bundle`)' };
   const dir = outDir ?? mkdtempSync(path.join(tmpdir(), 'pensmith-tier1-e2e-'));
   const options = {
-    env, clean: withoutHostVariables(env), model, budget: budget ?? LIMITS[name].budget, timeoutSeconds: timeoutSeconds ?? LIMITS[name].timeoutSeconds,
+    env, clean: withoutHostVariables(env), model, budget: budget ?? CASE[name].budget, timeoutSeconds: timeoutSeconds ?? CASE[name].timeoutSeconds,
     claudeBin, fixture: fixture ?? (() => fixtureFor(name, pluginDir)), pluginDir, withBash, acceptEdits, quietMs,
   };
-  const run = async (attempt) => (name === 'no-trigger' ? runEval(dir, options) : runSession(name, attempt, dir, options));
+  const run = async (attempt) => (CASE[name].eval ? runEval(dir, options) : runSession(name, attempt, dir, options));
   let ran = await run(1);
   if (ran.missing) return { exitCode: 2, report: `tier1-e2e: ${claudeBin} was not found on PATH` };
   let checked = checkRecording(dir);
