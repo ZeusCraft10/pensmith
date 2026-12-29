@@ -17,6 +17,7 @@ import {
   DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, LAZY_ITEM_IN_NOTE, MATH_ENDS, MATH_RUNS_ON,
   quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH,
 } from './lib/math-lines.js';
+import { cpuMs } from './lib/cpu-ms.js';
 
 const keys = (md: string): string[] => findCitations(md).flatMap((c) => c.items.map((i) => i.key));
 const code = (md: string): string[] => codeRanges(md).map(([a, b]) => md.slice(a, b));
@@ -860,9 +861,8 @@ test('math in a long loose definition list is read in time that grows with its l
   // Whether a block that opens with `:` continues a definition list depends
   // on every block above it up to the term.
   const md = ['Term', '', ...Array.from({ length: 4000 }, (_, i) => `:   def ${i} $x$ and $y\n    + z$ [@k${i}]\n`)].join('\n');
-  const t = performance.now();
-  assert.equal(keys(md).length, 4000);
-  assert.ok(performance.now() - t < 2000, `${Math.round(performance.now() - t)} ms`);
+  const ms = cpuMs(() => assert.equal(keys(md).length, 4000));
+  assert.ok(ms < 2000, `${Math.round(ms)} ms`);
 });
 
 test('raw citations: numeric markers are typed citations, but not an interval, a reference link, a definition, math or an escape', () => {

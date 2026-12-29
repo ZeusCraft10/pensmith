@@ -23,6 +23,7 @@ import { MATH_COMMANDS, MATH_ENVIRONMENTS, MATH_ROW_ENVIRONMENTS, MATH_UNITS, PR
 import { mathPandocCannotRead, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { COMMAND_SHAPES, ENVIRONMENT_SHAPES, namesPandocConverts, pandocVersion, ROW_SHAPES, UNIT_SHAPES } from '../scripts/tex-math-names.js';
 import { needsTool } from './lib/export-fixture.js';
+import { cpuMs } from './lib/cpu-ms.js';
 
 test('a formula is read as TeX reads it: every control word, wherever the math reader reads letters', () => {
   // A control word is a backslash and every letter after it.
@@ -130,16 +131,16 @@ test('a `\\\\` in a long environment is read in time that grows with its rows, n
   // findRawCitations runs again in verify, compile, done, revise and the
   // humanizer gate.
   const rows = (n: number, last = ''): string => `\\begin{aligned}${' a_i &= b^i + c \\\\'.repeat(n)}${last} \\end{aligned}`;
-  let t = performance.now();
-  assert.equal(structureTexmathCannotRead(rows(20_000)), false);
-  // A `^` before the last `\\` is still read, however far into the formula.
-  assert.equal(structureTexmathCannotRead(rows(20_000, ' a^ \t\n \\\\ b')), true);
-  assert.ok(performance.now() - t < 1000, `structureTexmathCannotRead: ${Math.round(performance.now() - t)} ms`);
+  let ms = cpuMs(() => {
+    assert.equal(structureTexmathCannotRead(rows(20_000)), false);
+    // A `^` before the last `\\` is still read, however far into the formula.
+    assert.equal(structureTexmathCannotRead(rows(20_000, ' a^ \t\n \\\\ b')), true);
+  });
+  assert.ok(ms < 1000, `structureTexmathCannotRead: ${Math.round(ms)} ms`);
   // A bare DOI in a formula Pandoc converts makes the grammar read its rows.
   const md = `# Results\n\nThe bound holds.\n\n$$\\begin{aligned} x &= 10.0001/n \\\\${' a_i &= b^i + c \\\\'.repeat(20_000)} \\end{aligned}$$\n`;
-  t = performance.now();
-  assert.deepEqual(findRawCitations(md), []);
-  assert.ok(performance.now() - t < 1000, `findRawCitations: ${Math.round(performance.now() - t)} ms`);
+  ms = cpuMs(() => assert.deepEqual(findRawCitations(md), []));
+  assert.ok(ms < 1000, `findRawCitations: ${Math.round(ms)} ms`);
 });
 
 test("a `%` is read as Pandoc's math reader reads it, and a formula it cannot finish is typed", () => {

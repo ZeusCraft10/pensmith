@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { extractQuotes } from '../bin/lib/quote-extractor.js';
 import { matchQuote } from '../bin/lib/verify/quote-match.js';
+import { cpuMs } from './lib/cpu-ms.js';
 
 const SOURCE = 'In every cohort we studied, the effect of the treatment is robust to the choice of baseline.';
 
@@ -88,9 +89,7 @@ test('short quote: a long run of blank lines or brackets in the source is read i
   // can hold a long run of any character.
   for (const run of ['\n'.repeat(200_000), `a${')'.repeat(200_000)}. The end`]) {
     const src = `We found the treatment, given daily, was ineffective.${run} and so on`;
-    const t0 = performance.now();
-    assert.equal(matchQuote('the treatment ... was ineffective', src).found, true);
-    const ms = performance.now() - t0;
+    const ms = cpuMs(() => assert.equal(matchQuote('the treatment ... was ineffective', src).found, true));
     assert.ok(ms < 1000, `${ms.toFixed(0)} ms`);
   }
 });

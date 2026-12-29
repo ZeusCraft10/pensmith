@@ -646,9 +646,7 @@ test('raw identifiers: a path-shaped name that holds a DOI-like number after a h
 test('a long run of note marks left open is read in time that grows with its length', () => {
   const read = (n: number, tail: string): number => {
     const md = `${'[^'.repeat(n)}${tail}`;
-    const t = performance.now();
-    findRawCitations(md);
-    return performance.now() - t;
+    return cpuMs(() => findRawCitations(md));
   };
   for (const tail of ['', ' ]:', ' x']) {
     const small = read(10_000, tail);
@@ -662,11 +660,7 @@ test('raw identifiers: reading an identifier in any address takes no time on a l
   const read = (md: string): number => {
     findRawCitations(md);
     const times: number[] = [];
-    for (let i = 0; i < 3; i++) {
-      const t = performance.now();
-      findRawCitations(md);
-      times.push(performance.now() - t);
-    }
+    for (let i = 0; i < 3; i++) times.push(cpuMs(() => findRawCitations(md)));
     return Math.min(...times);
   };
   const long = [

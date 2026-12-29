@@ -34,6 +34,7 @@ import { CITATION_COUNTS, PLACES_DRAFT, PROSE_LISTS_DRAFT, SOURCES_ROWS, SOURCES
 import { compareReadings, lineList, readWithPandoc, type PandocMath, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
 import { findCitations, findQuotes, findRawCitations, linkDestinations, OBJECT_MARK, rawCitationsInProse, type PrintedProse } from '../bin/lib/citation-grammar.js';
 import { parseBibForPass1, runPass1, type Pass1Options, type Pass1Result } from '../bin/lib/verify/pass1.js';
+import { cpuMs } from './lib/cpu-ms.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
@@ -1216,14 +1217,13 @@ test('cross-check: quotations are placed fast beside a long code block of their 
   const keys = [1, 2, 3, 4, 5].map((n) => `k${n}`);
   const md = ['# Introduction', '', ...keys.map((k, i) => `Claim ${i + 1}: the authors write "${q}" [@${k}].\n`), '```text', ...lines, '```', ''].join('\n');
   const reading: PandocReading = { status: 'read', keys, citedWithin: [], quotes: keys.map(() => quotedAsPandocReadsIt(q)), images: [], links: [], math: [], prose: printedAs(''), refsContainers: 0, apiVersion: [1, 23, 1] };
-  let t = performance.now();
-  assert.deepEqual(compareReadings(md, reading).rows, [], 'the grammar reads each quotation');
-  assert.ok(performance.now() - t < 1000, `covered: ${Math.round(performance.now() - t)} ms`);
+  let ms = cpuMs(() => assert.deepEqual(compareReadings(md, reading).rows, [], 'the grammar reads each quotation'));
+  assert.ok(ms < 1000, `covered: ${Math.round(ms)} ms`);
   // Read by a grammar that found none of them, no place covers any of them:
   // every start is searched to its end.
-  t = performance.now();
-  const missed = compareReadings(md, reading, { cites: [], quotes: [] });
-  assert.ok(performance.now() - t < 1000, `uncovered: ${Math.round(performance.now() - t)} ms`);
+  let missed!: ReturnType<typeof compareReadings>;
+  ms = cpuMs(() => { missed = compareReadings(md, reading, { cites: [], quotes: [] }); });
+  assert.ok(ms < 1000, `uncovered: ${Math.round(ms)} ms`);
   assert.deepEqual(missed.rows.map((r) => r.citekey), [`“${q}”`]);
   assert.match(missed.rows[0]!.reason, /on lines 3, 5, 7, 9 and 11/);
 });

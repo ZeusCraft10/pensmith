@@ -12,6 +12,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findCitations, findQuotes, findRawCitations, identifiersInAddress, linkDestinations } from '../bin/lib/citation-grammar.js';
 import { CONTAINERS, QUOTE } from './lib/link-containers.js';
+import { cpuMs } from './lib/cpu-ms.js';
 
 /** The addresses of `md`, decoded, in order. */
 const urls = (md: string): string[] => linkDestinations(md).map((d) => d.url);
@@ -148,9 +149,8 @@ test('link destinations: a link inside a block quote, a list item and a table ce
 
 test('link destinations: a long text with no address is read in linear time', () => {
   const within = (label: string, md: string): void => {
-    const t = performance.now();
-    linkDestinations(md);
-    assert.ok(performance.now() - t < 2000, `${label}: ${Math.round(performance.now() - t)} ms`);
+    const ms = cpuMs(() => linkDestinations(md));
+    assert.ok(ms < 2000, `${label}: ${Math.round(ms)} ms`);
   };
   within('an opening that never closes', `${'[a'.repeat(20_000)}](`.repeat(2) + 'x)');
   within('a link that never ends', '[a](x\n'.repeat(20_000));
@@ -182,9 +182,8 @@ test('identifiersInAddress: an address with no identifier, and a path that is no
 // kept. Pass 1 reads each link's address once, so that cost is paid per link.
 test('identifiersInAddress: an address that is a long list of names is read in linear time', () => {
   const list = `(${'Smith, '.repeat(20_000)})`;
-  const t = performance.now();
-  assert.deepEqual(identifiersInAddress(list), []);
-  assert.ok(performance.now() - t < 1000, `${Math.round(performance.now() - t)} ms for ${list.length} characters`);
+  const ms = cpuMs(() => assert.deepEqual(identifiersInAddress(list), []));
+  assert.ok(ms < 1000, `${Math.round(ms)} ms for ${list.length} characters`);
 });
 
 // An address spelled with character references hides its host or its DOI from

@@ -29,6 +29,7 @@ import {
   isPmcid,
   gluedDoiCuts,
 } from '../bin/lib/doi.js';
+import { cpuMs } from './lib/cpu-ms.js';
 
 // ---------------------------------------------------------------------------
 // normalizeDoi — D-15 spec (3 steps)
@@ -176,10 +177,11 @@ test('normalizeDoi: a closing bracket the DOI opened is part of it, and only an 
 test('normalizeDoi: trimming a long run of closing brackets takes linear time', () => {
   // A bibliography field is the user's (or a registry's) text; a run of
   // brackets must not hang verify.
-  const started = Date.now();
-  assert.equal(normalizeDoi(`10.1000/x${')'.repeat(200_000)}`), '10.1000/x');
-  assert.equal(normalizeDoi(`10.1000/${'('.repeat(100_000)}x${')'.repeat(100_001)}`), `10.1000/${'('.repeat(100_000)}x${')'.repeat(100_000)}`);
-  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+  const ms = cpuMs(() => {
+    assert.equal(normalizeDoi(`10.1000/x${')'.repeat(200_000)}`), '10.1000/x');
+    assert.equal(normalizeDoi(`10.1000/${'('.repeat(100_000)}x${')'.repeat(100_001)}`), `10.1000/${'('.repeat(100_000)}x${')'.repeat(100_000)}`);
+  });
+  assert.ok(ms < 2000, `took ${ms} ms`);
 });
 
 test('normalizeDoi: a DOI with a "." or ".." path segment is not a DOI', () => {
@@ -326,13 +328,14 @@ test('arxivFromLink: the forms that read before still read the same', () => {
 });
 
 test('arxivFromLink: a long run of slashes is read in linear time', () => {
-  const started = Date.now();
-  assert.equal(arxivFromLink(`https://arxiv.org/abs/1${'/'.repeat(20000)} x`), '');
-  assert.equal(arxivFromLink(`https://arxiv.org/abs/1706.03762${'/'.repeat(20000)}`), '1706.03762');
-  assert.equal(arxivFromLink(`https://arxiv.org/abs/${'a/'.repeat(20000)} x`), '');
+  const ms = cpuMs(() => {
+    assert.equal(arxivFromLink(`https://arxiv.org/abs/1${'/'.repeat(20000)} x`), '');
+    assert.equal(arxivFromLink(`https://arxiv.org/abs/1706.03762${'/'.repeat(20000)}`), '1706.03762');
+    assert.equal(arxivFromLink(`https://arxiv.org/abs/${'a/'.repeat(20000)} x`), '');
+  });
   // About a millisecond here; the bound only has to be far below what a pattern that
   // is cubic in the run takes (minutes), not to hold on a busy runner.
-  assert.ok(Date.now() - started < 10_000, `${Date.now() - started} ms`);
+  assert.ok(ms < 10_000, `${ms} ms`);
 });
 
 // ---------------------------------------------------------------------------
