@@ -25,9 +25,10 @@
 import path from 'node:path';
 import { existsSync, lstatSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { parseArgs } from 'citty';
 import type { RouterDecision } from '../lib/router.js';
 import { readdirGuardedSync, readFileGuardedSync } from '../lib/atomic-write.js';
-import { dispatchVerb, nextStepLine } from '../pensmith.js';
+import { dispatchVerb, nextStepLine, REAL_VERB_LOADERS } from '../pensmith.js';
 import { renderLearningEndState, resolveNext } from './goal.js';
 import { canonicalVerb, type Ux02Verb } from '../lib/verbs.js';
 import { actionWords, issueResolved, stepOfResolved, type EngineStep, type Resolved, type TargetedRequest } from '../lib/actions/resolve.js';
@@ -122,27 +123,17 @@ function actionKey(action: Resolved['action'], resolved: Resolved): string {
   }
 }
 
-/** The names of the words a step's verb takes, in order. */
-const POSITIONALS: Partial<Record<Ux02Verb, readonly string[]>> = { plan: ['n'], write: ['n'], verify: ['n'], gate: ['action', 'ref'], ack: ['n', 'key'] };
-
-/** The flags of a step that take the next word as their value. */
-const VALUED = new Set(['format', 'queries']);
-
-/** The arguments of `step` as its verb is dispatched with them. */
-function stepArgs(verb: Ux02Verb, words: readonly string[]): Record<string, unknown> {
-  const args: Record<string, unknown> = {};
-  const names = [...(POSITIONALS[verb] ?? [])];
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i]!;
-    if (word.startsWith('--')) {
-      const name = word.slice(2);
-      args[name] = VALUED.has(name) ? words[++i] : true;
-    } else {
-      const name = names.shift();
-      if (name !== undefined) args[name] = word;
-    }
-  }
-  return args;
+/**
+ * The arguments of a step's words as its verb is dispatched with them: read as
+ * citty reads them on a command line, by the verb's own declaration, as a dry
+ * run reads them (bin/pensmith.ts). So `--no-counter` is `counter: false`, as
+ * `outline` looks for it.
+ */
+export async function stepArguments(verb: Ux02Verb, words: readonly string[]): Promise<Record<string, unknown>> {
+  const load = REAL_VERB_LOADERS[verb];
+  const declared = load === undefined ? undefined : (await load()).args;
+  const def = (typeof declared === 'function' ? await declared() : await declared) ?? {};
+  return parseArgs([...words], def) as Record<string, unknown>;
 }
 
 /** Run the verb of `step` with the flags typed: the exit status it left, and what it returned. */
@@ -155,7 +146,7 @@ export async function runStep(step: EngineStep, flags: LoopFlags, oneStep: boole
   } else {
     const verb = canonicalVerb(step.verb);
     if (verb === null) throw new Error(`the stream named a step this version does not have: ${step.verb}`);
-    result = await dispatchVerb(verb, { args: { ...stepArgs(verb, step.args), ...(oneStep ? { [ONE_STEP]: true } : {}) }, globalFlags: flags });
+    result = await dispatchVerb(verb, { args: { ...(await stepArguments(verb, step.args)), ...(oneStep ? { [ONE_STEP]: true } : {}) }, globalFlags: flags });
   }
   return { code: Number(process.exitCode ?? 0), result };
 }
