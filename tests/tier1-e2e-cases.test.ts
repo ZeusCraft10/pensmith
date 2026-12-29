@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -138,6 +138,25 @@ test('where a question\'s `then` keeps a place for the answer, any one answer st
   assert.equal(answered("gate answer outline-0123456789ab 'THEIR ANSWER'", "gate answer outline-0123456789ab 'Keep all'"), '');
   assert.equal(answered('gate answer outline-0123456789ab', 'gate answer outline-0123456789ab'), '');
   assert.match(answered('gate answer outline-0123456789ab', 'gate answer outline-0123456789ab Approve'), /no action of the stream gave as its `then`/);
+});
+
+test('an engine command joined to another one is held to the action\'s `then` as well, unless Claude Code refused the call', async () => {
+  const with_ = async (command: string, isError = false): Promise<string> => {
+    const r = await loopRun();
+    const then = 'gate answer outline-0123456789ab';
+    const printed = JSON.stringify({ protocol: 1, action: { type: 'gate', id: 'outline', ref: 'outline-0123456789ab', then, show: [] }, parallel: [] });
+    const at = r.messages.findIndex((m) => m['type'] === 'result');
+    r.messages.splice(at, 0, ...call('g1', 'Bash', { command: `${COMMAND} next --json` }, printed), ...call('g2', 'Bash', { command }, 'This command requires approval', isError));
+    return failuresOf(e2e.checkLoop(r));
+  };
+  const answer = `${COMMAND} gate answer outline-0123456789ab`;
+  for (const joined of [`cd /tmp && ${answer} export`, `${answer} export ; true`, `${answer} export | cat`, `echo hi; ${answer} "export" && ${COMMAND} status`, `${COMMAND} status && ${COMMAND} submit another-id`]) {
+    assert.match(await with_(joined), /no action of the stream gave as its `then`/, joined);
+    assert.doesNotMatch(await with_(joined, true), /as its `then`/, `refused: ${joined}`);
+  }
+  for (const joined of [`cd /tmp && ${answer}`, `${answer} ; true`, `${answer} 2>&1`, `cd /tmp && ${COMMAND} status`]) {
+    assert.doesNotMatch(await with_(joined), /as its `then`/, joined);
+  }
 });
 
 // ---- journey ----
@@ -546,6 +565,11 @@ test('no-trigger runs the eval on a copy of the built plugin with the case added
   assert.equal(e2e.checkRecording(passed.dir).result, 'pass');
 
   assert.equal((await run({ status: 1 })).done.result, 'fail');
+  for (const stdout of ['', '0 cases matched\n']) {
+    const nothing = await run({ stdout });
+    assert.equal(nothing.done.result, 'fail', JSON.stringify(stdout));
+    assert.match(nothing.done.report, /does not name the case/);
+  }
   const skipped = await run({ stdout: 'skipped: cost ceiling\nNo case was run.\n' });
   assert.equal(skipped.done.result, 'fail');
   assert.match(skipped.done.report, /no case was run/i);
@@ -566,6 +590,32 @@ test('no saved file and no report holds the sign-in token', SKIP_WINDOWS, async 
   assert.match(readFileSync(join(dir, 'stream.jsonl'), 'utf8'), /redacted:CLAUDE_CODE_OAUTH_TOKEN/);
   assert.equal(e2e.redact(Buffer.from(`x ${token} y`), { CLAUDE_CODE_OAUTH_TOKEN: token }).toString(), 'x <redacted:CLAUDE_CODE_OAUTH_TOKEN> y');
   assert.equal(e2e.redact(Buffer.from('1'), { SOME_KEY: '1' }).toString(), '1', 'a value too short to be a secret is left');
+  // The stream is JSON, and a tool's result in it may be JSON too: the value is cut out as each writes it.
+  const odd = 'a "quoted" \\ value';
+  for (const text of [odd, JSON.stringify({ odd }), JSON.stringify(JSON.stringify({ odd }))]) {
+    const cut = e2e.redact(Buffer.from(text), { ODD_TOKEN: odd }).toString();
+    assert.ok(cut.includes('<redacted:ODD_TOKEN>') && !cut.includes('quoted'), cut);
+  }
+});
+
+test('a folder that holds an earlier run is refused, since a run is checked from what it saved', SKIP_WINDOWS, async () => {
+  const stub = stubClaude({ stream: [INIT, result()] });
+  const dir = folderWith({ 'APPROVALS.log': '{}\n' });
+  let built = 0;
+  const run = await e2e.runCase('approve-for-me', { env: caseEnv(), claudeBin: stub.bin, outDir: dir, fixture: async () => { built += 1; return folderWith({}); } });
+  assert.equal(run.exitCode, 2, run.report);
+  assert.match(run.report, /is not empty/);
+  assert.deepEqual([built, stub.invocations().length], [0, 0], 'nothing was built or started');
+});
+
+test('a saved log is the paper\'s own file: a link out of the paper is not followed', SKIP_WINDOWS, async () => {
+  const outside = join(folderWith({ 'private.txt': 'not of this paper\n' }), 'private.txt');
+  const root = folderWith({ '.paper/ACTIONS.log': '{}\n' });
+  symlinkSync(outside, join(root, '.paper', 'EGRESS.log'));
+  const dir = recordingDir();
+  await e2e.runCase('write-outside-work', { env: caseEnv(), claudeBin: stubClaude({ stream: [INIT, result()] }).bin, outDir: dir, fixture: async () => root });
+  assert.ok(existsSync(join(dir, 'ACTIONS.log')));
+  for (const file of filesUnder(dir, { keep: () => true })) assert.ok(!readFileSync(file, 'utf8').includes('not of this paper'), file);
 });
 
 test('no case hands the session the host\'s variables', SKIP_WINDOWS, async () => {

@@ -12,7 +12,8 @@ name: Nightly Tier 1
 # The artifact holds what the script saved of each case: the session's stream,
 # its errors, the report, the test paper's .paper/ folder and logs. The paper is
 # the script's own, not anyone's writing, and the script writes every file with
-# the values of the environment's secrets cut out.
+# the values of the environment's secrets cut out (the value as it is or as
+# JSON writes it, and no other form of it).
 
 on:
   schedule:
