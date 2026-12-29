@@ -224,3 +224,36 @@ test('an applied swap leaves the section needing verification, and the next step
   assert.deepEqual([step.verb, step.args], ['verify', ['1']]);
   assert.ok(!existsSync(join(root, '.paper', 'FINAL.md')));
 });
+
+test('an answer a late worker writes under an earlier attempt\'s name does not use up the attempt that takes the name over', () => {
+  const session = sessionWithHooks({ record: { dialog_capture: true, yolo: true } });
+  const root = flagged();
+  const run = claude(root, session.env);
+  const first = asAgent(run.next());
+  const late = howToAnswer(first);
+  handIn(root, run, first, swapAnswer('other1999'));
+  // A second worker of attempt 1 finishes after its answer was refused and removed.
+  writeFileSync(late.output, JSON.stringify({ action: first.id, nonce: late.nonce, result: swapAnswer('b2021') }));
+  handIn(root, run, run.next(), swapAnswer('other1999'));
+  const third = asAgent(run.next());
+  assert.equal(third.attempt, 3, JSON.stringify(third));
+  assert.equal(third.output, late.output, 'the third attempt is written under the first one\'s name');
+  assert.ok(!existsSync(third.output), 'and nothing stands there when it is handed out');
+  assert.deepEqual(handIn(root, run, third, swapAnswer('b2021')).out, { accepted: true, changes: 1 });
+});
+
+test('an approved change that can no longer be used says why, and does not blame files that are as they were', () => {
+  const root = flagged();
+  const run = claude(root);
+  handIn(root, run, run.next(), swapAnswer('b2021'));
+  const gate = asGate(run.next());
+  const before = draftOf(root);
+  const plan = join(sectionFolder(root, 1), 'PLAN.md');
+  writeFileSync(plan, readFileSync(plan, 'utf8').replace('[a2020, b2021]', '[a2020]'));
+  const r = run('gate', 'answer', gate.ref, 'Apply');
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /not in assigned_sources/);
+  assert.doesNotMatch(r.stdout, /earlier DRAFT\.md or VERIFICATION\.md/);
+  assert.equal(draftOf(root), before);
+  assert.equal(readGate(root, 'revise', 1), null);
+});

@@ -1139,9 +1139,14 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     if (!kept.answer && insideClaudeCode()) throw new InsideClaudeCodeError();
     await closeGate(opts.paperRoot, 'revise', opts.n);
     if (kept.answer) {
+      // With the draft and the report as they were, it is the check of the change itself that fails now: a
+      // source taken out of the plan since it was proposed, say.
+      const why = checked === null
+        ? `The change answered was proposed for an earlier DRAFT.md or VERIFICATION.md of section ${opts.n}`
+        : `The change answered can no longer be used in section ${opts.n} (${checked.reason})`;
       return {
         ...base, accepted: false, rejected: true, answerStale: true,
-        message: `${base.message} The change answered was proposed for an earlier DRAFT.md or VERIFICATION.md of section ${opts.n}, so it was not applied; DRAFT.md unchanged. Run \`pensmith verify ${opts.n}\`, then revise again.`.trim(),
+        message: `${base.message} ${why}, so it was not applied; DRAFT.md unchanged. Run \`pensmith verify ${opts.n}\`, then revise again.`.trim(),
       };
     }
   }

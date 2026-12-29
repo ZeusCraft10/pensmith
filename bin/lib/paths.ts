@@ -1261,8 +1261,8 @@ const outputNameAt = (index: number): string => (index === 0 ? 'OUTPUT.json' : `
 
 /**
  * The file attempt `attempt` of an action is answered in: OUTPUT.json, then
- * OUTPUT-2.json, then OUTPUT.json again (the answer a refused attempt left
- * there was removed when it was refused).
+ * OUTPUT-2.json, then OUTPUT.json again (whatever stands at an attempt's
+ * name is removed when the attempt is written).
  */
 export function workOutputName(attempt: number): string {
   if (!Number.isInteger(attempt) || attempt < 1 || attempt > MAX_WORK_ATTEMPTS) throw new Error(`no action has an attempt ${attempt}`);
