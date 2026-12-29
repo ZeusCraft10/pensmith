@@ -25,7 +25,7 @@ function safeReadHandoff(paperRoot: string): Handoff | null {
 export const resumeCommand = defineCommand({
   meta: {
     name: 'resume',
-    description: 'Run the next step for the paper in the current folder, as pensmith next does.',
+    description: 'Take the one next step of the paper in the current folder, after an interrupted session.',
   },
   args: {
     'dry-run': { type: 'boolean', description: 'Show what would run; run nothing, write nothing.', default: false },
@@ -34,8 +34,8 @@ export const resumeCommand = defineCommand({
     'show-prompts': { type: 'boolean', description: 'Echo every LLM prompt to stderr.', default: false },
   },
   async run({ args }) {
-    // `resume` runs the next step as `next` does, and is refused inside
-    // Claude Code as `next` is, before it reads or removes the handoff.
+    // `resume` takes the next step of the paper, as `next` takes its steps,
+    // and is refused inside Claude Code as `next` is, before it reads or removes the handoff.
     if (insideClaudeCode()) return refuseInsideClaudeCode('pensmith resume', TAKES_NEXT_STEP);
     const paperRoot = projectRoot();
 
