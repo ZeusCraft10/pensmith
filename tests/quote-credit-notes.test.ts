@@ -156,3 +156,25 @@ test('the citation a note-credited quotation holds stands where the mark stands'
   assert.equal(md.slice(q!.citation!.start, q!.citation!.end), '[^1]');
   assert.equal(md.slice(q!.noteCitation!.start, q!.noteCitation!.end), '@islands');
 });
+
+const block = `> ${INVENTED}`;
+
+test('a block quotation takes the work of the dash line under it', () => {
+  for (const line of [
+    '--- [@islands, p. 3]', '-- [@islands]', '— [@islands]', '– Ada Lovelace [@islands]', '&mdash; [@islands]', '--- Lovelace[^1]',
+  ]) {
+    assert.deepEqual(credited(`${block}\n\n${line}\n\n[^1]: @islands.`), [['islands', INVENTED]], line);
+  }
+  // The dash line names the source over an introduction that cites another work.
+  assert.deepEqual(credited(`@wrochna2022 is blunt:\n\n${block}\n\n— [@islands]`), [['islands', INVENTED]]);
+  // A rule is no dash line, and a dash line with no citation credits nothing.
+  for (const md of [`${block}\n\n---\n\nSee the rest [@islands].`, `${block}\n\n— Ada Lovelace`]) {
+    assert.deepEqual(credited(md), [['', INVENTED]], md);
+  }
+});
+
+test('a dash line inside a block quotation credits it, and a bare dash is no quoted word', () => {
+  for (const line of ['--- [@islands, p. 3]', '— [@islands]', '— [^1]']) {
+    assert.deepEqual(credited(`> ${ISLANDS_SAYS}\n> ${line}\n\n[^1]: @islands.`), [['islands', ISLANDS_SAYS]], line);
+  }
+});

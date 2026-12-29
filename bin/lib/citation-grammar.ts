@@ -7191,6 +7191,26 @@ function lastQuoted(md: string, start: number, end: number): string {
   return printedBetween(md, Math.max(start, end - 80), end).replace(/(?:\[\^[^\]]*\]|[\s*_~)\]"'“”‘’«»‹›‟〝〞〟＂])+$/u, '').slice(-1);
 }
 
+// What opens a source line under a quotation: a dash, then a name or a citation.
+const DASH_LINE = /(?:---?(?!-)|[—–]|&(?:mdash|ndash|#821[12]);)[ \t]*(?=[^\s\-—–|])/y;
+
+/** Where the paragraph that holds `at` ends: the start of the next one, or `length`. */
+function paragraphBreakAfter(breaks: readonly number[], at: number, length: number): number {
+  return breaks[upperBound(breaks, at)] ?? length;
+}
+
+/**
+ * The citation in the paragraph before `at` that introduces what follows it:
+ * the last one, where the paragraph ends in a colon or a comma
+ * (`As @key argues:`, `In their words [@key, p. 3],`).
+ */
+function introducedBy(md: string, at: number, cites: readonly Citation[], breaks: readonly number[], noting: Noting): Citation | undefined {
+  const before = md.slice(0, at).trimEnd();
+  if (!withoutEndMarks(before, noting).endsWith(':')) return undefined;
+  const from = paragraphStart(breaks, before.length);
+  return cites.filter((c) => c.start >= from && c.end <= before.length).at(-1);
+}
+
 /** The citation a block quotation is attributed to. */
 function blockAttribution(
   md: string,
@@ -7209,17 +7229,18 @@ function blockAttribution(
     return before && noting?.cited.note.has(last) && !noting.cited.note.has(before) && ONLY_MARKS.test(md.slice(before.end, last.start))
       ? before : last;
   }
-  // The paragraph before introduces it: `As @key argues:`.
-  const before = md.slice(0, start).replace(/\s+$/, '');
-  let intro: Citation | undefined;
-  if (withoutEndMarks(before, noting).endsWith(':')) {
-    const from = paragraphStart(breaks, before.length);
-    intro = cites.filter((c) => c.start >= from && c.end <= before.length).at(-1);
+  // A source line under it: a paragraph that opens with a dash and names the work.
+  const next = end + (/^\s*/.exec(md.slice(end))?.[0].length ?? 0);
+  DASH_LINE.lastIndex = next;
+  if (DASH_LINE.test(md)) {
+    const after = paragraphBreakAfter(breaks, next, md.length);
+    const named = cites.find((c) => c.start >= next && c.start < after);
+    if (named) return named;
   }
+  const intro = introducedBy(md, start, cites, breaks, noting);
   // A citation that opens the next paragraph: `[@key, p. 4]` on its own line.
   // A bare one that is the subject of a sentence there (`@b disagrees`) leaves
   // an introduced quotation to its introduction.
-  const next = end + (/^\s*/.exec(md.slice(end))?.[0].length ?? 0);
   const bare = citationAt(md, cites, next);
   const opening = bare ?? openingParenthesis(md, cites, next);
   if (opening && !(intro && bare && goesOn(md, bare))) return opening;
@@ -7648,6 +7669,19 @@ function followedByNote(
   return marksIn(noting, quote.start, end).some((m) => noting!.notes.marks.get(m)!.note !== null);
 }
 
+// A last line of a block quotation that opens with a dash.
+const DASH_LAST_LINE = /\n[ \t]*(?:---?(?!-)|[—–]|&(?:mdash|ndash|#821[12]);)[^\n]*$/;
+
+/**
+ * A block quotation's text without its source line, where that line holds no
+ * word once its citation is taken out (`--- [@key, p. 3]`): the dash is no
+ * part of what is quoted.
+ */
+function withoutBareDash(inner: string): string {
+  const line = DASH_LAST_LINE.exec(inner);
+  return line && !/[\p{L}\p{N}]/u.test(quoteText(line[0])) ? inner.slice(0, line.index) : inner;
+}
+
 /**
  * The quotations of `md`, reading nothing in `skip` as prose; `mathEnds` are
  * the offsets just past each span of math that ends a word, `tables` the
@@ -7675,7 +7709,7 @@ function quotesIn(
   const blocks = blockQuoteSpans(worded, notProse);
   for (const b of blocks) {
     if (found.has(`block:${b.start}:${b.end}`)) continue;
-    out.push({ kind: 'block', start: b.start, end: b.end, text: quoteText(b.inner), ...notesIn(b.start, b.end), citation: null });
+    out.push({ kind: 'block', start: b.start, end: b.end, text: quoteText(withoutBareDash(b.inner)), ...notesIn(b.start, b.end), citation: null });
   }
   const inBlock = (i: number): boolean => blocks.some((b) => i >= b.start && i < b.end);
   const citeAt = (i: number): Citation | undefined => cites.find((c) => i >= c.start && i < c.end);
