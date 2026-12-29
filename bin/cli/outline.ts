@@ -328,7 +328,9 @@ async function settle(root: string, pending: GateRecord, kept: KeptOutline, flag
  * `how` says how the answer was given, and the ref of the kept decision it
  * answers: that decision is closed whatever the answer, and an approval
  * leaves its line in APPROVALS.log before anything is written (the decision
- * stays kept when that line cannot be written).
+ * stays kept when that line cannot be written). An approved one is closed
+ * only once the outline is written: a run killed in between applies it again,
+ * where a proposal removed first would be asked of the model again.
  */
 async function decide(
   root: string,
@@ -341,8 +343,8 @@ async function decide(
   const problems = [...rules.problems, ...outlineProblems(kept.outline, rules)];
   if (kept.outline.sections.length === 0) problems.push(kept.table ? 'the table has no sections' : 'the outline has no sections');
   if (approved && problems.length === 0) await recordApproval(root, { gate: 'outline', ref: how.ref, options: [APPROVE], capturedBy: how.capturedBy, of: approvedOutline(kept.outline.sections) });
-  await closeGate(root, 'outline');
   if (!approved) {
+    await closeGate(root, 'outline');
     process.stdout.write(kept.table
       ? 'pensmith outline: table not taken in — OUTLINE.md is not the paper\'s outline. Change the table and run `pensmith outline` again.\n'
       : replacing
@@ -351,8 +353,12 @@ async function decide(
     process.exitCode = EXIT_REFUSED;
     return { ok: false, mode: 'rejected' };
   }
-  if (problems.length > 0) return refuse(problems, 'Nothing was written. Run `pensmith outline` again.');
+  if (problems.length > 0) {
+    await closeGate(root, 'outline');
+    return refuse(problems, 'Nothing was written. Run `pensmith outline` again.');
+  }
   const count = await save(root, kept.outline, kept.table ? kept.md : undefined);
+  await closeGate(root, 'outline');
   if (kept.table) process.stdout.write(`pensmith outline: took in the ${count} section(s) of OUTLINE.md as the paper's outline.\n`);
   else process.stdout.write(`pensmith outline: wrote OUTLINE.md and OUTLINE.json to ${paperDir(root)} (${count} section(s)).\n`);
   return { ok: true, path: path.join(paperDir(root), 'OUTLINE.md'), mode: 'real', sections: count };
