@@ -7719,10 +7719,11 @@ const HEADING_OR_QUOTE = /^[ \t]*[#>]/;
  * credits, where a reader would take it as the source; where it stands, or
  * null. The positions are these and no others:
  *
- * - a block quotation, or a quotation that is a whole sentence, after a
- *   sentence that cites a work: the sentence before it in its paragraph, or,
- *   where it opens its paragraph, the last one of the paragraph before (not
- *   past a heading or a block quotation);
+ * - a quotation that is a whole sentence after a sentence that cites a work,
+ *   or a block quotation after one that names a work in its prose (`@key`,
+ *   `[-@key]`) or carries a note that cites one: the sentence before it in
+ *   its paragraph, or, where it opens its paragraph, the last one of the
+ *   paragraph before (not past a heading or a block quotation);
  * - a source line after it: a line that is nothing but a lead such as `See`
  *   or `Source:` and a citation, opening the paragraph after a block
  *   quotation or after a quotation that ends its paragraph, or following a
@@ -7762,7 +7763,12 @@ function creditBeside(
     const from = paragraphStart(breaks, before.length);
     if (words.length > from && !(opens && HEADING_OR_QUOTE.test(md.slice(from)))) {
       const [sentence] = sentenceSpan(md, words.length - 1, words.length, cites, breaks, quotes);
-      if (cites.some((c) => c.start >= sentence && c.end <= before.length)) return 'sentence before it';
+      // Before a block, one that names the work in its prose (`@key`) or
+      // carries a note: a citation in parentheses there supports the claim it
+      // follows. Before a quoted sentence, any.
+      const named = (c: Citation): boolean => inline || c.narrative || c.items.some((i) => i.suppressAuthor)
+        || (noting?.cited.note.has(c) ?? false);
+      if (cites.some((c) => c.start >= sentence && c.end <= before.length && named(c))) return 'sentence before it';
     }
   }
   // A source line after it.

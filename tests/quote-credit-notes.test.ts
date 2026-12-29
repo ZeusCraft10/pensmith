@@ -206,8 +206,8 @@ test('an invented quotation under a dash line or a comma introduction is blocked
 // with the escape the reason names.
 const BESIDE: Array<[string, string, string]> = [
   ['the sentence before a block quotation',
-    `@islands is blunt about it. The point is put plainly.\n\nThe claim is strong [@islands].\n\n${block}`,
-    `The claim is strong [@islands].\n\n${block} [@islands, p. 1]`],
+    `@islands is blunt about it.\n\n${block}`,
+    `@islands is blunt about it.\n\n${block} [@islands, p. 1]`],
   ['a source line under a block quotation',
     `The point is put plainly.\n\n${block}\n\nSee [@islands, p. 1].`,
     `The point is put plainly.\n\n${block}\n\nThe next section weighs it.\n\nSee [@islands, p. 1].`],
@@ -254,6 +254,8 @@ test('a citation that does not stand beside a quotation blocks nothing', () => {
     `The claim is strong [@islands]. They then write that "${INVENTED}" in passing.`,
     `They write that "${INVENTED}" in passing. The claim is strong [@islands].`,
     `"${INVENTED}." Later work extends it [@islands].`,
+    // A block quotation after a citation in parentheses, which supports its claim.
+    `The claim is strong [@islands].\n\n${block}`,
     // A block quotation after a sentence that cites nothing.
     `The claim is strong [@islands]. One participant put it plainly.\n\n${block}\n\nSimilar findings appear elsewhere [@islands].`,
     // A heading between.

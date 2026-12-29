@@ -302,12 +302,6 @@
  {
   "want": "caught",
   "style": "author-date",
-  "form": "a sentence before a block",
-  "md": "The claim is strong [@k].\n\n> islands exist in every large set"
- },
- {
-  "want": "caught",
-  "style": "author-date",
   "form": "a narrative sentence before a block",
   "md": "@k is blunt about it.\n\n> islands exist in every large set"
  },
@@ -662,12 +656,6 @@
  {
   "want": "caught",
   "style": "author-date",
-  "form": "a sentence before a block",
-  "md": "The claim is strong [@k, p. 1].\n\n> every lattice point of the plane is visible from the origin here"
- },
- {
-  "want": "caught",
-  "style": "author-date",
   "form": "a narrative sentence before a block",
   "md": "@k is blunt about it.\n\n> every lattice point of the plane is visible from the origin here"
  },
@@ -1018,12 +1006,6 @@
   "style": "author-date",
   "form": "the next paragraph",
   "md": "> the number of visible islands grows without any bound in every large point set we tried\n\n[see @k, p. 1]"
- },
- {
-  "want": "caught",
-  "style": "author-date",
-  "form": "a sentence before a block",
-  "md": "The claim is strong [see @k, p. 1].\n\n> the number of visible islands grows without any bound in every large point set we tried"
  },
  {
   "want": "caught",
@@ -1398,7 +1380,7 @@
   "md": "As the saying goes, \"a stitch in time saves nine.\"[@k]"
  },
  {
-  "want": "cost",
+  "want": "pass",
   "style": "author-date",
   "form": "a participant block after a citing sentence",
   "md": "This echoes earlier findings [@k].\n\n> I never thought of it that way before (Participant 3)"
@@ -1414,6 +1396,12 @@
   "style": "author-date",
   "form": "a participant, comma introduction that cites",
   "md": "As in earlier work [@k],\n\n> I never thought of it that way before"
+ },
+ {
+  "want": "limit",
+  "style": "author-date",
+  "form": "a parenthetical citation in the sentence before a block",
+  "md": "The claim is strong [@k].\n\n> I never thought of it that way before"
  },
  {
   "want": "limit",
@@ -1752,7 +1740,7 @@
   "md": "As the saying goes, \"all that glitters is not gold.\"[@k]"
  },
  {
-  "want": "cost",
+  "want": "pass",
   "style": "author-date",
   "form": "a participant block after a citing sentence",
   "md": "This echoes earlier findings [@k].\n\n> we just kept going until the money ran out (Participant 3)"
@@ -1768,6 +1756,12 @@
   "style": "author-date",
   "form": "a participant, comma introduction that cites",
   "md": "As in earlier work [@k],\n\n> we just kept going until the money ran out"
+ },
+ {
+  "want": "limit",
+  "style": "author-date",
+  "form": "a parenthetical citation in the sentence before a block",
+  "md": "The claim is strong [@k].\n\n> we just kept going until the money ran out"
  },
  {
   "want": "limit",
@@ -2106,7 +2100,7 @@
   "md": "As the saying goes, \"too many cooks spoil the broth.\"[@k]"
  },
  {
-  "want": "cost",
+  "want": "pass",
   "style": "author-date",
   "form": "a participant block after a citing sentence",
   "md": "This echoes earlier findings [@k].\n\n> nobody told us what the form was for (Participant 3)"
@@ -2122,6 +2116,12 @@
   "style": "author-date",
   "form": "a participant, comma introduction that cites",
   "md": "As in earlier work [@k],\n\n> nobody told us what the form was for"
+ },
+ {
+  "want": "limit",
+  "style": "author-date",
+  "form": "a parenthetical citation in the sentence before a block",
+  "md": "The claim is strong [@k].\n\n> nobody told us what the form was for"
  },
  {
   "want": "limit",
