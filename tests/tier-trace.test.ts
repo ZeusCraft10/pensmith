@@ -9,15 +9,17 @@
 // scripted model giving the same answer to the same prompt, and what they hand
 // out, what they accept and what they leave in .paper/ is compared.
 //
-//   Tier 2  the real CLI as a terminal runs it: `write 1`, then `verify 1`.
+//   Tier 2  the real CLI as a terminal runs it: bare `pensmith`, which takes step
+//           after step, and `gate answer` for each question it stops for.
 //   Tier 1  tests/lib/tier1-sim.ts plays the skill against the real CLI with
 //           CLAUDECODE=1 and no key. The worker's write goes through the
 //           plugin's own guard, and no model is called.
 //
 // The two differ where they must, and each difference is named below with its
 // reason, in the test and nowhere else: the files that are not compared, the
-// fields and sections dropped from those that are, and the lines of a trace
-// only one tier writes yet.
+// fields and sections dropped from those that are, and, where Claude Code works
+// on several sections at once, the order of the lines and the hand-ins only it
+// writes.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
