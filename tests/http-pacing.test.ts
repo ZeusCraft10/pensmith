@@ -11,7 +11,7 @@
 
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetch as httpFetch, type HttpResponse } from '../bin/lib/http.js';
+import { _resetBucketsForTest, fetch as httpFetch, type HttpResponse, type HttpSource } from '../bin/lib/http.js';
 import * as openalex from '../bin/lib/sources/openalex.js';
 import { lookupDoi as crossrefLookup } from '../bin/lib/sources/crossref.js';
 import { lookupDoi as doiOrgLookup } from '../bin/lib/sources/doi-content.js';
@@ -184,6 +184,46 @@ clocked('a registry that goes on refusing costs about two minutes of pauses, the
   const held = Date.now() - started;
   assert.ok(held >= 120_000 && held < 130_000, `the command was held ${held} ms`);
   assert.ok(sent.length <= 12, `${sent.length} requests for ten lookups`);
+});
+
+// ---- all the pauses of one command ----
+
+/** One lookup at each of five registries, each with its own limits and pauses. */
+const REGISTRY_LOOKUPS: ReadonlyArray<readonly [origin: string, path: string, source: HttpSource]> = [
+  [CROSSREF, '/works/10.5555%2Fa', 'crossref'],
+  ['https://api.openalex.org', '/works/W1', 'openalex'],
+  ['https://api.datacite.org', '/dois/10.5555%2Fa', 'datacite'],
+  ['https://eutils.ncbi.nlm.nih.gov', '/entrez/eutils/esummary.fcgi?db=pubmed&id=1', 'pubmed'],
+  ['https://openlibrary.org', '/isbn/9780000000002.json', 'openlibrary'],
+];
+const lookUp = ([origin, path, source]: (typeof REGISTRY_LOOKUPS)[number]): Promise<HttpResponse> =>
+  httpFetch(`${origin}${path}`, { source, noCache: true });
+const refuseForAMinute = (): Answer => ({ status: 429, headers: { 'retry-after': '60' } });
+
+clocked('registries that refuse one after another stop at five minutes of pauses in one command', async () => {
+  const sent = REGISTRY_LOOKUPS.map(([origin]) => serve(origin, refuseForAMinute));
+  const started = Date.now();
+  for (const registry of REGISTRY_LOOKUPS.slice(0, 4)) {
+    const [answer] = await onTheClock(Promise.allSettled([lookUp(registry)]));
+    assert.equal(statusOf(answer!), 429);
+  }
+  const held = Date.now() - started;
+  assert.ok(held >= 300_000 && held < 310_000, `the command was held ${held} ms`);
+  assert.deepEqual(sent.map((s) => s.length), [3, 3, 2, 1, 0], 'requests at each registry');
+
+  // The next command starts with nothing remembered.
+  _resetBucketsForTest();
+  await onTheClock(Promise.allSettled([lookUp(REGISTRY_LOOKUPS[4]!)]));
+  assert.equal(sent[4]!.length, 3);
+});
+
+clocked('pauses that run at the same time are counted once, so each registry still gets both of its own', async () => {
+  const sent = REGISTRY_LOOKUPS.map(([origin]) => serve(origin, (n) => (n <= 2 ? refuseForAMinute() : {})));
+  const started = Date.now();
+  const all = await onTheClock(Promise.all(REGISTRY_LOOKUPS.map(lookUp)));
+  assert.deepEqual(all.map((r) => r.status), [200, 200, 200, 200, 200]);
+  assert.deepEqual(sent.map((s) => s.length), [3, 3, 3, 3, 3]);
+  assert.ok(Date.now() - started < 130_000);
 });
 
 // ---- a search registry that asks for a minute ----

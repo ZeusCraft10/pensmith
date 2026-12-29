@@ -11,7 +11,7 @@
 //     lower either for the rest of the process, never raise it;
 //   - pause: after a 429, or a 503 that says when to come back, every request
 //     of that registry and kind waits out the same pause, for a bounded time
-//     in all;
+//     for that registry and for all of them together;
 //   - give way: a Retry-After longer than the longest that is waited for is
 //     not, and no further request of that kind is made until it has passed.
 //
@@ -95,10 +95,17 @@ const MAX_PAUSE_MS = 30_000;
 const MAX_RETRY_AFTER_MS = 75_000;
 /**
  * The pauses one registry gets in one command; past this, each request is sent
- * once. Room for one wait of the longest kind and some more, and far below the
- * ten minutes Claude Code can give a command.
+ * once. Room for one wait of the longest kind and some more.
  */
 const PAUSE_BUDGET_MS = 120_000;
+/**
+ * The time one command spends in pauses, of all registries together; those that
+ * run at the same time count once. A command may ask one registry after
+ * another, so their own budgets alone let it wait past the ten minutes after
+ * which Claude Code cuts it off, and it then says nothing. Five minutes leaves
+ * as much again for the requests themselves.
+ */
+const COMMAND_PAUSE_MS = 300_000;
 /** A pause longer than this is said on stderr, once for each registry, so that a waiting command does not look hung. */
 const ANNOUNCE_ABOVE_MS = 2_000;
 /** A registry already named is named again only for a pause longer than this. */
@@ -190,6 +197,8 @@ interface Budget { ms: number; readonly max: number; over: boolean }
 const spent = new Map<string, Budget>();
 /** The registries whose pause has been said in this command. */
 const said = new Set<string>();
+/** The time this command's pauses cover so far, and when the latest of them ends. */
+let waited = { ms: 0, until: 0 };
 
 /** Test-only: forget everything this process has learned and counted. */
 export function _resetPacingForTest(): void {
@@ -197,6 +206,7 @@ export function _resetPacingForTest(): void {
   gates.clear();
   spent.clear();
   said.clear();
+  waited = { ms: 0, until: 0 };
 }
 
 /** "about 3 hours", for a wait a Retry-After gave. */
@@ -345,6 +355,11 @@ function refused(
   }
   // A little jitter on a pause pensmith chose, so that two commands do not return together.
   const pause = asked ?? Math.min(MAX_PAUSE_MS, Math.round(base * (1 + Math.random() * 0.2)));
+  // What this pause adds to the time already covered: every pause starts now,
+  // so only what reaches past the latest end is new.
+  const added = Math.max(0, now + pause - Math.max(now, waited.until));
+  if (waited.ms + added > COMMAND_PAUSE_MS) return 'stands';
+  waited = { ms: waited.ms + added, until: Math.max(waited.until, now + pause) };
   budget.ms += base;
   gate.pausedUntil = now + pause;
   gate.step += 1;
