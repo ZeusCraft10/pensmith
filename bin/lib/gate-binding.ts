@@ -80,17 +80,14 @@ function bindingNow(paperRoot: string, record: GateRecord): Binding | null {
     case 'research-scope':
     case 'research-candidates':
       return researchBinding(paperRoot);
-    case 'revise': {
-      const { n, slug } = record.args;
-      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || typeof slug !== 'string' || !SLUG_RE.test(slug)) return null;
-      const draft = readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8');
-      const verification = readFileOrNullSync(sectionVerification(n, slug, paperRoot), 'utf8');
-      return draft === null || verification === null ? null : reviseBinding(draft, verification);
-    }
+    case 'revise':
     case 'ack': {
       const { n, slug } = record.args;
       if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || typeof slug !== 'string' || !SLUG_RE.test(slug)) return null;
-      return ackBinding(paperRoot, n, slug);
+      if (record.gate === 'ack') return ackBinding(paperRoot, n, slug);
+      const draft = readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8');
+      const verification = readFileOrNullSync(sectionVerification(n, slug, paperRoot), 'utf8');
+      return draft === null || verification === null ? null : reviseBinding(draft, verification);
     }
     case 'gptzero-consent': {
       const draft = readFileOrNullSync(join(paperDir(paperRoot), 'DRAFT.md'));

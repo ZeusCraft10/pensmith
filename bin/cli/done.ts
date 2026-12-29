@@ -57,7 +57,7 @@ import { resolveCitationStyle } from '../lib/citation-style.js';
 import { isPandocPresent } from '../lib/ecosystem-presence.js';
 import { atomicWriteFile, PaperLinkError, readdirOrNullSync, readFileGuardedSync, readFileOrNullSync, removePath } from '../lib/atomic-write.js';
 import { confirmOrNo, type PromptQuestion } from '../lib/prompts.js';
-import type { ArgumentChecks } from '../lib/section-slug.js';
+import { printRefusal, type ArgumentChecks } from '../lib/section-slug.js';
 import { insideClaudeCode, yoloEstablished } from '../lib/host.js';
 import {
   citedKeys,
@@ -905,12 +905,7 @@ export const doneCommand = defineCommand({
     // Consent to send the text to GPTZero is the user's own. Inside Claude Code
     // the session holds the command line, so a --score there is not their word:
     // the run is refused before anything is read, and the dialog asks instead.
-    const refused = argumentChecks.refusals(args, paperRoot);
-    if (refused !== null) {
-      process.stderr.write(`${refused}\n`);
-      process.exitCode = EXIT_REFUSED;
-      return { ok: false };
-    }
+    if (printRefusal(argumentChecks.refusals(args, paperRoot))) return { ok: false };
 
     const draftBytes = readFileOrNullSync(draftPath);
     if (draftBytes === null) {

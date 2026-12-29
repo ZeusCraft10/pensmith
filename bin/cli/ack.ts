@@ -22,11 +22,10 @@
 
 import { defineCommand } from 'citty';
 import { sectionAcknowledgements, projectRoot } from '../lib/paths.js';
-import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
+import { printRefusal, sectionNumberArg, sectionSlugArg, type ArgumentChecks } from '../lib/section-slug.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { readAcknowledgements, recordAcknowledgement } from '../lib/verify/acknowledgements.js';
 import { retractedCitation } from '../lib/retracted-citation.js';
-import type { ArgumentChecks } from '../lib/section-slug.js';
 import { insideClaudeCode } from '../lib/host.js';
 import { closeGate, reasonProblem, readGate, type GateRecord } from '../lib/gates.js';
 import { gateAppliesNow } from '../lib/gate-binding.js';
@@ -78,12 +77,7 @@ export const ackCommand = defineCommand({
     // The reason recorded is the user's own, and it is what lets compile and
     // export pass a RETRACTED verdict. Whoever types it on a command line
     // inside Claude Code is not the user, so nothing is read or written there.
-    const refused = argumentChecks.refusals(args, root);
-    if (refused !== null) {
-      process.stderr.write(`${refused}\n`);
-      process.exitCode = EXIT_REFUSED;
-      return { ok: false, status: 'refused' };
-    }
+    if (printRefusal(argumentChecks.refusals(args, root))) return { ok: false, status: 'refused' };
     const n = sectionNumberArg('ack', args.n);
     if (n === null) return { ok: false, status: 'invalid-input' };
     const typed = typeof args.citekey === 'string' ? args.citekey.trim() : '';
