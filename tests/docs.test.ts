@@ -12,7 +12,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderVerbTable, extractTable } from '../scripts/verb-table.js';
@@ -22,6 +22,7 @@ import { insideClaudeCodeRefusal } from '../bin/lib/host.js';
 import { RUN_VERBS } from '../bin/lib/actions/resolve.js';
 import { ActionSchema } from '../bin/lib/actions/types.js';
 import { PLUMBING_VERBS } from '../bin/lib/verbs.js';
+import { section } from './lib/skill.js';
 import {
   parseVerdictRows,
   renderPass1VerdictRow,
@@ -52,15 +53,6 @@ test('README states the alpha status, the version and the Phase-1 API-key need',
   assert.match(readme, /ANTHROPIC_API_KEY/);
   assert.match(readme, /Node\.js 22\.12|node-%3E%3D22\.12/);
 });
-
-/** The section of `md` under `## <heading>`, up to the next `## ` heading. */
-function section(md: string, heading: string): string {
-  const start = md.indexOf(`\n## ${heading}\n`);
-  assert.ok(start >= 0, `the document must have a "## ${heading}" section`);
-  const rest = md.slice(start + 1);
-  const end = rest.indexOf('\n## ', 1);
-  return end < 0 ? rest : rest.slice(0, end);
-}
 
 /** The shell commands in fenced code blocks of `md`, comments and blank lines dropped. */
 const commandsIn = (md: string): string[] =>
@@ -171,11 +163,12 @@ test('README makes none of the claims the code does not back', () => {
   for (const [re, why] of banned) assert.ok(!re.test(readme), `README must not claim ${re}: ${why}`);
 });
 
-test('README, the skill and the workflow docs do not offer open or resume as working', () => {
+test('README and the skill, its reference files included, do not offer open or resume as working', () => {
   // `open` records an active-paper pointer that no verb reads yet, and nothing
   // writes the handoff `resume` would summarize: every verb works on the paper
   // in the current folder.
-  const docs = ['README.md', 'plugin/skills/pensmith/SKILL.md', 'workflows/open.md', 'workflows/resume.md'];
+  const references = readdirSync(new URL('../plugin/skills/pensmith/reference/', import.meta.url)).map((f) => `plugin/skills/pensmith/reference/${f}`);
+  const docs = ['README.md', 'plugin/skills/pensmith/SKILL.md', ...references];
   for (const name of docs) {
     const text = name === 'README.md' ? readme : read(name);
     for (const re of [/switch(es|ing)? (to )?the active (paper|one)/i, /summari[sz]es? the last handoff/i, /pick up the active paper/i, /switched to "/i]) {

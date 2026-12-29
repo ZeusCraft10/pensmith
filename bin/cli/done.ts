@@ -1,8 +1,8 @@
 // bin/cli/done.ts — `pensmith done` verb entrypoint (DONE-01 / DONE-03 / DONE-09).
 //
 // THIN ORCHESTRATOR — delegates to bin/lib/* (runPass4, runPlagiarism,
-// scoreHonesty, exportDraft). The workflows/done.md body (Tier 1) delegates to
-// this SAME bin/lib path.
+// scoreHonesty, exportDraft). Both tiers run this same path: the skill runs
+// the `done` step the engine issues.
 //
 // stdout-only (no console.*, so stdout carries only what the verb prints, as
 // in compile.ts and the other verbs).

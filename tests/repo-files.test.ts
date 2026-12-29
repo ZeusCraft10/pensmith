@@ -125,8 +125,8 @@ test('STYL-04: README style-match dual-use disclosure is present + honest', () =
 
 test('directory contract from D-21', () => {
   for (const d of [
-    'bin', 'bin/lib', 'bin/lib/migrations', 'hooks', 'plugin', 'plugin/skills', 'agents',
-    'workflows', 'templates', 'templates/citation-styles', 'references',
+    'bin', 'bin/lib', 'bin/lib/migrations', 'hooks', 'plugin', 'plugin/skills', 'plugin/agents',
+    'plugin/skills/pensmith/reference', 'templates', 'templates/citation-styles', 'references',
     'schema', 'tests', 'tests/fixtures', 'scripts',
   ]) {
     assert.ok(fs.statSync(path.resolve(d)).isDirectory(), `missing dir: ${d}`);

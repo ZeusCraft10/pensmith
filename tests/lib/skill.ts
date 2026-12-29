@@ -134,12 +134,21 @@ export const skillApproves = (words: string, rules: string[] = allowedRules()): 
 /** The sentence of `prose` (whitespace made single) that says a command runs "without asking the user for permission", or '' where none does. */
 export const permissionPromise = (prose: string): string => /[^.]*\bwithout asking the user for permission\b[^.]*\./.exec(prose)?.[0] ?? '';
 
+/** The section of `md` under `## <heading>`, up to the next `## ` heading. */
+export function section(md: string, heading: string): string {
+  const start = md.indexOf(`\n## ${heading}\n`);
+  assert.ok(start >= 0, `the document must have a "## ${heading}" section`);
+  const rest = md.slice(start + 1);
+  const end = rest.indexOf('\n## ', 1);
+  return end < 0 ? rest : rest.slice(0, end);
+}
+
 /**
  * The text of every code span and every line of a fenced code block in `md`.
  * A span must open and close on one line: Claude copies a command as it is
  * written, and a line break inside one would be copied too.
  */
-export function codeSpans(md: string): string[] {
+export function codeSpans(md: string, what = 'SKILL.md'): string[] {
   const spans: string[] = [];
   let fenced = false;
   for (const line of md.split(/\r?\n/)) {
@@ -148,11 +157,11 @@ export function codeSpans(md: string): string[] {
     } else if (fenced) {
       if (line.trim()) spans.push(line.trim());
     } else {
-      assert.equal((line.match(/`/g) ?? []).length % 2, 0, `a code span runs across a line break in SKILL.md: ${line}`);
+      assert.equal((line.match(/`/g) ?? []).length % 2, 0, `a code span runs across a line break in ${what}: ${line}`);
       spans.push(...[...line.matchAll(/`([^`]+)`/g)].map((s) => s[1]!));
     }
   }
-  assert.ok(!fenced, 'SKILL.md has a code fence that never closes');
+  assert.ok(!fenced, `${what} has a code fence that never closes`);
   return spans;
 }
 

@@ -20,7 +20,7 @@
 //
 // D-13 LOCKED: pass1-fuzzy-judge + pass3-quote-checker are DORMANT in Phase 3.
 // The files exist and are hash-pinned (so the calibration artifact does not
-// drift before Phase 8), but workflows/verify.md MUST NOT invoke
+// drift before Phase 8), but the verify path MUST NOT invoke
 // loadPrompt('pass1-fuzzy-judge') or loadPrompt('pass3-quote-checker') at
 // runtime. The Phase-3 verify path is 100% deterministic; these pins are
 // safety nets for the Phase-8 tie-break path.

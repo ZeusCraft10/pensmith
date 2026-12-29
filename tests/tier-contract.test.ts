@@ -52,8 +52,7 @@ const MIDDLE_SLUG = 'methods';
 // Workflow-static invariants (`## Body`, REAL_VERB_LOADERS keys) live in
 // tests/workflow-static.test.ts.
 //
-// CYCLE-3 NAMING NOTE: `new` is the canonical UX02 key. workflows/new.md is
-// the intake body.
+// CYCLE-3 NAMING NOTE: `new` is the canonical UX02 key; the intake is its body.
 
 interface Phase3Case {
   name: string;
@@ -96,7 +95,7 @@ const PHASE_3_CASES: Phase3Case[] = [
   },
   {
     // Plan 04-03 (CONTRIBUTING.md D-24): wave-mode write registers its
-    // tier-contract case in the SAME plan that changes workflows/write.md.
+    // tier-contract case in the SAME plan that changes wave mode.
     // Wave mode is a CLI-only surface at Plan 04-03 — the MCP `pensmith_write`
     // tool only accepts a single-section `n` (no wave invocation yet), so this
     // case is CLI-only (mcpTool: null) with a documented asymmetry. The
@@ -119,7 +118,7 @@ const PHASE_3_CASES: Phase3Case[] = [
   {
     // Plan 04-04 (CONTRIBUTING.md D-24): the revise body lands in this plan, so
     // its tier-contract obligation is satisfied here. `revise` is NOT a separate
-    // UX-02 verb (the locked 16 are bijective with workflows/*.md); the canonical
+    // UX-02 verb; the canonical
     // revise surface is `plan <N> --revise`, which delegates to the SAME
     // bin/lib/revise.ts::runRevise chokepoint as the thin bin/cli/revise.ts
     // CommandDef (D-06 — no divergent Tier-1/Tier-2 path). mcpTool pensmith_plan
@@ -132,12 +131,10 @@ const PHASE_3_CASES: Phase3Case[] = [
     expectedArtifact: `.paper/sections/0${MIDDLE_SECTION}-${MIDDLE_SLUG}/DRAFT.md`,
   },
   {
-    // Plan 04-05 (CONTRIBUTING.md D-24): the compile body (workflows/compile.md)
-    // is created in THIS plan, so its tier-contract obligation is satisfied here.
-    // `compile` IS one of the locked UX-02 16 verbs (no new verb). There is no
-    // `pensmith_compile` MCP tool (the compile Tier-1 surface is the workflow
-    // body delegating to the SAME bin/lib/compile.ts::runCompile as the CLI), so
-    // this case is CLI-only (mcpTool: null) — exercised by the dedicated bespoke
+    // Plan 04-05 (CONTRIBUTING.md D-24): compile's tier-contract obligation is
+    // satisfied here. `compile` IS one of the locked UX-02 16 verbs (no new
+    // verb). There is no `pensmith_compile` MCP tool (Tier 1 runs the SAME
+    // bin/lib/compile.ts::runCompile as the CLI), so this case is CLI-only (mcpTool: null) — exercised by the dedicated bespoke
     // dual-tier parity test below (skipped in the generic single-section loop).
     name: 'compile',
     cliArgs: ['compile', '--yolo'],
@@ -145,11 +142,10 @@ const PHASE_3_CASES: Phase3Case[] = [
     expectedArtifact: '.paper/DRAFT.md',
   },
   {
-    // Plan 06-05 (CONTRIBUTING.md D-24): the done body (workflows/done.md) is
-    // filled in THIS plan, so its tier-contract obligation lands here. `done` IS
-    // one of the locked UX-02 16 verbs (no new verb). There is no `pensmith_done`
-    // MCP tool (the done Tier-1 surface is the workflow body delegating to the
-    // SAME bin/cli/done.ts → bin/lib path as the CLI — a documented architectural
+    // Plan 06-05 (CONTRIBUTING.md D-24): done's tier-contract obligation lands
+    // here. `done` IS one of the locked UX-02 16 verbs (no new verb). There is
+    // no `pensmith_done` MCP tool (Tier 1 runs the SAME bin/cli/done.ts →
+    // bin/lib path as the CLI — a documented architectural
     // asymmetry, like compile/write-wave), so this case is CLI-only (mcpTool:
     // null) and is exercised by the dedicated bespoke offline parity test below
     // (skipped in the generic single-section loop). The artifact is the md-only
@@ -264,7 +260,7 @@ for (const tc of PHASE_3_CASES) {
   // per-section PLAN.md for the scheduler) and a bespoke dual-tier assertion;
   // it is exercised by the dedicated standalone test below, not this generic
   // single-section loop. The registry entry above still satisfies the D-24
-  // obligation that every workflow-body change registers a tier-contract case.
+  // obligation that a new verb path registers a tier-contract case.
   if (tc.name === 'write-wave') continue;
   // The revise case ('revise') has a bespoke flagged VERIFICATION.md fixture
   // (the generic seedPaperFixture has no failing citation, so plan --revise
@@ -355,8 +351,7 @@ for (const tc of PHASE_3_CASES) {
 // Plan 04-03 — wave-mode write tier-contract case (CONTRIBUTING.md D-24)
 // ============================================================================
 //
-// The wave-mode write body (workflows/write.md) changed in THIS plan, so its
-// tier-contract obligation is satisfied here (D-24). Wave mode is CLI-only at
+// Wave mode's tier-contract obligation is satisfied here (D-24). Wave mode is CLI-only at
 // Plan 04-03 (the MCP pensmith_write tool accepts only a single-section `n`),
 // so this case exercises BOTH tiers via the CLI: Tier 1 (default --max-parallel)
 // and Tier 2 (--max-parallel 1, serial). Both must reach terminal state
@@ -476,9 +471,8 @@ test('tier-contract: write-wave parity — both tiers schedule all sections to t
 // Plan 04-04 — revise tier-contract case (CONTRIBUTING.md D-24)
 // ============================================================================
 //
-// The revise body lands in THIS plan (workflows/plan.md --revise + bin/lib/
-// revise.ts + bin/cli/revise.ts), so its tier-contract obligation is satisfied
-// here. `revise` is NOT a separate UX-02 verb; the canonical surface is
+// Revise (bin/lib/revise.ts + bin/cli/revise.ts) has its tier-contract
+// obligation satisfied here. `revise` is NOT a separate UX-02 verb; the canonical surface is
 // `plan <N> --revise`, and both it and the thin bin/cli/revise.ts CommandDef
 // delegate to the SAME bin/lib/revise.ts::runRevise chokepoint (D-06). This case
 // runs `pensmith plan <N> --revise --yolo` against a seeded flagged fixture and
@@ -660,11 +654,9 @@ test('tier-contract: write-wave 3-section deps parity — identical settled stat
 // Plan 04-05 — compile tier-contract parity (CONTRIBUTING.md D-24)
 // ============================================================================
 //
-// The compile body (workflows/compile.md) is CREATED in this plan, so its D-24
-// tier-contract obligation lands here. `compile` is one of the locked 16 verbs;
-// there is no `pensmith_compile` MCP tool (the compile Tier-1 surface is the
-// workflow body delegating to the SAME bin/lib/compile.ts::runCompile as the
-// CLI — a documented architectural asymmetry, like write-wave). The pipeline is
+// compile's D-24 tier-contract obligation lands here. `compile` is one of the
+// locked 16 verbs; there is no `pensmith_compile` MCP tool (Tier 1 runs the
+// SAME bin/lib/compile.ts::runCompile as the CLI — a documented architectural asymmetry, like write-wave). The pipeline is
 // deterministic, so this case exercises BOTH tier paths through the CLI: two
 // independent runs against the SAME seeded 3-section verified fixture must
 // produce equivalent .paper/DRAFT.md (±20% via assertEquivalent) and a
@@ -757,13 +749,12 @@ test('tier-contract: compile parity — both tier paths produce equivalent DRAFT
 // Plan 06-05 — done tier-contract parity (CONTRIBUTING.md D-24)
 // ============================================================================
 //
-// The done body (workflows/done.md) is FILLED in this plan, so its D-24
-// tier-contract obligation lands here. `done` is one of the locked 16 verbs;
-// there is no `pensmith_done` MCP tool (the done Tier-1 surface is the workflow
-// body delegating to the SAME bin/cli/done.ts → bin/lib path as the CLI — a
+// done's D-24 tier-contract obligation lands here. `done` is one of the locked
+// 16 verbs; there is no `pensmith_done` MCP tool (Tier 1 runs the SAME
+// bin/cli/done.ts → bin/lib path as the CLI — a
 // documented architectural asymmetry, like compile/write-wave). The pipeline is
 // deterministic offline (PENSMITH_NO_LLM=1, Pandoc-absent fallback), so this
-// case exercises the SAME workflow-body + bin/lib path that drives both tiers:
+// case exercises the SAME bin/lib path that drives both tiers:
 // a single `pensmith done --yolo --format md` run against a compiled fixture
 // must (a) exit 0, (b) produce a deterministic artifact in the DISTINCT export
 // dir (`.paper/export/`, NEVER overwriting the source `.paper/DRAFT.md`), and
@@ -822,13 +813,6 @@ async function seedDoneFixture(): Promise<string> {
 
 test('tier-contract: done — verb file exists (D-24)', () => {
   assert.ok(doneVerbExists, `MISSING: ${DONE_CASE.verbFile} — done must ship its registry entry in-plan`);
-  // Parity assertion: there is no pensmith_done MCP tool, so the SAME workflow
-  // body + bin/lib path drives both tiers (compile precedent). Assert the
-  // workflow body exists and the CLI delegate is the documented one.
-  assert.ok(
-    existsSync(new URL('../workflows/done.md', import.meta.url)),
-    'workflows/done.md must exist (the Tier-1 surface delegating to bin/cli/done.ts)',
-  );
 });
 
 test('tier-contract: done parity — a run produces a trace-free deliverable in the DISTINCT export dir (D-24)', async () => {
@@ -875,13 +859,8 @@ test('tier-contract: done parity — a run produces a trace-free deliverable in 
 // Plan 08-06 — list / open / sketch / add tier-contract parity (CONTRIBUTING.md D-24)
 // ============================================================================
 //
-// The four library/ergonomics workflow bodies (workflows/{list,open,sketch,add}.md)
-// are FILLED in THIS plan, so their D-24 tier-contract obligation lands here.
-// All four are members of the locked UX-02 16 verbs (verbs 13-16) — NO 17th verb.
-// None has an MCP tool: the Tier-1 surface for each is the workflow body
-// delegating to the SAME bin/cli/<verb>.ts path as the Tier-2 CLI — the documented
-// compile/done/write-wave asymmetry that keeps the locked 16 verbs bijective with
-// the 16 workflow bodies.
+// list, open, sketch and add are members of the UX-02 verbs. None has an MCP
+// tool: both tiers run the SAME bin/cli/<verb>.ts path.
 //
 // PARITY MODEL (08-06 convergence):
 //   - list + open are PURE-LOCAL and deterministic → run the SAME bin/cli path
@@ -891,7 +870,7 @@ test('tier-contract: done parity — a run produces a trace-free deliverable in 
 //   - sketch + add have interactive (AskUserQuestion / @clack stdin) and network
 //     (Crossref / PDF / URL) parts that are not offline-deterministic → assert a
 //     PRESENCE/SHAPE contract: the verb is dispatchable in BOTH tiers (verb file
-//     + workflow body present + a member of UX02_VERBS + the same bin/cli path),
+//     + a member of UX02_VERBS + the same bin/cli path),
 //     documenting the CLI-only asymmetry exactly as compile/done did.
 
 const PROMOTED_VERBS = ['list', 'open', 'sketch', 'add'] as const;
@@ -989,19 +968,13 @@ function seedGlobalRegistry(): { dataDir: string; resolvedDataDir: string; paper
   return { dataDir, resolvedDataDir, paperRoot, paperName };
 }
 
-// --- Existence assertions: each promoted verb ships a verb file + workflow body
-//     (D-24: every workflow body added gets a tier-contract entry). ---
+// --- Existence assertions: each promoted verb ships a verb file and is one of the verbs. ---
 for (const verb of PROMOTED_VERBS) {
   const verbFile = `bin/cli/${verb}.ts`;
   const verbExists = existsSync(new URL(`../${verbFile}`, import.meta.url));
-  const bodyExists = existsSync(new URL(`../workflows/${verb}.md`, import.meta.url));
 
-  test(`tier-contract: ${verb} — verb file + workflow body exist (D-24)`, () => {
+  test(`tier-contract: ${verb} — verb file exists (D-24)`, () => {
     assert.ok(verbExists, `MISSING: ${verbFile} — ${verb} must ship its registry entry in-plan`);
-    assert.ok(
-      bodyExists,
-      `MISSING: workflows/${verb}.md — the Tier-1 surface delegating to bin/cli/${verb}.ts`,
-    );
     // Tier-2 surface: the verb is a member of the locked-16 dispatcher list.
     assert.ok(
       (UX02_VERBS as readonly string[]).includes(verb),
@@ -1070,17 +1043,13 @@ test('tier-contract: sketch parity — dispatchable in both tiers (no-advance sh
   // sketch has an interactive Socratic loop + confirm gate (AskUserQuestion in
   // Tier 1, @clack stdin in Tier 2) → not offline-deterministic. The parity is a
   // PRESENCE/SHAPE contract (the compile/done CLI-only precedent): the verb is a
-  // member of the locked-16, ships a verb file + a workflow body whose Tier-1
+  // member of the locked-16 and ships a verb file whose
   // surface delegates to the SAME bin/cli/sketch.ts as Tier 2, and the
   // no-advance-until-confirm invariant (ERGO-05 / Pitfall 6) is observable.
   assert.ok((UX02_VERBS as readonly string[]).includes('sketch'), 'Tier 2: sketch is a locked-16 verb');
-  const body = readFileSync(fileURLToPath(new URL('../workflows/sketch.md', import.meta.url)), 'utf8');
-  // Tier-1 surface: the workflow body names AskUserQuestion (required) and the
-  // @clack stdin degrade — the documented dual-tier path.
-  assert.match(body, /AskUserQuestion/, 'sketch Tier-1: workflow body must require AskUserQuestion');
-  assert.match(body, /@clack\/prompts|stdin/i, 'sketch Tier-2: workflow body must degrade to @clack/stdin');
-  // The no-advance invariant must be stated in the body (Pitfall 6 / ERGO-05).
-  assert.match(body, /no-advance|never create|never creates|NEVER create|byte-unchanged/i, 'sketch: workflow body must state the no-advance-until-confirm invariant');
+  const reference = readFileSync(fileURLToPath(new URL('../plugin/skills/pensmith/reference/sketch.md', import.meta.url)), 'utf8');
+  // The no-advance invariant must be stated where the skill reads about sketching (Pitfall 6 / ERGO-05).
+  assert.match(reference, /no paper is created/i, 'sketch: the reference file must state the no-advance-until-confirm invariant');
 
   // Observable no-advance: run the SAME bin/cli/sketch.ts both tiers share with
   // stdin CLOSED (no TTY, no confirm). The Socratic prompt aborts cleanly — and
@@ -1111,18 +1080,15 @@ test('tier-contract: add parity — dispatchable in both tiers, assigned_sources
   // add has network ingestion (Crossref / PDF / URL) + an interactive remap gate
   // → not offline-deterministic for the generic loop. The parity is a
   // PRESENCE/SHAPE contract (compile/done precedent): the verb is a member of the
-  // locked-16, ships a verb file + a workflow body whose Tier-1 surface delegates
+  // locked-16 and ships a verb file whose surface delegates
   // to the SAME bin/cli/add.ts as Tier 2, and the verifier-preserving
   // assigned_sources-only remap invariant (ERGO-06 / Pitfall 3) is observable.
   assert.ok((UX02_VERBS as readonly string[]).includes('add'), 'Tier 2: add is a locked-16 verb');
-  const body = readFileSync(fileURLToPath(new URL('../workflows/add.md', import.meta.url)), 'utf8');
-  // Tier-1 surface: AskUserQuestion (remap gate) + the @clack stdin degrade.
-  assert.match(body, /AskUserQuestion/, 'add Tier-1: workflow body must require AskUserQuestion (remap gate)');
-  assert.match(body, /@clack\/prompts|stdin/i, 'add Tier-2: workflow body must degrade to @clack/stdin');
+  const reference = readFileSync(fileURLToPath(new URL('../plugin/skills/pensmith/reference/gates.md', import.meta.url)), 'utf8').replace(/\s+/g, ' ');
   // The verifier-preserving remap invariant must be stated (ERGO-06 / Pitfall 3):
-  // remap touches assigned_sources[] only; status / verified hash untouched.
-  assert.match(body, /assigned_sources/, 'add: workflow body must state the assigned_sources-only remap');
-  assert.match(body, /verified_against_draft_hash|stays verified|STAYS verified/i, 'add: workflow body must state that a verified section stays verified');
+  // a remap only adds to a section's assigned sources; its verdicts are untouched.
+  assert.match(reference, /only adds to a section's assigned sources/i, 'add: the reference file must state the assigned-sources-only remap');
+  assert.match(reference, /leaves a verified section's verdicts as they are/i, 'add: the reference file must state that a verified section stays verified');
 });
 
 // --- Bijection re-assertion (T-08-06-01): exactly 16 verbs, the four promoted
@@ -1183,9 +1149,8 @@ test('tier-contract: no unplanned verb — UX02_VERBS stays at exactly 18 (T-07-
 // Plan 10-04 — research .ris parity + 16-verb bijection re-assertion (D-24)
 // ============================================================================
 //
-// The research body (workflows/research.md) changed in THIS plan (the Zotero
-// MCP used-as-source path + absent-fallback), so its D-24 tier-contract
-// obligation is re-exercised here. RIS is a LIBRARY surface reached THROUGH the
+// research's D-24 tier-contract obligation is re-exercised here for the Zotero
+// MCP used-as-source path and its absent-fallback. RIS is a LIBRARY surface reached THROUGH the
 // research verb (CITE-05), not a verb of its own — so rather than add a 17th
 // verb case, this block (1) asserts the research path emits CITATIONS.ris
 // ALONGSIDE CITATIONS.bib in a temp .paper/ root (both tiers run the SAME
@@ -1196,7 +1161,7 @@ test('tier-contract: no unplanned verb — UX02_VERBS stays at exactly 18 (T-07-
 
 test('tier-contract: research — emits CITATIONS.ris alongside CITATIONS.bib (CITE-05, D-24)', () => {
   // research is CLI-only at the tier-contract layer (no pensmith_research MCP
-  // tool); the Tier-1 surface is the workflow body delegating to the SAME
+  // tool); Tier 1 runs the SAME
   // bin/cli/research.ts → library write path. Run it once in a temp root and assert
   // BOTH library files land (Tier-2 placeholder path emits zero-length .ris/.bib
   // when no candidates — parity with the empty .bib). This proves the CITE-05

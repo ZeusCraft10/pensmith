@@ -1,6 +1,6 @@
 // tests/cli-verbs.test.ts
 //
-// TIER-04: the 16 UX-02 verbs plus `ack` dispatchable + workflow-key-equal preflight.
+// TIER-04: the 16 UX-02 verbs plus `ack` and `gate` dispatchable.
 //
 // WR-03 + WR-06 (cross-AI review): the canonical verb list lives in
 // bin/lib/verbs.ts — the SINGLE source of truth imported by both
@@ -14,7 +14,6 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, existsSync } from 'node:fs';
 import { PLUMBING_VERBS, UX02_VERBS } from '../bin/lib/verbs.js';
 import { command } from '../bin/pensmith.js';
 
@@ -63,22 +62,3 @@ test('TIER-04: dispatcher registers exactly the 18 verbs (UX-02 canonical 16 plu
   }
 });
 
-test('TIER-04 preflight: workflows/*.md keys match dispatcher verbs', () => {
-  const workflowsDir = 'workflows';
-  if (!existsSync(workflowsDir)) {
-    // Workflows ship in 02-06; this preflight is a no-op until then.
-    return;
-  }
-  const files = readdirSync(workflowsDir).filter((f) => f.endsWith('.md'));
-  if (files.length === 0) {
-    // No workflow .md files yet — 02-06 lands them; skip the preflight for now.
-    return;
-  }
-  const workflowVerbs = files.map((f) => f.replace(/\.md$/, '')).sort();
-  const dispatcherVerbs = [...EXPECTED_VERBS].sort();
-  assert.deepEqual(
-    workflowVerbs,
-    dispatcherVerbs,
-    `workflow files ${JSON.stringify(workflowVerbs)} must equal dispatcher verbs ${JSON.stringify(dispatcherVerbs)}`,
-  );
-});

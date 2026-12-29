@@ -5,7 +5,7 @@
 // router.ts included) stays goal-UNAWARE: the goal→stopAfterResearch mapping
 // (stopAfterResearchFor) is here in the CLI tier, NOT in the router. The
 // zero-branch invariant (tests/lint-tutorial-no-branch.test.ts) scans
-// bin/lib/** + workflows/**, NOT bin/cli/**, so this mapping living here is
+// bin/lib/** and the skill's reference files, NOT bin/cli/**, so this mapping living here is
 // correct-by-architecture — not an exclusion.
 //
 // Three exports:

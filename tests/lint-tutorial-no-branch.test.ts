@@ -3,7 +3,7 @@
 // THE load-bearing structural gate for educator/tutorial mode: NO component in
 // Foundation may become goal-aware. The TutorialSubscriber (bin/lib/tutorial.ts)
 // is the SOLE goal-aware seam; every other bin/lib/**/*.ts file — router.ts
-// INCLUDED, NO exclusion — and every workflows/**/*.md file must contain ZERO
+// INCLUDED, NO exclusion — and every reference file of the skill must contain ZERO
 // references to the educator-mode vocabulary.
 //
 // This test is NOT skip-guarded. It PASSES NOW on the clean tree (router.ts has
@@ -36,7 +36,7 @@ function repoPath(rel: string): string {
 }
 
 const BIN_LIB = repoPath('bin/lib');
-const WORKFLOWS = repoPath('workflows');
+const REFERENCES = repoPath('plugin/skills/pensmith/reference');
 
 // Only this ONE file is allowed to be goal-aware.
 const TUTORIAL_FILE = join(BIN_LIB, 'tutorial.ts');
@@ -131,16 +131,16 @@ test('zero-branch invariant: NO bin/lib/**/*.ts (router.ts INCLUDED) references 
   }
 });
 
-test('zero-branch invariant: NO workflows/**/*.md references educator-mode vocabulary', () => {
-  const files = walk(WORKFLOWS, '.md');
-  assert.ok(files.length > 0, 'expected to scan ≥1 workflows/**/*.md file');
+test('zero-branch invariant: no reference file of the skill references educator-mode vocabulary', () => {
+  const files = walk(REFERENCES, '.md');
+  assert.ok(files.length > 0, 'expected to scan at least one reference file');
   for (const file of files) {
     const body = stripComments(readFileSync(file, 'utf8'), '.md');
     const m = FORBIDDEN.exec(body);
     assert.equal(
       m,
       null,
-      `${file} references educator-mode vocabulary "${m?.[0]}" — workflows must stay goal-unaware (H1 zero-branch invariant).`,
+      `${file} references educator-mode vocabulary "${m?.[0]}" — the reference files must stay goal-unaware (H1 zero-branch invariant).`,
     );
   }
 });

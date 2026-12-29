@@ -3,9 +3,8 @@
 // =========================================================================
 // LOCKED ON-DISK .paper/OUTLINE.md FORMAT (single source of truth)
 // =========================================================================
-// Derived from workflows/outline.md steps 4 & 5 (the production `outline`
-// verb prints the outline as this table at step 4 and persists the SAME
-// human-readable Markdown at step 5 via atomicWriteFile).
+// The production `outline` verb prints the outline as this table and persists
+// the SAME human-readable Markdown.
 //
 // The persisted file is GitHub-Flavored-Markdown with:
 //   1. An H1 title line:           `# <Paper Title>`
