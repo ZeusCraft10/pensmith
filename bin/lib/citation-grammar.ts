@@ -3919,7 +3919,7 @@ const CHICAGO_ENTRY = String.raw`(?<![\p{L}\p{N}])${PARTICLE}\p{Lu}${NAME_REST}[
 // A hyphen parts two given names only after a space or an initial's stop: a
 // name holds its own hyphens, and two readings of `Aa-Aa-Aa` would be tried
 // one after another, twice as long for each part more.
-const GIVEN_NAMES = String.raw`(?:\p{Lu}\p{Ll}${NAME_REST}|\p{Lu}\.)(?:(?:[ \t]+(?:-[ \t]*)?|(?<=\.)-)(?:\p{Lu}\p{Ll}${NAME_REST}|\p{Lu}\.))*`;
+const GIVEN_NAMES = String.raw`(?:\p{Lu}\p{Ll}${NAME_REST}|\p{Lu}\.)(?:(?:[ \t]+(?:-[ \t]*)?|(?<=\.)-[ \t]*)(?:\p{Lu}\p{Ll}${NAME_REST}|\p{Lu}\.))*`;
 const NAME_FIRST = String.raw`${SURNAME_ANY},[ \t]+${GIVEN_NAMES}`;
 const GIVEN_FIRST = String.raw`${GIVEN_NAMES}[ \t]+${SURNAME_ANY}`;
 const VANCOUVER_NAME = String.raw`${SURNAME_ANY}[ \t]+\p{Lu}{1,3}`;
@@ -3938,7 +3938,7 @@ const NAMES_FIRST = String.raw`(?:${ENTRY_AUTHORS}|${GIVEN_FIRST}(?:,?[ \t]+(?:a
 const AUTHOR_DATE_BODY = String.raw`${NAMES_FIRST}\.?(?<=\.)[ \t]+\(?(?:1[5-9]\d\d|20\d\d)[a-z]?\)?[.,]`;
 //  - a note-style entry, the names, then a title in emphasis or quotes, then
 //    a year (`Gerald Ghost, *Phantom Title* (Phantom Press, 2021).`).
-const NOTE_BODY = String.raw`${NAMES_FIRST},[ \t]+(?:[*_]{1,2}|["“])[^\n]*?(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])`;
+const NOTE_BODY = String.raw`${NAMES_FIRST},[ \t]+(?:[*_]{1,2}|["“‘]|'(?=\p{L}))[^\n]*?(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])`;
 // ---- A reference typed in a note ----
 //
 // A footnote or an inline note that types a reference (`Gary Ghost, *Title*
@@ -3946,21 +3946,35 @@ const NOTE_BODY = String.raw`${NAMES_FIRST},[ \t]+(?:[*_]{1,2}|["“])[^\n]*?(?<
 // ordinary remarks, so a shape counts only with the signs of an entry.
 
 // The names before a note's title: given first, one, a list or `et al.`, or as
-// an entry leads with them.
-const NOTE_NAMES = String.raw`(?:${ENTRY_AUTHORS}|${GIVEN_FIRST}(?:,[ \t]+${GIVEN_FIRST})*(?:,?[ \t]+(?:and|&)[ \t]+${GIVEN_FIRST})?(?:,?[ \t]+et[ \t]+al\.)?|${SURNAME_ANY}[ \t]+et[ \t]+al\.)`;
-// A title in emphasis or in quotation marks.
-const titleForm = (most: string): string => String.raw`(?:\*{1,2}[^*\n]{2,${most}}\*{1,2}|_{1,2}[^_\n]{2,${most}}_{1,2}|["“][^"“”\n]{2,${most}}["”])`;
+// an entry leads with them; a title may stand before them, a suffix after
+// them, and after those the word for editors or a translator.
+const NOTE_NAMES = String.raw`(?:(?:Dr|Prof|Professor|Rev|Sir)\.?[ \t]+)?(?:${ENTRY_AUTHORS}|${GIVEN_FIRST}(?:,[ \t]+${GIVEN_FIRST})*(?:,?[ \t]+(?:and|&)[ \t]+${GIVEN_FIRST})?(?:,?[ \t]+et[ \t]+al\.)?|${SURNAME_ANY}[ \t]+et[ \t]+al\.)`
+  + String.raw`(?:,?[ \t]+(?:(?:Jr|Sr)\.|I{2,3}|IV))?(?:,[ \t]+(?:eds?|trans|comps?)\.)?`;
+// A title in emphasis or in quotation marks, double or single (an apostrophe
+// inside a word closes none), and maybe the text of a link or a span: Pandoc
+// prints each of these as a title.
+const titleForm = (most: string): string => String.raw`\[?(?:\*{1,2}[^*\n]{2,${most}}\*{1,2}|_{1,2}[^_\n]{2,${most}}_{1,2}|["“][^"“”\n]{2,${most}}["”]`
+  + String.raw`|(?<![\p{L}\p{N}])'(?:[^'\n]|'(?=\p{L})){2,${most}}'(?!\p{L})|‘(?:[^‘’\n]|’(?=\p{L})){2,${most}}’(?!\p{L}))`
+  + String.raw`(?:\]\([^()\n]{0,300}\)|\]\{[^{}\n]{0,80}\})?`;
 const NOTE_TITLE = titleForm('300');
 const NOTE_REFERENCE = new RegExp(String.raw`^${NOTE_NAMES},[ \t]+${NOTE_TITLE}`, 'u');
+// A surname alone before a title is a reference only with a whole imprint:
+// `Ghost, *Title* (Place: Press, 2021)`.
+const SHORT_REFERENCE = new RegExp(
+  String.raw`^${SURNAME_ANY},[ \t]+${NOTE_TITLE}[ \t]*\([^():\n]{2,80}:[^()\n]{2,80},[ \t]*(?:1[5-9]|20)\d\d\)`,
+  'u',
+);
 const NOTE_YEAR = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])/u;
 // The words in small letters that the imprint between a title and its year holds.
-const IMPRINT_WORDS: ReadonlySet<string> = new Set(
-  'a an and by de der die das du e ed eds edn for in la le n no of on p pp press rd rev repr st nd th the to trans und van vol von y'.split(' '),
-);
+const IMPRINT_WORDS: ReadonlySet<string> = new Set([
+  ...'a an and by de der die das du e ed eds edn for in la le n no of on p pp press rd rev repr st nd th the to trans und van vol von y'.split(' '),
+  // A place's name, and what says what kind of work it is or when it was read.
+  ...'am im sur upon zu accessed at diss dissertation doctoral edited last manuscript master modified paper presented thesis translated unpublished updated with working'.split(' '),
+]);
 const TITLES_IN_TAIL = new RegExp(NOTE_TITLE, 'gu');
 // What stands right before an entry's year: a bracket, a comma, a colon, a
-// semicolon or a month.
-const BEFORE_AN_ENTRY_YEAR = new RegExp(String.raw`(?:[(,:;]|(?:${MONTHS.join('|')})(?:[ \t]+\d{1,2},?)?)[ \t]*$`);
+// semicolon, a month or a journal's season.
+const BEFORE_AN_ENTRY_YEAR = new RegExp(String.raw`(?:[(,:;]|(?:${MONTHS.join('|')}|Spring|Summer|Autumn|Fall|Winter)(?:[ \t]+\d{1,2},?)?)[ \t]*$`);
 const NOTE_ENTRY = new RegExp(String.raw`^(?<authors>${ENTRY_AUTHORS})(?<rest>${ENTRY_TAIL})`, 'u');
 const NOTE_AUTHOR_DATE = new RegExp(String.raw`^${AUTHOR_DATE_BODY}`, 'u');
 // Chicago's journal tail: `3, no. 2 (2021): 1–10`.
@@ -3969,7 +3983,9 @@ const JOURNAL_TAIL = /(?<![\p{L}\p{N}.])\d{1,4},[ \t]+no\.[ \t]*\d{1,4}(?:[ \t]*
 // sends the reader to one.
 const NEXT_WORK = /;[ \t]+|(?<![\p{L}])(?:see(?:[ \t]+also)?|cf\.|compare|quoted[ \t]+in|cited[ \t]+in)[ \t]+/giu;
 // What may lead a work where it starts.
-const WORK_LEAD = /^(?:(?:see(?:[ \t]+also)?|cf\.|compare|also|and|but|e\.g\.),?[ \t]+){0,3}/iu;
+const WORK_LEAD = /^(?:(?:see(?:[ \t]+also)?|cf\.|compare|also|and|but|especially|generally|for[ \t]+(?:example|instance)|e\.g\.),?[ \t]+){0,3}/iu;
+// The marks of a tag or of a span that a work may stand in.
+const WORK_MARKUP = /^(?:<[A-Za-z][^<>\n]{0,100}>[ \t]*|\[(?![@^])){0,3}/;
 // An escaped bracket in an entry says it is none.
 const ESCAPED_BRACKET = /\\[([]/;
 // How much of a note is read from each place a work may start, and how many
@@ -3981,7 +3997,8 @@ const WORKS_PER_NOTE = 100;
 function imprintWithYear(tail: string): number {
   const year = NOTE_YEAR.exec(tail.slice(0, 200));
   if (year === null) return -1;
-  const before = tail.slice(0, year.index);
+  // `master's thesis`: the `s` is no word of its own.
+  const before = tail.slice(0, year.index).replace(/(?<=master)['’]s/giu, '');
   if (!BEFORE_AN_ENTRY_YEAR.test(before)) return -1;
   const words = before.replace(TITLES_IN_TAIL, ' ').match(/(?<![\p{L}\p{N}])\p{Ll}[\p{L}]*/gu) ?? [];
   return words.every((w) => IMPRINT_WORDS.has(w)) ? year.index + year[0].length : -1;
@@ -3989,6 +4006,8 @@ function imprintWithYear(tail: string): number {
 
 /** Where the reference that `work` opens with ends, or -1 where it opens with none. */
 function referenceEnd(work: string, authorUnit: RegExp): number {
+  const short = SHORT_REFERENCE.exec(work);
+  if (short) return short[0].length;
   const note = NOTE_REFERENCE.exec(work);
   if (note) {
     const year = imprintWithYear(work.slice(note[0].length));
@@ -4016,6 +4035,7 @@ function noteEntries(note: string, authorUnit: RegExp): Range[] {
   let read = 0;
   for (let from of starts) {
     from += /^[ \t]*/.exec(note.slice(from, from + 40))![0].length;
+    from += WORK_MARKUP.exec(note.slice(from, from + 400))![0].length;
     from += WORK_LEAD.exec(note.slice(from, from + 60))![0].length;
     if (from < read) continue;
     const work = note.slice(from, from + ENTRY_REACH);
@@ -4028,7 +4048,7 @@ function noteEntries(note: string, authorUnit: RegExp): Range[] {
   }
   const tail = JOURNAL_TAIL.exec(note);
   // `chapter 3, no. 2 (2019)` is no journal: a tail gives its pages or follows a title.
-  if (tail && (/:[ \t]*\d/.test(tail[0]) || /["“*_]/.test(note.slice(0, tail.index)))
+  if (tail && (/:[ \t]*\d/.test(tail[0]) || /["“‘*_]|(?<![\p{L}\p{N}])'\p{L}/u.test(note.slice(0, tail.index)))
     && !out.some(([a, b]) => tail.index < b && tail.index + tail[0].length > a)) {
     const to = tail.index + tail[0].length;
     if (!ESCAPED_BRACKET.test(note.slice(0, to))) out.push([0, to]);
@@ -4204,6 +4224,11 @@ const SHORT_ITEM = /^[ \t\r\n]*(?!(?:as|while|when|whereas|because|but|which|tha
 // marker in the text Pandoc prints (enumerationText): `\u0001` and the number.
 const ENUMERATOR = /\((\d{1,2})\)|\u0001([\s\S])/g;
 const ITEM_NUMBER_MARK = '\u0001';
+/**
+ * `text` with the mark's own character replaced: a draft may type it, and
+ * Pandoc prints it, where it numbers no item.
+ */
+const withoutItemMarks = (text: string): string => text.replaceAll(ITEM_NUMBER_MARK, '\uFFFD');
 // How far back the signs of an item are looked for.
 const ITEM_REACH = 60;
 
@@ -4328,7 +4353,7 @@ const ENDS_DISPLAY = /(?:\$\$|\\\]|\\end\{[A-Za-z]{1,20}\*?\}|￼)[ \t]*[.,;:]?$
 // ---- A number alone in a pipe table's cell ----
 
 // A column that names where its rows come from.
-const SOURCE_COLUMN = /^(?:refs?\.?|references?|sources?|citations?|cited(?: (?:by|in))?|stud(?:y|ies)|evidence|literature|reported (?:by|in))$/iu;
+const SOURCE_COLUMN = /^(?:(?:refs?\.?|references?|sources?|citations?)(?:[ \t]+(?:nos?\.?|numbers?|#))?|cited(?: (?:by|in))?|stud(?:y|ies)|evidence|literature|reported (?:by|in))$/iu;
 // Words that make a column, or a row, one of counts, measures or numbers of its own.
 const COUNTED = /[%#]|(?<!\p{L})(?:n|no\.?|nos?\.|numbers?|counts?|freq(?:uency|uencies)?|totals?|sums?|means?|medians?|sd|se|s\.[de]\.|std|ci|iqr|ranges?|scores?|ranks?|percent(?:ages?)?|rates?|ratios?|values?|df|p|cases?|events?|participants?|patients?|subjects?|samples?|sizes?|ages?|years?|months?|days?|hours?|weights?|doses?|points?|levels?|grades?|stages?|phases?|steps?|rounds?|trials?|items?|ratings?|estimates?|errors?|deviations?|amounts?|costs?|prices?|obs|observations?|models?|eqs?\.?|equations?|rows?|columns?)(?!\p{L})/iu;
 // A cell that holds nothing but markers of the same kind.
@@ -5657,7 +5682,8 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     // A block quote's marks and the line breaks of a paragraph are spaces.
     const quoted = marked.text.replace(/(?<=^|\n)(?:[ \t]*>)+/g, (marks) => ' '.repeat(marks.length));
     for (const paragraph of quoted.split(/(\n[ \t\r]*\n)/)) {
-      for (const [a, b] of noteEntries(paragraph.replace(/[\r\n]/g, ' '), patterns.authorUnit)) {
+      // Pandoc prints a no-break space after an abbreviation (`Dr. Ghost`).
+      for (const [a, b] of noteEntries(paragraph.replace(/[\r\n\u00a0]/g, ' '), patterns.authorUnit)) {
         out.push([marked.at(from + a), marked.at(from + b - 1) + 1]);
       }
       from += paragraph.length;
@@ -5847,11 +5873,12 @@ export function rawCitationsInProse(
   // The items stand in order, so the text is pieced together once.
   const pieces: string[] = [];
   let done = 0;
+  const unmarked = withoutItemMarks(text);
   for (const [at, n] of prose.numberedItems) {
-    pieces.push(text.slice(done, at), ITEM_NUMBER_MARK, String.fromCharCode(n));
+    pieces.push(unmarked.slice(done, at), ITEM_NUMBER_MARK, String.fromCharCode(n));
     done = at + 2;
   }
-  const enumerationText = pieces.join('') + text.slice(done);
+  const enumerationText = pieces.join('') + unmarked.slice(done);
   const marks = prose.emphases.flatMap(([a, b]) => [a, b]).sort((a, b) => a - b);
   return readTypedCitations(text, {
     taken: [],
@@ -5910,7 +5937,7 @@ export function volumesInFormulas(md: string): Map<string, number> {
 export function rawCitationsInTypedMath(tex: string): RawCitation[] {
   return readTypedCitations(tex, {
     taken: [],
-    enumerationText: tex,
+    enumerationText: withoutItemMarks(tex),
     notes: [],
     marked: (start, end) => asTyped(tex, start, end),
     superscripts: [],
@@ -6201,7 +6228,7 @@ export function findRawCitations(
     });
   const typedRows = readTypedCitations(md, {
     taken,
-    enumerationText: md,
+    enumerationText: withoutItemMarks(md),
     // Nothing in a note is an entry without a year.
     notes: NOTE_YEAR.test(md) ? noteBodies(md).map((n): Range => [n.start, n.end]) : [],
     marked: (start, end) => asTyped(md, start, end),

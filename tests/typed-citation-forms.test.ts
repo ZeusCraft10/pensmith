@@ -162,6 +162,17 @@ bothReadings('a typed work beside a key names a word to put before the year or t
   }
 });
 
+// The mark that stands for a list item's number while enumerations are read is
+// a control character, which a draft may hold and Pandoc prints: it numbers no
+// item there. Each draft is verified alone, as another row's marker would do.
+bothReadings('verify blocks a marker that follows a typed control character', (env) => {
+  for (const r of ROWS.filter((row) => row.text.includes('\u0001'))) {
+    const v = verifyRows([r.text], styleOf(r), env);
+    assert.equal(v.status, 2, v.out);
+    assert.ok(rawKeys(v).includes('(2)'), v.out);
+  }
+});
+
 // ---- write and submit read the paper's style ----
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
