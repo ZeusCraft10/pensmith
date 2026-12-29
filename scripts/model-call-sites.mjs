@@ -12,12 +12,12 @@
 // out here in the same change.
 //
 // A place is each time the code reaches for one of the names below: a call of
-// `complete(…)`, `completeChecked(…)` or `generate(…)`; a member of one of those
-// names read off an object, `g.generate(…)`, `g['generate']` or `const run =
-// g.generate`; a name taken out of an object, `const { generate } = g`; and an
-// import or an export of `complete` or `completeChecked` under another name (an
-// alias then cannot hide it). A function that reaches for one twice is two
-// places, so a site names a call once for each time it is made.
+// `complete(…)` or `generate(…)`; a member of one of those names read off an
+// object, `g.generate(…)`, `g['generate']` or `const run = g.generate`; a name
+// taken out of an object, `const { generate } = g`; and an import or an export
+// of `complete` under another name (an alias then cannot hide it). A function
+// that reaches for one twice is two places, so a site names a call once for
+// each time it is made.
 //
 // Who may import a provider is a rule of its own in eslint.config.js: the
 // Anthropic SDK by its generator alone, a generator by the provider door alone.
@@ -25,10 +25,10 @@
 // This is a plain module because eslint.config.js loads it as it is.
 
 /** The names a call or an import is looked for by. */
-export const MODEL_CALL_NAMES = ['complete', 'completeChecked', 'generate'];
+export const MODEL_CALL_NAMES = ['complete', 'generate'];
 
 /** Those of them a module exports, and so an import or an export can rename: `generate` is a method of a generator. */
-export const MODEL_CALL_IMPORT_NAMES = ['complete', 'completeChecked'];
+export const MODEL_CALL_IMPORT_NAMES = ['complete'];
 
 /**
  * Each place a call is allowed. `file` is the path from the repository root, `calls` the
@@ -36,14 +36,11 @@ export const MODEL_CALL_IMPORT_NAMES = ['complete', 'completeChecked'];
  *
  *   door       the provider door itself: it hands a request to the generator.
  *   runner     the one path.
- *   wrapper    completeChecked, whose repair round attempt 2 of an action replaces;
- *              no step calls it now, and it goes with the file it is in.
  *   exception  a call site that has not moved onto the path yet. `until` is what moves it.
  */
 export const MODEL_CALL_SITES = [
   { kind: 'door', file: 'bin/lib/anthropic.ts', calls: ['generate'], in: 'complete', why: 'complete() sends the request to the provider\'s generator' },
   { kind: 'runner', file: 'bin/lib/actions/run-agent.ts', calls: ['complete'], in: 'runAgentAction', why: 'a terminal runs an agent action' },
-  { kind: 'wrapper', file: 'bin/lib/structured-call.ts', calls: ['complete'], in: 'completeChecked', why: 'its repair round, which no step uses now that attempt 2 of an action replaces it; the file goes with the per-verb model code', until: 'T18' },
   { kind: 'exception', file: 'bin/lib/verify/pass2.ts', calls: ['complete'], in: 'runPass2', what: 'the claim-support judge', until: 'Phase 3' },
   { kind: 'exception', file: 'bin/lib/verify/pass4.ts', calls: ['complete'], in: 'runPass4', what: 'the orphan-label judge', until: 'Phase 3' },
 ];
