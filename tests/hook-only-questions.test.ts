@@ -10,7 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -198,6 +198,88 @@ test('with no record of the session, keeping a retracted source is a terminal\'s
   assert.equal(existsSync(ackFile), false);
 });
 
+test('a refusal, a question or a few words typed in the dialog is no reason', () => {
+  const typed = [
+    'no', 'No.', 'decline', 'ask me later', 'Do not keep it.', 'do not keep it!', 'No, do not keep it', 'no, take it out of the paper',
+    "Please don't keep it in there", 'what was it retracted for?', 'why was the work retracted then\uFF1F', "I don't know",
+    'leave it out', 'not sure yet', '....  ... .. .',
+  ];
+  for (const words of typed) {
+    const s = session();
+    const { root, ackFile } = retractedSection();
+    const action = asAck(s.next(root, ['--ack', '1', 'wakefield1998']));
+    chooseInDialog(action.ask, words, s.dialog(root));
+    const r = s.cli(root, ['gate', 'answer', action.ref]);
+    assert.equal(r.status, 2, `${JSON.stringify(words)}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /nothing is acknowledged/i);
+    assert.doesNotMatch(r.stderr, /still waiting/);
+    assert.equal(existsSync(ackFile), false, JSON.stringify(words));
+    assert.deepEqual(approvalLines(root), [], words);
+    assert.notEqual(s.next(root).type, 'ack', words);
+  }
+});
+
+test('a reason is taken in a script that writes no spaces, and its words are not echoed', () => {
+  for (const words of ['\u672C\u7BC0\u306F\u64A4\u56DE\u305D\u306E\u3082\u306E\u3092\u8AD6\u3058\u308B', 'It is the subject here']) {
+    const s = session();
+    const { root, ackFile } = retractedSection();
+    const action = asAck(s.next(root, ['--ack', '1', 'wakefield1998']));
+    assert.match(action.ask.options[0]!.description, /four words or more/);
+    chooseInDialog(action.ask, `  ${words}  `, s.dialog(root));
+    const r = s.cli(root, ['gate', 'answer', action.ref]);
+    assert.equal(r.status, 0, `${words}: ${r.stdout}${r.stderr}`);
+    assert.deepEqual(reasonsKept(ackFile), [words]);
+    assert.match(r.stderr, /recorded your reason for ack-1-/);
+    assert.equal(r.stderr.includes(words), false, r.stderr);
+  }
+});
+
+test('an answered question whose reason cannot be recorded stops the loop, and is finished once the file is fixed', () => {
+  const s = session();
+  const { root, ackFile } = retractedSection();
+  const action = asAck(s.next(root, ['--ack', '1', 'wakefield1998']));
+  chooseInDialog(action.ask, REASON, s.dialog(root));
+  writeFileSync(ackFile, '{ not json');
+  const r = s.cli(root, ['gate', 'answer', action.ref]);
+  assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
+  assert.match(r.stderr, /your reason is kept/i);
+  for (const args of [[], ['--ack', '1', 'wakefield1998']]) {
+    const stop = s.next(root, args);
+    assert.equal(stop.type, 'stop', JSON.stringify(stop));
+    assert.match(stop.type === 'stop' ? stop.message : '', /ACKNOWLEDGEMENTS\.json/);
+  }
+  rmSync(ackFile);
+  const run = s.next(root);
+  assert.deepEqual(run.type === 'run' ? [run.verb, run.args] : run.type, ['gate', ['answer', action.ref]]);
+  assert.equal(s.cli(root, ['gate', 'answer', action.ref]).status, 0);
+  assert.deepEqual(reasonsKept(ackFile), [REASON]);
+});
+
+test('the file that cannot take a reason is named before the user is asked to type one', () => {
+  const s = session();
+  const { root, ackFile } = retractedSection();
+  writeFileSync(ackFile, '{ not json');
+  const stop = s.next(root, ['--ack', '1', 'wakefield1998']);
+  assert.equal(stop.type, 'stop', JSON.stringify(stop));
+});
+
+test('an answer for a section whose folder the outline has since renamed is not passed on again', () => {
+  const s = session();
+  const { root, ackFile } = retractedSection();
+  writeApprovedOutline(join(root, '.paper'), `${OUTLINE_HEAD}| 1 | intro | Intro | | 300 | |\n`);
+  const action = asAck(s.next(root, ['--ack', '1', 'wakefield1998']));
+  chooseInDialog(action.ask, REASON, s.dialog(root));
+  forgeAnswer(root, 'ack-1.json', ['reason', REASON], 'hook');
+  writeApprovedOutline(join(root, '.paper'), `${OUTLINE_HEAD}| 1 | opening | Opening | | 300 | |\n`);
+  const next = s.next(root);
+  assert.notEqual(next.type === 'run' ? next.verb : next.type, 'gate', JSON.stringify(next));
+  const r = s.cli(root, ['gate', 'answer', action.ref]);
+  assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
+  assert.doesNotMatch(r.stderr, /--slug/);
+  assert.equal(existsSync(ackFile), false);
+  assert.deepEqual(gatesKept(root), []);
+});
+
 // ---- sending the text to GPTZero ----
 
 test('done --score inside Claude Code sends nothing and keeps no consent', async () => {
@@ -381,11 +463,11 @@ test('a consent question left waiting is gone once the paper is exported in a te
   assert.notEqual(s.next(root, [], WITH_KEY).type, 'gate');
 });
 
-/** Write into the decision kept in `file` an answer no dialog gave. */
-function forgeAnswer(root: string, file: string, options: string[]): void {
+/** Write an answer into the decision kept in `file`, by default one no dialog gave. */
+function forgeAnswer(root: string, file: string, options: string[], capturedBy = 'command_line'): void {
   const path = join(root, '.paper', 'gates', file);
   const record = JSON.parse(read(path)) as Record<string, unknown>;
-  writeFileSync(path, JSON.stringify({ ...record, answer: { options, answered_at: new Date().toISOString(), captured_by: 'command_line' } }));
+  writeFileSync(path, JSON.stringify({ ...record, answer: { options, answered_at: new Date().toISOString(), captured_by: capturedBy } }));
 }
 
 test('a kept consent answer no dialog gave is not taken, and the question is put again', async () => {
@@ -452,4 +534,13 @@ test('--ack typed in a terminal says to give the reason there, and speaks of no 
   const said = action.type === 'stop' ? action.message : '';
   assert.match(said, /--reason/);
   assert.doesNotMatch(said, /session|Claude Code/);
+});
+
+test('a consent question is not handed out once there is no key to send with', async () => {
+  const s = session();
+  const root = await readyToExport();
+  assert.equal(s.cli(root, ['done'], WITH_KEY).status, 3);
+  const next = s.next(root);
+  assert.deepEqual(next.type === 'run' ? [next.verb, next.args] : next.type, ['done', []]);
+  assert.doesNotMatch(s.cli(root, ['status']).stdout, /GPTZero/);
 });

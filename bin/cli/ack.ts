@@ -90,8 +90,15 @@ export const ackCommand = defineCommand({
     let reason = typeof args.reason === 'string' ? args.reason.trim() : '';
     let asked: GateRecord | null = null;
     if (typeof args.reason !== 'string') {
-      const held = readGate(root, 'ack', n);
-      const answer = held !== null && held.args['citekey'] === citekey && gateAppliesNow(root, held) ? held.answer : undefined;
+      let held = readGate(root, 'ack', n);
+      const forThis = held !== null && held.args['citekey'] === citekey;
+      // A question about the paper as it no longer is goes, with any answer to it.
+      if (held !== null && forThis && !gateAppliesNow(root, held)) {
+        await closeGate(root, 'ack', n);
+        if (inside) return refuse('the question kept for this citation was about the paper before it changed, so nothing is acknowledged. `pensmith next --json --ack <section> <key>` asks again.');
+        held = null;
+      }
+      const answer = forThis ? held?.answer : undefined;
       if (held !== null && answer !== undefined && answer.options[0] !== 'reason') {
         await closeGate(root, 'ack', n);
         process.stdout.write(`pensmith ack: nothing is acknowledged; section ${n} stays blocked while it cites [@${citekey}].\n`);
@@ -123,7 +130,7 @@ export const ackCommand = defineCommand({
     const { binding } = found;
     const ackPath = sectionAcknowledgements(n, slug);
     const unreadable = `${ackPath} could not be read; fix or remove it before adding to it.`;
-    if (readAcknowledgements(ackPath).unreadable) return refuse(unreadable);
+    if (readAcknowledgements(ackPath).unreadable) return refuse(asked === null ? unreadable : `${unreadable} Your reason is kept, and is recorded once the file is fixed.`);
     // An approval given in the dialog goes on record before it is applied.
     if (asked !== null) {
       await recordApproval(root, { gate: 'ack', n, ref: asked.ref, options: ['acknowledge'], capturedBy: capturedByOf(asked), of: binding.sha256 });

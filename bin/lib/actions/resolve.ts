@@ -94,7 +94,7 @@ import { claudeSessionId, insideClaudeCode } from '../host.js';
 import { checkTable, type TableProblemKind } from '../outline-gate.js';
 import { intakeStage } from '../intake-stage.js';
 import { lastCheckedOutline, readOutline, tableKind, unapprovedTableRead, type OutlineRead } from '../outline-read.js';
-import { paperDir, sectionFolderName, sectionPlan, sectionVerification, workFolderNames } from '../paths.js';
+import { paperDir, sectionAcknowledgements, sectionFolderName, sectionPlan, sectionVerification, workFolderNames } from '../paths.js';
 import { MODEL_ROLES, modelRoleOf, researchStep } from '../research-store.js';
 import {
   decisionFlags,
@@ -112,6 +112,7 @@ import {
 import type { PlanFrontmatter } from '../schemas/plan-frontmatter.js';
 import { buildWaveGraph, MAX_PARALLEL } from '../scheduler.js';
 import { retractedCitation } from '../retracted-citation.js';
+import { readAcknowledgements } from '../verify/acknowledgements.js';
 import { resolveSectionSlug } from '../section-slug.js';
 import type { Ux02Verb } from '../verbs.js';
 import { loadSectionPlan } from '../write-orchestrator.js';
@@ -873,6 +874,26 @@ function shownFile(record: GateRecord, ask: Omit<IssuedQuestion, 'show'>, sectio
 function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo: boolean): Resolved | null {
   const section = gateSection(paperRoot, record);
   const finish = (why: string): Resolved => ({ action: run('gate', ['answer', record.ref], why), section, decision: null });
+  // A reason cannot be recorded in a file that does not read: said before it is
+  // asked for, and instead of handing out a step that would refuse every time.
+  if (record.gate === 'ack') {
+    const file = sectionAcknowledgements(Number(record.args['n']), String(record.args['slug']), paperRoot);
+    if (readAcknowledgements(file).unreadable) {
+      return {
+        action: {
+          type: 'stop',
+          reason: 'blocked',
+          code: 'acknowledgements_unreadable',
+          message: `${file} could not be read, so no retracted source can be kept in that section.${record.answer === undefined ? '' : ' Your reason is kept.'} ` +
+            'Fix or remove that file, then go on.',
+          report: null,
+          user_can: [continueOn(), whereAmI()],
+        },
+        section,
+        decision: null,
+      };
+    }
+  }
   if (record.answer !== undefined) {
     return finish(`Your answer to a decision (${record.id}) is recorded, and the step it decides has not been finished with it.`);
   }

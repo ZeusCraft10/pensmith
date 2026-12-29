@@ -1256,7 +1256,9 @@ What differs from the steps:
 
 Rulings:
 
-- The only check `ack` had on a reason was that it is not empty. No minimum length existed and none was added. A reason that holds a control character or a line break is now refused in the terminal and in the dialog alike.
+- The only check `ack` had on a reason was that it is not empty; `--reason` in a terminal still has no minimum length. A reason that holds a control character or a line break is now refused in the terminal and in the dialog alike.
+- The dialog's free text is also how a user talks back to the session, and no command undoes an acknowledgement, so there it is held to more: a text that reads as a question (it ends in a question mark) or a refusal (it starts with "no," or holds the words of one of the two options), or that has fewer than four words, keeps nothing. The words are a reading of signs: a longer refusal worded otherwise is still taken, which is why SKILL.md also has Claude run nothing for a question or a refusal. A real reason of three words is refused and the user types it again.
+- The spaces at the ends of a reason are not kept; the words are recorded as typed, and `gate answer` does not print them back.
 - A dismissed or label-answered retraction question is not asked again unasked: an `ack` gate with no answer is left out of the action stream, the session-start text, `status` and `gate list`. `next --json --ack` asks it again.
 - A rejection keeps no line in `APPROVALS.log`. A kept reason is recorded there as `ack` with the option `acknowledge`, never the reason's text.
 - The message for a missing consent names no command, so `tests/gptzero-consent.test.ts` and `tests/next-json.test.ts` changed the assertions that expected `--score` and the `role_not_migrated` stop. `tests/dry-run-account.test.ts` changed the one that expected no consent question inside Claude Code.
@@ -1264,7 +1266,8 @@ Rulings:
 Added after the review of the task:
 
 - The consent question is asked before an export confirmation that is older than it (kept with no key, under `--no-score` or offline, or by an earlier build). Asked the other way round, an answered export question was passed on for ever. `Send` given after the export question was answered runs the audit again, so there is a score, and asks about the export again; `Do not send` finishes the export with the answer already given.
-- A finished export removes a consent question still unanswered.
+- A finished export removes a consent question still unanswered. Without a GPTZero key an unanswered one is not handed out or listed.
+- While a section's ACKNOWLEDGEMENTS.json cannot be read, the stream gives a stop that names the file, before the question is asked and after it is answered; a kept reason is recorded once the file reads again. A kept question whose section the outline has since renamed is dropped with its answer.
 - Inside Claude Code a kept consent or reason that the dialog did not give is dropped with its record, not passed on for ever.
 - A reason with nothing visible in it, or with a format character other than the two joiners (a direction override among them), is not kept, in a terminal and in the dialog alike; the dialog's refusal also names the 4,000-character limit.
 - The text shown with the retraction question holds the registry's words and not the verdict's advice, which names commands.
@@ -1274,6 +1277,7 @@ Added after the review of the task:
 
 Left for later:
 
+- A step of an answered question that fails for another reason (a file that cannot be written) is still handed out again; SKILL.md stops at the second failure. A `revise` question has the same shape as before this task.
 - T13: the typed `--yolo`; neither of these two questions may ever take it.
 - The repair of a flagged citation is still a terminal's (SKILL.md's Exit-2 text is unchanged there).
 - `tests/lib/tier1-sim.ts` still throws on an `ack` action; the loop never issues one unasked.

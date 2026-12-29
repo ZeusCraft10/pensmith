@@ -392,7 +392,8 @@ function candidatesQuestion(record: GateRecord): BuiltQuestion | null {
   const counts = recommended.length > 0
     ? `${candidates.length} found, ${recommended.length} recommended by the source evaluator.`
     : `${candidates.length} found. The source evaluator ${kept.data.evaluated === false && kept.data.kept_none === false ? 'gave no usable answer' : 'recommended none of them'}.`;
-  const typing = 'To keep others, type their ids with commas between them.';
+  // With nothing recommended there is no "others" for the typed ids to be beside.
+  const typing = `To keep ${recommended.length > 0 ? 'others' : 'some'}, type their ids with commas between them.`;
   const isRecommended = new Set(recommended);
   return built(
     'Sources',
@@ -583,7 +584,8 @@ export function ackQuestion(facts: { ref: string; section: number; key: string; 
         description: paragraph([
           `Citation key: ${fact(facts.key)}`,
           `The work was retracted. Its notice is ${IN_THE_TEXT_SHOWN}.`,
-          'Only a reason you type keeps it. Neither option does.',
+          'Only a reason you type, of four words or more, keeps it.',
+          'Neither option does.',
         ]),
       },
       { label: 'Ask me later', description: 'Decide later. The section stays blocked until then.' },

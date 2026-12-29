@@ -374,6 +374,29 @@ export function reasonProblem(reason: string): string | null {
   return null;
 }
 
+/** The fewest words typed in the dialog that are taken as a reason. */
+export const DIALOG_REASON_WORDS = 4;
+
+/**
+ * Why `typed`, the free text of the dialog, is not taken as the reason a
+ * retracted source is kept, or null when it is. That box is also how a user
+ * talks back to the session, and no command undoes an acknowledgement, so it is
+ * held to more than a reason typed after `--reason`: a question, a refusal and a
+ * few words keep nothing. Words alone cannot tell every refusal from a reason,
+ * which is why SKILL.md also has Claude run nothing for one.
+ */
+export function dialogReasonProblem(typed: string): string | null {
+  const basic = reasonProblem(typed);
+  if (basic !== null) return basic;
+  if (/[?\uFF1F\u061F][^\p{L}\p{N}]*$/u.test(typed)) return 'it reads as a question';
+  const words = typed.toLowerCase().replace(/\u2019/g, "'").replace(/[^\p{L}\p{M}\p{N}']+/gu, ' ').trim();
+  const [keepNothing, later] = GATE_LABELS.ack.map((l) => l.toLowerCase()) as [string, string];
+  if (/^\W*(?:no|nope)\s*[,.;:!]/i.test(typed) || [keepNothing, keepNothing.replace('do not', "don't"), later].some((l) => words.includes(l))) return 'it reads as a refusal';
+  // Counted by word boundaries, not spaces: some scripts are written without any.
+  const count = [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(typed)].filter((s) => s.isWordLike).length;
+  return count < DIALOG_REASON_WORDS ? `it is shorter than ${DIALOG_REASON_WORDS} words` : null;
+}
+
 /**
  * The options that `answer`, as the question dialog gave it back, stands for
  * as the user's decision on `record`; null when it is not one. A label the
@@ -385,7 +408,7 @@ export function reasonProblem(reason: string): string | null {
 export function dialogAnswer(record: GateRecord, answer: string): string[] | null {
   const byLabel = optionsForLabel(record, answer);
   if (byLabel !== null) return byLabel;
-  if (record.gate === 'ack') return reasonProblem(answer) === null ? ['reason', answer.trim()] : null;
+  if (record.gate === 'ack') return dialogReasonProblem(answer) === null ? ['reason', answer.trim()] : null;
   if (record.gate !== 'research-scope' && record.gate !== 'research-candidates') return null;
   const typed = parseAnswer(record, answer);
   return 'error' in typed ? null : typed.options;
@@ -486,10 +509,12 @@ export function gateStep(record: GateRecord): { verb: (typeof GATE_VERBS)[GateNa
 /**
  * Whether `record` is put to the user by whoever asks for the next step. A
  * retracted source is asked about only when the user asked for it: a question
- * left unanswered there is a no, and is not put again unasked.
+ * left unanswered there is a no, and is not put again unasked. The consent is
+ * not asked once there is no GPTZero key, since nothing could be sent.
  */
 export function askedUnasked(record: GateRecord): boolean {
-  return record.gate !== 'ack' || record.answer !== undefined;
+  if (record.answer !== undefined) return true;
+  return record.gate !== 'ack' && (record.gate !== 'gptzero-consent' || Boolean(process.env['GPTZERO_API_KEY']));
 }
 
 /** Whether `record` is still about files whose hashes are `now`. */
