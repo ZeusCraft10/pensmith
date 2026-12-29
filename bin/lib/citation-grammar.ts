@@ -2529,7 +2529,8 @@ export function noteBodies(md: string): NoteBody[] {
   }
   // A footnote is read at the first mark that refers to it.
   const marks = new Map<string, number>();
-  for (const m of md.matchAll(/\[\^([^\]\s]+)\]/g)) {
+  // A label is bounded, so a run of marks left open is not read to its end from each.
+  for (const m of md.matchAll(/\[\^([^\]\s]{1,200})\]/g)) {
     if (!defined.has(m.index) && !inSorted(skip, m.index) && !escapedAt(md, m.index) && !marks.has(m[1]!)) marks.set(m[1]!, m.index);
   }
   for (const note of out) note.at = marks.get(note.label!) ?? -1;
@@ -3913,7 +3914,10 @@ const CHICAGO_ENTRY = String.raw`(?<![\p{L}\p{N}])${PARTICLE}\p{Lu}${NAME_REST}[
 //  - a list item that leads with its authors (`Smith, John.`, `Smith, J. A.`,
 //    Vancouver `Smith JA, Doe A.`), then a title and a year:
 //    `- Smith, John. Ghost Title. Phantom Press, 2020.`
-const GIVEN_NAMES = String.raw`(?:\p{Lu}\p{Ll}${NAME_REST}|\p{Lu}\.)(?:[ \t-]+(?:\p{Lu}\p{Ll}${NAME_REST}|\p{Lu}\.))*`;
+// A hyphen parts two given names only after a space or an initial's stop: a
+// name holds its own hyphens, and two readings of `Aa-Aa-Aa` would be tried
+// one after another, twice as long for each part more.
+const GIVEN_NAMES = String.raw`(?:\p{Lu}\p{Ll}${NAME_REST}|\p{Lu}\.)(?:(?:[ \t]+(?:-[ \t]*)?|(?<=\.)-)(?:\p{Lu}\p{Ll}${NAME_REST}|\p{Lu}\.))*`;
 const NAME_FIRST = String.raw`${SURNAME_ANY},[ \t]+${GIVEN_NAMES}`;
 const GIVEN_FIRST = String.raw`${GIVEN_NAMES}[ \t]+${SURNAME_ANY}`;
 const VANCOUVER_NAME = String.raw`${SURNAME_ANY}[ \t]+\p{Lu}{1,3}`;
@@ -4020,7 +4024,9 @@ function noteEntries(note: string, authorUnit: RegExp): Range[] {
     if (!ESCAPED_BRACKET.test(note.slice(from, read))) out.push([from, read]);
   }
   const tail = JOURNAL_TAIL.exec(note);
-  if (tail && !out.some(([a, b]) => tail.index < b && tail.index + tail[0].length > a)) {
+  // `chapter 3, no. 2 (2019)` is no journal: a tail gives its pages or follows a title.
+  if (tail && (/:[ \t]*\d/.test(tail[0]) || /["“*_]/.test(note.slice(0, tail.index)))
+    && !out.some(([a, b]) => tail.index < b && tail.index + tail[0].length > a)) {
     const to = tail.index + tail[0].length;
     if (!ESCAPED_BRACKET.test(note.slice(0, to))) out.push([0, to]);
   }
@@ -5597,6 +5603,8 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   // The references typed in the text from `start` to `end`, a note's or an
   // entry's under a heading that holds notes, paragraph by paragraph.
   const typedInNote = (start: number, end: number): Range[] => {
+    // Every shape holds a year, and most notes hold none.
+    if (!NOTE_YEAR.test(text.slice(start, end))) return [];
     const marked = r.marked(start, end);
     const out: Range[] = [];
     let from = 0;
@@ -5635,8 +5643,9 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     // Up to the next heading, or the next reference list's heading, whose
     // own lines those are (a reference list may hold a "Sources" part). Any
     // heading ends it, as it ends the section it heads: a `#` heading, a
-    // setext one, or a bold line of title-like words (endsHeadingScope).
-    const until = headings.slice(hi + 1).find((n) => n.sure || !h.sure)?.start ?? text.length;
+    // setext one, or a bold line of title-like words (endsHeadingScope). A
+    // heading of notes ends none here: `Primary Sources` labels a part of a list.
+    const until = headings.slice(hi + 1).find((n) => !n.notes && (n.sure || !h.sure))?.start ?? text.length;
     const rows = mdLines(text.slice(from, until)).slice(1);
     const lines: Array<{ at: number; text: string; entry: boolean; paragraph: number }> = [];
     let paragraph = 0;
@@ -6136,7 +6145,8 @@ export function findRawCitations(
   const typedRows = readTypedCitations(md, {
     taken,
     enumerationText: md,
-    notes: noteBodies(md).map((n): Range => [n.start, n.end]),
+    // Nothing in a note is an entry without a year.
+    notes: NOTE_YEAR.test(md) ? noteBodies(md).map((n): Range => [n.start, n.end]) : [],
     marked: (start, end) => asTyped(md, start, end),
     superscripts: [],
     inFormula,

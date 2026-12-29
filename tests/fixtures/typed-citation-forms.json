@@ -1184,6 +1184,7 @@
   {"text": "**Sources:**\n\nGary Ghost, *The Book of Ghosts* (Phantom Press, 2021).", "want": "block", "form": "a reference list under a heading that names notes", "style": "chicago-notes-bib"},
   {"text": "Such islands are rare.[^1]\n\n[^1]: The term is older than the field.", "want": "pass", "form": "ordinary text in a note", "style": "chicago-notes-bib"},
   {"text": "Such islands are rare.[^1]\n\n[^1]: The term is older than the field.", "want": "pass", "form": "ordinary text in a note"},
+  {"text": "Such islands are rare.^[See also chapter 3, no. 2 (2019) of the series.]", "want": "pass", "form": "ordinary text in a note", "style": "chicago-notes-bib"},
   {"text": "Such islands are rare.^[In Paris, \"the city of light,\" the fair of 1889 drew crowds.]", "want": "pass", "form": "ordinary text in a note", "style": "chicago-notes-bib"},
   {"text": "Such islands are rare.^[In Paris, \"the city of light,\" the fair of 1889 drew crowds.]", "want": "pass", "form": "ordinary text in a note"},
   {"text": "Such islands are rare.^[Smith, \"the father of economics,\" wrote in 1776.]", "want": "pass", "form": "ordinary text in a note", "style": "chicago-notes-bib"},
