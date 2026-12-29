@@ -433,3 +433,10 @@ bothReadings('verify passes each row once a comma or a full stop is escaped as i
     assert.deepEqual(rawKeys(after), [], `${fixed}: ${after.out}`);
   }
 });
+
+test('a block holding tens of thousands of tags is read, and not by a call that passes each as an argument', () => {
+  const draft = `Rare (Ghost, 2021).[^1]\n\n[^1]: ${'<span>'.repeat(20_000)}Gary Ghost, *T* (London: Mist, 2021).\n`;
+  assert.ok(findRawCitations(draft, undefined, { style: 'chicago-notes-bib' }).length > 0);
+  const inline = `Rare ${'`a` '.repeat(200_000)}(Ghost, 2021).\n`;
+  assert.ok(findRawCitations(inline, undefined, { style: 'apa' }).length > 0);
+});

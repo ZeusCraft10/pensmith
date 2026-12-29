@@ -190,6 +190,11 @@ function within(rs: () => ReadonlyArray<readonly [number, number]>): (i: number)
   return (i) => inSorted(sorted ??= mergeRanges(rs()), i);
 }
 
+/** Adds `from` to `to`: a spread passes each element as an argument, and tens of thousands overflow the stack. */
+function append<T>(to: T[], from: readonly T[]): void {
+  for (const item of from) to.push(item);
+}
+
 /** The index of the first of `rs`, sorted by start and not overlapping, that ends after `i`; `rs.length` if none does. */
 function firstEndingAfter(rs: ReadonlyArray<readonly [number, number]>, i: number): number {
   let lo = 0;
@@ -2071,10 +2076,10 @@ function readStructure(
       heading: ATX_LINE.test(text), endsAtRule: br.rawBlocks, tildeInterrupts: br.tildeInterrupts, rawFormats: br.rawFormats, inList, fenceEnd, continuesDefinitions,
     };
     const block = scanBlock(md, ls, i, ctx, PANDOC_READING);
-    markup.push(...block.markup);
-    links.push(...block.links);
-    math.push(...block.math);
-    pandocCode.push(...block.code);
+    append(markup, block.markup);
+    append(links, block.links);
+    append(math, block.math);
+    append(pandocCode, block.code);
     let inline = block.code;
     for (const r of OTHER_READINGS) {
       if (inline.length === 0) break;
@@ -2082,7 +2087,7 @@ function readStructure(
       if (!ctx.inList && r.crossLines && !r.listStops) continue;
       inline = intersectRanges(inline, scanBlock(md, ls, i, ctx, r, block.last).code);
     }
-    code.push(...inline);
+    append(code, inline);
     // The setext headings only the reading that follows Pandoc's rules sees:
     // it ends a block at an underline. What the block holds is read as
     // before, a heading with a list marker (`1986. Head`) included: that
@@ -2672,7 +2677,7 @@ export function bracketPairs(md: string, skip: ReadonlyArray<readonly [number, n
   const top: BracketPair[] = [];
   let open: Array<{ start: number; inside: BracketPair[] }> = [];
   const leaveOpen = (): void => {
-    for (const o of open) top.push(...o.inside);
+    for (const o of open) append(top, o.inside);
     open = [];
   };
   for (let i = 0; i < md.length; i += 1) {
