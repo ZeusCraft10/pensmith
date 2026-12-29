@@ -259,12 +259,12 @@ A decision only the user can make is waiting.
 
 The user asked to keep a retracted source (`next --json --ack`). Show them what
 the file in `show` says, then ask the action's `ask` by the `gate` rules (steps
-1 to 3). Only an answer the user types that begins with `keep because` (or `keep
-it because`), followed by their reason, keeps the source; neither option does.
-Never type or suggest a reason, and never write or reword one; you may repeat
-the question's own words about how to keep the source. If what they typed does
-not begin that way, it keeps nothing: run nothing, answer them, and they can ask
-to keep the source again. Otherwise run `pensmith gate answer <ref>` with no
+1 to 3). Only an answer the user types that begins with `keep because` (or
+`keep it because`), followed by their reason, keeps the source; neither option
+does. Never type or suggest a reason, and never write or reword one; you may
+repeat the question's own words about how to keep the source. If what they typed
+does not begin that way, it keeps nothing: run nothing, answer them, and they can
+ask to keep the source again. Otherwise run `pensmith gate answer <ref>` with no
 option. If they dismiss the dialog, run nothing: they have said no, and the
 question is not asked again unless they ask to keep the source again. Nothing
 else settles it, and you never add `--yolo`.
