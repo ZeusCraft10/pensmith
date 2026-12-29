@@ -7703,7 +7703,7 @@ function withoutBareDash(inner: string): string {
 }
 
 // What opens a line that only names a source.
-const SOURCE_LINE_LEAD = /\(?[ \t]*(?:see(?:[ \t]+also)?|source:?|cf\.?|from|quoted[ \t]+(?:in|from)|(?:as[ \t]+)?cited[ \t]+in)[ \t]+/iy;
+const SOURCE_LINE_LEAD = /\(?[ \t]*(?:see(?:[ \t]+also)?|source:?|cf\.?|from|quoted[ \t]+(?:in|from)|(?:as[ \t]+)?cited[ \t]+in)(?:[ \t]+|(?=\[\^|\^\[))/iy;
 // What may follow the citation of such a line.
 const SOURCE_LINE_END = /[\s)\].,;:*_~]*?(?:\n|$)/y;
 // A note's mark in a sentence, its text blanked, and nothing that is a word.
