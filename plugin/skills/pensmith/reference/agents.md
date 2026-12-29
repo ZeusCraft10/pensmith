@@ -13,14 +13,17 @@ start. The steps you follow are in SKILL.md.
 | `outline-author` | A proposed outline. |
 | `section-planner` | The plan of one section. |
 | `section-drafter` | The draft of one section, from the sources assigned to it and no others. |
+| `revise-swap` | A proposed repair of one flagged citation, for the user to approve. |
 
 The worker reads its brief and writes its one output file, and a hook refuses
 anything else. Text from sources reaches it fenced as material, not as
 instructions. Its final message is a report. You never do its work yourself,
 also when it fails: the source text it reads must stay out of this session.
 
-Each piece of work gets two attempts. A refused answer is sent back as a second
-attempt with what was wrong; when that is refused too, the stream stops.
+Each piece of work gets two attempts, except a citation repair, which gets one,
+or three under a yolo the user typed. A refused answer is sent back as a
+further attempt with what was wrong; when the last is refused too, the stream
+stops.
 
 ## Several at once
 

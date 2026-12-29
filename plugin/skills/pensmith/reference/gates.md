@@ -9,7 +9,7 @@ decision is. The user answers it. You never do, and silence is not an answer.
 | `outline` | `outline` | Approve, Revise | The proposed sections, or a table they wrote in OUTLINE.md. Approve writes it. Revise writes nothing. |
 | `research-scope` | `research` | Scope 1, Scope 2, Scope 3 (as many as there are) | Which search scope to search. |
 | `research-candidates` | `research` | Keep recommended, Keep all, Keep none | Which found sources go into the library. Keep recommended is missing when none was recommended. |
-| `revise` | `plan` | Apply, Reject | A citation repair (see revise.md). |
+| `revise` | `plan` | Apply, Reject | A citation repair, asked after the worker proposed it (see revise.md). |
 | `export` | `done` | Export, Not yet | Whether to export the paper. |
 | `gptzero-consent` | `done` | Do not send, Send | Whether the paper's text may be sent to GPTZero. |
 | `ack` | `ack` | Do not keep it, Ask me later | Whether to keep a retracted source. Only a reason the user types keeps it. |

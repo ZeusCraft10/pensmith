@@ -28,6 +28,7 @@ import { TABLE_MD } from './lib/paper-stages.js';
 import { newPaper, researchedPaper, sectionDir, statusOf } from './lib/planned-paper.js';
 import { followUpTable, gateAnswerText, shellSplit, throughTheShell } from './lib/skill.js';
 import { FOLLOW_UP, followUp, NO_ANSWER, playTier1, stepName } from './lib/tier1-sim.js';
+import { flaggedPaper, swapAnswer } from './lib/repair-script.js';
 import { printed } from './lib/worker-answer.js';
 
 const noModel = (): never => {
@@ -132,6 +133,21 @@ test('one refusal is tried again: the drafter is started once more and its answe
   assert.ok(first && 'submit' in first && first.submit.status === 2, 'the first submit was refused');
   assert.ok(second && 'submit' in second && second.submit.status === 0, 'the second was taken');
   assert.equal(first.action.type === 'agent' && second.action.type === 'agent' && first.action.id === second.action.id, true, 'for the same action');
+});
+
+test('a flagged citation is repaired inside Claude Code: the worker proposes, the user approves, and verify is the next step', () => {
+  const root = flaggedPaper();
+  const draft = join(root, '.paper', 'sections', '01-intro', 'DRAFT.md');
+  const played = playTier1(root, {
+    model: () => swapAnswer('b2021'),
+    answer: () => 'Apply',
+    until: () => readFileSync(draft, 'utf8').includes('[@b2021]'),
+  });
+  assert.equal(played.end, 'until');
+  assert.deepEqual(played.steps.map(stepName), ['agent', 'gate']);
+  assert.equal(asAgent(played.steps[0]!.action).role, 'revise-swap');
+  const after = nextAction(claudeCodeClis().source)(root);
+  assert.deepEqual(after.type === 'run' && [after.verb, after.args], ['verify', ['1']], JSON.stringify(after));
 });
 
 test('"Revise" on a table the user wrote ends the turn: the question is not asked again at once, and a new turn asks it again', async () => {

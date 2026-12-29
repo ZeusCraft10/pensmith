@@ -202,9 +202,10 @@ or a section's plan or draft. The worker does it, not you.
 4. Read what `submit` printed. `{"accepted":true,...}` means the answer is in
    the paper: go on, and tell the user how many `gaps` a draft left (with
    `"already":true` it was taken before: go on). `"next":"repair"`
-   means the answer was refused and a second attempt is issued: ask for the
-   next action; the same action comes back, in `action` or in `parallel`, and
-   you start the agent again.
+   means the answer was refused and a second attempt, or under a `--yolo` the
+   user typed a citation repair's third, is issued: ask for the next action;
+   the same action comes back, in `action` or in `parallel`, and you start the
+   agent again.
    `"next":"stop"` means the answer was refused and no attempt remains. That
    `submit` exits 1, and it is not the unexpected error that "Exit codes"
    describes for an exit 1: it printed a line of JSON. Ask for the next action,
@@ -424,9 +425,8 @@ Read the exit status of every pensmith command.
   the quotation or the passage is not repeated, so say that the detail is in
   the `VERIFICATION.md` of that section, at the path in the first line, and let
   the user read it. Ask for the next action: it hands out the
-  repair, or a stop that says where it is done (in this alpha a flagged
-  citation is repaired in a terminal, with `pensmith plan N --revise`, where
-  the user approves the change). What each verdict means for the user:
+  repair (a model proposes the change, and the user approves it), or a stop
+  that says what the user can do. What each verdict means for the user:
   - FABRICATED, MIS-CITED, NOT_FOUND: the work, or the words quoted from it,
     could not be confirmed in the source. The repair is a different source or
     a corrected citation, and it is the user's to approve.
