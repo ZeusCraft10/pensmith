@@ -36,7 +36,7 @@ import { QUESTION_OPTIONS, QuestionSchema } from './actions/types.js';
 import { readdirOrNullSync, removePath } from './atomic-write.js';
 import { deepEqual } from './deep-equal.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from './exit-codes.js';
-import { claudeSessionId, dialogCaptureRunning, insideClaudeCode } from './host.js';
+import { claudeSessionId, dialogCaptureRunning, insideClaudeCode, readSessionRecord } from './host.js';
 import { readJsonRecord, writeJsonRecord } from './json-record.js';
 import { paperDir, paperGatesDir, workFolderFile } from './paths.js';
 import { canAskInTerminal } from './prompts.js';
@@ -389,6 +389,21 @@ export function dialogAnswer(record: GateRecord, answer: string): string[] | nul
   if (record.gate !== 'research-scope' && record.gate !== 'research-candidates') return null;
   const typed = parseAnswer(record, answer);
   return 'error' in typed ? null : typed.options;
+}
+
+/** Whether `record`'s question was handed to the Claude Code session this runs in. */
+export function askedHere(record: GateRecord): record is GateRecord & { issued: IssuedQuestion } {
+  const id = claudeSessionId();
+  return id !== null && record.issued !== undefined && record.issued_to?.session_id === id;
+}
+
+/** The options the user chose for `record`'s question in this session's dialog, as pensmith's hook kept them; null when it kept none. */
+export function chosenInDialog(record: GateRecord): string[] | null {
+  const id = claudeSessionId();
+  if (id === null || !askedHere(record)) return null;
+  // The later of two answers to one question is the one that stands.
+  const kept = readSessionRecord(id)?.answers.filter((a) => a.ref === record.ref).at(-1);
+  return kept === undefined || kept.question_sha256 !== questionSha256(record.issued) ? null : dialogAnswer(record, kept.answer);
 }
 
 /**

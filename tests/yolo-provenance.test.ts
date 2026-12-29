@@ -30,6 +30,7 @@ import { sessionWithHooks, type HooksSession } from './lib/hooks-session.js';
 import { proposalFor } from './lib/outline-script.js';
 import { researchedPaper } from './lib/planned-paper.js';
 import { plainPaper } from './lib/quote-paper.js';
+import { retractedSection } from './lib/retracted-section.js';
 import { answer as writeAnswer } from './lib/worker-answer.js';
 import { fixtureBibHashes, writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
 
@@ -123,6 +124,12 @@ test('a later /pensmith without the flag clears it; another command, another sou
   assert.equal(recordOf(s)?.['yolo'], true);
   capture(hookPayload('userpromptexpansion-slash-no-args.json', { project: root, sessionId: s.session }), { session: s });
   assert.equal(recordOf(s)?.['yolo'], false);
+  // A version that leaves the words out when there are none says no flag.
+  for (const command_args of [undefined, null]) {
+    typed(root, s, '--yolo');
+    typed(root, s, '', { command_args });
+    assert.equal(recordOf(s)?.['yolo'], false, `command_args ${command_args}`);
+  }
 });
 
 test('a session that starts again clears it, and a compaction keeps it', () => {
@@ -370,6 +377,11 @@ test('what the user answered in the dialog is applied, not --yolo: a "Not yet" g
   assert.ok(action.type === 'gate', JSON.stringify(action));
   chooseInDialog(action.ask, 'Not yet', { project: root, session: t.hooks });
   t.typed(root, '--yolo');
+  // The export step run in place of `gate answer` does not pass over it either.
+  const passedOver = runCli(['done', '--format', 'md', '--no-score'], root, t.hooks.env);
+  assert.equal(passedOver.status, 2, `${passedOver.stdout}${passedOver.stderr}`);
+  assert.ok(passedOver.stderr.includes(`pensmith gate answer ${ref}`), passedOver.stderr);
+  assert.ok(!exported(root));
   const r = runCli(['gate', 'answer', ref], root, t.hooks.env);
   assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
   assert.match(r.stdout, /export cancelled by user/);
@@ -427,6 +439,17 @@ test('--yolo gives no consent for GPTZero and keeps no retracted source: both st
   const answered = runCli(['gate', 'answer', refOf(root, 'gptzero-consent')], root, env);
   assert.equal(answered.status, 2, `${answered.stdout}${answered.stderr}`);
   assert.deepEqual(approvals(root), []);
+
+  const retracted = retractedSection();
+  t.typed(retracted.root, '--yolo');
+  const { action } = t.next(retracted.root, ['--ack', '1', 'wakefield1998']);
+  assert.ok(action.type === 'ack', JSON.stringify(action));
+  for (const args of [['gate', 'answer', action.ref], ['ack', '1', 'wakefield1998', '--reason', 'my own', '--yolo']]) {
+    const refused = runCli(args, retracted.root, t.hooks.env);
+    assert.equal(refused.status, 2, `${args.join(' ')}: ${refused.stdout}${refused.stderr}`);
+  }
+  assert.ok(!existsSync(retracted.ackFile), 'nothing is acknowledged');
+  assert.deepEqual(approvals(retracted.root), []);
 });
 
 test('in Claude Code the --yolo cost check does not run, and --estimate says pensmith sends no tokens', async () => {

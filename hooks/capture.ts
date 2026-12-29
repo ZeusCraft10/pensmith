@@ -208,8 +208,9 @@ async function afterTheDialog(input: Input, sessionId: string, toolUseId: string
 async function onExpansion(input: Input): Promise<void> {
   const { session_id: sessionId, command_args: args } = input;
   if (input.expansion_type !== 'slash_command' || input.command_source !== 'plugin' || input.command_name !== PENSMITH_COMMAND) return;
-  if (callerOf(input) !== 'main' || !isSessionId(sessionId) || typeof args !== 'string') return;
-  const yolo = leadingYolo(args);
+  if (callerOf(input) !== 'main' || !isSessionId(sessionId)) return;
+  // An event that carries no words after the command carries no flag.
+  const yolo = typeof args === 'string' && leadingYolo(args);
   try {
     await mergeSessionRecord(sessionId, (r) => ({ ...r, yolo }));
   } catch (err) {

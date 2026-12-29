@@ -44,9 +44,9 @@ import { defineCommand } from 'citty';
 import { THEIR_ANSWER } from '../lib/actions/types.js';
 import { capturedByOf } from '../lib/approvals.js';
 import { deepEqual } from '../lib/deep-equal.js';
-import { answerGate, askedUnasked, DIALOG_ANSWER_CHARS, dialogAnswer, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, questionSha256, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
+import { answerGate, askedHere, askedUnasked, chosenInDialog, DIALOG_ANSWER_CHARS, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
-import { claudeSessionId, insideClaudeCode, readSessionRecord, yoloEstablished } from '../lib/host.js';
+import { insideClaudeCode, yoloEstablished } from '../lib/host.js';
 import { canAskInTerminal } from '../lib/prompts.js';
 import { ONE_STEP, takesOneStep } from '../lib/actions/one-step.js';
 import { dispatchVerb } from '../pensmith.js';
@@ -76,14 +76,11 @@ type Taken = { capturedBy: CapturedBy; options: string[] } | { refused: string }
  * names one too, has to say the same.
  */
 function fromTheDialog(record: GateRecord, typed: string): Taken {
-  const id = claudeSessionId();
   const ending = record.gate === 'ack' ? NOT_ASKED_AGAIN : STILL_WAITING;
-  if (id === null || record.issued === undefined || record.issued_to?.session_id !== id) {
+  if (!askedHere(record)) {
     return { refused: `this question has not been handed to this session: run \`next --json\`, and ask the user the question it prints. ${ending}` };
   }
-  // The later of two answers to one question is the one that stands.
-  const kept = readSessionRecord(id)?.answers.filter((a) => a.ref === record.ref).at(-1);
-  const options = kept === undefined || kept.question_sha256 !== questionSha256(record.issued) ? null : dialogAnswer(record, kept.answer);
+  const options = chosenInDialog(record);
   if (options === null && record.gate === 'ack') {
     return {
       refused:

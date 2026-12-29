@@ -49,8 +49,9 @@ import {
 } from '../lib/exporter.js';
 import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, projectRoot } from '../lib/paths.js';
 import { recordIssuedGate } from '../lib/actions/trace.js';
+import { gateWords } from '../lib/actions/types.js';
 import { takesOneStep } from '../lib/actions/one-step.js';
-import { canAskForApproval, closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
+import { canAskForApproval, chosenInDialog, closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
 import { consentBinding, exportBinding } from '../lib/gate-binding.js';
 import { isOfflineMode } from '../lib/network-mode.js';
 import { currentCompileSha256, readCompileManifest } from '../lib/compile-manifest.js';
@@ -1170,6 +1171,13 @@ export const doneCommand = defineCommand({
     if (keptBefore?.answer !== undefined && !yoloSkips(keptBefore) && keptBefore.answer.options[0] !== 'export') {
       const about = keptAbout(keptBefore, currentCompileSha256(paperRoot));
       if (about.about === 'this') return cancel(about.audit.humanized ? stagedPath : null);
+    }
+    // What the user chose for this very export in the dialog, not taken in yet, says more than the flag.
+    if (yolo && keptBefore !== null && keptBefore.answer === undefined && insideClaudeCode() && chosenInDialog(keptBefore) !== null
+      && keptAbout(keptBefore, currentCompileSha256(paperRoot)).about === 'this') {
+      process.stderr.write(`pensmith done: the user has answered the export question in the dialog, and that answer counts over --yolo. Nothing was exported. Run \`pensmith ${gateWords(keptBefore.ref)}\`, which takes it in.\n`);
+      process.exitCode = EXIT_REFUSED;
+      return { ok: false };
     }
 
     // The export is made once here, before the audit and the question, and
