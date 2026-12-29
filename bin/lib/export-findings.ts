@@ -37,10 +37,11 @@ export function findingWords(found: { unsupported: number; uncited: number; web:
   ];
 }
 
+// The comma after "pensmith" matters: no string of an action may read as a command (`pensmith ...`).
 const NOT_JUDGED_REASONS = {
   'no-model-here': 'no model is asked inside Claude Code',
-  changed: 'the section, its sources or pensmith changed after verify',
-  several: 'no model answered, or the section, its sources or pensmith changed after verify',
+  changed: 'pensmith, the section or its sources changed after verify',
+  several: 'no model answered, or pensmith, the section or its sources changed after verify',
 } as const;
 
 /** The claims nobody judged. `why` undefined says no reason: the record kept none. */

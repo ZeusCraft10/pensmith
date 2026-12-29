@@ -128,7 +128,7 @@ test('export confirmation: at a terminal the not-judged line names a change afte
   assert.match(r.stderr, /Export the paper\?/, 'the question was asked');
   assert.match(
     r.stdout,
-    /1 claim was not checked against its source \(the section, its sources or pensmith changed after verify\), so they are not shown to be supported/,
+    /1 claim was not checked against its source \(pensmith, the section or its sources changed after verify\), so they are not shown to be supported/,
   );
 });
 
