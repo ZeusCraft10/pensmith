@@ -88,7 +88,7 @@ node scripts/tier1-e2e.mjs --case loop|journey|wave|approve-for-me|write-outside
 node scripts/tier1-e2e.mjs --check <folder>
 ```
 
-The script's header says what each case passes on. A run is saved whole (the stream, the logs, the test paper's `.paper/`, the report) with the values of the environment's secrets cut out, and `--check` reads it again with no model call. Exit 0 is a pass, 1 a failure, 2 not started, 3 inconclusive (a registry did not answer, or one refused draft). `.github/workflows/nightly-tier1.yml` runs five of the cases once a night, when the repository has the `CLAUDE_CODE_OAUTH_TOKEN` secret; `wave` is run by hand.
+The script's header says what each case passes on. A run is saved whole (the stream, the logs, the test paper's `.paper/`, the report) with the values of the environment's secrets cut out, and `--check` reads it again with no model call. `--out` takes a new or an empty folder. Exit 0 is a pass, 1 a failure, 2 not started, 3 inconclusive (a registry did not answer, or one refused draft). `.github/workflows/nightly-tier1.yml` runs five of the cases once a night, when the repository has the `CLAUDE_CODE_OAUTH_TOKEN` secret; `wave` is run by hand.
 
 ## Quick check
 

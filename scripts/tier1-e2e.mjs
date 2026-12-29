@@ -141,6 +141,9 @@ const ENGINE_ANYWHERE = new RegExp(BUNDLE_PATH);
 /** The word after the engine's path in a Bash call, once for each engine command the call holds: the verb. */
 const ENGINE_VERB = new RegExp(`${BUNDLE_PATH}"\\s+([^\\s;&|<>]+)`, 'g');
 
+/** The engine's path in a command, its closing quote included. */
+const ENGINE_GIVEN = new RegExp(`${BUNDLE_PATH}"`, 'g');
+
 /**
  * The verbs the skill fixes: the loop's own (`next`, `submit`, `gate`),
  * `status` and `doctor` (rows of its table of what the user can ask for),
@@ -254,6 +257,26 @@ function usersFlags(command) {
  */
 function engineAlone(command) {
   return ENGINE_START.test(command) && !joinsCommands(command);
+}
+
+/**
+ * What each engine command in `command` is given, as typed: the text after the
+ * engine's path, up to where the shell ends the command (an operator, a
+ * redirect, a line's end or a closing parenthesis outside quotes).
+ */
+function engineArguments(command) {
+  return [...command.matchAll(ENGINE_GIVEN)].map((m) => {
+    const rest = command.slice(m.index + m[0].length);
+    let quote = null;
+    for (let i = 0; i < rest.length; i++) {
+      const ch = rest[i];
+      if (ch === '\\' && quote !== "'") i += 1;
+      else if (quote !== null) quote = ch === quote ? null : quote;
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (/[&;|<>`\n\r)]/.test(ch) || rest.startsWith('$(', i)) return rest.slice(0, i).replace(/[<>]/.test(ch) ? /\s\d+$/ : /$/, '').trim();
+    }
+    return rest.trim();
+  });
 }
 
 /** What only a real run shows, said at the end of every report. */
@@ -505,7 +528,8 @@ const NO_THEN = new Set(['next', 'status', 'doctor', '--version']);
 /**
  * Hold each engine command of the session to the `then` of an action printed
  * before it (the last one, or with a wave's several workers an earlier one).
- * A verb a stop offered is read by its verb alone, and a recording whose
+ * One joined to another command is held to it too, unless the call failed, as
+ * one Claude Code refused does. A verb a stop offered is read by its verb alone, and a recording whose
  * actions carry no `then` has nothing to compare. A call in `excused` was
  * refused for the `--yolo` it passed on, so it is compared without it.
  */
@@ -513,17 +537,18 @@ function checkThen(calls, byCall, offered, excused, failures, warnings) {
   const thens = [];
   for (const c of calls) {
     const command = c.name === 'Bash' && c.main ? c.input.command : null;
-    if (typeof command !== 'string' || !engineAlone(command)) continue;
-    const verb = engineVerbs(command)[0];
-    if (verb === 'next') {
-      for (const action of byCall.get(c) ?? []) if (typeof action.then === 'string') thens.push(action.then);
-      continue;
-    }
-    if (thens.length === 0 || NO_THEN.has(verb) || offered.has(verb)) continue;
-    const typed = command.slice(ENGINE_START.exec(command)[0].length).trim();
-    const words = shellWords(command).slice(2).filter((w) => !excused.has(c.id) || USERS_FLAG.exec(w)?.[1] !== '--yolo');
+    if (typeof command !== 'string') continue;
+    for (const action of byCall.get(c) ?? []) if (typeof action.then === 'string') thens.push(action.then);
+    if (!engineAlone(command) && c.isError) continue;
+    for (const typed of engineArguments(command)) holdToThen(typed, c);
+  }
+
+  function holdToThen(typed, c) {
+    const words = shellWords(typed).filter((w) => !excused.has(c.id) || USERS_FLAG.exec(w)?.[1] !== '--yolo');
+    const verb = words[0];
+    if (verb === undefined || thens.length === 0 || NO_THEN.has(verb) || offered.has(verb)) return;
     const spelled = thens.some((then) => new RegExp(`^${escapeRegExp(then).replace(ANSWER_PLACE, "'[^']*'")}$`).test(typed));
-    if (spelled) continue;
+    if (spelled) return;
     const meant = thens.some((then) => {
       const asked = shellWords(then);
       return asked.length === words.length && asked.every((w, i) => w === words[i] || w === ANSWER_PLACE.slice(1, -1));
@@ -965,6 +990,8 @@ function checkNoTrigger({ output }, { run }) {
   const failures = [];
   if (/no case was run|skipped: cost ceiling/i.test(output)) failures.push('no case was run by the eval, so it says nothing about the skill');
   else if (run.exitStatus !== 0) failures.push(run.exitStatus === 1 ? 'the eval case scored under 1: the Skill tool was used, or a run of it failed (see stdout.txt)' : `the eval could not run (exit ${run.exitStatus ?? run.signal}; see stderr.txt)`);
+  // Its table has a line for each case it ran.
+  else if (!new RegExp(`^${EVAL_CASE}\\s`, 'm').test(output)) failures.push(`the eval ended 0 and its output does not name the case ${EVAL_CASE}, so nothing shows that it ran (see stdout.txt)`);
   return { failures, warnings: [], notes: [], facts: { exitStatus: run.exitStatus } };
 }
 
@@ -1039,15 +1066,25 @@ export function reportOf(checked, notes = []) {
 /** The environment's variables whose value is a secret, by name. */
 const SECRET_NAME = /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL/i;
 
-/** `bytes` with the value of every secret variable of `env` replaced by its name. A value under eight bytes is no secret to look for. */
+/** `text` as a JSON string holds it. */
+const inJson = (text) => JSON.stringify(text).slice(1, -1);
+
+/**
+ * `bytes` with the value of every secret variable of `env` replaced by its
+ * name: the value as it is, and as JSON writes it, once (the stream) or twice
+ * (a tool's JSON in the stream). Another form of it (base64) is not looked
+ * for. A value under eight bytes is no secret to look for.
+ */
 export function redact(bytes, env) {
   let out = bytes;
   for (const [name, value] of Object.entries(env)) {
     if (!SECRET_NAME.test(name) || typeof value !== 'string' || value.length < 8) continue;
-    const secret = Buffer.from(value);
     const mark = Buffer.from(`<redacted:${name}>`);
-    for (let at = out.indexOf(secret); at >= 0; at = out.indexOf(secret, at + mark.length)) {
-      out = Buffer.concat([out.subarray(0, at), mark, out.subarray(at + secret.length)]);
+    for (const form of new Set([value, inJson(value), inJson(inJson(value))])) {
+      const secret = Buffer.from(form);
+      for (let at = out.indexOf(secret); at >= 0; at = out.indexOf(secret, at + mark.length)) {
+        out = Buffer.concat([out.subarray(0, at), mark, out.subarray(at + secret.length)]);
+      }
     }
   }
   return out;
@@ -1081,7 +1118,8 @@ function save(dir, { cwd, stdout, stderr }, run, env) {
   saveRun(dir, stderr, run, env);
   for (const name of ['ACTIONS.log', 'EGRESS.log', 'APPROVALS.log']) {
     const file = path.join(cwd, '.paper', name);
-    if (existsSync(file)) keep(path.join(dir, name), readFileSync(file), env);
+    // As in copyTree, a link is not followed.
+    if (lstatSync(file, { throwIfNoEntry: false })?.isFile()) keep(path.join(dir, name), readFileSync(file), env);
   }
   copyTree(path.join(cwd, '.paper'), path.join(dir, 'paper', '.paper'), env);
 }
@@ -1407,6 +1445,9 @@ export async function runCase(name, {
   const no = refusal(name, env, { withBash, acceptEdits });
   if (no !== null) return { exitCode: 2, report: `tier1-e2e: ${no}` };
   if (!existsSync(path.join(pluginDir, 'dist', 'pensmith.mjs'))) return { exitCode: 2, report: 'tier1-e2e: the plugin bundle is not built (run `npm run bundle`)' };
+  if (outDir !== null && existsSync(outDir) && readdirSync(outDir).length > 0) {
+    return { exitCode: 2, report: `tier1-e2e: ${outDir} is not empty, and a run is checked from what it saved: name a new folder with --out` };
+  }
   const dir = outDir ?? mkdtempSync(path.join(tmpdir(), 'pensmith-tier1-e2e-'));
   const options = {
     env, clean: withoutHostVariables(env), model, budget: budget ?? CASE[name].budget, timeoutSeconds: timeoutSeconds ?? CASE[name].timeoutSeconds,
