@@ -28,7 +28,7 @@ import { createHash } from 'node:crypto';
 import { parseArgs } from 'citty';
 import type { RouterDecision } from '../lib/router.js';
 import { readdirGuardedSync, readFileGuardedSync } from '../lib/atomic-write.js';
-import { dispatchVerb, nextStepLine, REAL_VERB_LOADERS } from '../pensmith.js';
+import { dispatchVerb, nextStepLine, verbArgsDef } from '../pensmith.js';
 import { renderLearningEndState, resolveNext } from './goal.js';
 import { canonicalVerb, type Ux02Verb } from '../lib/verbs.js';
 import { actionWords, issueResolved, stepOfResolved, type EngineStep, type Resolved, type TargetedRequest } from '../lib/actions/resolve.js';
@@ -126,14 +126,11 @@ function actionKey(action: Resolved['action'], resolved: Resolved): string {
 /**
  * The arguments of a step's words as its verb is dispatched with them: read as
  * citty reads them on a command line, by the verb's own declaration, as a dry
- * run reads them (bin/pensmith.ts). So `--no-counter` is `counter: false`, as
- * `outline` looks for it.
+ * run reads them. So `--no-counter` is `counter: false`, as `outline` looks
+ * for it.
  */
 export async function stepArguments(verb: Ux02Verb, words: readonly string[]): Promise<Record<string, unknown>> {
-  const load = REAL_VERB_LOADERS[verb];
-  const declared = load === undefined ? undefined : (await load()).args;
-  const def = (typeof declared === 'function' ? await declared() : await declared) ?? {};
-  return parseArgs([...words], def) as Record<string, unknown>;
+  return parseArgs([...words], await verbArgsDef(verb)) as Record<string, unknown>;
 }
 
 /** Run the verb of `step` with the flags typed: the exit status it left, and what it returned. */

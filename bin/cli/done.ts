@@ -76,14 +76,14 @@ import { NO_PANDOC_WARNING } from '../lib/verify/pandoc-reading.js';
 import { canonicalJson, readVerificationRecord, sha256 } from '../lib/verify/verification-record.js';
 import { readExportRecord, writeExportRecord } from '../lib/export-record.js';
 import { printableLine, quotations } from '../lib/verify/verdict-rows.js';
-import { cut, QUESTION_CAPS } from '../lib/actions/show.js';
+import { field, QUESTION_CAPS } from '../lib/actions/show.js';
 import { gapsOnRecord, relativeToPaper } from '../lib/actions/roles.js';
 import { isEngineSlug } from '../lib/actions/attention.js';
 import { NOT_JUDGED } from '../lib/host.js';
 import { sectionGaps } from '../lib/paths.js';
 import {
-  findingWords, gapWords, uncitedWords, unjudgedWords, unsearchedWords, unsupportedWords, webWords,
-  type NotJudgedWhy, type SectionGaps,
+  findingLines, findingWords, gapWords, uncitedWords, unjudgedWords, unsearchedWords, unsupportedWords, webWords,
+  type FindingEntries, type NotJudgedWhy, type SectionGaps,
 } from '../lib/export-findings.js';
 
 // ---------------------------------------------------------------------------
@@ -124,7 +124,7 @@ export interface GateIssues {
 }
 
 /** Whether `issues` holds any of the advisory checks' own findings, which the warnings are not. */
-function hasAdvisoryIssues(issues: Pick<GateIssues, 'unsupported' | 'claimsUnjudged' | 'orphanClaims' | 'plagiarismHits' | 'plagiarismUnchecked' | 'plagiarismQuotationsOnly'>): boolean {
+function hasAdvisoryIssues(issues: Omit<GateIssues, 'hasIssues'>): boolean {
   return issues.unsupported.length > 0 || issues.claimsUnjudged > 0 || issues.orphanClaims.length > 0 ||
     issues.plagiarismHits.length > 0 || issues.plagiarismUnchecked > 0 || issues.plagiarismQuotationsOnly;
 }
@@ -221,14 +221,20 @@ export interface DoneGateResult {
 /** How many entries of each list the terminal prints before its prompt. */
 const LISTED_AT_TERMINAL = 3;
 
-/** A text of the paper or the web on one line of the terminal. */
-const terminalLine = (text: string): string => cut(printableLine(text), QUESTION_CAPS.shownField);
+/** The entries behind the counts of `issues`, as findingLines lists them. */
+function findingEntries(issues: GateIssues): FindingEntries {
+  return {
+    unsupported: issues.unsupported.map((r) => ({ citekey: r.citekey, sentence: r.claimSentence })),
+    uncited: issues.uncited,
+    web: issues.plagiarismHits.map((r) => ({ phrase: r.phrase, pages: r.matches })),
+  };
+}
 
-/** One kind of finding at the terminal: its count in words, then the first few and how many more. */
-function writeFindings<T>(words: string, entries: readonly T[], render: (entry: T) => string): void {
+/** One kind of finding at the terminal: its count in words, the lines listed, and how many of its `entries` are not. */
+function writeFindings(words: string, lines: readonly string[], entries: number): void {
   process.stdout.write(`  - ${words}:\n`);
-  for (const e of entries.slice(0, LISTED_AT_TERMINAL)) process.stdout.write(`      ${render(e)}\n`);
-  if (entries.length > LISTED_AT_TERMINAL) process.stdout.write(`      (and ${entries.length - LISTED_AT_TERMINAL} more)\n`);
+  for (const line of lines) process.stdout.write(`      ${line}\n`);
+  if (entries > lines.length) process.stdout.write(`      (and ${entries - lines.length} more)\n`);
 }
 
 /**
@@ -248,19 +254,19 @@ function writeGateSummary(issues: GateIssues): void {
   }
   if (!hasAdvisoryIssues(issues)) return;
   process.stdout.write('pensmith done: to review before you export:\n');
+  const entries = findingEntries(issues);
+  const lines = findingLines(entries, { entries: LISTED_AT_TERMINAL, pages: 1 }, field);
   if (issues.unsupported.length > 0) {
-    writeFindings(unsupportedWords(issues.unsupported.length), issues.unsupported, (r) => `[${terminalLine(r.citekey)}] ${terminalLine(r.claimSentence)}`);
+    writeFindings(unsupportedWords(issues.unsupported.length), lines.unsupported, entries.unsupported.length);
   }
   if (issues.claimsUnjudged > 0) {
     process.stdout.write(`  - ${unjudgedWords(issues.claimsUnjudged, issues.claimsUnjudgedWhy)}, so they are not shown to be supported\n`);
   }
   if (issues.orphanClaimCount > 0) {
-    writeFindings(uncitedWords(issues.orphanClaimCount), issues.uncited, (s) =>
-      `${s.section === undefined ? '' : `In "${terminalLine(s.section)}": `}${terminalLine(s.sentence)}`);
+    writeFindings(uncitedWords(issues.orphanClaimCount), lines.uncited, entries.uncited.length);
   }
   if (issues.plagiarismHits.length > 0) {
-    writeFindings(webWords(issues.plagiarismHits.length), issues.plagiarismHits, (r) =>
-      `${terminalLine(r.phrase)} (${terminalLine(r.matches[0] ?? '')}${r.matches.length > 1 ? ` and ${r.matches.length - 1} more` : ''})`);
+    writeFindings(webWords(issues.plagiarismHits.length), lines.web, entries.web.length);
   }
   if (issues.plagiarismUnchecked > 0) {
     process.stdout.write(`  - ${unsearchedWords(issues.plagiarismUnchecked)}, so the plagiarism check does not show the paper is clean\n`);
@@ -777,20 +783,21 @@ const KEPT_PAGES = 3;
  * each cut to the length it shows. A kind with nothing has no key.
  */
 function exportFound(issues: GateIssues): Record<string, unknown> {
+  const { unsupported, uncited, web } = findingEntries(issues);
   const kept = <T, U>(entries: readonly T[], render: (entry: T) => U): U[] => entries.slice(0, QUESTION_CAPS.shownEntries).map(render);
   return {
-    ...(issues.unsupported.length > 0
-      ? { unsupported_claims: kept(issues.unsupported, (r) => ({ citekey: terminalLine(r.citekey), sentence: terminalLine(r.claimSentence) })) }
+    ...(unsupported.length > 0
+      ? { unsupported_claims: kept(unsupported, (c) => ({ citekey: field(c.citekey), sentence: field(c.sentence) })) }
       : {}),
-    ...(issues.uncited.length > 0
-      ? { uncited_sentences: kept(issues.uncited, (s) => ({ ...(s.section === undefined ? {} : { section: terminalLine(s.section) }), sentence: terminalLine(s.sentence) })) }
+    ...(uncited.length > 0
+      ? { uncited_sentences: kept(uncited, (s) => ({ ...(s.section === undefined ? {} : { section: field(s.section) }), sentence: field(s.sentence) })) }
       : {}),
-    ...(issues.plagiarismHits.length > 0
+    ...(web.length > 0
       ? {
-        web_pages: kept(issues.plagiarismHits, (r) => ({
-          phrase: terminalLine(r.phrase),
-          pages: r.matches.slice(0, KEPT_PAGES).map(terminalLine),
-          more: Math.max(0, r.matches.length - KEPT_PAGES),
+        web_pages: kept(web, (w) => ({
+          phrase: field(w.phrase),
+          pages: w.pages.slice(0, KEPT_PAGES).map(field),
+          more: Math.max(0, w.pages.length - KEPT_PAGES),
         })),
       }
       : {}),

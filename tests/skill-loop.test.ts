@@ -42,7 +42,7 @@ test('SKILL.md has a row for each type of action, runs the words of its `then` a
   assert.deepEqual(Object.keys(actionTable()).sort(), [...types].sort(), 'a row for each type of action the stream hands out, and for no other');
   const loop = section(body, 'The loop').replace(/\s+/g, ' ');
   assert.match(loop, /run `pensmith` with the words of the action's `then`, copied exactly: no quotes (a)?round them, nothing added/, 'the words are copied, not composed');
-  assert.match(loop, /A `--yolo` the user typed after `\/pensmith` is known to pensmith already and is never passed on: add it to no command, the first `next --json` among them\./, 'the typed flag is not typed again');
+  assert.match(loop, /A `--yolo` the user typed after `\/pensmith` is known to pensmith already: add it to no command, not even the first `next --json`\./, 'the typed flag is not typed again');
   // No command in the skill carries the option the user chose: where one is needed, the action's `then` keeps its place.
   assert.deepEqual(skillCommands().filter((c) => /^gate answer \S+ \S/.test(c)), []);
   assert.doesNotMatch(body, /<label>|Keep recommended/);

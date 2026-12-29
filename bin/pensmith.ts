@@ -169,7 +169,7 @@ async function argsDefOf(cmd: AnyCommandDef): Promise<ArgsDef> {
 }
 
 /** The arguments `verb` declares, as citty parses them. */
-async function verbArgsDef(verb: Ux02Verb): Promise<ArgsDef> {
+export async function verbArgsDef(verb: Ux02Verb): Promise<ArgsDef> {
   return argsDefOf(await loadVerbCommand(verb));
 }
 

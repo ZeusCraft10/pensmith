@@ -19,6 +19,42 @@ export interface SectionGaps {
   file: string;
 }
 
+/**
+ * The entries behind three of the counts, as they are listed: the text shown
+ * before the question and the terminal's list build their lines from these. A
+ * record kept by an earlier build has keys and phrases only, so it has no
+ * sentence and no page.
+ */
+export interface FindingEntries {
+  unsupported: ReadonlyArray<{ citekey: unknown; sentence?: string }>;
+  uncited: ReadonlyArray<{ section?: string | undefined; sentence: string }>;
+  /** `more` is how many pages a phrase was found on beyond those in `pages`. */
+  web: ReadonlyArray<{ phrase: unknown; pages: readonly string[]; more?: number }>;
+}
+
+/**
+ * The first `take.entries` entries of each kind, one line each, every text of
+ * the paper or the web passed through `clean`. A phrase is followed by its
+ * first `take.pages` pages (all it has when not said), after `take.pagesLead`.
+ */
+export function findingLines(
+  found: FindingEntries,
+  take: { entries: number; pages?: number; pagesLead?: string },
+  clean: (text: unknown) => string,
+): Record<keyof FindingEntries, string[]> {
+  const first = <T>(entries: readonly T[]): T[] => entries.slice(0, take.entries);
+  return {
+    unsupported: first(found.unsupported).map((c) => `[${clean(c.citekey)}]${c.sentence === undefined ? '' : ` ${clean(c.sentence)}`}`),
+    uncited: first(found.uncited).map((s) => `${s.section === undefined ? '' : `In "${clean(s.section)}": `}${clean(s.sentence)}`),
+    web: first(found.web).map((w) => {
+      const listed = w.pages.slice(0, take.pages);
+      const pages = listed.map(clean).join(', ');
+      const more = (w.more ?? 0) + w.pages.length - listed.length;
+      return `${clean(w.phrase)}${pages === '' ? '' : ` (${take.pagesLead ?? ''}${pages}${more > 0 ? ` and ${more} more` : ''})`}`;
+    }),
+  };
+}
+
 const counted = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 export const unsupportedWords = (n: number): string =>
