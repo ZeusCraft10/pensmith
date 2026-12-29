@@ -4217,14 +4217,33 @@ const ITEM_OPENING = String.raw`(?!(?:and|or)(?!\p{L}))[\p{L}\p{N}"“‘$*_[]`;
 // What an enumeration's item opens with, after its number.
 const ITEM_FOLLOWS = new RegExp(String.raw`^[ \t\r\n]+${ITEM_OPENING}`, 'u');
 // What joins an enumeration's item to the one before it.
-const ITEM_JOINED = /(?:[,;:]|(?<!\p{L})(?:and|or|then|versus|vs\.)(?:[ \t\r\n]+(?:whether|that|to|then|finally|second(?:ly)?|third(?:ly)?|lastly|how|why|also))?)[ \t\r\n]*$/u;
+const ITEM_JOINED = /(?:[,;:]|(?<!\p{L})(?:and|or|then|versus|vs\.)(?:\s+(?:whether|that|to|then|finally|second(?:ly)?|third(?:ly)?|lastly|how|why|also))?)\s*$/u;
 const SENTENCE_BETWEEN = /[.!?]["”’)\]]*\s+(?=[\p{Lu}(])/u;
 // What ends a sentence right before a number. A numeric style puts a citation
 // before the full stop, so a number there is no citation of that sentence.
-const AFTER_SENTENCE = /[.!?]["”’)\]]*[*_]{0,3}[ \t\r\n]+$/u;
+// The space may be a no-break one, which Pandoc prints after an abbreviation.
+const AFTER_SENTENCE = /[.!?]["”’)\]]*[*_]{0,3}\s+$/u;
 // What a first item opens after: a paragraph's, a line's or a sentence's
 // start, with a list's, a quotation's or a heading's marks, or a colon.
-const OPENS_A_RUN = new RegExp(String.raw`(?:^|\n[ \t>#]*(?:(?:${BULLET_OR_NUMBER})[ \t]+)?|[.!?:]["”’)\]]*[ \t\r\n]+)[*_]{0,3}$`, 'u');
+const OPENS_A_RUN = new RegExp(String.raw`(?:^|\n[ \t>#]*(?:(?:${BULLET_OR_NUMBER})[ \t]+)?|[.!?:]["”’)\]]*\s+)[*_]{0,3}$`, 'u');
+// Abbreviations that stand before a number in parentheses, beside those no
+// sentence ends at (isAbbreviation), dotted ones such as `U.S.` among them.
+const BEFORE_A_NUMBER = /(?<!\p{L})(?:eqs|eqns?|refs?|(?:\p{L}\.)+\p{L})$/iu;
+
+/**
+ * Whether `before`, the text up to a number, ends a sentence there, where
+ * `shape` matches its end. The full stop of an abbreviation ends none: the
+ * number after `et al.` or `Eq.` is a citation or an equation's, and taking it
+ * for an item would let every number after it pass.
+ */
+function endsSentenceBefore(before: string, shape: RegExp): boolean {
+  const m = shape.exec(before);
+  if (m === null) return false;
+  if (m[0][0] !== '.') return true;
+  const words = before.slice(0, m.index).replace(/[*_~]+/g, '');
+  return !isAbbreviation(words) && !BEFORE_A_NUMBER.test(words);
+}
+
 // A short item that the next number stands straight after (`(1) speed (2)
 // range`): a few words with no stop or mark among them, which do not open a
 // clause (`Rates fell (1) as costs rose (2)`, two citations).
@@ -4267,14 +4286,19 @@ function enumerators(paragraph: string): ReadonlySet<number> {
     const item = marker || ITEM_FOLLOWS.test(paragraph.slice(after, after + 20));
     const next = run.length > 0 && n === last + 1;
     const before = next ? paragraph.slice(Math.max(0, m.index - 20), m.index) : '';
+    // An equation's own `(1)` opens no enumeration.
+    if (!next && !marker && NAMES_AN_EQUATION.test(paragraph.slice(Math.max(0, m.index - ITEM_REACH), m.index).replace(/[*_~]+/g, '').trimEnd())) {
+      close();
+      continue;
+    }
     const joined = next && (
       (ITEM_JOINED.test(before) && !SENTENCE_BETWEEN.test(paragraph.slice(end, m.index)))
       // A sentence that is an item, or a short item before this one. Each
       // needs its own item after it: a number with none is a citation.
-      || (item && ((opens && AFTER_SENTENCE.test(before)) || (m.index - end <= ITEM_REACH && SHORT_ITEM.test(paragraph.slice(end, m.index))))));
+      || (item && ((opens && endsSentenceBefore(before, AFTER_SENTENCE)) || (m.index - end <= ITEM_REACH && SHORT_ITEM.test(paragraph.slice(end, m.index))))));
     if (!joined) close();
     if (item && (joined || n === 1 || marker)) {
-      if (!joined) opens = marker || OPENS_A_RUN.test(paragraph.slice(Math.max(0, m.index - ITEM_REACH), m.index));
+      if (!joined) opens = marker || endsSentenceBefore(paragraph.slice(Math.max(0, m.index - ITEM_REACH), m.index), OPENS_A_RUN);
       run.push(m.index);
       last = n;
       end = after;
