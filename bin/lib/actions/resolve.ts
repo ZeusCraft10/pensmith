@@ -805,6 +805,11 @@ export function actionWords(action: NextAction): string {
   }
 }
 
+/** What a terminal says of a step that is not the router's: the stream's words, and for work that failed how to ask again. */
+export function wordsWithRetry(action: NextAction): string {
+  return action.type === 'stop' && action.reason === 'failed' ? `${actionWords(action)} Run \`pensmith next --retry\` to try again.` : actionWords(action);
+}
+
 /**
  * The next step in a few words, as `status` names it inside Claude Code: no
  * command, no text of the paper's. A dry run names a waiting decision in the

@@ -28,7 +28,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scriptedCli, type Cli } from './lib/cli-env.js';
-import { assertSamePaper, assertSameTrace, traceOf, type LeftOut, type TraceLine } from './lib/assert-tier-equivalent.js';
+import {
+  ACTION_FIELDS, ACTION_IDS, assertSamePaper, assertSameTrace, compileReport, EXPORTED_FIELDS, PAPER_PASSES, SECTION_PASSES, traceOf,
+  type LeftOut, type TraceLine,
+} from './lib/assert-tier-equivalent.js';
 import { approvalTuples } from './lib/approvals-log.js';
 import { costRows } from './lib/cost-ledger.js';
 import { egressLines, egressLogOf, untimed } from './lib/egress-log.js';
@@ -70,20 +73,10 @@ const LEFT_OUT: LeftOut = {
   },
   fields: [
     { name: 'time', topLevel: true, in: 'EGRESS.log', why: 'when a request was made' },
-    { name: 'verified_at', topLevel: true, in: 'sections/', why: 'when the section was verified' },
-    { name: 'issued_at', topLevel: true, in: 'actions/', why: 'when the action was issued' },
-    { name: 'closed_at', topLevel: true, in: 'actions/', why: 'when the action was closed' },
-    { name: 'id', topLevel: true, in: 'actions/', why: 'the action\'s own random id' },
-    { name: 'token', topLevel: true, in: 'actions/', why: 'the random name of the action\'s work folder' },
-    { name: 'nonce_sha256', topLevel: true, in: 'actions/', why: 'the hash of a random nonce' },
-    { name: 'brief_sha256', topLevel: true, in: 'actions/', why: 'the hash of a brief that holds the action\'s id, its nonce and its output path' },
-    { name: 'output_sha256', topLevel: true, in: 'actions/', why: 'the hash of an answer that holds the action\'s id and its nonce' },
+    ...ACTION_FIELDS,
   ],
-  sections: [
-    { name: 'Pass-2', in: 'sections/', why: 'claim support: a terminal asks a model, Claude Code\'s pensmith says "not judged" (asserted below)' },
-    { name: 'Pass-4', in: 'sections/', why: 'orphan labels: the same' },
-  ],
-  ids: 'an action\'s record is named by its random id',
+  sections: SECTION_PASSES,
+  ids: ACTION_IDS,
 };
 
 /**
@@ -105,28 +98,14 @@ function playTerminal(terminal: Cli, root: string, env: Record<string, string>):
   assert.fail('the terminal did not come to an end');
 }
 
-/**
- * What a journey that goes on to the export differs in besides: its approvals, given by the dialog's hook in Claude Code and
- * typed in the terminal, and what is made from the time a section was verified or from claim support.
- */
-const EXPORTED_FIELDS: LeftOut['fields'] = [
-  { name: 'time', topLevel: true, in: 'APPROVALS.log', why: 'when the approval was given' },
-  { name: 'ref', topLevel: true, in: 'APPROVALS.log', why: 'the decision\'s own reference, a hash of when it was kept' },
-  { name: 'captured_by', topLevel: true, in: 'APPROVALS.log', why: 'who gave the answer: the dialog\'s hook in Claude Code, and the user\'s own command in the terminal' },
-  { name: 'compiled_at', topLevel: true, in: 'COMPILE-MANIFEST.json', why: 'when the paper was compiled' },
-  { name: 'exported_at', topLevel: true, in: 'EXPORT.json', why: 'when the paper was exported' },
-  { name: 'verification_sha256', in: 'COMPILE-MANIFEST.json', why: 'the hash of a verification that holds its own time and the claim support only one tier judges' },
-];
-
 /** The same for a whole file: the compile report writes its time into its text. It is compared apart, without that line. */
 function exportedAlike(tier1: string, tier2: string, label: string): void {
-  const report = (root: string): string => readFileSync(join(root, '.paper', 'COMPILE-REPORT.md'), 'utf8').replace(/^compiled_at: .*$/m, '');
-  assert.equal(report(tier1), report(tier2), `${label}: the compile reports differ in more than their time`);
+  assert.equal(compileReport(tier1), compileReport(tier2), `${label}: the compile reports differ in more than their time`);
   assertSamePaper(tier1, tier2, {
     ...LEFT_OUT,
     files: { ...LEFT_OUT.files, 'COMPILE-REPORT.md': 'holds the time it was compiled; compared above without it' },
     fields: [...LEFT_OUT.fields, ...EXPORTED_FIELDS],
-    sections: [...LEFT_OUT.sections, { name: 'Pass-4', in: 'VERIFICATION.md', why: 'orphan labels again, in the whole paper\'s report' }],
+    sections: [...LEFT_OUT.sections, ...PAPER_PASSES],
   }, label);
 }
 

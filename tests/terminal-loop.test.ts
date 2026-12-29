@@ -7,13 +7,15 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, utimesSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { paperDigest, type ReadFiles } from '../bin/cli/loop.js';
 import { tryAcquire } from '../bin/lib/lock.js';
-import { scriptedCli, type CliStreams } from './lib/cli-env.js';
+import { pendingDecision, scriptedCli, type CliStreams } from './lib/cli-env.js';
 import { pathWithoutPandoc } from './lib/export-fixture.js';
+import { actionLines } from './lib/files.js';
 import { modelCalls } from './lib/scripted-model.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/journey-generator.ts', import.meta.url));
@@ -32,13 +34,6 @@ function paper(): Paper {
   return { root, log, run: (args, env) => cli(root, args, env) };
 }
 
-/** The last JSON line of `stdout`: the pending decision of an exit 3. */
-function pending(r: CliStreams): Record<string, unknown> {
-  const line = r.stdout.trim().split('\n').reverse().find((l) => l.startsWith('{'));
-  assert.ok(line, `a pending decision is printed\n${r.stdout}${r.stderr}`);
-  return JSON.parse(line) as Record<string, unknown>;
-}
-
 /** The steps a run named, in order. */
 const steps = (r: CliStreams): string[] => [...r.stderr.matchAll(/^pensmith(?: next)?: → (.+?) — /gm)].map((m) => m[1]!);
 
@@ -47,26 +42,23 @@ function started(): Paper {
   const p = paper();
   const first = p.run([]);
   assert.equal(first.status, 3, first.stdout + first.stderr);
-  const answers = Object.fromEntries((pending(first)['questions'] as Array<{ id: string; suggested: string }>).map((q) => [q.id, q.suggested]));
+  const answers = Object.fromEntries((pendingDecision(first)['questions'] as Array<{ id: string; suggested: string }>).map((q) => [q.id, q.suggested]));
   const taken = p.run(['new', '--answers', JSON.stringify(answers)]);
   assert.equal(taken.status, 0, taken.stdout + taken.stderr);
   return p;
 }
 
-const actionsOf = (p: Paper): Array<Record<string, unknown>> =>
-  readFileSync(path.join(p.root, '.paper', 'ACTIONS.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
-
 test('one bare run takes several steps and stops at a question; asked again it approves and pays nothing', () => {
   const p = started();
   const first = p.run([]);
   assert.equal(first.status, 3, first.stdout + first.stderr);
-  assert.equal(pending(first)['pending'], 'research-candidates');
+  assert.equal(pendingDecision(first)['pending'], 'research-candidates');
   assert.ok(steps(first).length > 1, `one run takes more than one step\n${first.stderr}`);
   const calls = modelCalls(p.log).length;
 
   const again = p.run(['next']);
   assert.equal(again.status, 3, again.stdout + again.stderr);
-  assert.equal(pending(again)['ref'], pending(first)['ref'], 'the same question waits');
+  assert.equal(pendingDecision(again)['ref'], pendingDecision(first)['ref'], 'the same question waits');
   assert.equal(modelCalls(p.log).length, calls, 'no work is asked of the model a second time');
   assert.ok(!existsSync(path.join(p.root, '.paper', 'APPROVALS.log')), 'nothing was approved');
   assert.ok(!existsSync(path.join(p.root, '.paper', 'OUTLINE.md')));
@@ -79,7 +71,7 @@ test('with --yolo one run goes to the export, each action a tier-2 line, and a r
   assert.equal(steps(r).at(-1), 'status (done)', r.stderr);
   assert.ok(existsSync(path.join(p.root, '.paper', 'export', 'DRAFT.md')), r.stderr);
   assert.equal(modelCalls(p.log).filter((c) => c.step === 'write').length, 3, 'one draft per section');
-  const lines = actionsOf(p);
+  const lines = actionLines(p.root);
   assert.ok(lines.length > 10 && lines.every((l) => l['tier'] === 2), JSON.stringify(lines.slice(0, 3)));
 
   const calls = modelCalls(p.log).length;
@@ -152,4 +144,21 @@ test('with PROJECT.md a link out of the project, status refuses it by name as ne
   assert.equal(stream.status, 2, stream.stdout + stream.stderr);
   assert.equal(status.status, 2, status.stdout + status.stderr);
   assert.match(status.stdout + status.stderr, /PROJECT\.md/);
+});
+
+test('what the loop compares between steps sees a rewrite of a large file that keeps its size and time, and not one of its times alone', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'pensmith-loop-digest-'));
+  mkdirSync(path.join(root, '.paper', 'sources'), { recursive: true });
+  const file = path.join(root, '.paper', 'sources', 'work.txt');
+  const text = (year: number, word: string): string => `read ${year}-01-02T03:04:05Z\n${word.repeat(40_000)}`;
+  writeFileSync(file, text(2026, 'island '));
+  const read: ReadFiles = new Map();
+  const first = paperDigest(root, read);
+  assert.equal(paperDigest(root, read), first, 'nothing changed');
+  writeFileSync(file, text(2027, 'island '));
+  assert.equal(paperDigest(root, read), first, 'only a time written in the file changed');
+  const { atime, mtime } = statSync(file);
+  writeFileSync(file, text(2027, 'ISLAND '));
+  utimesSync(file, atime, mtime);
+  assert.notEqual(paperDigest(root, read), first, 'the text changed');
 });
