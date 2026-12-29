@@ -1598,6 +1598,8 @@ A permission denial followed by a recovery is a warning in the report, not a fai
   - A question kept by an earlier build shows its counts and says what was not kept. Its summary's words differ, so the next `done` asks it again, and an answer given under it is not taken.
   - The terminal's loop read a step's words with a table of its own and dropped `--no-counter` from an outline cut short; it reads them by the verb's declaration now.
   - SKILL.md says next to the first step that a typed `--yolo` is never passed on, and in the journey a `--yolo` on a command Claude Code refused is a warning.
+  - A sentence is listed under the section the exporter would name for its line: both read the compiled draft's headings with `headingsOf`.
+  - Where a session cannot ask a question, SKILL.md names what the user types: `/pensmith` in an interactive Claude Code session, or `pensmith` in a terminal. In two real sessions Claude had told the user to run `/pensmith` in a terminal, where it does nothing.
 
 ### P2-T23 — Documents and PRD edits (M)
 

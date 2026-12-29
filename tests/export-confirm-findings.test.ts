@@ -13,7 +13,7 @@ import { writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { questionFor, QUESTION_CAPS, SHOW_FIRST_LINE, wrappedLines } from '../bin/lib/actions/show.js';
 import { GateRecordSchema, type GateRecord } from '../bin/lib/gates.js';
-import { runDoneGate, type GateInputs } from '../bin/cli/done.js';
+import { collectGateIssues, runDoneGate, type GateInputs } from '../bin/cli/done.js';
 import { compiledPaper, keptGateFile, pendingDecision, runCli, type CliRun } from './lib/export-fixture.js';
 import { runAtTerminal } from './lib/fake-terminal.js';
 import { exportWaiting } from './lib/paper-stages.js';
@@ -194,6 +194,29 @@ test('the terminal names the first sentences and says how many more, and names t
   });
   assert.match(gapsOnly, /2 claims of the plan were left out for want of a source \(GAPS\.md of section 1\):\n {2}- section 1: \.paper\/sections\/01-a\/GAPS\.md\n/);
   assert.doesNotMatch(gapsOnly, /advisory only/);
+});
+
+test('a sentence is listed under the section the export names for its line, whatever a code block or a title holds', () => {
+  const uncitedIn = (draftMd: string): string | undefined => {
+    const sentence = 'This shows that arrays are therefore fast.';
+    const paragraphIndex = draftMd.split(/\n{2,}/).findIndex((p) => p.includes(sentence));
+    const claims = [{ paragraphIndex, sentence, confidence: 'HIGH' as const, isOrphan: true, label: 'claim' as const }];
+    const { uncited } = collectGateIssues({
+      pass2Results: [], plagiarismResults: [], draftMd,
+      pass4Results: [{ paragraphIndex, totalSentences: 1, claimsDetected: 1, orphanCount: 1, claims }],
+    });
+    assert.equal(uncited.length, 1);
+    return uncited[0]!.section;
+  };
+  const sentence = 'This shows that arrays are therefore fast.';
+  // A line of backticks inside a block fenced with tildes opens nothing.
+  assert.equal(uncitedIn(`## Method\n\n~~~\n\`\`\`\n~~~\n\n## Results\n\n${sentence}\n`), 'Results');
+  // A `##` line in an indented block is code.
+  assert.equal(uncitedIn(`## Results\n\nRun it:\n\n    ## not a title\n    x = 1\n\n${sentence}\n`), 'Results');
+  assert.equal(uncitedIn(`Results\n-------\n\n${sentence}\n`), 'Results');
+  assert.equal(uncitedIn(`## Results ##\n\n${sentence}\n`), 'Results');
+  assert.equal(uncitedIn(`## Results {#res .unnumbered}\n${sentence}\n`), 'Results');
+  assert.equal(uncitedIn(`# The paper\n\n${sentence}\n\n## Results\n`), undefined, 'a sentence above the first section names none');
 });
 
 // ---- the real done ----

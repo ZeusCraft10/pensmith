@@ -66,6 +66,7 @@ import {
   findCitations,
   findRawCitations,
   findUnparseableCitations,
+  headingsOf,
   type Citation,
 } from '../lib/citation-grammar.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
@@ -142,17 +143,15 @@ export interface GateInputs {
   gaps?: readonly SectionGaps[];
 }
 
-/** The section title over each paragraph of `draftMd`, the paragraphs split as Pass 4 splits them. */
+/**
+ * The title of the section each paragraph of `draftMd` stands in, the
+ * paragraphs split as Pass 4 splits them and the headings read as compile and
+ * the exporter read them.
+ */
 function paragraphSections(draftMd: string): Array<string | undefined> {
-  let title: string | undefined;
-  let fenced = false;
-  return draftMd.split(/\n{2,}/).map((para) => {
-    for (const line of para.split('\n')) {
-      if (/^ {0,3}(```|~~~)/.test(line)) fenced = !fenced;
-      else if (!fenced) title = /^##[ \t]+(.+?)(?:[ \t]*\{[^{}]*\})?[ \t\r]*$/.exec(line)?.[1] ?? title;
-    }
-    return title;
-  });
+  const titles = headingsOf(draftMd).filter((h) => h.level === 2 && h.text !== '');
+  const ends = [...Array.from(draftMd.matchAll(/\n{2,}/g), (gap) => gap.index), draftMd.length];
+  return ends.map((end) => titles.filter((h) => h.start < end).at(-1)?.text.replace(/[ \t]*\{[^{}]*\}$/, ''));
 }
 
 /** The sentences Pass 4 counts as orphan claims (R8: HIGH and uncited). */
