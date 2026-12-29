@@ -122,6 +122,18 @@ clocked('Crossref queries are a kind of their own, one a second, and a lookup do
   assert.ok(lookup.at < asked[1]!.at, 'the lookup waited for the queries');
 });
 
+clocked('anonymous Crossref has one request open at a time, a query or a lookup', async () => {
+  let open = 0;
+  let most = 0;
+  agent().get(CROSSREF).intercept({ path: () => true, method: 'GET' }).reply(() => {
+    most = Math.max(most, ++open);
+    return { statusCode: 200, data: '{}', responseOptions: { headers: JSON_HEADERS } };
+  }).delay(400).persist();
+  const answered = [...queries(2), ...lookups(4)].map((p) => p.then(() => { open -= 1; }));
+  await onTheClock(Promise.all(answered));
+  assert.equal(most, 1, `${most} requests were open together`);
+});
+
 clocked('with a contact address Crossref takes three lookups at a time, ten a second', async () => {
   process.env['PENSMITH_CONTACT_EMAIL'] = 'someone@example.org';
   const sent = serve(CROSSREF, () => ({}), 1000);
@@ -171,6 +183,18 @@ clocked('after a 429 every lookup of that registry waits, one second then two, f
   assert.equal(sent.length, 5);
   const waited = gaps(sent);
   [1000, 2000, 4000, 8000].forEach((ms, i) => assert.ok(waited[i]! >= ms && waited[i]! < ms * 1.5, `pause ${i + 1}: ${waited[i]} ms`));
+});
+
+clocked('a 429 whose Retry-After has already passed gets the pauses of one that names no time', async () => {
+  let past = '';
+  const sent = serve(CROSSREF, () => ({ status: 429, headers: { 'retry-after': past } }));
+  for (past of ['0', new Date(Date.now() - 60_000).toUTCString()]) {
+    _resetBucketsForTest();
+    sent.length = 0;
+    await onTheClock(Promise.allSettled([get(`${CROSSREF}/works/10.5555%2Fa`)]));
+    assert.equal(sent.length, 5, past);
+    [1000, 2000, 4000, 8000].forEach((ms, i) => assert.ok(gaps(sent)[i]! >= ms, `${past}: pause ${i + 1} was ${gaps(sent)[i]} ms`));
+  }
 });
 
 clocked('one 429 with Retry-After pauses the queued lookups too, says so once, and no other registry waits', async () => {
@@ -361,6 +385,31 @@ clocked("OpenAlex's used-up daily allowance stops the searches with the reason, 
   assert.ok(Date.now() - started < 1000, 'nothing was waited for');
   assert.deepEqual(await onTheClock(openalex.lookupRetraction('10.5555/x')), { kind: 'found', retracted: false });
   assert.equal(sent.length, 2);
+});
+
+clocked('a used-up daily allowance is said of an OpenAlex 429 only, whatever words another answer holds', async () => {
+  const body = JSON.stringify({ reason: 'daily_budget' });
+  const headers = { 'retry-after': '600' };
+  serve(CROSSREF, () => ({ status: 429, headers, body }));
+  serve('https://api.openalex.org', () => ({ status: 503, headers, body }));
+  const said = [
+    (await onTheClock(crossrefLookup('10.5555/a')) as { detail?: string }).detail ?? '',
+    await onTheClock(openalex.search('tides').then(() => 'answered', (e: Error) => e.message)),
+  ];
+  for (const why of said) {
+    assert.match(why, /will answer again in about 10 minutes/);
+    assert.doesNotMatch(why, /allowance/);
+  }
+});
+
+clocked('a Retry-After of an absurd length is said in words, not as its figure', async () => {
+  let far = '';
+  serve(CROSSREF, () => ({ status: 429, headers: { 'retry-after': far } }));
+  for (far of ['99999999999999999999', '9'.repeat(400), String(90 * 3600)]) {
+    _resetBucketsForTest();
+    const { detail } = await onTheClock(crossrefLookup('10.5555/a')) as { detail?: string };
+    assert.match(detail ?? '', /will answer again in more than a day/, far.slice(0, 30));
+  }
 });
 
 clocked('a long Retry-After from any registry is not waited for, and the verdict says when it answers again', async () => {
