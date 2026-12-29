@@ -88,7 +88,7 @@ import { reportFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
 import { paperPassedOver, passedOverWords, projectRoot } from './lib/paths.js';
 import { YOLO_HELP_ALL_COMMANDS } from './lib/gates.js';
-import { actionWords, parallelWork, stepOfResolved, type Resolved } from './lib/actions/resolve.js';
+import { actionWords, parallelWork, stepOfResolved, wordsWithRetry, type Resolved } from './lib/actions/resolve.js';
 
 // CommandDef<any> is intentional here: each real verb declares its own
 // strongly-typed ArgsDef (e.g., doctor declares { json: BooleanArgDef }),
@@ -598,7 +598,7 @@ function refuseSectionVerb(verb: Ux02Verb, resolved: Resolved): number {
   } else if (step !== null) {
     next = `the next step is \`pensmith ${[step.verb, ...step.args].join(' ')}\`. ${actionWords(action)}`;
   } else {
-    next = `${actionWords(action)}${action.type === 'stop' && action.reason === 'failed' ? ' Run `pensmith next --retry` to try again.' : ''}`;
+    next = wordsWithRetry(action);
   }
   process.stderr.write(
     `pensmith ${verb}: no section is ready to ${verb} right now — ${next.replace(/\.$/, '')}. Pass a section number ` +

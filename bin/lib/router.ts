@@ -546,7 +546,7 @@ function routeRecorded(
     }
     return {
       verb: 'plan', n, slug, revise: true,
-      why: `${failedOn} — \`pensmith plan ${n} --revise\` proposes a repair for the user to approve${ack}`,
+      why: `${failedOn} — this step proposes a repair for the user to approve${ack}`,
     };
   }
   if (blocking.every((b) => b.verdict === 'UNRESOLVED')) {
@@ -703,7 +703,13 @@ export async function resolveNextAction(
     // yet, a placeholder, or a hand edit to check, the next step is outline.
     const outline = readOutline(paperRoot);
     if (!outline.ok) {
-      if (outline.problem !== 'invalid') return { verb: 'outline', why: outline.detail };
+      // The step is `outline` itself, so its reason names no command to run; outline-read.ts's does, for the commands that refuse.
+      if (outline.problem !== 'invalid') {
+        const why = outline.problem === 'missing' ? 'there is no outline yet'
+          : outline.problem === 'edited' ? 'OUTLINE.md was changed after the outline was written, and the change is not checked yet'
+          : outline.detail;
+        return { verb: 'outline', why };
+      }
       diagnose(`[pensmith] ${outline.detail}\n`);
       return { verb: 'status', reason: 'attention', code: 'outline_invalid', why: outline.detail };
     }
