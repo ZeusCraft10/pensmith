@@ -96,18 +96,18 @@ function sentencesOf(md: string): string[] {
     else if (/^(?:[-*+]|\d+\.)\s/.test(line)) blocks.push(line.replace(/^\S+\s+/, ''));
     else blocks[blocks.length - 1] += ` ${line}`;
   }
-  return blocks.flatMap((b) => b.trim().split(/(?<=[.!?]) (?=[A-Z`])/)).filter((s) => s.length > 0);
+  return blocks.flatMap((b) => b.trim().split(/(?<=[.!?]\**) (?=\**[A-Z`])/)).filter((s) => s.length > 0);
 }
 
 const wordsOf = (s: string): number => s.split(/\s+/).filter(Boolean).length;
 
-test('the verifier page a writer reads is short, and no guide page or the plugin README has a sentence too long to follow', () => {
+test('the verifier page a writer reads is short, and no guide page or README has a sentence too long to follow', () => {
   const words = wordsOf(page('verifier.md'));
   assert.ok(words <= 2600, `docs/guide/verifier.md is ${words} words; an exact rule belongs in verifier-rules.md`);
   assert.ok(linksIn(page('verifier.md')).some((l) => l.startsWith('verifier-rules.md#')), 'and it links the exact rules');
   // The one sentence that is a list of words, which tests/work-match.test.ts holds to the code.
   const wordList = /^These small words count neither way/;
-  const long = [...GUIDE_PAGES, 'plugin/README.md']
+  const long = [...GUIDE_PAGES, 'README.md', 'plugin/README.md']
     .flatMap((name) => sentencesOf(read(name)).filter((s) => wordsOf(s) > 40 && !wordList.test(s)).map((s) => `${name}: (${wordsOf(s)}) ${s.slice(0, 80)}`));
   assert.deepEqual(long, []);
 });
@@ -353,7 +353,7 @@ test('README and the verifier page name exactly the verdicts that block compile 
   const blocking = candidates.filter(blocks);
   assert.ok(blocking.length > 0, 'the verdict parser must block on some verdict');
 
-  const intro = readme.split('\n').find((l) => l.startsWith('What makes it different'));
+  const intro = /^What makes it different[^]*?(?=^The check is made by code)/m.exec(readme)?.[0];
   assert.ok(intro, 'README must say up front what blocks compile and export');
   assert.deepEqual(
     [...new Set(verdictsIn(intro))].sort(),

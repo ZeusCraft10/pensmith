@@ -501,7 +501,7 @@ citation_style = "APA"               # APA | MLA | Chicago | IEEE | AMA | Vancou
 discipline_preset = "psychology"
 due_date = "2026-05-20"
 counterargument_required = true
-pii_redaction = false                # if true, intake redacts PII before any LLM call
+pii_redaction = false                # opt-in, best effort: replaces the kinds of personal detail it recognises in the assignment and the saved answers
 
 [sources]
 require_doi = true
