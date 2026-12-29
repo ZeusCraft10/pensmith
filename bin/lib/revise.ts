@@ -444,6 +444,7 @@ function withoutQuotations(
   const rewrites: Array<{ s: number; e: number; text: string }> = [];
   // The footnotes that credit a quotation taken out.
   const credited = new Set<string>();
+  const notes = noteBodies(md);
   for (const q of quotationsOf(md, key, misquoted?.start, cites)) {
     const c = q.citation!;
     if (!misquoted && c.items.some((i) => i.key !== key)) continue;
@@ -453,7 +454,7 @@ function withoutQuotations(
       if (!typed.narrative) rewrites.push({ s: typed.start, e: typed.end, text: clusterWithoutKey(typed, key) });
       continue;
     }
-    const label = q.noteCitation && noteBodies(md).find((n) => q.noteCitation!.start >= n.start && q.noteCitation!.end <= n.end)?.label;
+    const label = q.noteCitation && notes.find((n) => q.noteCitation!.start >= n.start && q.noteCitation!.end <= n.end)?.label;
     if (label) credited.add(label);
     if (q.kind === 'inline') {
       spans.push(sentenceSpan(md, Math.min(q.start, c.start), Math.max(q.end, c.end), cites, breaks));
@@ -468,7 +469,7 @@ function withoutQuotations(
   // citation of the key would stand in no sentence.
   for (const label of credited) {
     const mark = `[^${label}]`;
-    const definitions = noteBodies(md).filter((n) => n.label === label)
+    const definitions = notes.filter((n) => n.label === label)
       .map((n): [number, number] => [md.lastIndexOf('[^', n.start - 1), n.end]);
     let at = md.indexOf(mark);
     while (at !== -1 && (definitions.some(([s]) => s === at) || spans.some(([s, e]) => at >= s && at < e))) at = md.indexOf(mark, at + 1);

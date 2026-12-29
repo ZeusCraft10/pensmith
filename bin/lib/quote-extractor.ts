@@ -22,7 +22,7 @@
 // checked against anything: it is reported as unattributed, which leaves the
 // section unverifiable, and every verb that reads it warns.
 
-import { findCitations, findQuotes, isSignalPrefix, MIN_WORDS, wordCount, type Beside, type Citation } from './citation-grammar.js';
+import { findCitations, findQuotes, isSignalPrefix, MIN_WORDS, wordCount, type Beside, type Citation, type Quote } from './citation-grammar.js';
 import { checkedWordCount, MIN_SHORT_WORDS } from './verify/quote-match.js';
 
 export interface ExtractedQuote {
@@ -69,6 +69,11 @@ const BESIDE_REASON: Readonly<Record<Beside, string>> = {
   note: 'its note is defined where pensmith does not read a note (write the definition at the start of a line, after a blank line)',
 };
 
+/** Whether `q` blocks for the citation beside it: it has a row of its own (uncreditedQuotes) and no other. */
+function blocksForBeside(q: Quote): q is Quote & { beside: Beside } {
+  return q.beside !== undefined && checkedWordCount(q.text) >= MIN_SHORT_WORDS;
+}
+
 /**
  * The quotations of `draftMd` that cite nothing while a citation stands beside
  * them (creditBeside in citation-grammar.ts). Each blocks: it was checked
@@ -76,7 +81,7 @@ const BESIDE_REASON: Readonly<Record<Beside, string>> = {
  */
 export function uncreditedQuotes(draftMd: string, cites: readonly Citation[] = findCitations(draftMd)): UncreditedQuote[] {
   return findQuotes(draftMd, cites).flatMap((q) =>
-    (q.beside && checkedWordCount(q.text) >= MIN_SHORT_WORDS
+    (blocksForBeside(q)
       ? [{
         text: q.text,
         reason: `a quotation that no rule gives a source: ${BESIDE_REASON[q.beside]}, so it was checked against none — ` +
@@ -94,8 +99,7 @@ export function uncreditedQuotes(draftMd: string, cites: readonly Citation[] = f
 export function extractQuotes(draftMd: string, cites: readonly Citation[] = findCitations(draftMd)): ExtractedQuote[] {
   const out: ExtractedQuote[] = [];
   for (const q of findQuotes(draftMd, cites)) {
-    // One that blocks for the citation beside it has its own row (uncreditedQuotes).
-    if (q.beside && checkedWordCount(q.text) >= MIN_SHORT_WORDS) continue;
+    if (blocksForBeside(q)) continue;
     if (!q.citation) {
       // A note after it was typed for it, so a shorter one is listed too.
       if (wordCount(q.text) >= MIN_WORDS || (q.noted && checkedWordCount(q.text) >= MIN_SHORT_WORDS)) out.push({ text: q.text, citekey: '', kind: q.kind, unattributed: true });
