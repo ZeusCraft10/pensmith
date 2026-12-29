@@ -5553,7 +5553,7 @@ function namesAList(md: string, end: number, line: string): boolean {
   if (!LIST_MARK_BEFORE_NAME.test(line)) return true;
   NEXT_WORDS.lastIndex = end;
   const next = NEXT_WORDS.exec(md)?.[0] ?? '';
-  const first = next.split('\n', 1)[0]!.replace(LINE_MARKER, '');
+  const first = next.split('\n', 1)[0]!.replace(LINE_MARKER, '').slice(0, ENTRY_REACH);
   return YEAR_IN_LINE.test(first) || (YEAR_IN_LINE.test(next) && entryViews(first).some((v) => OPENS_AN_ENTRY.test(v.text)));
 }
 
@@ -5862,7 +5862,10 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       // Pandoc prints a no-break space after an abbreviation (`Dr. Ghost`).
       for (const view of entryViews(paragraph.replace(/[\r\n\u00a0]/g, ' '))) {
         for (const [a, b] of noteEntries(view.text, patterns.authorUnit)) {
-          out.push([marked.at(from + view.at(a)), marked.at(from + view.at(b - 1)) + 1]);
+          // A row read without its marks starts at those that open it.
+          let at = marked.at(from + view.at(a));
+          while (at > start && (text[at - 1] === '*' || text[at - 1] === '_')) at -= 1;
+          out.push([at, marked.at(from + view.at(b - 1)) + 1]);
         }
       }
       from += paragraph.length;
