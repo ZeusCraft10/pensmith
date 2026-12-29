@@ -113,7 +113,7 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
   // The paper's stop after research is this tier's to apply, as it is for `next` itself (resolveNext).
   const resolved = await resolveNext(paperRoot, { ...(request ? { request } : {}), yolo });
   // A model's work is issued here, and only here: its brief is on disk before the action is printed.
-  const action = await issueResolved(paperRoot, resolved);
+  const action = await issueResolved(paperRoot, resolved, yolo);
   const { question, section } = resolved;
   // The rest of the wave is issued beside it, in the order it is listed. A step
   // the user asked for by name is that one step.

@@ -477,9 +477,6 @@ export const ATTENTION_STAGES: Record<Exclude<AttentionCode, 'router_error'>, Om
   },
 };
 
-/** A step that needs a model: the action stream cannot hand it out yet, and names it for a terminal. */
-const inTerminal = (...step: string[]): Expected => ({ stop: 'role_not_migrated', terminal: step });
-
 /** A paper at each stage of its journey, in order, and then at each place the router stops one for the user's attention. */
 export const JOURNEY: readonly Stage[] = [
   { name: 'no paper yet', build: emptyFolder, expects: { converse: 'intake', terminal: ['new'] } },
@@ -506,7 +503,7 @@ export const JOURNEY: readonly Stage[] = [
   {
     name: 'a fabricated citation to repair',
     build: () => paper({ 1: { status: 'failed', record: { citations: [{ citekey: 'a2020', verdict: 'FABRICATED', reason: `no record found ${PLANTED}` }] } } }),
-    expects: inTerminal('plan', '1', '--revise'),
+    expects: { agent: 'revise-swap', terminal: ['plan', '1', '--revise'] },
   },
   {
     name: 'a placeholder draft to replace',

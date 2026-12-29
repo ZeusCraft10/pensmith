@@ -447,6 +447,8 @@ function repairQuestion(record: GateRecord): BuiltQuestion | null {
       `A proposed repair of a citation in section ${n}.`,
       `Old key: ${field(flagged)}`,
       `New key: ${replacement ? field(replacement) : 'none (the citation is removed)'}`,
+      // The verifier's verdict and what it found, which holds a registry's own words.
+      ...(typeof extra['reason'] === 'string' ? [`Why it was flagged: ${field(extra['reason'])}`] : []),
       '',
       'The change:',
       ...shownEntries(typeof extra['change'] === 'string' ? extra['change'].split('\n') : [], (line) => [`  ${field(line)}`]),

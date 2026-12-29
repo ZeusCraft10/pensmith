@@ -32,7 +32,7 @@ import path from 'node:path';
 import { decide, guardPlace, resolveToolPath } from '../../../hooks/guard-rules.js';
 import { removePath } from '../atomic-write.js';
 import { deepEqual } from '../deep-equal.js';
-import { insideClaudeCode } from '../host.js';
+import { insideClaudeCode, yoloEstablished } from '../host.js';
 import { writeJsonRecord } from '../json-record.js';
 import { withLock } from '../lock.js';
 import {
@@ -230,6 +230,12 @@ export interface IssueRequest {
   force?: boolean;
   /** The outline author's: waive the counterargument section the intake asks for. */
   noCounter?: boolean;
+  /**
+   * A --yolo typed in a terminal (inside Claude Code the session's record says,
+   * whatever this holds). It decides only how many attempts a role that reads
+   * it gives a new action.
+   */
+  yolo?: boolean;
 }
 
 export type Issued =
@@ -309,7 +315,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
         section,
         token: randomHex(16),
         status: 'open',
-        max_attempts: role.maxAttempts,
+        max_attempts: role.attempts?.(yoloEstablished(request.yolo === true)) ?? role.maxAttempts,
         binding: bindingOf(after.prepared, firstPrompt),
         inputs: after.prepared.inputs,
         force: asked.force,

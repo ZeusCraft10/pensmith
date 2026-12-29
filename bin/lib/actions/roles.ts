@@ -41,7 +41,7 @@ import { keepOutline, type OutlineFlags } from '../outline-gate.js';
 import { lastCheckedOutline, outlineListFile } from '../outline-read.js';
 import { outlineInputs, outlineRequest, type OutlineChecks, type OutlineRefusalCode } from '../outline-request.js';
 import { numberOutline, outlineProblems, ProposedOutlineSchema, type ProposedOutline } from '../outline-store.js';
-import { paperDir, paperOutlineFile, paperProjectFile, researchEvaluationFile, researchScopesFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
+import { paperDir, paperOutlineFile, paperProjectFile, researchEvaluationFile, researchScopesFile, sectionDraft, sectionGaps, sectionPlan, sectionVerification } from '../paths.js';
 import { readSectionDraft } from '../router.js';
 import { planProblems, renderPlan, SectionPlanSchema, type SectionEntry, type SectionPlan } from '../plan-store.js';
 import { updatePlanFrontmatter } from '../plan-status.js';
@@ -50,6 +50,9 @@ import { EvaluationSchema, evaluationProblems, ScopesAnswerSchema, scopeProblems
 import { keepEvaluation, keepFallbackScope, keepScopes } from '../research-gate.js';
 import { disambiguatorInputs, disambiguatorRequest, evaluatorInputs, evaluatorRequest, researchContext } from '../research-request.js';
 import { readCandidates, readEvaluation, readScopes, type CandidatesFile } from '../research-store.js';
+import { checkRepair, keepRepair, readRepair, reviseAttempts, ReviseSwapSchema, type NoRepairCode, type Repair, type ReviseSwapProposal } from '../revise.js';
+import { clearReviseOutcome, recordReviseOutcome } from '../revise-outcome.js';
+import { reviseSwapRequest } from '../revise-swap.js';
 import { fileSha256, sha256 } from '../verify/verification-record.js';
 import { continueOn, inTerminal, redo, replan, sectionWords, whereAmI } from './attention.js';
 import type { PromptParts } from './brief.js';
@@ -130,8 +133,10 @@ export interface Role<T = unknown, C = unknown> {
   terminal(request: RoleRequest): { verb: Ux02Verb; args: string[] };
   /** How a runner in a terminal sends the prompt (run-agent.ts). */
   call(request: RoleRequest): RoleCall;
-  /** How many answers one action takes before it has failed. */
+  /** How many answers one action takes before it has failed, at most. */
   maxAttempts: number;
+  /** For a role whose number depends on whether a --yolo the user typed is in force: how many an action issued now takes. */
+  attempts?(yolo: boolean): number;
   /** What the answer's `result` must be. */
   schema: z.ZodType<T>;
   /**
@@ -163,7 +168,7 @@ export interface Role<T = unknown, C = unknown> {
   exhausted?(paperRoot: string, request: RoleRequest, context: C): Promise<void>;
 }
 
-export const ROLE_NAMES = ['section-planner', 'section-drafter', 'outline-author', 'topic-disambiguator', 'source-evaluator', 'intake-clarifier'] as const;
+export const ROLE_NAMES = ['section-planner', 'section-drafter', 'outline-author', 'topic-disambiguator', 'source-evaluator', 'intake-clarifier', 'revise-swap'] as const;
 export type RoleName = (typeof ROLE_NAMES)[number];
 
 /** `file` relative to the paper's folder, as an action lists its inputs. */
@@ -721,6 +726,100 @@ const intakeClarifier: Role<ClarifierAnswer, ClarifierContext> = {
   },
 };
 
+// ---- revise-swap ----
+
+/** What a repair's check and its `apply` need: the section's flagged citation as its files hold it. */
+type RepairContext = Repair;
+
+/** What the action stream says of each reason there is no repair to propose. */
+const REPAIR_REFUSALS: Record<NoRepairCode, Refusal> = {
+  not_verified: {
+    reason: 'blocked',
+    why: 'the section has not been verified, so no citation of it is flagged.',
+    userCan: [continueOn(), whereAmI()],
+  },
+  unrepairable: {
+    reason: 'needs_user',
+    why: 'what blocks the section is not a citation that a swap or a removal can repair. The section\'s verification report says what it is.',
+    userCan: [continueOn(), whereAmI()],
+  },
+  nothing_flagged: {
+    reason: 'blocked',
+    why: 'no citation of the section is flagged, so there is nothing to repair.',
+    userCan: [continueOn(), whereAmI()],
+  },
+  section_incomplete: {
+    reason: 'needs_user',
+    why: 'the section\'s plan or its draft is missing.',
+    userCan: [continueOn(), whereAmI()],
+  },
+};
+
+const reviseSwap: Role<ReviseSwapProposal, RepairContext> = {
+  name: 'revise-swap',
+  scope: 'section',
+  noun: 'repair',
+  doing: (request) => {
+    const { n, slug } = sectionOf(request);
+    return `Repairing a flagged citation of ${sectionWords(n, slug)}`;
+  },
+  terminal: (request) => ({ verb: 'plan', args: [String(sectionOf(request).n), '--revise'] }),
+  call: (request) => ({ role: 'revise', scope: 'task', scopeId: `revise-${sectionOf(request).n}` }),
+  // One proposal; a --yolo, which no one reads it under, asks again when one cannot be used.
+  maxAttempts: reviseAttempts(true),
+  attempts: reviseAttempts,
+  schema: ReviseSwapSchema,
+
+  async prepare(paperRoot, request) {
+    const { n, slug } = sectionOf(request);
+    const read = await readRepair(paperRoot, n, slug, true);
+    if (!read.ok) return { ok: false, code: read.code, reason: read.message };
+    const { repair } = read;
+    return {
+      ok: true,
+      prepared: {
+        prompt: reviseSwapRequest(repair.vars),
+        // The draft and the report the flagged citation was read from, and the sources a replacement may come from.
+        binding: { ...repair.binding, assigned_sources: sha256(JSON.stringify(repair.rules.assignedSources)) },
+        inputs: [
+          sectionVerification(n, slug, paperRoot),
+          sectionDraft(n, slug, paperRoot),
+          sectionPlan(n, slug, paperRoot),
+          ...(existsSync(libraryFile(paperRoot)) ? [libraryFile(paperRoot)] : []),
+        ].map((f) => relativeToPaper(paperRoot, f)),
+        context: repair,
+      },
+    };
+  },
+
+  refusal: (_request, code) => (Object.hasOwn(REPAIR_REFUSALS, code) ? REPAIR_REFUSALS[code as keyof typeof REPAIR_REFUSALS] : null),
+
+  // Nothing of the section changes until the user approves what is proposed.
+  begin: () => Promise.resolve(null),
+  undo: () => Promise.resolve(),
+
+  problems: (proposal, repair) => {
+    const checked = checkRepair(repair, proposal);
+    return checked.ok ? [] : [checked.reason];
+  },
+
+  async apply(paperRoot, request, proposal, repair) {
+    const { n, slug } = sectionOf(request);
+    const checked = checkRepair(repair, proposal);
+    if (!checked.ok) throw new Error(`the repair of section ${n} passed its checks and cannot be kept`);
+    await keepRepair(paperRoot, { n, slug }, repair, checked.proposal, checked.prepared);
+    // A proposal waiting for the user replaces what became of the last one.
+    await clearReviseOutcome(paperRoot, n, slug);
+    return { changes: checked.prepared.changes.length };
+  },
+
+  // No proposal could be used: the same draft and verdicts are not asked about again unasked. No verdict is written.
+  async exhausted(paperRoot, request, repair) {
+    const { n, slug } = sectionOf(request);
+    await recordReviseOutcome(paperRoot, n, slug, { citekey: repair.failing.citekey, outcome: 'refused', reason: 'no proposal for it could be used' });
+  },
+};
+
 // Each entry is typed by its own answer and context; the table is read by
 // name, by code that holds an answer only as `unknown` until `schema` checked it.
 const ROLES: Readonly<Record<RoleName, Role>> = {
@@ -730,6 +829,7 @@ const ROLES: Readonly<Record<RoleName, Role>> = {
   'topic-disambiguator': topicDisambiguator as unknown as Role,
   'source-evaluator': sourceEvaluator as unknown as Role,
   'intake-clarifier': intakeClarifier as unknown as Role,
+  'revise-swap': reviseSwap as unknown as Role,
 };
 
 /** The role named `name`, or null when the table has none of that name. */

@@ -49,10 +49,12 @@
 //   router new, questions kept, some open      → converse (the questions)
 //   router outline, none to take in            → agent outline-author
 //   router plan n                              → agent section-planner
+//   router plan n --revise                     → agent revise-swap
 //   router write n                             → agent section-drafter
 //   --replan n                                 → agent section-planner, forced
 //   --redo n                                   → agent section-drafter, forced
-//   --retry                                    → the failed action's work, from attempt 1
+//   --retry                                    → the failed action's work, or the repair
+//                                                 that changed nothing, from attempt 1
 //
 // Inside Claude Code the worker writes its answer through the file tools, and
 // work the plugin's guard would not let it write gives a stop that sends the
@@ -74,11 +76,10 @@
 //
 // Starting a paper is the one step that begins with no paper, and the stream
 // hands it out as questions for the user (`converse`) and the clarifier's work
-// (`agent`), told apart by what intake has kept (converse.ts). The other
-// steps that need a model (the repair of a flagged citation, and the request
-// to keep a retracted source) are not issued by the action stream yet. Each
-// gives a stop with the code `role_not_migrated` that names the step for a
-// terminal, and each loses that case when the stream learns to issue it.
+// (`agent`), told apart by what intake has kept (converse.ts). The repair of a
+// flagged citation is a model's work like a plan: its accepted answer is kept
+// for the user's approval (the `revise` decision), and applying it asks no
+// model.
 //
 // No text of the router's `why` is passed on: it names commands and can quote
 // a file, a model or a registry. An action's words are written here from the
@@ -97,7 +98,6 @@ import { lastCheckedOutline, readOutline, tableKind, unapprovedTableRead, type O
 import { paperDir, sectionFolderName, sectionPlan, sectionVerification, workFolderNames } from '../paths.js';
 import { MODEL_ROLES, modelRoleOf, researchStep } from '../research-store.js';
 import {
-  decisionFlags,
   needsRealPlan,
   PAST_OUTLINE,
   readSectionState,
@@ -113,7 +113,6 @@ import type { PlanFrontmatter } from '../schemas/plan-frontmatter.js';
 import { buildWaveGraph, MAX_PARALLEL } from '../scheduler.js';
 import { retractedCitation } from '../retracted-citation.js';
 import { resolveSectionSlug } from '../section-slug.js';
-import type { Ux02Verb } from '../verbs.js';
 import { loadSectionPlan } from '../write-orchestrator.js';
 import { attentionStop, continueOn, inTerminal, retry, sectionWords, whereAmI, workWhere } from './attention.js';
 import { assertAnswersCanBeTaken, converseFor, guardRefusesAnswers } from './converse.js';
@@ -258,20 +257,6 @@ export function stepOfResolved(resolved: Pick<Resolved, 'action' | 'question'>):
 
 function run(verb: RunVerb, args: string[], why: string): RunAction {
   return { type: 'run', verb, args, why };
-}
-
-/** The stop for a step the action stream does not issue yet; `message` says which step and where it runs meanwhile. */
-function notMigrated(message: string, userCan: UserCan[]): StopAction {
-  return { type: 'stop', reason: 'needs_terminal', code: 'role_not_migrated', message, report: null, user_can: userCan };
-}
-
-/** The stop for `step`, which needs a model: named as a sentence opens ("Drafting section 2"). */
-function needsModel(step: string, verb: Ux02Verb, args: string[]): StopAction {
-  return notMigrated(
-    `${step} needs a model, and the action stream cannot hand out this step yet. ` +
-      'Until it can, this step is run in a terminal with a model configured.',
-    [inTerminal(verb, args)],
-  );
 }
 
 // ---- a model's work ----
@@ -484,6 +469,11 @@ async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<R
     // Asked for as it was: under the same --force and --no-counter, or a record made for one flag would be taken for another's.
     const last = failedWork(paperRoot, 'outline-author', null);
     if (last) return { action: pendingFrom(last), section: null, decision };
+  } else if (decision.verb === 'status' && decision.reason === 'attention' && decision.code === 'revise_left_draft_unchanged' && decision.section) {
+    // The repair was refused or rejected, and is proposed again only now that the user asks.
+    const { n, slug } = decision.section;
+    const section = { n, slug, folder: sectionFolderName(n, slug, paperRoot) };
+    return afterTable(paperRoot, { action: pendingAgent('revise-swap', section, false), section: section.folder, decision });
   } else if (decision.verb === 'research') {
     // Research's two model steps, whichever of them it is at.
     const role = modelRoleOf(researchStep(paperRoot).step);
@@ -713,7 +703,7 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
       return workOrFailure(paperRoot, decision, 'outline-author', null, false);
     }
     case 'plan':
-      if (decision.revise) return resolved(needsModel(`Repairing the flagged citations of ${at}`, 'plan', [String(decision.n), ...decisionFlags(decision)]));
+      if (decision.revise) return workOrFailure(paperRoot, decision, 'revise-swap', { n: decision.n, slug: decision.slug, folder: folder! }, false);
       return workOrFailure(paperRoot, decision, 'section-planner', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true);
     case 'write':
       return workOrFailure(paperRoot, decision, 'section-drafter', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true);
@@ -1120,7 +1110,7 @@ function refusedWork(role: Role, request: RoleRequest, code: string): StopAction
  * issue changed is put back. Without that the section would stay `writing`,
  * listed as open work, behind a stop that no step can clear.
  */
-export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 'action' | 'refused'>): Promise<Action> {
+export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 'action' | 'refused'>, yolo = false): Promise<Action> {
   const { action, refused } = resolved;
   // Questions are handed out only where their answers could be taken, as a brief is written only where it can be.
   if (action.type === 'converse') await assertAnswersCanBeTaken(paperRoot, action.answers_file);
@@ -1133,6 +1123,7 @@ export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 
     section: work.section === null ? null : { n: work.section.n, slug: work.section.slug },
     force: work.force,
     noCounter: work.noCounter === true,
+    yolo,
   });
   return issued.ok ? issued.action : refusedWork(roleOf(work.role), work, issued.code);
 }

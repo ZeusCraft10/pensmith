@@ -10,8 +10,12 @@
 //      hint, which go into the prompt with the works LIBRARY.json holds for
 //      those sources (title, authors, year, venue, abstract), as fenced data.
 //   3. Ask the model (the hash-pinned revise-swap prompt) for a swap or a
-//      remove, as structured JSON. The answer is parsed with a strict zod
-//      schema and rejected unless the action is swap or remove and any
+//      remove, as structured JSON. The proposal is an agent action, as a plan
+//      and a draft are (actions/roles.ts, `revise-swap`): `next --json` hands
+//      it to the worker inside Claude Code, and a terminal runs it here; both
+//      are taken in by `submit`, which checks it with the functions below and
+//      keeps it for the user's approval. The answer is parsed with a strict
+//      zod schema and rejected unless the action is swap or remove and any
 //      replacement key is in assigned_sources, so no new citekey ever enters
 //      DRAFT.md.
 //   4. Approval gate (default-on, PRD §19): show the change, with the
@@ -43,8 +47,10 @@
 //      model's own excerpt. DRAFT.md is written through atomicWriteFile,
 //      and PLAN.md's verified_against_draft_hash is reset to null under a
 //      lock, so verify must run again.
-//   6. --yolo retries the same path up to 2 more times; when every proposal
-//      is invalid it writes a RETRY_EXHAUSTED verdict to VERIFICATION.md.
+//   6. --yolo applies the proposal unasked, a kept one the user has not
+//      answered too. It also asks again up to 2 more times when a proposal
+//      cannot be used; when every one is invalid the verb (not `submit`)
+//      writes a RETRY_EXHAUSTED note to VERIFICATION.md.
 //
 // --research merges the query's findings into the library (.paper/LIBRARY.json,
 // which writes CITATIONS.bib; each records the section as its provenance),
@@ -84,10 +90,14 @@ import { capturedByOf, recordApproval } from './approvals.js';
 import { reviseBinding } from './gate-binding.js';
 import { InsideClaudeCodeError } from './generator.js';
 import { insideClaudeCode } from './host.js';
+import { isNoLlmMode } from './placeholder.js';
 import { clearReviseOutcome, recordReviseOutcome } from './revise-outcome.js';
 
 // --yolo retry cap: 2 retries → 3 total attempts, then RETRY_EXHAUSTED.
 const YOLO_RETRY_CAP = 2;
+
+/** How many proposals one repair may be asked for: --yolo asks again when one cannot be used. */
+export const reviseAttempts = (yolo: boolean): number => (yolo ? YOLO_RETRY_CAP + 1 : 1);
 
 /** The verifier verdicts that --revise repairs (the router routes on the same set). */
 const FAILING_VERDICTS = REPAIRABLE_VERDICTS;
@@ -151,9 +161,10 @@ export interface ReviseOptions {
   /** Section-scoped additional research query; refused unless `researchAdapter` is given. */
   research?: string;
   /**
-   * LLM call seam. Returns the raw strict-JSON string the revise-swap prompt
-   * asks for. Default (production) loads the hash-pinned prompt + invokes the
-   * model; tests/CI inject a cassette-backed function (no live LLM).
+   * Proposal seam: returns the raw strict-JSON text the revise-swap prompt
+   * asks for, checked here as `submit` checks an answer. Tests inject it.
+   * Without one the proposal is asked for as an agent action (askForRepair),
+   * or is the placeholder under PENSMITH_NO_LLM.
    */
   proposeSwap?: (vars: ReviseSwapVars, paperRoot?: string) => Promise<string>;
   /**
@@ -195,7 +206,7 @@ export interface ReviseResult {
 // VERIFICATION.md parsing — first failing citation, in appearance order.
 // ---------------------------------------------------------------------------
 
-interface FailingCitation {
+export interface FailingCitation {
   citekey: string;
   reason: string;
   /**
@@ -485,11 +496,11 @@ function withoutQuotations(
  * The paper's library, or null when LIBRARY.json cannot be read: the sources
  * are then named without records, and the author is told why.
  */
-async function libraryOrNull(root: string): Promise<Library | null> {
+async function libraryOrNull(root: string, quiet: boolean): Promise<Library | null> {
   try {
     return await loadLibrary(root);
   } catch (e) {
-    process.stderr.write(
+    if (!quiet) process.stderr.write(
       `pensmith revise: WARN — .paper/LIBRARY.json cannot be read (${(e as Error).message.split('\n')[0]}), so the ` +
         'replacement is proposed, and shown to you, without the works\' titles and abstracts.\n',
     );
@@ -505,24 +516,6 @@ async function libraryOrNull(root: string): Promise<Library | null> {
 function voiceHint(planMd: string): string {
   const m = /(^|\n)\s*Voice:\s*([^\n]+)/i.exec(planMd);
   return m && m[2] ? `Voice: ${m[2].trim()}` : 'Voice: formal academic tone.';
-}
-
-// ---------------------------------------------------------------------------
-// Default LLM proposeSwap — loads the hash-pinned prompt + (would) call the
-// model. Production callers inject a real transport; this default throws so a
-// caller that forgot to wire the transport fails loudly instead of silently.
-// ---------------------------------------------------------------------------
-
-async function defaultProposeSwap(vars: ReviseSwapVars): Promise<string> {
-  // The prompt body is loaded + interpolated by the CLI caller, which owns
-  // the actual model transport (no model client exists in bin/lib yet). When a
-  // caller does not inject proposeSwap, there is nothing to call.
-  void vars;
-  await Promise.resolve();
-  throw new Error(
-    'runRevise: no proposeSwap transport injected. The CLI caller must ' +
-    'supply an LLM seam (loadPrompt(\'revise-swap\') + interpolate + model call).',
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -573,7 +566,7 @@ async function defaultApprove(proposal: ReviseSwapProposal, context: ReviseGateC
 type CheckedProposal = { ok: true; proposal: ReviseSwapProposal } | { ok: false; reason: string };
 
 /** What a proposal is checked against: the flagged key, why no swap can repair it (swapRefusal), the section's sources, and the works the record fails. */
-interface ProposalRules {
+export interface ProposalRules {
   flagged: string;
   noSwap: string | undefined;
   assignedSources: readonly string[];
@@ -821,6 +814,193 @@ async function writeRetryExhausted(verifPath: string, flagged: string): Promise<
 }
 
 // ===========================================================================
+// The repair as the paper stands: what is flagged, and what a proposal may do.
+// ===========================================================================
+
+/** A section's repair, read from its files: the flagged citation, the rules a proposal is held to, and the prompt's variables. */
+export interface Repair {
+  failing: FailingCitation;
+  rules: ProposalRules;
+  vars: ReviseSwapVars;
+  /** The hashes of the DRAFT.md and VERIFICATION.md the proposal is made for. */
+  binding: ReturnType<typeof reviseBinding>;
+  draftMd: string;
+  draftCites: readonly Citation[];
+  /** The assigned works LIBRARY.json holds, as the prompt is given them. */
+  sources: readonly SourceContextEntry[];
+}
+
+/** Why a section has no repair to propose. */
+export type NoRepairCode = 'not_verified' | 'unrepairable' | 'nothing_flagged' | 'section_incomplete';
+
+export type ReadRepair =
+  | { ok: true; repair: Repair }
+  /** `message` is written for a terminal and may name a command; `flagged` is the citation it is about, when one was found. */
+  | { ok: false; code: NoRepairCode; flagged: string | null; message: string };
+
+/**
+ * The repair of section `n` as its files stand, or why there is none. Writes
+ * nothing. `quiet` keeps a library that cannot be read off stderr, for a
+ * caller whose stderr is no terminal's.
+ */
+export async function readRepair(paperRoot: string, n: number, slug: string, quiet = false): Promise<ReadRepair> {
+  const draftPath = sectionDraft(n, slug, paperRoot);
+  const planPath = sectionPlan(n, slug, paperRoot);
+  const verifPath = sectionVerification(n, slug, paperRoot);
+  const none = (code: NoRepairCode, message: string, flagged: string | null = null): ReadRepair => ({ ok: false, code, flagged, message });
+
+  if (!existsSync(verifPath)) return none('not_verified', `No VERIFICATION.md at section ${n} — nothing to revise.`);
+  const verificationMd = readFileGuardedSync(verifPath, 'utf8');
+  const rows = parseVerdictRowDetails(verificationMd);
+  const failing = firstFailingFrom(rows);
+  if (!failing) {
+    const other = unrepairableRows(rows);
+    if (other.length > 0) {
+      const named = other.map((r) => `${r.citekey} (${r.verdict})`).join('; ');
+      return none(
+        'unrepairable',
+        `Section ${n} has blocking verdict(s) revise cannot repair by swapping or removing a citekey: ${named}. ` +
+          'Rewrite a raw or broken citation as [@key]; for UNRESOLVED, re-run verify once the registry ' +
+          'answers, or give the entry a DOI, arXiv ID, PMID or ISBN if it has none; then verify again.',
+      );
+    }
+    return none('nothing_flagged', `No ${FAILING_VERDICT_LIST} citation in section ${n}.`);
+  }
+
+  if (!existsSync(planPath) || !existsSync(draftPath)) {
+    return none('section_incomplete', `Section ${n} is missing PLAN.md or DRAFT.md.`, failing.citekey);
+  }
+  const planMd = readFileGuardedSync(planPath, 'utf8');
+  const assignedSources = assignedSourcesFrom(parseFrontmatter(planMd).frontmatter);
+  const draftMd = readFileGuardedSync(draftPath, 'utf8');
+  const draftCites = findCitations(draftMd);
+
+  const failed = failedWorks(rows);
+  const rules: ProposalRules = { flagged: failing.citekey, noSwap: swapRefusal(draftMd, failing, draftCites), assignedSources, failed };
+  const failedOthers = [...failed].filter(([key]) => key !== failing.citekey && assignedSources.includes(key));
+  const { sources, missing } = sourceContext(await libraryOrNull(paperRoot, quiet), assignedSources);
+  const vars: ReviseSwapVars = {
+    flagged_citekey: failing.citekey,
+    verifier_reason: forTheModel(failing.reason),
+    claim_context: claimContext(draftMd, failing, draftCites),
+    available_sources: renderSourceContext(sources) + (missing.length > 0
+      ? `\n\nAssigned, but with no record in the library to judge them by: ${stripFenceMarkers(missing.join(', '))}.`
+      : '') + (failedOthers.length > 0
+      ? `\n\nAssigned, but failed verification in this section, so never a replacement: ${stripFenceMarkers(failedOthers.map(([key, verdict]) => `${key} (${verdict})`).join(', '))}.`
+      : ''),
+    voice_hint: voiceHint(planMd),
+  };
+  return { ok: true, repair: { failing, rules, vars, binding: reviseBinding(draftMd, verificationMd), draftMd, draftCites, sources } };
+}
+
+/** A proposal that can be applied: the patch, and what the approval gate shows for it. */
+type Prepared = Patch & { shown: ReviseSwapProposal; context: ReviseGateContext };
+
+/** The patch for `proposal` and what the gate shows for it, or why it cannot be applied. */
+function prepareRepair(repair: Repair, proposal: ReviseSwapProposal): Prepared | { refused: string } {
+  const patch = patchFor(proposal, repair.draftMd, repair.failing, repair.draftCites);
+  if ('refused' in patch) return patch;
+  // The gate shows every passage the patch changes, from the draft, never
+  // the model's own excerpt.
+  const shown: ReviseSwapProposal = {
+    ...proposal,
+    patch: { before_excerpt: patch.changes.map((c) => c.before).join('\n'), after_excerpt: patch.changes.map((c) => c.after).join('\n') },
+  };
+  const replacement = repair.sources.find((src) => src.citekey === proposal.replacement_citekey);
+  return {
+    ...patch,
+    shown,
+    // The approver sees each passage as before and after only, and a count
+    // of untouched citations only when there is one.
+    context: {
+      ...(replacement ? { replacement } : {}),
+      changes: patch.changes.map(({ before, after }) => ({ before, after })),
+      ...(patch.unchanged > 0 ? { unchanged: patch.unchanged } : {}),
+    },
+  };
+}
+
+/**
+ * `json` checked as a proposal for `repair`, the patch included: an answer
+ * whose patch would be refused is a refused answer, and nothing is asked
+ * about it.
+ */
+export function checkRepair(repair: Repair, json: unknown): { ok: true; proposal: ReviseSwapProposal; prepared: Prepared } | { ok: false; reason: string } {
+  const checked = checkProposal(json, repair.rules);
+  if (!checked.ok) return checked;
+  const prepared = prepareRepair(repair, checked.proposal);
+  return 'refused' in prepared ? { ok: false, reason: prepared.refused } : { ok: true, proposal: checked.proposal, prepared };
+}
+
+/** Keep a checked proposal for the user's approval. It writes nothing of the section. */
+export function keepRepair(
+  paperRoot: string,
+  section: { n: number; slug: string },
+  repair: Repair,
+  proposal: ReviseSwapProposal,
+  prepared: Prepared,
+): Promise<GateRecord> {
+  const { n, slug } = section;
+  const flagged = repair.failing.citekey;
+  return openGate(paperRoot, {
+    gate: 'revise',
+    n,
+    args: { n, slug, revise: true },
+    summary: `Apply this ${proposal.action} of [@${flagged}] in section ${n}?`,
+    options: ['approve', 'reject'],
+    default: ['reject'],
+    binding: repair.binding,
+    payload: { proposal },
+    shown: {
+      pending: 'revise-approval',
+      extra: {
+        section: n,
+        flagged_citekey: flagged,
+        // The verdict and what the verifier found, which the question shows beside the change.
+        reason: repair.vars.verifier_reason,
+        change: gateNote(prepared.shown, prepared.context),
+      },
+    },
+  });
+}
+
+/**
+ * Ask a model for section `n`'s repair by the one path a model's text takes
+ * (an agent action, run here and taken in by submit). A proposal that passes
+ * is kept for approval; `refused` holds why the last one did not.
+ */
+async function askForRepair(opts: ReviseOptions): Promise<
+  | { kind: 'kept'; record: GateRecord }
+  | { kind: 'unusable'; reason: string }
+  | { kind: 'not_asked'; message: string }
+> {
+  // Inside Claude Code the session's worker proposes (next --json), never this process.
+  if (insideClaudeCode()) throw new InsideClaudeCodeError();
+  // Loaded here: the roles this runs through are built from this file.
+  const { runToEnd } = await import('./actions/run-agent.js');
+  const { n, slug } = opts;
+  const run = await runToEnd(opts.paperRoot, { role: 'revise-swap', section: { n, slug }, yolo: opts.yolo });
+  if (!run.ok) return { kind: 'not_asked', message: run.reason };
+  const { outcome } = run;
+  if (outcome.kind === 'failed') return { kind: 'unusable', reason: outcome.problems.join('; ') };
+  const record = outcome.kind === 'accepted' ? readGate(opts.paperRoot, 'revise', n) : null;
+  return record !== null
+    ? { kind: 'kept', record }
+    : { kind: 'not_asked', message: `The proposal for section ${n} was not taken in: the section changed while it was made. Run the step again.` };
+}
+
+/** What PENSMITH_NO_LLM answers in a model's place: the mechanical removal of the flagged citation. */
+function placeholderProposal(vars: ReviseSwapVars): Promise<string> {
+  return Promise.resolve(JSON.stringify({
+    action: 'remove',
+    flagged_citekey: vars.flagged_citekey,
+    replacement_citekey: null,
+    rationale: 'Offline mode (PENSMITH_NO_LLM=1): deterministic mechanical removal of the flagged citation.',
+    patch: { before_excerpt: `[@${vars.flagged_citekey}]`, after_excerpt: '' },
+  }));
+}
+
+// ===========================================================================
 // runRevise — the single Tier-1/Tier-2 chokepoint.
 // ===========================================================================
 
@@ -844,7 +1024,6 @@ export async function runRevise(opts: ReviseOptions): Promise<ReviseResult> {
 async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   const draftPath = sectionDraft(opts.n, opts.slug, opts.paperRoot);
   const planPath = sectionPlan(opts.n, opts.slug, opts.paperRoot);
-  const verifPath = sectionVerification(opts.n, opts.slug, opts.paperRoot);
 
   const base: ReviseResult = {
     action: null,
@@ -873,89 +1052,22 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     base.message = `--research applied: ${hits.length} hit(s) for "${opts.research}"` + (notAdded.length > 0 ? `; ${notAdded.join('; ')}.` : '.');
   }
 
-  // --research is orthogonal to the swap loop: a `revise --research <query>`
-  // invocation with no proposeSwap transport injected is a valid "research
-  // only" call. When research ran and no swap transport is wired, return the
-  // research result without attempting (and throwing on) the swap loop.
+  // --research is orthogonal to the swap loop: a call with a search and no
+  // proposal seam is a "research only" one, and asks for no repair.
   if (base.researchApplied && !opts.proposeSwap) {
     return base;
   }
 
-  if (!existsSync(verifPath)) {
-    return { ...base, message: `${base.message} No VERIFICATION.md at section ${opts.n} — nothing to revise.`.trim() };
-  }
-  const verificationMd = readFileGuardedSync(verifPath, 'utf8');
-  const rows = parseVerdictRowDetails(verificationMd);
-  const failing = firstFailingFrom(rows);
-  if (!failing) {
-    const other = unrepairableRows(rows);
-    if (other.length > 0) {
-      const named = other.map((r) => `${r.citekey} (${r.verdict})`).join('; ');
-      const why =
-        `Section ${opts.n} has blocking verdict(s) revise cannot repair by swapping or removing a citekey: ${named}. ` +
-        'Rewrite a raw or broken citation as [@key]; for UNRESOLVED, re-run verify once the registry ' +
-        'answers, or give the entry a DOI, arXiv ID, PMID or ISBN if it has none; then verify again.';
-      return { ...base, message: `${base.message} ${why}`.trim() };
-    }
-    return { ...base, message: `${base.message} No ${FAILING_VERDICT_LIST} citation in section ${opts.n}.`.trim() };
-  }
+  const read = await readRepair(opts.paperRoot, opts.n, opts.slug);
+  if (!read.ok) return { ...base, flagged_citekey: read.flagged, message: `${base.message} ${read.message}`.trim() };
+  const { repair } = read;
+  const { failing, rules, vars, binding } = repair;
   base.flagged_citekey = failing.citekey;
-
-  if (!existsSync(planPath) || !existsSync(draftPath)) {
-    return { ...base, message: `${base.message} Section ${opts.n} is missing PLAN.md or DRAFT.md.`.trim() };
-  }
-  const planMd = readFileGuardedSync(planPath, 'utf8');
-  const assignedSources = assignedSourcesFrom(parseFrontmatter(planMd).frontmatter);
-
-  const proposeSwap = opts.proposeSwap ?? defaultProposeSwap;
-  const approve = opts.approve ?? defaultApprove;
-  const draftMd = readFileGuardedSync(draftPath, 'utf8');
-  const draftCites = findCitations(draftMd);
-
-  const failed = failedWorks(rows);
-  const rules: ProposalRules = { flagged: failing.citekey, noSwap: swapRefusal(draftMd, failing, draftCites), assignedSources, failed };
-  const failedOthers = [...failed].filter(([key]) => key !== failing.citekey && assignedSources.includes(key));
-  const { sources, missing } = sourceContext(await libraryOrNull(opts.paperRoot), assignedSources);
-  const vars: ReviseSwapVars = {
-    flagged_citekey: failing.citekey,
-    verifier_reason: forTheModel(failing.reason),
-    claim_context: claimContext(draftMd, failing, draftCites),
-    available_sources: renderSourceContext(sources) + (missing.length > 0
-      ? `\n\nAssigned, but with no record in the library to judge them by: ${stripFenceMarkers(missing.join(', '))}.`
-      : '') + (failedOthers.length > 0
-      ? `\n\nAssigned, but failed verification in this section, so never a replacement: ${stripFenceMarkers(failedOthers.map(([key, verdict]) => `${key} (${verdict})`).join(', '))}.`
-      : ''),
-    voice_hint: voiceHint(planMd),
-  };
 
   // The change waits for the person's approval: an injected approver (tests)
   // or a terminal asks now; otherwise it is kept for `pensmith gate answer`.
+  const approve = opts.approve ?? defaultApprove;
   const interactive = opts.approve !== undefined || canAskForApproval(process.stdout);
-  const binding = reviseBinding(draftMd, verificationMd);
-
-  /** The patch for `proposal`, and what the approval gate shows for it. */
-  const prepare = (proposal: ReviseSwapProposal): Patch & { shown: ReviseSwapProposal; context: ReviseGateContext } | { refused: string } => {
-    const patch = patchFor(proposal, draftMd, failing, draftCites);
-    if ('refused' in patch) return patch;
-    // The gate shows every passage the patch changes, from the draft, never
-    // the model's own excerpt.
-    const shown: ReviseSwapProposal = {
-      ...proposal,
-      patch: { before_excerpt: patch.changes.map((c) => c.before).join('\n'), after_excerpt: patch.changes.map((c) => c.after).join('\n') },
-    };
-    const replacement = sources.find((src) => src.citekey === proposal.replacement_citekey);
-    return {
-      ...patch,
-      shown,
-      // The approver sees each passage as before and after only, and a count
-      // of untouched citations only when there is one.
-      context: {
-        ...(replacement ? { replacement } : {}),
-        changes: patch.changes.map(({ before, after }) => ({ before, after })),
-        ...(patch.unchanged > 0 ? { unchanged: patch.unchanged } : {}),
-      },
-    };
-  };
 
   /**
    * Apply `proposal` once approved; a rejection leaves DRAFT.md as it is. An
@@ -980,26 +1092,42 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     };
   };
 
-  // A change kept for approval: apply the person's answer, ask at a terminal,
-  // or show it again, with no new model call. One proposed for another
-  // DRAFT.md or VERIFICATION.md is never applied. The person's answer stands
-  // whatever this run's flags: --yolo skips only a question not yet answered.
+  const waits = (action: ReviseSwapProposal['action'], record: GateRecord, prepared: Prepared): ReviseResult => ({
+    ...base,
+    pending: record,
+    pendingChange: gateNote(prepared.shown, prepared.context),
+    message: `${base.message} The proposed ${action} for [@${failing.citekey}] waits for the user's approval.`.trim(),
+  });
+  const unusable = (reason: string): ReviseResult =>
+    ({ ...base, accepted: false, rejectedReason: reason, message: `${base.message} Proposal rejected (${reason}); DRAFT.md unchanged.`.trim() });
+
+  /**
+   * Settle the decision `kept` keeps, whose checked change is `prepared`: with
+   * the person's answer, with --yolo (only a question not yet answered), or by
+   * asking at a terminal; with no one to ask it stays.
+   */
+  const settleKept = async (kept: GateRecord, proposal: ReviseSwapProposal, prepared: Prepared): Promise<ReviseResult> => {
+    base.action = proposal.action;
+    base.replacement_citekey = proposal.replacement_citekey;
+    if (!kept.answer && !opts.yolo && !interactive) return waits(proposal.action, kept, prepared);
+    const accepted = kept.answer ? kept.answer.options[0] === 'approve' : opts.yolo || await approve(prepared.shown, prepared.context);
+    const capturedBy = kept.answer ? capturedByOf(kept) : opts.yolo ? 'yolo' : 'terminal';
+    const result = await settle(proposal, prepared, accepted, { ref: kept.ref, capturedBy });
+    await closeGate(opts.paperRoot, 'revise', opts.n);
+    return result;
+  };
+
+  // A change kept for approval: apply the person's answer (which stands
+  // whatever this run's flags), apply it under --yolo, ask at a terminal, or
+  // show it again, with no new model call. One proposed for another DRAFT.md
+  // or VERIFICATION.md is never applied.
   const kept = readGate(opts.paperRoot, 'revise', opts.n);
-  if (kept && (!opts.yolo || kept.answer)) {
+  if (kept) {
     // The binding first: a change proposed for another draft is not prepared at all.
     const checked = gateStillApplies(kept, binding)
-      ? checkProposal((kept.payload as { proposal?: unknown } | null)?.proposal, rules)
+      ? checkRepair(repair, (kept.payload as { proposal?: unknown } | null)?.proposal)
       : null;
-    const prepared = checked?.ok ? prepare(checked.proposal) : null;
-    if (checked?.ok && prepared && !('refused' in prepared)) {
-      base.action = checked.proposal.action;
-      base.replacement_citekey = checked.proposal.replacement_citekey;
-      if (!kept.answer && !interactive) return { ...base, pending: kept, pendingChange: gateNote(prepared.shown, prepared.context), message: `${base.message} The proposed ${checked.proposal.action} for [@${failing.citekey}] waits for the user's approval.`.trim() };
-      const accepted = kept.answer ? kept.answer.options[0] === 'approve' : await approve(prepared.shown, prepared.context);
-      const result = await settle(checked.proposal, prepared, accepted, { ref: kept.ref, capturedBy: capturedByOf(kept) });
-      await closeGate(opts.paperRoot, 'revise', opts.n);
-      return result;
-    }
+    if (checked?.ok) return settleKept(kept, checked.proposal, checked.prepared);
     // An unanswered change that no longer applies is dropped for a new
     // proposal. Inside Claude Code none is made here, so it is left as it is.
     if (!kept.answer && insideClaudeCode()) throw new InsideClaudeCodeError();
@@ -1010,14 +1138,29 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
         message: `${base.message} The change answered was proposed for an earlier DRAFT.md or VERIFICATION.md of section ${opts.n}, so it was not applied; DRAFT.md unchanged. Run \`pensmith verify ${opts.n}\`, then revise again.`.trim(),
       };
     }
-  } else if (kept) {
-    if (insideClaudeCode()) throw new InsideClaudeCodeError();
-    await closeGate(opts.paperRoot, 'revise', opts.n);
   }
 
-  const maxAttempts = opts.yolo ? YOLO_RETRY_CAP + 1 : 1;
+  // Exhausted (every proposal invalid): RETRY_EXHAUSTED is written only under --yolo.
+  const exhausted = async (reason: string): Promise<ReviseResult> => {
+    if (!opts.yolo) return unusable(reason);
+    await writeRetryExhausted(sectionVerification(opts.n, opts.slug, opts.paperRoot), failing.citekey);
+    return { ...base, retryExhausted: true, rejectedReason: reason, message: `${base.message} --yolo retries exhausted (${reason}); RETRY_EXHAUSTED written.`.trim() };
+  };
+
+  const proposeSwap = opts.proposeSwap ?? (isNoLlmMode() && !insideClaudeCode() ? placeholderProposal : undefined);
+  if (proposeSwap === undefined) {
+    const asked = await askForRepair(opts);
+    if (asked.kind === 'unusable') return exhausted(asked.reason);
+    // A step that could not be asked is no outcome of a repair, so none is recorded.
+    if (asked.kind === 'not_asked') {
+      return { ...base, rejectedReason: asked.message, answerStale: true, message: `${base.message} ${asked.message}`.trim() };
+    }
+    const checked = checkRepair(repair, (asked.record.payload as { proposal?: unknown } | null)?.proposal);
+    return checked.ok ? settleKept(asked.record, checked.proposal, checked.prepared) : unusable(checked.reason);
+  }
+
   let lastRejection = '';
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+  for (let attempt = 0; attempt < reviseAttempts(opts.yolo); attempt++) {
     const raw = await proposeSwap(vars, opts.paperRoot);
     const validated = validateProposal(raw, rules);
     if (!validated.ok) {
@@ -1028,7 +1171,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     base.action = proposal.action;
     base.replacement_citekey = proposal.replacement_citekey;
 
-    const prepared = prepare(proposal);
+    const prepared = prepareRepair(repair, proposal);
     if ('refused' in prepared) {
       return { ...base, accepted: false, rejectedReason: prepared.refused, message: `${base.message} Not applied: ${prepared.refused}; DRAFT.md unchanged.`.trim() };
     }
@@ -1036,27 +1179,9 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     // Approval gate (default-on, PRD §19). --yolo skips.
     if (opts.yolo) return settle(proposal, prepared, true, { ref: null, capturedBy: 'yolo' });
     if (interactive) return settle(proposal, prepared, await approve(prepared.shown, prepared.context), { ref: null, capturedBy: 'terminal' });
-    const record = await openGate(opts.paperRoot, {
-      gate: 'revise',
-      n: opts.n,
-      args: { n: opts.n, slug: opts.slug, revise: true },
-      summary: `Apply this ${proposal.action} of [@${failing.citekey}] in section ${opts.n}?`,
-      options: ['approve', 'reject'],
-      default: ['reject'],
-      binding,
-      payload: { proposal },
-      shown: { pending: 'revise-approval', extra: { section: opts.n, flagged_citekey: failing.citekey, change: gateNote(prepared.shown, prepared.context) } },
-    });
-    return { ...base, pending: record, pendingChange: gateNote(prepared.shown, prepared.context), message: `${base.message} The proposed ${proposal.action} for [@${failing.citekey}] waits for the user's approval.`.trim() };
+    return waits(proposal.action, await keepRepair(opts.paperRoot, opts, repair, proposal, prepared), prepared);
   }
-
-  // Exhausted (only reachable under --yolo with all proposals invalid, or a
-  // single-attempt invalid proposal). Write RETRY_EXHAUSTED only under --yolo.
-  if (opts.yolo) {
-    await writeRetryExhausted(verifPath, failing.citekey);
-    return { ...base, retryExhausted: true, rejectedReason: lastRejection, message: `${base.message} --yolo retries exhausted (${lastRejection}); RETRY_EXHAUSTED written.`.trim() };
-  }
-  return { ...base, accepted: false, rejectedReason: lastRejection, message: `${base.message} Proposal rejected (${lastRejection}); DRAFT.md unchanged.`.trim() };
+  return exhausted(lastRejection);
 }
 
 export default runRevise;

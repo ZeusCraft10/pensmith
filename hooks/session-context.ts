@@ -61,7 +61,7 @@ export function describeNextStep(d: RouterDecision, dialog = false): string {
       return next(`draft the outline, ${workers}; the user must approve it`);
     case 'plan':
       return d.revise
-        ? next(`repair the citation the verifier flagged in ${section(d.n, d.slug)}, which the user does in a terminal that Claude Code did not start`)
+        ? next(`repair the citation the verifier flagged in ${section(d.n, d.slug)} (a model proposes the change, and the user approves it)`)
         : next(`plan ${section(d.n, d.slug)}, ${workers}`);
     case 'write':
       return next(`draft ${section(d.n, d.slug)}${d.force ? ' again' : ''}, ${workers}`);
@@ -94,6 +94,7 @@ const WORK: Readonly<Record<RoleName, string>> = {
   'outline-author': 'the outline',
   'section-planner': 'the plan',
   'section-drafter': 'the draft',
+  'revise-swap': 'the repair of a flagged citation',
 };
 
 /** A decision kept for the user that is still about the paper as it is, in the stream's words; null for none. */

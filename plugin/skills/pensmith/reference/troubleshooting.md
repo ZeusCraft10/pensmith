@@ -43,7 +43,6 @@ refused). Its `message` says it in words; `code` says which stop it is:
 | `nothing_to_retry` | No work had failed. |
 | `nothing_to_acknowledge` | No retracted citation of that key. |
 | `gate_needs_terminal` | A decision no answer in this session can settle. |
-| `role_not_migrated` | A step the stream does not hand out yet, such as a citation repair. |
 | `work_folder_refused` | The paper's folder is one the guard refuses (beneath a `.paper`-like folder, or a name with a backslash). |
 | `action_failed` | Every answer to a piece of work was refused. |
 | `router_error` | The next step could not be worked out. |

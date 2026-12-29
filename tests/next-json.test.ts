@@ -223,46 +223,19 @@ test('a stop after research is worded from the router\'s decision alone, never a
   assert.doesNotMatch(stop.message, /export/, 'nothing was exported');
 });
 
-// ---- the steps that need a model: not issued yet ----
+// ---- the steps that need a model ----
 
-test('a step that needs a model gives a stop with code role_not_migrated that names the step for a terminal', async () => {
-  // The stages of a paper's journey whose next step needs a model; each says which step a terminal runs.
+test('no stage of the journey is sent to a terminal for want of a way to hand out its model work', async () => {
   let asked = 0;
   for (const stage of JOURNEY) {
-    const step = 'stop' in stage.expects && stage.expects.stop === 'role_not_migrated' ? stage.expects.terminal : undefined;
-    if (step === undefined) continue;
-    const [verb, ...args] = step;
-    assert.ok(verb, stage.name);
+    if (!('agent' in (stage.insideClaudeCode ?? stage.expects))) continue;
     const root = await stage.build();
-    const isPaper = existsSync(join(root, '.paper'));
-    const stop = asStop(issue(root, stage.flags, stage.env).action);
-    assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'role_not_migrated'], stage.name);
-    assert.ok(offers(stop, verb, args, 'terminal'), `${stage.name}: ${JSON.stringify(stop.user_can)}`);
-    // Asking does not start a paper: a .paper/ folder here would make this folder one for every later command.
-    if (!isPaper) assert.ok(!existsSync(join(root, '.paper')), `${stage.name}: no .paper/ folder is made where there is no paper`);
+    const r = cli(root, ['next', '--json', ...(stage.flags ?? [])], { ...stage.env, CLAUDECODE: '1' });
+    assert.equal(r.status, 0, `${stage.name}\n${r.stdout}${r.stderr}`);
+    assert.equal(EnvelopeSchema.parse(JSON.parse(r.stdout)).action.type, 'agent', `${stage.name}: ${r.stdout}`);
     asked++;
   }
   assert.ok(asked > 0, 'the journey has a stage whose step needs a model');
-});
-
-test('the stop for a step the stream does not hand out says so of that step, not of every step that needs a model', async () => {
-  // A planned section's drafting needs a model, and the stream hands it out as an agent action
-  // (tests/write-action.test.ts), so a stop must not say the stream hands out no step that needs one.
-  assert.ok(JOURNEY.some((s) => 'agent' in s.expects), 'the stream hands out a step that needs a model');
-  const words = /cannot hand out (this|that) step yet/;
-  let stops = 0;
-  for (const stage of JOURNEY) {
-    // Inside Claude Code, where research's decision about its scope is such a stop too.
-    const expected = stage.insideClaudeCode ?? stage.expects;
-    if (!('stop' in expected) || expected.stop !== 'role_not_migrated') continue;
-    // `issue` holds every stop to the shared checks inside Claude Code too: printed alone, the same when asked again, nothing written.
-    const stop = asStop(issue(await stage.build(), stage.flags, { ...stage.env, CLAUDECODE: '1' }).action);
-    assert.equal(stop.code, 'role_not_migrated', stage.name);
-    assert.match(stop.message, words, stage.name);
-    assert.doesNotMatch(stop.message, /a step that needs one/, stage.name);
-    stops++;
-  }
-  assert.ok(stops > 0, 'the journey has stages whose step is not handed out');
 });
 
 test('in a folder with no .paper/ it prints an action and creates nothing outside .paper/', () => {
@@ -283,7 +256,7 @@ test('the four targeted flags are parsed: --ack of a citation that is not retrac
   // The stream answers these itself (tests/write-action.test.ts says how).
   for (const flags of [['--redo', '2'], ['--retry']]) {
     const { action } = issue(root, flags, { CLAUDECODE: '1' });
-    assert.ok(!(action.type === 'stop' && action.code === 'role_not_migrated'), `${flags.join(' ')}: ${JSON.stringify(action)}`);
+    assert.ok(!(action.type === 'stop' && action.reason === 'needs_terminal'), `${flags.join(' ')}: ${JSON.stringify(action)}`);
   }
   // And so does --replan, which hands out the planner (tests/plan-action.test.ts): that writes a work folder and a record, which `issue` does not allow.
   const replan = cli(root, ['next', '--json', '--replan', '2'], { CLAUDECODE: '1' });

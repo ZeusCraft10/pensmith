@@ -35,6 +35,8 @@ import { parseFrontmatter } from '../bin/lib/frontmatter.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { draftAnswer, ONE_DRAFT, requestOf } from './lib/draft-script.js';
 import { actionLines } from './lib/files.js';
+import { flaggedPaper, swapAnswer } from './lib/repair-script.js';
+import { readGate } from '../bin/lib/gates.js';
 import { outlineAnswer } from './lib/outline-script.js';
 import { planAnswer, planFor } from './lib/plan-script.js';
 import { evaluationAnswer, RESEARCH_INTAKE, scopesAnswer } from './lib/research-script.js';
@@ -48,6 +50,7 @@ import { hookPayload } from './lib/hook-payload.js';
 import { sessionWithHooks } from './lib/hooks-session.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
+const REVISE_GENERATOR = fileURLToPath(new URL('./lib/redo-generator.ts', import.meta.url));
 const RESEARCH_GENERATOR = fileURLToPath(new URL('./lib/research-steps-generator.ts', import.meta.url));
 
 /** The section the scripted drafter's answer (ONE_DRAFT) comes to once `{key}` is the first work's citekey. */
@@ -557,4 +560,46 @@ test('a wave of three sections drafted side by side gives each section the same 
     assertSameTrace(lines(tier1, i + 1), lines(tier2, i + 1), `the drafter of ${s.slug}`);
     assert.equal(readFileSync(join(sectionDir(tier1, i + 1, s.slug), 'DRAFT.md'), 'utf8'), readFileSync(join(sectionDir(tier2, i + 1, s.slug), 'DRAFT.md'), 'utf8'));
   }
+});
+
+test('repairing a flagged citation is the same in both tiers: the same work, the same proposal kept, the same draft', () => {
+  const start = flaggedPaper();
+  const tier1 = mkdtempSync(join(tmpdir(), 'pensmith-tier1-'));
+  const tier2 = mkdtempSync(join(tmpdir(), 'pensmith-tier2-'));
+  cpSync(start, tier1, { recursive: true });
+  cpSync(start, tier2, { recursive: true });
+  const draftFile = (root: string): string => join(root, '.paper', 'sections', '01-intro', 'DRAFT.md');
+
+  // Tier 2: a terminal with no one to ask keeps the proposal, and the user answers it.
+  const terminal = scriptedCli(REVISE_GENERATOR, { PENSMITH_DRY_RUN: undefined, PENSMITH_TEST_REVISE: 'swap:b2021' });
+  const proposed = terminal(tier2, ['plan', '1', '--revise']);
+  assert.equal(proposed.status, 3, proposed.stdout + proposed.stderr);
+  const kept = readGate(tier2, 'revise', 1);
+  assert.ok(kept, 'the proposal waits');
+  const applied = terminal(tier2, ['gate', 'answer', kept.ref, 'approve']);
+  assert.equal(applied.status, 0, applied.stdout + applied.stderr);
+
+  // Tier 1: the skill's loop, with the same answer to the prompt the brief holds, and the user's "Apply".
+  const prompts: string[] = [];
+  const played = playTier1(tier1, {
+    model: (prompt) => { prompts.push(prompt.user); return swapAnswer('b2021'); },
+    answer: () => 'Apply',
+    until: (root) => readFileSync(draftFile(root), 'utf8').includes('[@b2021]'),
+  });
+  assert.equal(played.end, 'until');
+  assert.deepEqual(played.steps.map((s) => s.action.type), ['agent', 'gate']);
+  assert.equal(prompts.length, 1, 'the model was asked once');
+
+  const agents = actionLines(tier1).filter(isAgent);
+  assert.equal(agents.length, 2, 'the repair was issued once and accepted once');
+  assertSameTrace(agents, actionLines(tier2).filter(isAgent), 'the repair');
+  assert.equal(readFileSync(draftFile(tier1), 'utf8'), 'Section 1 rests on prior work [@b2021].\n');
+  assert.deepEqual(approvalTuples(tier1).map(([gate, options]) => [gate, options]), approvalTuples(tier2).map(([gate, options]) => [gate, options]));
+  assertSamePaper(tier1, tier2, {
+    ...LEFT_OUT,
+    files: { ...LEFT_OUT.files, 'APPROVALS.log': 'how the answer was captured differs, and is compared as tuples above' },
+    fields: LEFT_OUT.fields.filter((f) => f.in === 'actions/'),
+    sections: [],
+  }, 'repairing a citation');
+  assert.ok(!existsSync(join(tier1, '.paper', 'COSTS.jsonl')), 'Tier 1 called no model');
 });
