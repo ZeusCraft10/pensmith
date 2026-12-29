@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findRawCitations, rawCitationsInProse, typedEscape } from '../bin/lib/citation-grammar.js';
+import { findQuotes, findRawCitations, rawCitationsInProse, typedEscape } from '../bin/lib/citation-grammar.js';
 import { draftProblems } from '../bin/lib/drafter-input.js';
 import { readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
@@ -162,6 +162,49 @@ bothReadings('a typed work beside a key names a word to put before the year or t
   }
 });
 
+// The mark that stands for a list item's number while enumerations are read is
+// a control character, which a draft may hold and Pandoc prints: it numbers no
+// item there. Each draft is verified alone, as another row's marker would do.
+bothReadings('verify blocks a marker that follows a typed control character', (env) => {
+  for (const r of ROWS.filter((row) => row.text.includes('\u0001'))) {
+    const v = verifyRows([r.text], styleOf(r), env);
+    assert.equal(v.status, 2, v.out);
+    assert.ok(rawKeys(v).includes('(2)'), v.out);
+  }
+});
+
+// The readers put a few characters into a text as marks of their own: a list
+// item's number, an element Pandoc does not print, a footnote's mark left out.
+// A draft may type each, and it must hide nothing beside it.
+const STAND_INS = ['\u0001', '\uFFFC', '\uFFFE', '\uFFFF'];
+const WORDS = 'the islands are rare and warm in every sea that we sailed';
+
+test('a character the readers use as a mark of their own, typed in a draft, hides nothing', async () => {
+  for (const c of STAND_INS) {
+    const name = `U+${c.charCodeAt(0).toString(16)}`;
+    const read = (text: string): string[] => findRawCitations(text, undefined, { style: 'vancouver' }).map((r) => r.raw);
+    assert.deepEqual(read(`Rare islands.\n${c}\n(3) Rare islands.`), ['(3)'], name);
+    assert.deepEqual(read(`Such islands are rare.\n${c}\nSmith, J. (2020). Ghost title.`), ['Smith, J. (2020)'], name);
+    for (const text of [`${c}\n\nHe said "${WORDS}" today.`, `He said "the islands[^1] are rare and warm in every sea that we sailed" ${c} today.\n\n[^1]: A remark.`]) {
+      assert.deepEqual(findQuotes(text).map((q) => q.text), [WORDS], `${name}: ${text}`);
+    }
+  }
+});
+
+test('the same characters hide nothing in the text Pandoc prints', needsTool('pandoc'), async () => {
+  for (const c of STAND_INS) {
+    // Typed, and written as a character reference, which Pandoc prints as the character.
+    for (const typed of [c, `&#${c.charCodeAt(0)};`]) {
+      for (const [text, raw] of [[`Rare islands.\n${typed}\n(3) Rare islands.`, '(3)'], [`Such islands are rare.\n${typed}\nSmith, J. (2020). Ghost title.`, 'Smith, J. (2020)']] as const) {
+        const reading = await readWithPandoc(text);
+        assert.equal(reading.status, 'read');
+        if (reading.status !== 'read') continue;
+        assert.deepEqual(rawCitationsInProse(reading.prose, undefined, undefined, { style: 'vancouver' }).map((r) => r.raw), [raw], JSON.stringify(text));
+      }
+    }
+  }
+});
+
 // ---- write and submit read the paper's style ----
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
@@ -261,6 +304,32 @@ test('a line made of numbers in parentheses costs no more than the same text in 
   const long = read('see (1) '.repeat(100_000));
   assert.ok(long < 3 * short + 500, `${short.toFixed(0)} then ${long.toFixed(0)} ms`);
 });
+
+// Headings, tables and note marks by the thousand. Each text is read at one
+// size and at eight times that size: a reader that walks what it has read again
+// from each of them costs far more than eight times as much on the second.
+for (const [what, part] of [
+  ['headings of notes', '## Notes\n\nx 2021\n\n'],
+  ['headings that may head a list, each with lines under it', '## Sources\n\nx 2021\n\n'],
+  ['lines under one heading that may head a list', 'see (Ghost, 2021) here\n'],
+  ['rows of one table, each with a marker', '| Islands are rare | 40 | (3) |\n'],
+  ['tables, each with a marker', '| Claim | Ref |\n|-|-|\n| Islands are rare | (3) |\n\n'],
+  ['note marks left open', '[^'],
+  ['inline notes left open', '^[a\n'],
+  ['reference headings, each with a line under it', '## References\n\nx 2021\n\n'],
+  ['numbered reference headings with attributes', '## 6. References {-}\n\nx 2021\n\n'],
+  ['reference headings in emphasis', '*References*\n\nx 2021\n\n'],
+  ['brackets beside citations', '(Ghost 2021) [@islands] '],
+] as const) {
+  test(`a long run of ${what} is read in time that grows with its length`, () => {
+    const head = what.startsWith('lines under') ? '## Sources\n\n' : what.startsWith('rows of') ? '| a | b | c |\n|-|-|-|\n' : '';
+    const read = (n: number): number => cpuMs(() => findRawCitations(head + part.repeat(n), undefined, { style: 'ieee' }));
+    const size = 12_000;
+    const small = read(size);
+    const large = read(8 * size);
+    assert.ok(large < 10 * small + 400, `${small.toFixed(0)} then ${large.toFixed(0)} ms`);
+  });
+}
 
 // ---- titles under a numeric style ----
 
@@ -365,4 +434,41 @@ bothReadings('verify names the same escapes for a reference in a note, and passe
   assert.match(verificationMd(before), /a reference typed in a note or under a heading of notes.*write a backslash before the bracket/);
   const after = verifyRows(notes.map(([, fixed]) => fixed.replace('[^1]', '[^7]').replace('[^1]:', '[^7]:')), 'chicago-notes-bib', env);
   assert.deepEqual(rawKeys(after), [], after.out);
+});
+
+/** Rows whose reason names a comma or a full stop, in each place they stand. */
+const STOPPED: ReadonlyArray<readonly [string, string]> = [
+  // An entry with no bracket to escape: in a note, a paragraph and a list.
+  ...['', 'Such islands are rare.^[', '## Notes\n\n- ', '## Notes\n\n1. '].flatMap((lead): Array<readonly [string, string]> => {
+    const row = (body: string): string => `${lead}${body}${lead.endsWith('[') ? ']' : ''}`;
+    return [
+      [row('Smith, John. 1920. A remark.'), row('Smith, John\\. 1920. A remark.')],
+      [row('Smith, John. 1920. A remark.'), row('Smith\\, John. 1920. A remark.')],
+    ];
+  }),
+  // A journal's tail, the comma after the first words and after the title.
+  [NOTE('The figures are in "Islands," *Letters* 3, no. 2 (2021): 1-10.'), NOTE('The figures are in "Islands,"\\, *Letters* 3, no. 2 (2021): 1-10.')],
+  [NOTE('The figures, as printed in "Islands," *Letters* 3, no. 2 (2021): 1-10.'), NOTE('The figures\\, as printed in "Islands," *Letters* 3, no. 2 (2021): 1-10.')],
+];
+
+test('the drafter’s check passes each row once a comma or a full stop is escaped as its reason says', () => {
+  for (const [typed, fixed] of STOPPED) {
+    assert.match(typedProblems(typed, 'chicago-notes-bib').join('\n'), /backslash before/, typed);
+    assert.deepEqual(typedProblems(fixed, 'chicago-notes-bib'), [], fixed);
+  }
+});
+
+bothReadings('verify passes each row once a comma or a full stop is escaped as its reason says', (env) => {
+  for (const [typed, fixed] of STOPPED) {
+    assert.equal(verifyRows([typed], 'chicago-notes-bib', env).status, 2, typed);
+    const after = verifyRows([fixed], 'chicago-notes-bib', env);
+    assert.deepEqual(rawKeys(after), [], `${fixed}: ${after.out}`);
+  }
+});
+
+test('a block holding tens of thousands of tags is read, and not by a call that passes each as an argument', () => {
+  const draft = `Rare (Ghost, 2021).[^1]\n\n[^1]: ${'<span>'.repeat(20_000)}Gary Ghost, *T* (London: Mist, 2021).\n`;
+  assert.ok(findRawCitations(draft, undefined, { style: 'chicago-notes-bib' }).length > 0);
+  const inline = `Rare ${'`a` '.repeat(200_000)}(Ghost, 2021).\n`;
+  assert.ok(findRawCitations(inline, undefined, { style: 'apa' }).length > 0);
 });
