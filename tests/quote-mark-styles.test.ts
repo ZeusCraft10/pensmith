@@ -13,9 +13,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { findQuotes, findRawCitations } from '../bin/lib/citation-grammar.js';
+import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { FAITHFUL_SENTENCE as FAITHFUL, INVENTED_SENTENCE as INVENTED, VISIBLE_ISLANDS_BIB, verifySection } from './lib/verify-cli.js';
 import { compiledPaper, inBothReadings, needsTool, nothingExported, refusedDone } from './lib/export-fixture.js';
 import { cpuMs } from './lib/cpu-ms.js';
+import { mapPool } from './lib/map-pool.js';
 
 interface Row { form: string; want: 'read' | 'pass' | 'limit'; text: string; words?: string }
 
@@ -48,6 +50,15 @@ test('every typed form is read with its words and the work cited after it', () =
 test('no ordinary row, and no row left unread, is read as a quotation', () => {
   const wrong = [...rows('pass'), ...rows('limit')].flatMap((r) => findQuotes(amid(r.text)).map((q) => `${r.form}: ${q.text}`));
   assert.deepEqual(wrong, []);
+});
+
+test('Pandoc’s reading blocks no row of the corpus', needsTool('pandoc'), async () => {
+  const blocked: string[] = [];
+  await mapPool(ROWS, 8, async (r) => {
+    const md = amid(r.text);
+    for (const row of compareReadings(md, await readWithPandoc(md)).rows) blocked.push(`${r.form}: ${r.text} -> ${row.citekey}`);
+  });
+  assert.deepEqual(blocked, []);
 });
 
 test('a mark opens and closes over a line break, and never over a blank line', () => {
@@ -106,6 +117,34 @@ test('done refuses to export invented words in these marks', async () => {
   });
   assert.match(refusedDone(root, 'docx'), /NOT_FOUND/);
   nothingExported(root);
+});
+
+// Marks no pair of the grammar's holds: mismatched ones, which a reader of
+// the page still takes for a quotation.
+const MISMATCHED: ReadonlyArray<readonly [string, string]> = [
+  ['”', '“'], ['“', '«'], ['»', '”'], ['‟', '‟'], ['〝', '＂'], ['＂', '”'], ['”', '"'], ['❝', '❞'], ['‚', '‛'], ['’', '‘'], ['‛', '’'],
+];
+
+test('with Pandoc, words between marks the grammar pairs no quotation in are blocked, and the reason says which marks to type', needsTool('pandoc'), async () => {
+  for (const [open, close] of MISMATCHED) {
+    const md = amid(`Its authors say ${open}${INVENTED}${close} [@${KEY}].`);
+    const covered = findQuotes(md).some((q) => q.text.startsWith(INVENTED.slice(0, 40)));
+    const [row, ...rest] = compareReadings(md, await readWithPandoc(md)).rows;
+    if (covered) continue;
+    assert.equal(rest.length, 0, `${open}${close}`);
+    assert.equal(row?.verdict, 'UNPARSEABLE', `${open}${close}`);
+    assert.match(row!.reason, /“…” or "…"|in double quotes/u, `${open}${close}`);
+    // Typing the marks it names gets the quotation checked and the row gone.
+    const fixed = amid(`Its authors say “${INVENTED}” [@${KEY}].`);
+    assert.deepEqual(compareReadings(fixed, await readWithPandoc(fixed)).rows, [], `${open}${close}`);
+    assert.ok(findQuotes(fixed).some((q) => q.text === INVENTED), `${open}${close}`);
+  }
+});
+
+test('verify with Pandoc refuses a section whose quotation only Pandoc’s printed text shows', needsTool('pandoc'), () => {
+  const v = verifySection(`# Introduction\n\n${sentence(['❝', '❞'], INVENTED)}\n`, BIB);
+  assert.equal(v.status, 2, v.out);
+  assert.match(v.out, /UNPARSEABLE/);
 });
 
 test('reading a long run of any one mark takes time in step with the text', () => {

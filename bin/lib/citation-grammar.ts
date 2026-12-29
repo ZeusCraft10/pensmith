@@ -6505,19 +6505,32 @@ function markOpeningAt(
     mark = later ? readings?.later : readings?.closers ? readings : undefined;
   }
   if (!mark) return null;
-  if (mark.tight) {
-    const before = references ? printedBefore(md, i) : md[i - 1] ?? '';
-    if (before !== '' && !TIGHT_BEFORE.test(before)) return null;
-  }
+  if (mark.tight && !tightBefore(references ? printedBefore(md, i) : md[i - 1] ?? '')) return null;
   if (notes?.has(i + width)) return { mark, width, key, reference };
   const next = md[i + width];
   if (next === undefined || next === '\n' || (!mark.spaced && /\s/.test(next))) return null;
   if (mark.tight) {
-    const after = md.slice(i + width, i + width + 12);
-    const printed = references && next === '&' ? printedAt(md, i + width).char : after;
-    if (!TIGHT_AFTER.test(printed) || (mark.apostrophe && CLIPPED_AFTER_APOSTROPHE.test(printed))) return null;
+    const printed = references && next === '&' ? printedAt(md, i + width).char : md.slice(i + width, i + width + 12);
+    if (!tightAfter(printed, mark.apostrophe)) return null;
   }
   return { mark, width, key, reference };
+}
+
+const tightBefore = (before: string): boolean => before === '' || TIGHT_BEFORE.test(before);
+const tightAfter = (after: string, apostrophe?: boolean): boolean =>
+  TIGHT_AFTER.test(after) && !(apostrophe && CLIPPED_AFTER_APOSTROPHE.test(after));
+
+/**
+ * Whether the mark at `i` in Pandoc's printed prose stands tight against the
+ * words after it, as an opening mark does, and against those before it, as a
+ * closing mark does. `apostrophe`: it is also the apostrophe.
+ */
+export function markShape(text: string, i: number, apostrophe: boolean): { opens: boolean; closes: boolean } {
+  const before = text[i - 1] ?? '';
+  return {
+    opens: tightBefore(before) && tightAfter(text.slice(i + 1, i + 13), apostrophe),
+    closes: !/^\s?$/u.test(before) && !isWordChar(text[i + 1]) && !(apostrophe && mayBeApostrophe(text, i, 1)),
+  };
 }
 
 // The sign that leaves open whether a `’` closes a quotation: words go on
