@@ -333,6 +333,9 @@ function betweenOtherMarks(
   // A span ends in the block, the note and the citation's own text it starts in.
   const edges = [...blockEdges, ...notes.values(), ...prose.citationTexts.flat()].sort((a, b) => a - b);
   const noteSpans = [...notes].sort(([a], [b]) => a - b);
+  const noteStarts = noteSpans.map(([n]) => n);
+  // Most spans stand in no citation's own text, and then none is searched for.
+  const citationHull = mergeRanges(prose.citationTexts);
   const out: PlainQuotation[] = [];
   for (const family of MARK_FAMILIES) {
     const marks = [...text.matchAll(family)].flatMap((m) => {
@@ -348,13 +351,13 @@ function betweenOtherMarks(
       // Its words are read around each note that opens inside it.
       const parts: Array<[number, number]> = [];
       let start = i;
-      for (const [a, b] of noteSpans.slice(upperBound(noteSpans.map(([n]) => n), i))) {
-        if (a >= close) break;
+      for (let k = upperBound(noteStarts, i); k < noteStarts.length && noteStarts[k]! < close; k += 1) {
+        const [a, b] = noteSpans[k]!;
         parts.push([start, a]);
         start = b;
       }
       parts.push([start, close + 1]);
-      out.push({ parts, words: [i + 1, close], within: prose.citationTexts.find(([a, b]) => i >= a && i < b) });
+      out.push({ parts, words: [i + 1, close], within: inSorted(citationHull, i) ? prose.citationTexts.find(([a, b]) => i >= a && i < b) : undefined });
       from = close + 1;
     }
   }
