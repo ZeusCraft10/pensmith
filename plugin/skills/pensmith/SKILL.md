@@ -147,6 +147,8 @@ copied exactly: no quotes round them, nothing added and nothing changed but a
 permission. Run it once, not twice, then ask for the next action. Keep going
 until a `stop`, a question only the user can answer, or an agent started in the
 background (end the turn there). Say in a sentence what each step did as you go.
+A `--yolo` the user typed after `/pensmith` is known to pensmith already: add it
+to no command, not even the first `next --json`.
 The envelope's `parallel` list holds more `agent` actions to start beside
 `action`, as the `agent` section says.
 
@@ -230,16 +232,19 @@ A decision only the user can make is waiting.
    text of each file in a message of your own, word for word, before you open
    the dialog. Otherwise they are asked to approve something they have not seen.
 2. If this session has no AskUserQuestion tool, do not ask in your own words
-   and do not answer: tell the user the question as the action words it, and
-   that this session cannot ask it, so it is answered in a terminal that
-   Claude Code did not start. End the turn.
+   and do not answer: tell the user the question as the action words it, that
+   this session cannot ask it, and the two ways to answer it: they type
+   `/pensmith` in an interactive Claude Code session in this folder, or run
+   `pensmith` (no slash) in a terminal that Claude Code did not start. End the
+   turn.
 3. Otherwise ask with AskUserQuestion using exactly the action's `ask`: its
    question, its header and its options, one choice, and nothing else in the
    dialog: no other question, no preview, no answer of your own. Never choose
    for them. pensmith's hook denies a question that differs in anything and
    says why: then ask for the next action and ask its `ask` as it is. If it is
    denied again, or the hook says the answer cannot be recorded, tell the user
-   that they answer in a terminal Claude Code did not start, and end the turn.
+   that they answer it by running `pensmith` (no slash) in a terminal that
+   Claude Code did not start, and end the turn.
    If they dismiss the dialog, run nothing: tell them the question is still
    open and end the turn. A new `/pensmith` is a new start, so a `gate` action
    is put to the dialog again, also when it was dismissed earlier in this

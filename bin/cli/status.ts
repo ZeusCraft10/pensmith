@@ -32,7 +32,7 @@ import { existsSync } from 'node:fs';
 import { defineCommand } from 'citty';
 import { loadState, StateNotFoundError } from '../lib/state.js';
 import { checkedList, readOutline, type OutlineRead } from '../lib/outline-read.js';
-import { gapsOnRecord } from '../lib/actions/roles.js';
+import { gapsOnRecord, relativeToPaper } from '../lib/actions/roles.js';
 import { printableLine } from '../lib/printable.js';
 import type { State } from '../lib/schemas/state.js';
 import { decisionFlags, readSectionState, sectionDraftIsAuthors, sectionVerb, type SectionStateRead } from '../lib/router.js';
@@ -189,7 +189,7 @@ function gapLines(paperRoot: string, n: number, slug: string, inside: boolean): 
   if (gaps === null) return [];
   const file = inside && !isEngineSlug(slug)
     ? "GAPS.md in its section's folder"
-    : path.relative(paperRoot, sectionGaps(n, slug, paperRoot)).split(path.sep).join('/');
+    : relativeToPaper(paperRoot, sectionGaps(n, slug, paperRoot));
   const what = gaps.count === null ? 'claims' : `${gaps.count} claim${gaps.count === 1 ? '' : 's'}`;
   return [`      ${what} left out for want of a source: ${gaps.count === null ? `see ${file}` : file}`];
 }

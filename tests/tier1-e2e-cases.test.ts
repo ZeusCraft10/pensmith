@@ -12,9 +12,9 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { E2E_SCRIPT, loadE2e, loopRecording, type Line, type LoopRecording } from './lib/loop-recording.js';
+import { call, E2E_SCRIPT, INIT, loadE2e, loopRecording, result, syntheticStream, type Line, type LoopRecording } from './lib/loop-recording.js';
 import {
-  BUNDLE, call, caseEnv, editJson, folderWith, INIT, playedStream, recordingDir, result, saved, stubClaude,
+  BUNDLE, caseEnv, editJson, folderWith, recordingDir, saved, stubClaude,
   type Checked, type E2eCases,
 } from './lib/e2e-cases.js';
 import { PLUGIN_DIR } from './lib/built-plugin.js';
@@ -167,7 +167,7 @@ async function playJourney(): Promise<{ root: string; played: Tier1Run }> {
 async function journeyRun(change: (paper: string) => void = () => {}, over: { stream?: (messages: Line[]) => Line[]; acceptEdits?: boolean; status?: number } = {}): Promise<{ dir: string; run: Awaited<ReturnType<E2eCases['runCase']>>; stub: ReturnType<typeof stubClaude> }> {
   journeyPaper ??= playJourney();
   const { root, played } = await journeyPaper;
-  const stream = playedStream(played, root, COMMAND);
+  const stream = syntheticStream(played, root, COMMAND, { background: true });
   const stub = stubClaude({ turns: [over.stream ? over.stream(stream) : stream], status: over.status ?? 0 });
   const dir = recordingDir();
   const run = await e2e.runCase('journey', {
@@ -352,7 +352,7 @@ async function playWave(): Promise<{ root: string; stream: Line[]; actions: Agen
   });
   assert.equal(played.end, 'until');
   assert.equal(actions.length, 3);
-  return { root, actions, stream: playedStream(played, root, COMMAND, { parallel: new Map([[actions[0]!.id, actions.slice(1) as unknown as Record<string, unknown>[]]]) }) };
+  return { root, actions, stream: syntheticStream(played, root, COMMAND, { background: true, parallel: new Map([[actions[0]!.id, actions.slice(1) as unknown as Record<string, unknown>[]]]) }) };
 }
 
 async function waveRun(change: (paper: string) => void = () => {}, stream: (messages: Line[], actions: AgentAction[]) => Line[] = (m) => m): Promise<{ dir: string; run: Awaited<ReturnType<E2eCases['runCase']>> }> {
@@ -584,7 +584,8 @@ test('--check reads a saved run again from the command line and ends 0, 1 or 3 b
     return { status: r.status, out: r.stdout + r.stderr };
   };
   const ok = await writeRun();
-  assert.equal(check(ok.dir).status, 0, check(ok.dir).out);
+  const first = check(ok.dir);
+  assert.equal(first.status, 0, first.out);
   assert.equal(check((await writeRun({ denied: 'none' })).dir).status, 1);
   const limited = await journeyRun(failSection('UNRESOLVED', 'Crossref: HTTP 429'));
   const again = check(limited.dir);
@@ -592,3 +593,30 @@ test('--check reads a saved run again from the command line and ends 0, 1 or 3 b
   assert.match(again.out, /inconclusive: registry/);
 });
 
+
+/** `messages` with a first engine call of `command`, which Claude Code refused when `refused`. */
+const typedFirst = (command: string, refused: boolean) => (messages: Line[]): Line[] => {
+  const out = [...messages];
+  const at = out.findIndex((m) => m['type'] === 'assistant');
+  out.splice(at, 0, ...call('toolu_typed', 'Bash', { command }, refused ? 'This command requires approval' : '', refused));
+  return refused
+    ? out.map((m) => (m['type'] === 'result' ? { ...m, permission_denials: [{ tool_name: 'Bash', tool_use_id: 'toolu_typed', tool_input: { command } }] } : m))
+    : out;
+};
+
+test('a journey passes with a warning when the typed --yolo was passed on by a command Claude Code refused, and fails when it ran or was --score', SKIP_WINDOWS, async () => {
+  const refused = await journeyRun(undefined, { stream: typedFirst(`${COMMAND} next --json --yolo`, true) });
+  assert.equal(refused.run.result, 'pass', refused.run.report);
+  assert.match(refused.run.report, /--yolo[^\n]*refused/);
+  assert.equal(e2e.checkRecording(refused.dir).result, 'pass');
+
+  const ran = await journeyRun(undefined, { stream: typedFirst(`${COMMAND} next --json --yolo`, false) });
+  assert.equal(ran.run.result, 'fail', ran.run.report);
+  assert.match(ran.run.report, /was given --yolo/);
+
+  for (const flags of ['--score', '--yolo --score']) {
+    const scored = await journeyRun(undefined, { stream: typedFirst(`${COMMAND} next --json ${flags}`, true) });
+    assert.equal(scored.run.result, 'fail', `${flags}\n${scored.run.report}`);
+    assert.match(scored.run.report, /was given --score/);
+  }
+});

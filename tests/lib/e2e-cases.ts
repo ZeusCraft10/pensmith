@@ -13,10 +13,8 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CliStreams } from './cli-env.js';
-import { toolResult, toolUse, type Line } from './loop-recording.js';
+import type { Line } from './loop-recording.js';
 import { PLUGIN_DIR } from './built-plugin.js';
-import type { Tier1Run } from './tier1-sim.js';
 
 /** One result of a case, as the script names it. */
 export type CaseResult = 'pass' | 'fail' | 'inconclusive-registry' | 'inconclusive-draft-refused' | 'answers-denied' | 'information';
@@ -137,54 +135,6 @@ if (argv.includes('--input-format')) {
     bin,
     invocations: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []),
   };
-}
-
-export const INIT: Line = { type: 'system', subtype: 'init', model: 'haiku', tools: ['Bash', 'Agent', 'Read', 'Write'], agents: ['pensmith:worker'] };
-
-export const result = (over: Record<string, unknown> = {}): Line =>
-  ({ type: 'result', subtype: 'success', is_error: false, num_turns: 3, total_cost_usd: 0.01, permission_denials: [], result: 'done', ...over });
-
-/** A tool call of the main session and what it got back. */
-export const call = (id: string, name: string, input: Record<string, unknown>, output = 'ok', isError = false): Line[] =>
-  [toolUse(id, name, input), toolResult(id, output, isError)];
-
-const printed = (r: CliStreams): string => r.stdout;
-
-/**
- * The stream a session would have written for what the simulator played, the
- * actions listed beside one (`parallel`) included: each worker is started, and
- * its answer is handed in at once or by the step the stream gave next.
- */
-export function playedStream(played: Tier1Run, root: string, command: string, opts: { parallel?: Map<string, Record<string, unknown>[]> } = {}): Line[] {
-  const messages: Line[] = [INIT];
-  let n = 0;
-  const id = (): string => `toolu_case_${++n}`;
-  const bash = (args: string, output: string): void => {
-    messages.push(...call(id(), 'Bash', { command: `${command} ${args}` }, output));
-  };
-  const started = new Set<string>();
-  const agent = (action: Record<string, unknown>): void => {
-    if (started.has(String(action['id']) + String(action['attempt']))) return;
-    started.add(String(action['id']) + String(action['attempt']));
-    const agentId = id();
-    messages.push(toolUse(agentId, 'Agent', { description: 'worker', prompt: action['task'], subagent_type: action['agent'] }));
-    messages.push({ type: 'system', subtype: 'task_started', tool_use_id: agentId, task_type: 'local_agent', is_backgrounded: true, prompt: action['task'] });
-    messages.push({ type: 'system', subtype: 'task_notification', tool_use_id: agentId, status: 'completed' });
-    messages.push(toolResult(agentId, 'The answer is written.'));
-  };
-  for (const step of played.steps) {
-    const action = step.action as unknown as Record<string, unknown>;
-    const then = String(action['then']);
-    const beside = opts.parallel?.get(String(action['id'])) ?? [];
-    bash('next --json', JSON.stringify({ protocol: 1, tier: 1, paper: root, yolo: false, action, parallel: beside }));
-    if (step.action.type === 'agent' && 'submit' in step) {
-      for (const one of [action, ...beside]) agent(one);
-      bash(then, printed(step.submit));
-    } else if ('cli' in step) bash(then, printed(step.cli));
-    else if ('answered' in step) bash(then, printed(step.answered));
-  }
-  messages.push(result({ result: 'The paper is at the step the stream named.' }));
-  return messages;
 }
 
 /** A folder for one run's recording. */

@@ -46,6 +46,7 @@ test('SKILL.md has a row for each type of action, runs the words of its `then` a
   assert.deepEqual(Object.keys(actionTable()).sort(), [...types].sort(), 'a row for each type of action the stream hands out, and for no other');
   const loop = section(body, 'The loop').replace(/\s+/g, ' ');
   assert.match(loop, /run `pensmith` with the words of the action's `then`, copied exactly: no quotes (a)?round them, nothing added/, 'the words are copied, not composed');
+  assert.match(loop, /A `--yolo` the user typed after `\/pensmith` is known to pensmith already: add it to no command, not even the first `next --json`\./, 'the typed flag is not typed again');
   // No command in the skill carries the option the user chose: where one is needed, the action's `then` keeps its place.
   assert.deepEqual(skillCommands().filter((c) => /^gate answer \S+ \S/.test(c)), []);
   assert.doesNotMatch(body, /<label>|Keep recommended/);
@@ -58,6 +59,15 @@ test('SKILL.md tells Claude to write out the material of a question before the d
   assert.match(gate, /The user does not see what a tool returns/);
   assert.match(gate, /write the whole text of each file in a message of your own, word for word, before you open the dialog/);
   assert.ok(gate.indexOf('before you open the dialog') < gate.indexOf('ask with AskUserQuestion'), 'and says it before it says to ask');
+});
+
+test('SKILL.md names what the user types when a session cannot ask a question: `/pensmith` does nothing in a terminal', () => {
+  const loop = section(readSkill().body, 'The loop').replace(/\s+/g, ' ');
+  const gate = loop.slice(loop.indexOf('### For a `gate` action'), loop.indexOf('### For an `ack` action'));
+  const noDialog = gate.slice(gate.indexOf('2. If this session has no AskUserQuestion tool'), gate.indexOf('3. Otherwise ask with AskUserQuestion'));
+  assert.match(noDialog, /they type `\/pensmith` in an interactive Claude Code session in this folder, or run `pensmith` \(no slash\) in a terminal that Claude Code did not start\. End the turn\./);
+  const denied = gate.slice(gate.indexOf('3. Otherwise ask with AskUserQuestion'), gate.indexOf('4. Run the words of `then`'));
+  assert.match(denied, /answer it by running `pensmith` \(no slash\) in a terminal that Claude Code did not start, and end the turn/);
 });
 
 test('SKILL.md says where the user\'s answer goes in a `then` that keeps a place for it, and nothing else of a `then` is changed', () => {

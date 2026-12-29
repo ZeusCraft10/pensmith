@@ -36,7 +36,8 @@
 import { z } from 'zod';
 import { GATE_LABELS, gateLabels, type GateRecord, type IssuedQuestion } from '../gates.js';
 import { isTableDecision } from '../outline-gate.js';
-import { quotations } from '../verify/verdict-rows.js';
+import { printableLine, quotations } from '../verify/verdict-rows.js';
+import { findingLines, findingWords, gapWords, uncitedWords, unjudgedWords, unsearchedWords, unsupportedWords, webWords, type FindingEntries } from '../export-findings.js';
 import { QUESTION_OPTIONS } from './types.js';
 
 /** The first line of every file written for the user to read before a question. */
@@ -70,10 +71,7 @@ export interface BuiltQuestion {
 
 /** `text` on one line: control and format characters and every run of white space become one space. */
 function oneLine(text: unknown): string {
-  return (typeof text === 'string' ? text : typeof text === 'number' ? String(text) : '')
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return printableLine(typeof text === 'string' ? text : typeof text === 'number' ? String(text) : '');
 }
 
 /**
@@ -129,8 +127,8 @@ function prefixWithin(text: string, width: number): string {
 /** One fact for the first description: on one line, at most QUESTION_CAPS.fact characters. */
 const fact = (text: unknown): string => cut(oneLine(text), QUESTION_CAPS.fact);
 
-/** One field for the text shown: on one line, at most QUESTION_CAPS.shownField characters. */
-const field = (text: unknown): string => cut(oneLine(text), QUESTION_CAPS.shownField);
+/** One field for the text shown and the terminal's list: on one line, at most QUESTION_CAPS.shownField characters. */
+export const field = (text: unknown): string => cut(oneLine(text), QUESTION_CAPS.shownField);
 
 /**
  * `text` in lines as the dialog wraps a description: by words at `width`
@@ -228,10 +226,13 @@ function shownText(lines: readonly string[]): string {
   return `${[SHOW_FIRST_LINE, '', ...lines].join('\n')}\n`;
 }
 
-/** At most QUESTION_CAPS.shownEntries of `entries`, and a line saying how many more there are. */
-function shownEntries<T>(entries: readonly T[], render: (entry: T, i: number) => string[]): string[] {
+/**
+ * At most QUESTION_CAPS.shownEntries of `entries`, and a line saying how many
+ * more there are. `total` is how many there are, when a record kept fewer.
+ */
+function shownEntries<T>(entries: readonly T[], render: (entry: T, i: number) => string[], total: number = entries.length): string[] {
   const out = entries.slice(0, QUESTION_CAPS.shownEntries).flatMap(render);
-  const hidden = entries.length - QUESTION_CAPS.shownEntries;
+  const hidden = Math.max(total, entries.length) - Math.min(entries.length, QUESTION_CAPS.shownEntries);
   return hidden > 0 ? [...out, `(${hidden} more are not listed here.)`] : out;
 }
 
@@ -307,6 +308,17 @@ const ExportIssues = z.object({
   plagiarism_quotations_only: z.boolean().optional(),
   quotations_not_checked: z.number().optional(),
 }).passthrough();
+
+/** What each count of the export's issues stands for, as done kept it: a record kept by an earlier build has none. */
+const ExportFound = z.object({
+  unsupported_claims: z.array(z.object({ citekey: text, sentence: text })).optional(),
+  uncited_sentences: z.array(z.object({ section: text.optional(), sentence: text })).optional(),
+  web_pages: z.array(z.object({ phrase: text, pages: z.array(text), more: z.number().optional() })).optional(),
+  claims_not_judged_why: z.enum(['no-model-here', 'changed']).nullable().optional(),
+}).passthrough();
+
+/** The claims of the plan the drafts left out, by section. */
+const ExportGaps = z.array(z.object({ section: z.number(), claims: z.number().nullable(), file: text }));
 
 /** What passed but must not look clean, as done printed it: a record kept by an earlier build has none. */
 const ExportWarnings = z.array(z.string());
@@ -457,59 +469,97 @@ function repairQuestion(record: GateRecord): BuiltQuestion | null {
   );
 }
 
+/**
+ * A list of the text shown, under its heading; nothing at all when it is
+ * empty. `total` is as for shownEntries.
+ */
+function shownList<T>(heading: string, entries: readonly T[], render: (entry: T) => string, total?: number): string[] {
+  if (entries.length === 0) return [];
+  return ['', `${heading}:`, ...shownEntries(entries, (e) => [`- ${render(e)}`], total)];
+}
+
 function exportQuestion(record: GateRecord): BuiltQuestion | null {
   const format = typeof record.args['format'] === 'string' && /^[a-z]{1,12}$/.test(record.args['format']) ? record.args['format'] : null;
   if (format === null) return null;
-  const issues = ExportIssues.safeParse(record.shown?.extra['issues']);
+  const extra = record.shown?.extra;
+  const issues = ExportIssues.safeParse(extra?.['issues']);
   const count = (n: number | undefined): number => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n) : 0);
   const found = issues.success ? issues.data : null;
-  const warnings = found === null ? null : (found.unsupported ?? []).length + count(found.orphan_claims) + (found.plagiarism_hits ?? []).length;
+  const lists = ExportFound.safeParse(extra?.['found'] ?? {});
+  const kept = lists.success ? lists.data : {};
+  const keptGaps = ExportGaps.safeParse(extra?.['gaps'] ?? []);
+  const gaps = keptGaps.success ? keptGaps.data : [];
+  const counts = { unsupported: (found?.unsupported ?? []).length, uncited: count(found?.orphan_claims), web: (found?.plagiarism_hits ?? []).length };
   const unjudged = count(found?.claims_not_judged);
   const unsearched = count(found?.plagiarism_not_checked);
   // A record kept by an earlier build has no `warnings`: nothing to say. One whose warnings this build cannot read, or that counts a
-  // quotation it has no sentence for, is not one with none, so it says they were not counted, as the advisory line does.
-  const passed = ExportWarnings.optional().safeParse(record.shown?.extra['warnings']);
+  // quotation it has no sentence for, is not one with none, so it says they were not counted, as the findings' line does.
+  const passed = ExportWarnings.optional().safeParse(extra?.['warnings']);
   const passedWarnings = passed.success ? passed.data ?? [] : [];
   const unchecked = count(found?.quotations_not_checked);
+  const warned = passedWarnings.length > 0 || !passed.success || unchecked > 0;
+  // What each count stands for; an earlier build kept only the keys and the phrases, in `issues`.
+  const entries: FindingEntries = {
+    unsupported: kept.unsupported_claims ?? (found?.unsupported ?? []).map((citekey) => ({ citekey })),
+    uncited: kept.uncited_sentences ?? [],
+    web: kept.web_pages?.map((w) => ({ ...w, more: count(w.more) })) ?? (found?.plagiarism_hits ?? []).map((phrase) => ({ phrase, pages: [] })),
+  };
+  const lines = findingLines(entries, { entries: QUESTION_CAPS.shownEntries, pagesLead: 'found at ' }, field);
+  const listed = (kind: keyof FindingEntries, heading: string): string[] =>
+    // How many are not listed is counted from the count, or from the entries when the record has more of them.
+    shownList(heading, lines[kind], String, Math.max(counts[kind], entries[kind].length));
+  const findings = findingWords(counts);
   // A check that did not run is said, so that no count reads as a clean result.
-  const incomplete = [
-    ...(unjudged > 0 ? [`${unjudged} claim(s) not judged`] : []),
-    ...(unsearched > 0 ? [`${unsearched} phrase(s) not searched`] : []),
-    ...(found?.plagiarism_quotations_only === true ? ['the plagiarism check searched nothing (the text is quotations)'] : []),
+  const incomplete = (why: boolean): string[] => [
+    ...(unjudged > 0 ? [unjudgedWords(unjudged, why ? kept.claims_not_judged_why : undefined)] : []),
+    ...(unsearched > 0 ? [unsearchedWords(unsearched)] : []),
+    ...(found?.plagiarism_quotations_only === true ? ['The plagiarism check searched nothing (the text is quotations)'] : []),
   ];
-  const facts = [
+  const left = gapWords(gaps);
+  const factsOf = (why: boolean, withGaps: boolean): string[] => [
     `Format: ${format}.`,
     // The export is offered only once nothing blocks it.
     'Blocking problems: 0.',
-    warnings === null ? 'Advisory warnings: not counted.' : `Advisory warnings: ${warnings}.`,
-    // What passed with a warning is counted apart from the advisory issues: it is not one of their checks.
-    ...(passedWarnings.length > 0 || !passed.success || unchecked > 0
+    ...(found === null
+      ? ['What the checks found was not counted.']
+      : findings.length > 0
+        ? findings.map(sentence)
+        : incomplete(false).length > 0 ? [] : [`The checks ${warned ? 'of claims and copied text found nothing else' : 'found nothing'} to review.`]),
+    // What passed with a warning is counted apart from what the checks found.
+    ...(warned
       ? [`Passed with warnings: ${passedWarnings.length > 0 ? passedWarnings.length : 'not counted'}${unchecked > 0 ? ` (${quotations(unchecked)} not checked)` : ''}.`]
       : []),
-    ...(incomplete.length > 0 ? [`Checks that did not finish: ${incomplete.join(', ')}.`] : []),
+    ...incomplete(why).map(sentence),
+    ...(withGaps && left !== null ? [sentence(left)] : []),
   ];
+  // The description is held to the dialog's size: the reason claims were not
+  // judged goes before the drafts' gaps do, and the text shown has both.
+  const description = fitMost(2, (keep) => paragraph(factsOf(keep === 2, keep >= 1)));
   const [doExport, notYet] = GATE_LABELS.export;
   return built(
     'Export',
     'Export the paper now?',
     record.ref,
     [
-      { label: doExport, description: paragraph(facts) },
+      { label: doExport, description },
       { label: notYet, description: 'Export nothing now. The compiled draft stays as it is.' },
     ],
     shownText([
       'The export waiting for your confirmation.',
-      ...facts,
+      ...factsOf(true, true),
       `What it asks: ${field(record.summary)}`,
-      '',
-      ...(passedWarnings.length > 0
-        ? ['Passed, but not checked or with a warning:', ...shownEntries(passedWarnings, (w) => [`- ${field(w)}`]), '']
+      ...shownList('Passed, but not checked or with a warning', passedWarnings, field),
+      ...listed('unsupported', unsupportedWords(counts.unsupported)),
+      ...listed('uncited', uncitedWords(counts.uncited)),
+      ...(counts.uncited > 0 && lines.uncited.length === 0
+        ? ['', 'The sentences that make a claim and cite nothing were not kept with this question.']
         : []),
-      'Claims the verifier found unsupported, by citation key:',
-      ...shownEntries(found?.unsupported ?? [], (key) => [`- ${field(key)}`]),
-      '',
-      'Phrases found elsewhere on the web:',
-      ...shownEntries(found?.plagiarism_hits ?? [], (phrase) => [`- ${field(phrase)}`]),
+      ...listed('web', webWords(counts.web)),
+      ...shownList(
+        'Claims of the plan left out of the drafts for want of a source (information, not a warning)',
+        gaps,
+        (g) => `Section ${g.section}: ${g.claims === null ? 'claims' : `${g.claims} claim${g.claims === 1 ? '' : 's'}`}, listed in ${field(g.file)}`,
+      ),
     ]),
   );
 }

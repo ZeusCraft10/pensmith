@@ -364,7 +364,7 @@ export async function exportWaiting(format = 'md', unsupported: readonly string[
   const record = await openGate(root, {
     gate: 'export',
     args: { format, raw: false },
-    summary: `Export .paper/DRAFT.md as ${format}? No advisory issues were found.`,
+    summary: `Export .paper/DRAFT.md as ${format}? The checks found nothing to review.`,
     options: ['export', 'cancel'],
     default: ['cancel'],
     // As done binds it: to the compiled draft, the bibliography, the format and the compile it is of.

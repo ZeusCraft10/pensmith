@@ -66,6 +66,7 @@ import {
   findCitations,
   findRawCitations,
   findUnparseableCitations,
+  headingsOf,
   type Citation,
 } from '../lib/citation-grammar.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
@@ -76,6 +77,15 @@ import { NO_PANDOC_WARNING } from '../lib/verify/pandoc-reading.js';
 import { canonicalJson, readVerificationRecord, sha256 } from '../lib/verify/verification-record.js';
 import { readExportRecord, writeExportRecord } from '../lib/export-record.js';
 import { printableLine, quotations } from '../lib/verify/verdict-rows.js';
+import { field, QUESTION_CAPS } from '../lib/actions/show.js';
+import { gapsOnRecord, relativeToPaper } from '../lib/actions/roles.js';
+import { isEngineSlug } from '../lib/actions/attention.js';
+import { NOT_JUDGED } from '../lib/host.js';
+import { sectionGaps } from '../lib/paths.js';
+import {
+  findingLines, findingWords, gapWords, uncitedWords, unjudgedWords, unsearchedWords, unsupportedWords, webWords,
+  type FindingEntries, type NotJudgedWhy, type SectionGaps,
+} from '../lib/export-findings.js';
 
 // ---------------------------------------------------------------------------
 // DONE-09 gate-issue collection
@@ -90,6 +100,12 @@ export interface GateIssues {
   orphanClaims: Pass4Result[];
   /** The orphan claims in those paragraphs, added up. */
   orphanClaimCount: number;
+  /** Those claims' sentences, each with its section's title when the draft shows it. */
+  uncited: Array<{ section?: string; sentence: string }>;
+  /** Why the claims nobody judged were not. */
+  claimsUnjudgedWhy: NotJudgedWhy;
+  /** What the drafts left out for want of a source: information, never an issue. */
+  gaps: SectionGaps[];
   /** Plagiarism results that returned at least one match URL. */
   plagiarismHits: PlagiarismResult[];
   /** Phrases the plagiarism check could not search: it is incomplete, not clean. */
@@ -122,6 +138,38 @@ export interface GateInputs {
   plagiarismQuotationsOnly?: boolean;
   warnings?: readonly string[];
   quotationsNotChecked?: number;
+  /** The draft Pass 4 read, whose headings name each sentence's section. */
+  draftMd?: string;
+  gaps?: readonly SectionGaps[];
+}
+
+/**
+ * The title of the section each paragraph of `draftMd` stands in, the
+ * paragraphs split as Pass 4 splits them and the headings read as compile and
+ * the exporter read them.
+ */
+function paragraphSections(draftMd: string): Array<string | undefined> {
+  const titles = headingsOf(draftMd).filter((h) => h.level === 2 && h.text !== '');
+  const ends = [...Array.from(draftMd.matchAll(/\n{2,}/g), (gap) => gap.index), draftMd.length];
+  return ends.map((end) => titles.filter((h) => h.start < end).at(-1)?.text.replace(/[ \t]*\{[^{}]*\}$/, ''));
+}
+
+/** The sentences Pass 4 counts as orphan claims (R8: HIGH and uncited). */
+function uncitedSentences(results: readonly Pass4Result[], draftMd: string): GateIssues['uncited'] {
+  const sections = paragraphSections(draftMd);
+  return results.flatMap((r) => r.claims
+    .filter((c) => c.confidence === 'HIGH' && c.isOrphan && typeof c.sentence === 'string')
+    .map((c) => {
+      const section = sections[r.paragraphIndex];
+      return { ...(section === undefined ? {} : { section }), sentence: c.sentence };
+    }));
+}
+
+/** Why the claims nobody judged were not, when one reason covers them all. */
+function notJudgedWhy(rows: readonly Pass2Result[]): NotJudgedWhy {
+  if (rows.length === 0) return null;
+  if (rows.every((r) => r.rationale.startsWith(NOT_JUDGED))) return 'no-model-here';
+  return rows.every((r) => r.rationale === CHANGED_AFTER_VERIFY) ? 'changed' : null;
 }
 
 /**
@@ -139,7 +187,8 @@ export interface GateInputs {
  */
 export function collectGateIssues(input: GateInputs): GateIssues {
   const unsupported = (input.pass2Results ?? []).filter((r) => r.verdict === 'UNSUPPORTED');
-  const claimsUnjudged = (input.pass2Results ?? []).filter((r) => r.verdict === 'UNCLEAR').length;
+  const unjudged = (input.pass2Results ?? []).filter((r) => r.verdict === 'UNCLEAR');
+  const claimsUnjudged = unjudged.length;
   const orphanClaims = (input.pass4Results ?? []).filter((r) => r.orphanCount > 0);
   const plagiarismHits = (input.plagiarismResults ?? []).filter(
     (r) => Array.isArray(r.matches) && r.matches.length > 0,
@@ -152,6 +201,9 @@ export function collectGateIssues(input: GateInputs): GateIssues {
   const found = {
     unsupported, claimsUnjudged, orphanClaims, orphanClaimCount, plagiarismHits, plagiarismUnchecked, plagiarismQuotationsOnly,
     warnings, quotationsNotChecked,
+    uncited: uncitedSentences(orphanClaims, input.draftMd ?? ''),
+    claimsUnjudgedWhy: notJudgedWhy(unjudged),
+    gaps: [...(input.gaps ?? [])],
   };
   return { ...found, hasIssues: hasAdvisoryIssues(found) || warnings.length > 0 || quotationsNotChecked > 0 };
 }
@@ -165,51 +217,58 @@ export interface DoneGateResult {
   gateSkipped?: boolean;
 }
 
+/** How many entries of each list the terminal prints before its prompt. */
+const LISTED_AT_TERMINAL = 3;
+
+/** The entries behind the counts of `issues`, as findingLines lists them. */
+function findingEntries(issues: GateIssues): FindingEntries {
+  return {
+    unsupported: issues.unsupported.map((r) => ({ citekey: r.citekey, sentence: r.claimSentence })),
+    uncited: issues.uncited,
+    web: issues.plagiarismHits.map((r) => ({ phrase: r.phrase, pages: r.matches })),
+  };
+}
+
+/** One kind of finding at the terminal: its count in words, the lines listed, and how many of its `entries` are not. */
+function writeFindings(words: string, lines: readonly string[], entries: number): void {
+  process.stdout.write(`  - ${words}:\n`);
+  for (const line of lines) process.stdout.write(`      ${line}\n`);
+  if (entries > lines.length) process.stdout.write(`      (and ${entries - lines.length} more)\n`);
+}
+
 /**
- * Render the per-issue summary to stdout (table-cell-safe — counts plus a few
- * example citekeys / phrases). Called BEFORE approve() when hasIssues is true.
+ * Print what the confirmation asks the user to look at, BEFORE approve().
  * What passed with a warning comes first, under a heading of its own: those
  * are not advisory findings, and "advisory only" is said of the findings alone.
+ * The claims the drafts left out are information, under a heading of their own.
  */
 function writeGateSummary(issues: GateIssues): void {
   if (issues.warnings.length > 0) {
     process.stdout.write('pensmith done: passed, but not checked or with a warning:\n');
     for (const w of issues.warnings) process.stdout.write(`  - ${printableLine(w)}\n`);
   }
+  if (issues.gaps.length > 0) {
+    process.stdout.write(`pensmith done: ${gapWords(issues.gaps)}:\n`);
+    for (const g of issues.gaps) process.stdout.write(`  - section ${g.section}: ${g.file}\n`);
+  }
   if (!hasAdvisoryIssues(issues)) return;
-  process.stdout.write('pensmith done: advisory issues found before export:\n');
+  process.stdout.write('pensmith done: to review before you export:\n');
+  const entries = findingEntries(issues);
+  const lines = findingLines(entries, { entries: LISTED_AT_TERMINAL, pages: 1 }, field);
   if (issues.unsupported.length > 0) {
-    const sample = issues.unsupported
-      .slice(0, 3)
-      .map((r) => r.citekey)
-      .join(', ');
-    process.stdout.write(
-      `  - ${issues.unsupported.length} UNSUPPORTED claim(s) (Pass 2): ${sample}\n`,
-    );
+    writeFindings(unsupportedWords(issues.unsupported.length), lines.unsupported, entries.unsupported.length);
   }
   if (issues.claimsUnjudged > 0) {
-    process.stdout.write(
-      `  - ${unjudgedClaims(issues.claimsUnjudged)} (no model answered, or the section, its sources or pensmith changed after verify), so they do not show the claims are supported\n`,
-    );
+    process.stdout.write(`  - ${unjudgedWords(issues.claimsUnjudged, issues.claimsUnjudgedWhy)}, so they are not shown to be supported\n`);
   }
-  if (issues.orphanClaims.length > 0) {
-    process.stdout.write(
-      `  - ${issues.orphanClaimCount} orphan claim(s) across ${issues.orphanClaims.length} paragraph(s) (Pass 4)\n`,
-    );
+  if (issues.orphanClaimCount > 0) {
+    writeFindings(uncitedWords(issues.orphanClaimCount), lines.uncited, entries.uncited.length);
   }
   if (issues.plagiarismHits.length > 0) {
-    const sample = issues.plagiarismHits
-      .slice(0, 3)
-      .map((r) => r.phrase.replace(/[\r\n]+/g, ' ').slice(0, 60))
-      .join(' | ');
-    process.stdout.write(
-      `  - ${issues.plagiarismHits.length} distinctive phrase(s) with web matches (plagiarism): ${sample}\n`,
-    );
+    writeFindings(webWords(issues.plagiarismHits.length), lines.web, entries.web.length);
   }
   if (issues.plagiarismUnchecked > 0) {
-    process.stdout.write(
-      `  - the plagiarism check is incomplete: ${issues.plagiarismUnchecked} phrase(s) could not be searched, so it does not show the paper is clean\n`,
-    );
+    process.stdout.write(`  - ${unsearchedWords(issues.plagiarismUnchecked)}, so the plagiarism check does not show the paper is clean\n`);
   }
   if (issues.plagiarismQuotationsOnly) {
     process.stdout.write(`  - the ${QUOTATIONS_ONLY_NOTE}, so it does not show the paper is clean\n`);
@@ -240,7 +299,7 @@ export async function runDoneGate(input: GateInputs & {
     return { gateSkipped: true };
   }
   const issues = collectGateIssues(input);
-  if (issues.hasIssues) {
+  if (issues.hasIssues || issues.gaps.length > 0) {
     writeGateSummary(issues);
   }
   // ALWAYS call approve() in the non-yolo path — generic confirm even when the
@@ -661,36 +720,42 @@ export const EXPORT_CONFIRM_QUESTION = {
   default: false,
 } as const satisfies PromptQuestion;
 
-/** How many claims Pass 2 could not judge, as both of the confirmation's lines about them begin. */
-function unjudgedClaims(n: number): string {
-  return `${n} claim(s) Pass 2 could not judge`;
-}
-
 /**
- * The one-line question the export confirmation asks. A check that did not
- * run (claims no model judged, phrases not searched, a text that is only
- * quotations) is named, and so is what passed with a warning (a quotation no
- * source text could check, the notice that Pandoc is missing): the line then
- * never says that no issues were found.
+ * The one-line question the export confirmation asks. What the checks found
+ * is named kind by kind; a check that did not run (claims no model judged,
+ * phrases not searched, a text that is only quotations) is named, and so is
+ * what passed with a warning (a quotation no source text could check, the
+ * notice that Pandoc is missing): the line then never says that nothing was
+ * found.
  */
 function pendingExportSummary(issues: GateIssues, format: string, source: string): string {
-  const count = issues.unsupported.length + issues.orphanClaimCount + issues.plagiarismHits.length;
+  const findings = findingWords({ unsupported: issues.unsupported.length, uncited: issues.orphanClaimCount, web: issues.plagiarismHits.length });
   const unchecked: string[] = [];
-  if (issues.claimsUnjudged > 0) unchecked.push(` The claim check is incomplete: ${unjudgedClaims(issues.claimsUnjudged)}, so their support is not checked.`);
-  if (issues.plagiarismUnchecked > 0) {
-    unchecked.push(` The plagiarism check is incomplete (${issues.plagiarismUnchecked} phrase(s) not searched).`);
-  }
-  if (issues.plagiarismQuotationsOnly) {
-    unchecked.push(` The ${QUOTATIONS_ONLY_NOTE}.`);
-  }
+  if (issues.claimsUnjudged > 0) unchecked.push(` ${unjudgedWords(issues.claimsUnjudged, issues.claimsUnjudgedWhy)}.`);
+  if (issues.plagiarismUnchecked > 0) unchecked.push(` ${unsearchedWords(issues.plagiarismUnchecked)}.`);
+  if (issues.plagiarismQuotationsOnly) unchecked.push(` The ${QUOTATIONS_ONLY_NOTE}.`);
   const warned = issues.warnings.length > 0 || issues.quotationsNotChecked > 0;
-  const head = count > 0
-    ? `${count} advisory issue(s) to review first.`
-    : unchecked.length > 0 ? 'The advisory checks did not all run.' : warned ? 'The advisory checks raised no issues.' : 'No advisory issues were found.';
+  const head = findings.length > 0
+    ? ` To review first: ${findings.join('; ')}.`
+    : unchecked.length > 0 ? '' : warned ? ' The checks of claims and copied text found nothing else to review.' : ' The checks found nothing to review.';
   // Said first among the rest, so that no cut of a long line takes it.
   const n = issues.quotationsNotChecked;
   const read = n > 0 ? `${quotations(n)} could not be checked against ${n === 1 ? 'its' : 'their'} source text; read` : 'Read';
-  return `Export ${source} as ${format}? ${head}${warned ? ` ${read} the warnings before you answer.` : ''}${unchecked.join('')}`;
+  const left = gapWords(issues.gaps);
+  return `Export ${source} as ${format}?${head}${warned ? ` ${read} the warnings before you answer.` : ''}${unchecked.join('')}${left === null ? '' : ` ${left}.`}`;
+}
+
+/** The claims the drafts of the outline's sections left out, as their GAPS.md files record them. */
+function exportGaps(paperRoot: string): SectionGaps[] {
+  const outline = readOutline(paperRoot);
+  if (!outline.ok) return [];
+  return outline.outline.sections.flatMap(({ n, slug }) => {
+    const gaps = gapsOnRecord(paperRoot, n, slug);
+    if (gaps === null) return [];
+    // A folder name pensmith could not have made is text someone typed, and is not repeated.
+    const file = isEngineSlug(slug) ? relativeToPaper(paperRoot, sectionGaps(n, slug, paperRoot)) : `GAPS.md in the folder of section ${n}`;
+    return [{ section: n, claims: gaps.count, file }];
+  });
 }
 
 const EXPORT_PENDING = 'export-confirmation';
@@ -709,6 +774,37 @@ function shownFacts(extra: Record<string, unknown> | undefined): string {
   });
 }
 
+/** How many result pages of one phrase the question keeps. */
+const KEPT_PAGES = 3;
+
+/**
+ * What each count of the advisory issues stands for, kept with the question
+ * so that it can be shown: at most as many entries as the question lists,
+ * each cut to the length it shows. A kind with nothing has no key.
+ */
+function exportFound(issues: GateIssues): Record<string, unknown> {
+  const { unsupported, uncited, web } = findingEntries(issues);
+  const kept = <T, U>(entries: readonly T[], render: (entry: T) => U): U[] => entries.slice(0, QUESTION_CAPS.shownEntries).map(render);
+  return {
+    ...(unsupported.length > 0
+      ? { unsupported_claims: kept(unsupported, (c) => ({ citekey: field(c.citekey), sentence: field(c.sentence) })) }
+      : {}),
+    ...(uncited.length > 0
+      ? { uncited_sentences: kept(uncited, (s) => ({ ...(s.section === undefined ? {} : { section: field(s.section) }), sentence: field(s.sentence) })) }
+      : {}),
+    ...(web.length > 0
+      ? {
+        web_pages: kept(web, (w) => ({
+          phrase: field(w.phrase),
+          pages: w.pages.slice(0, KEPT_PAGES).map(field),
+          more: Math.max(0, w.pages.length - KEPT_PAGES),
+        })),
+      }
+      : {}),
+    ...(issues.claimsUnjudged > 0 ? { claims_not_judged_why: issues.claimsUnjudgedWhy } : {}),
+  };
+}
+
 /**
  * What the export decision shows: the advisory issues to review, and the
  * warnings of what passed but must not look clean. Printed as part of one JSON
@@ -716,6 +812,7 @@ function shownFacts(extra: Record<string, unknown> | undefined): string {
  * user's answer comes back through `pensmith gate answer <ref> export|cancel`.
  */
 function exportShown(issues: GateIssues): Record<string, unknown> {
+  const found = exportFound(issues);
   return {
     needs_confirmation: true,
     issues: {
@@ -729,6 +826,8 @@ function exportShown(issues: GateIssues): Record<string, unknown> {
     },
     // What passed but must not look clean, in the words done prints it in.
     warnings: issues.warnings,
+    ...(Object.keys(found).length > 0 ? { found } : {}),
+    ...(issues.gaps.length > 0 ? { gaps: issues.gaps } : {}),
   };
 }
 
@@ -1241,7 +1340,7 @@ export const doneCommand = defineCommand({
     // is kept) and the warnings of the checks that passed.
     const gateInputs: GateInputs = {
       pass2Results, pass4Results, plagiarismResults, plagiarismQuotationsOnly,
-      warnings: exportWarnings, quotationsNotChecked,
+      warnings: exportWarnings, quotationsNotChecked, draftMd, gaps: exportGaps(paperRoot),
     };
     const issues = collectGateIssues(gateInputs);
     const summary = pendingExportSummary(issues, format, finalPath !== null ? '.paper/FINAL.md' : '.paper/DRAFT.md');

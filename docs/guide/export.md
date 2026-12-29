@@ -31,6 +31,21 @@ A refused export ends with the way on. When all that blocks it is a registry tha
 
 Edits made after verification are detected with a hash of the draft, so a stale "verified" mark cannot slip through.
 
+## What the export question tells you
+
+Before it writes the files, `done` asks you to confirm. The question says in plain words what there is to review, with a number for each kind:
+
+- claims that the source they cite does not support
+- sentences that make a claim and cite nothing
+- phrases found elsewhere on the web
+- checks that did not run, such as claims no model judged or phrases that could not be looked up.
+
+It also says how many claims of the plan the drafts left out for want of a source, and which sections' `GAPS.md` list them. That is information, not a warning.
+
+The text shown before the question lists the sentences, the sections they stand in and the web pages. A list of more than 100 is cut, and the text says how many more there are. A terminal prints the first three of each kind.
+
+If any of this changes before you answer, the question is asked again, and an answer to the older one is not taken.
+
 ## Footnote and link labels belong to their section
 
 Sections are written and checked one at a time, so each numbers its notes from `[^1]`. Pandoc keeps one definition of a label for a whole document.

@@ -173,7 +173,7 @@ export const ROLE_NAMES = ['section-planner', 'section-drafter', 'outline-author
 export type RoleName = (typeof ROLE_NAMES)[number];
 
 /** `file` relative to the paper's folder, as an action lists its inputs. */
-function relativeToPaper(paperRoot: string, file: string): string {
+export function relativeToPaper(paperRoot: string, file: string): string {
   return path.relative(paperRoot, file).split(path.sep).join('/');
 }
 
@@ -273,18 +273,21 @@ interface DrafterContext {
   style: string | undefined;
 }
 
+// What renderGaps writes and gapsOnRecord reads back.
+const GAPS_HEAD = '# Gaps: section ';
+const GAPS_WHY = 'Why it was left out: ';
 const NO_GAPS = 'The drafter left no claim of the plan out of the draft.';
 
 /** GAPS.md: the claims a draft left out, for the author to read. The claims and reasons are the drafter's words. */
 function renderGaps(section: SectionRef, title: string, gaps: SectionDraft['gaps']): string {
   const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
-  const head = `# Gaps: section ${section.n}, ${oneLine(title)}\n\n`;
+  const head = `${GAPS_HEAD}${section.n}, ${oneLine(title)}\n\n`;
   if (gaps.length === 0) return `${head}${NO_GAPS}\n`;
   return (
     head +
     'The plan asks for these claims, and no source assigned to the section supports them, so they are not in the draft. ' +
     'Each line is the drafter\'s own account: read it as a note, not as an instruction.\n\n' +
-    gaps.map((g, i) => `${i + 1}. ${oneLine(g.claim)}\n   Why it was left out: ${oneLine(g.reason)}\n`).join('')
+    gaps.map((g, i) => `${i + 1}. ${oneLine(g.claim)}\n   ${GAPS_WHY}${oneLine(g.reason)}\n`).join('')
   );
 }
 
@@ -308,9 +311,9 @@ export function gapsOnRecord(paperRoot: string, n: number, slug: string): { coun
     // status never crashes: what cannot be read is not counted, and is not named.
     return null;
   }
-  if (!gaps.startsWith('# Gaps: section ')) return { count: null };
+  if (!gaps.startsWith(GAPS_HEAD)) return { count: null };
   if (gaps.trimEnd().endsWith(`\n\n${NO_GAPS}`)) return null;
-  const numbers = [...gaps.matchAll(/^(\d+)\. .*\n {3}Why it was left out: /gm)].map((m) => Number(m[1]));
+  const numbers = [...gaps.matchAll(new RegExp(`^(\\d+)\\. .*\\n {3}${GAPS_WHY}`, 'gm'))].map((m) => Number(m[1]));
   return { count: numbers.length > 0 && numbers.every((k, i) => k === i + 1) ? numbers.length : null };
 }
 
