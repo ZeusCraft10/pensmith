@@ -70,13 +70,13 @@ const REGISTRIES: Readonly<Record<string, Registry>> = {
   'doi.org': one('doi.org', each(5)),
   // https://info.arxiv.org/help/api/tou.html (2026-12-29): one request every three seconds, one connection at a time.
   'export.arxiv.org': one('arXiv', { max: 1, perMs: 3000, concurrency: 1 }),
-  // https://www.ncbi.nlm.nih.gov/books/NBK25497/ (2026-12-29): 3/s without an API key, which pensmith does not send.
+  // https://www.ncbi.nlm.nih.gov/books/NBK25497/ (not re-read for this table): 3/s without an API key, which pensmith does not send.
   'eutils.ncbi.nlm.nih.gov': one('PubMed', each(3)),
   // https://openlibrary.org/developers/api (2026-12-29): 1/s for a caller that does not identify itself.
   'openlibrary.org': one('Open Library', each(1)),
   // https://www.semanticscholar.org/product/api (2026-12-29): without a key, one pool shared by every caller.
   'api.semanticscholar.org': one('Semantic Scholar', each(1)),
-  // https://unpaywall.org/products/api (2026-12-29): 100,000 calls a day; no per-second figure.
+  // https://unpaywall.org/products/api (not re-read for this table): a daily figure only; ten a second is what pensmith asked at before.
   'api.unpaywall.org': one('Unpaywall', each(10)),
 };
 
