@@ -30,7 +30,7 @@ If you call `pensmith` from a script of your own, one call can now take many ste
 | `pensmith done` | Finalize the paper: audit and export with no metadata trace (the humanizer does not run in this version). |
 | `pensmith resume` | Take the one next step of the nearest paper at or above the current folder, after an interrupted session. |
 | `pensmith list` | List all papers grouped by class, with each paper’s live lifecycle status. |
-| `pensmith open <name>` | Record a paper as the active one. No other verb reads that yet: each works on the paper in the current folder, so cd to it. |
+| `pensmith open <name>` | Record a paper as the active one. No other verb reads that yet: each works on the nearest paper at or above the current folder, so cd into it. |
 | `pensmith sketch` | Thinking-partner thesis discovery before intake (no state created until you confirm). |
 | `pensmith add <source>` | Ingest a source mid-paper (DOI, arXiv ID, local PDF, URL, .bib or CSL-JSON file) and optionally remap sections. |
 | `pensmith ack <n> <citekey>` | Acknowledge a RETRACTED citation in section &lt;n&gt; that the paper must cite, with your reason, so it no longer blocks. |

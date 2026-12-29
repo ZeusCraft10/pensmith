@@ -175,7 +175,15 @@ A paper started with pensmith 0.2 or earlier kept those two files in the project
 - the added PDF texts, `sources/`
 - pensmith's own working folders, `work/` and `actions/`. They hold what a model is asked in one step, what it answered, the engine's record of that step, and the text shown to you before a question.
 
-It also holds three lists: the steps pensmith handed out (`.paper/ACTIONS.log`), how each approval was given (`.paper/APPROVALS.log`) and the requests it made (`.paper/EGRESS.log`). [PRIVACY.md](../../PRIVACY.md) says what a line of each holds.
+The paper's folder also holds these records, among other files:
+
+- the steps pensmith handed out, `.paper/ACTIONS.log`
+- how each approval was given, `.paper/APPROVALS.log`
+- the requests it made, `.paper/EGRESS.log`
+- the session log, `.paper/SESSION.log`
+- what model calls cost, `.paper/COSTS.jsonl`
+
+[PRIVACY.md](../../PRIVACY.md) says what the first four hold.
 
 ## The parts
 

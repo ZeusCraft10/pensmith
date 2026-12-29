@@ -28,7 +28,15 @@
 
 Pensmith is a [Claude Code](https://claude.com/claude-code) plugin, with a command-line version, that helps you write an academic paper one section at a time: **intake → research → outline → (plan → write → verify, for each section) → compile → done**. Each section has its own folder, so redoing one never touches the others.
 
-What makes it different from asking a model to write your paper: a section cannot be compiled or exported while it carries a citation the verifier flagged as `FABRICATED` or `MIS-CITED`, a citation of a retracted work (`RETRACTED`) you have not acknowledged, a citation it could not check because no registry answered or the entry has no identifier to look up (`UNRESOLVED`), a citation it cannot check at all because it was typed as text (`RAW_CITATION`) or does not parse (`UNPARSEABLE`), or a quote it marked `NOT_FOUND`. That check is deterministic, runs per section, and is not skippable.
+What makes it different from asking a model to write your paper: a section with a bad citation cannot be compiled or exported. These block it:
+
+- a citation of a work that no registry holds, or whose details do not match the registry's record (`FABRICATED`, `MIS-CITED`);
+- a citation of a retracted work that you have not acknowledged (`RETRACTED`);
+- a citation that could not be checked, because no registry answered or the entry has no identifier to look up (`UNRESOLVED`);
+- a citation typed as text, or one that does not parse (`RAW_CITATION`, `UNPARSEABLE`);
+- a quotation that is not in its source (`NOT_FOUND`).
+
+The check is made by code, not by a model. It runs on each section and cannot be skipped.
 
 It looks each cited work up in the registries that hold scholarly records (Crossref, arXiv, PubMed and others) and looks for each quotation in the source's open-access text. This is what a blocked section looks like. It cites a retracted paper and an entry that was made up for the example:
 
@@ -86,7 +94,7 @@ Open Claude Code in the folder you want the paper in, and type:
 
 If a citation is flagged, it can propose a repair, and it asks before changing the draft. You can stop at any point and type `/pensmith` again to go on.
 
-As one example of time and cost: a paper of about 500 words in six sections went from an empty folder to a Word file in under 7 minutes on a small model, with approvals skipped, for about 13 US cents of the session's usage. It varies with the paper, the model and how long you take to answer.
+As one example of time and cost, a paper of about 500 words in six sections took under 7 minutes from an empty folder to a Word file. It was made with a small model and with approvals skipped, for about 13 US cents of the session's usage. It varies with the paper, the model and how long you take to answer.
 
 ## What the plugin does on your machine
 

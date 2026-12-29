@@ -115,12 +115,18 @@ test('--yolo: the settings page and the skill name the same gates as the help', 
   assert.match(skill, /never waives a citation check/i);
 });
 
-test('next, status and resume say which paper they work on: the nearest one at or above the current folder', () => {
-  for (const verb of ['next', 'status', 'resume']) {
+test('next, status, resume and open say which paper is worked on: the nearest one at or above the current folder', () => {
+  for (const verb of ['next', 'status', 'resume', 'open']) {
     const r = runCli([verb, '--help'], mkdtempSync(join(tmpdir(), 'pensmith-help-paper-')));
     const help = stripVTControlCharacters(r.stdout + r.stderr).replace(/\s+/g, ' ');
     assert.match(help, /nearest paper at or above the current folder/, `pensmith ${verb} --help:\n${help}`);
   }
+});
+
+test('the bare command says which paper it takes on: the nearest one at or above the current folder', () => {
+  const r = runCli(['--help'], mkdtempSync(join(tmpdir(), 'pensmith-help-root-')));
+  const help = stripVTControlCharacters(r.stdout + r.stderr).replace(/\s+/g, ' ');
+  assert.match(help, /With no command, takes the steps of the nearest paper at or above the current folder/, `pensmith --help:\n${help}`);
 });
 
 test('next --help names the action types the stream can print', () => {

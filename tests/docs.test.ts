@@ -3,8 +3,8 @@
 // The user-facing docs must say what the code does:
 //   - the command table of docs/guide/commands.md is generated from each verb's own CLI definition
 //     (scripts/verb-table.ts) and must match it exactly;
-//   - README states the alpha status, that Tier-1 drafting needs an API key in
-//     this phase, and install steps that match the plugin layout;
+//   - README states the alpha status, that a terminal needs an API key, and
+//     install steps that match the plugin layout;
 //   - README makes none of the claims the audit found false;
 //   - README names exactly the verdicts that block compile and export, as the
 //     verdict parser compile and done use decides them;
@@ -96,23 +96,23 @@ function sentencesOf(md: string): string[] {
     else if (/^(?:[-*+]|\d+\.)\s/.test(line)) blocks.push(line.replace(/^\S+\s+/, ''));
     else blocks[blocks.length - 1] += ` ${line}`;
   }
-  return blocks.flatMap((b) => b.trim().split(/(?<=[.!?]) (?=[A-Z`])/)).filter((s) => s.length > 0);
+  return blocks.flatMap((b) => b.trim().split(/(?<=[.!?]\**) (?=\**[A-Z`])/)).filter((s) => s.length > 0);
 }
 
 const wordsOf = (s: string): number => s.split(/\s+/).filter(Boolean).length;
 
-test('the verifier page a writer reads is short, and no guide page or the plugin README has a sentence too long to follow', () => {
+test('the verifier page a writer reads is short, and no guide page or README has a sentence too long to follow', () => {
   const words = wordsOf(page('verifier.md'));
   assert.ok(words <= 2600, `docs/guide/verifier.md is ${words} words; an exact rule belongs in verifier-rules.md`);
   assert.ok(linksIn(page('verifier.md')).some((l) => l.startsWith('verifier-rules.md#')), 'and it links the exact rules');
   // The one sentence that is a list of words, which tests/work-match.test.ts holds to the code.
   const wordList = /^These small words count neither way/;
-  const long = [...GUIDE_PAGES, 'plugin/README.md']
+  const long = [...GUIDE_PAGES, 'README.md', 'plugin/README.md']
     .flatMap((name) => sentencesOf(read(name)).filter((s) => wordsOf(s) > 40 && !wordList.test(s)).map((s) => `${name}: (${wordsOf(s)}) ${s.slice(0, 80)}`));
   assert.deepEqual(long, []);
 });
 
-test('README states the alpha status, the version and the Phase-1 API-key need', () => {
+test('README states the alpha status, the version and what a terminal needs', () => {
   assert.match(readme, /alpha/i);
   assert.ok(readme.includes(version), `README must name the current version ${version}`);
   assert.match(readme, /ANTHROPIC_API_KEY/);
@@ -295,7 +295,6 @@ test('CONTRIBUTING says how to cut a release', () => {
 
 test('the README and the guide make none of the claims the code does not back', () => {
   const banned: Array<[RegExp, string]> = [
-    [/no (separate )?API key (is )?(required|needed)/i, 'Tier 1 needs an API key in this phase'],
     [/PII is redacted before any model call/i, 'PII redaction is opt-in at intake and is not applied to every model call'],
     [/hard ceiling on model spend/i, 'the cost cap is a pre-flight estimate check, not a hard ceiling'],
     [/dist\/mcp|MCP wiring|(ships|includes|provides) an MCP server/i, 'there is no MCP server'],
@@ -311,8 +310,8 @@ test('the README and the guide make none of the claims the code does not back', 
 
 test('the README, the guide and the skill, its reference files included, do not offer open or resume as working', () => {
   // `open` records an active-paper pointer that no verb reads yet, and nothing
-  // writes the handoff `resume` would summarize: every verb works on the paper
-  // in the current folder.
+  // writes the handoff `resume` would summarize: every verb works on the nearest
+  // paper at or above the current folder.
   const references = readdirSync(new URL('../plugin/skills/pensmith/reference/', import.meta.url)).map((f) => `plugin/skills/pensmith/reference/${f}`);
   const docs = ['README.md', ...GUIDE_PAGES, 'plugin/skills/pensmith/SKILL.md', ...references];
   for (const name of docs) {
@@ -323,7 +322,7 @@ test('the README, the guide and the skill, its reference files included, do not 
   }
   const row = (verb: string): string => page('commands.md').split('\n').find((l) => l.startsWith(`| \`pensmith ${verb}`)) ?? '';
   for (const verb of ['open', 'resume', 'next', 'status']) {
-    assert.match(row(verb), /current folder/, `the command table's ${verb} row must say the verbs work on the paper in the current folder`);
+    assert.match(row(verb), /nearest paper at or above the current folder/, `the command table's ${verb} row must say which paper the verbs work on`);
   }
   for (const verb of ['next', 'status']) {
     assert.doesNotMatch(row(verb), /active paper/, `the command table's ${verb} row must not name an active paper: open's pointer is read by no verb`);
@@ -354,7 +353,7 @@ test('README and the verifier page name exactly the verdicts that block compile 
   const blocking = candidates.filter(blocks);
   assert.ok(blocking.length > 0, 'the verdict parser must block on some verdict');
 
-  const intro = readme.split('\n').find((l) => l.startsWith('What makes it different'));
+  const intro = /^What makes it different[^]*?(?=^The check is made by code)/m.exec(readme)?.[0];
   assert.ok(intro, 'README must say up front what blocks compile and export');
   assert.deepEqual(
     [...new Set(verdictsIn(intro))].sort(),

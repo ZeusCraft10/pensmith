@@ -1,6 +1,6 @@
 // bin/cli/open.ts — `pensmith open <name>` verb. Records a paper as
-// the active one. No other verb reads the pointer yet; each works on the paper
-// in the current folder.
+// the active one. No other verb reads the pointer yet; each works on the nearest
+// paper at or above the current folder.
 //
 // loadGlobalLibrary() → find the entry by name → if its folderPath exists on
 // disk, write the pointer via atomicWriteFile and say where the paper is.
@@ -25,7 +25,7 @@ import { EXIT_REFUSED } from '../lib/exit-codes.js';
 export const openCommand = defineCommand({
   meta: {
     name: 'open',
-    description: 'Record a paper as the active one. No other verb reads that yet: each works on the paper in the current folder, so cd to it.',
+    description: 'Record a paper as the active one. No other verb reads that yet: each works on the nearest paper at or above the current folder, so cd into it.',
   },
   args: {
     name: {
@@ -74,7 +74,7 @@ export const openCommand = defineCommand({
 
     process.stdout.write(
       `pensmith open: recorded "${entry.name}" as the active paper. ` +
-        `Other pensmith commands still work on the paper in the current folder; run them in ${entry.folderPath}\n`,
+        `Other pensmith commands still work on the nearest paper at or above the current folder; run them in ${entry.folderPath}\n`,
     );
     return { ok: true, folderPath: entry.folderPath };
   },

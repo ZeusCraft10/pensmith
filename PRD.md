@@ -112,7 +112,7 @@ pensmith compile            assemble sections + smooth transitions
 pensmith done               final whole-paper verify + humanize + honesty + export
 pensmith resume             after /compact (mostly auto via hook anyway)
 pensmith list               list papers in your library (across folders/classes)
-pensmith open <name>        switch active paper
+pensmith open <name>        record a paper as the active one and say where it is
 pensmith sketch             thinking-partner mode for finding a thesis
 pensmith add <doi|pdf|url>  add a source manually
 ```
@@ -128,7 +128,7 @@ Several actions that the user might think of as standalone are **folded into the
 - **Detection-aware honesty pass** runs as part of humanize.
 - **Plagiarism check** runs as part of `done` (after verify, before humanize).
 
-Standalone power-user paths (`pensmith verify`, `pensmith humanize`, `pensmith score`, `pensmith plagiarism`) exist but aren't in the README's quick start.
+`pensmith verify` exists as a command of its own. Separate `pensmith humanize`, `pensmith score` and `pensmith plagiarism` commands are not built. No power-user path is in the README's quick start.
 
 ### 5.4 Natural-language skill triggering
 
@@ -175,7 +175,7 @@ Pensmith maintains a global library of all your papers across folders, with opti
 - `~/.pensmith/library/index.json` (or platform equivalent — see §13) maps name → folder path → status → class
 - `pensmith list` shows all papers, grouped by class, with status
 - `pensmith list --class "PHIL 101"` filters by class
-- `pensmith open <name>` switches active context (changes cwd or sets pointer)
+- `pensmith open <name>` records the paper as the active one and prints its folder; a command cannot change the shell's or the session's working folder, and no other command reads the record yet
 - `pensmith new` prompts for class assignment at intake (optional; "Unfiled" if skipped)
 - Class names are free-form strings (`PHIL 101`, `ENGL-250`, `Senior Thesis`, etc.)
 - Per-paper folders still hold `.paper/` state; library is just an index over them
@@ -247,7 +247,7 @@ This is the equivalent of GSD's `roadmap` step — it produces the section struc
 - Drafts the section.
 - Writes `.paper/sections/<N>/DRAFT.md`.
 - **Style-match (§7.18)** is applied per-section if enabled.
-- After writing, automatically chains to verify (§7.7).
+- After writing, automatically chains to verify (§7.7). A `--no-verify` flag that skips this is not built.
 
 ### 7.7 Verify section (`pensmith verify <N>` — equivalent to `/gsd:verify-work`)
 
@@ -501,7 +501,7 @@ citation_style = "APA"               # APA | MLA | Chicago | IEEE | AMA | Vancou
 discipline_preset = "psychology"
 due_date = "2026-05-20"
 counterargument_required = true
-pii_redaction = false                # if true, intake redacts PII before any LLM call
+pii_redaction = false                # opt-in, best effort: replaces the kinds of personal detail it recognises in the assignment and the saved answers
 
 [sources]
 require_doi = true
@@ -537,6 +537,13 @@ samples_dir = ""
 [budget]
 cost_cap_usd = 5.00                  # per paper; a step it has no room for is refused
 warn_at_usd = 2.00                   # show running total + warning past this point
+
+[network]
+contact_email_env = "PENSMITH_CONTACT_EMAIL"
+http_cache_ttl_seconds = 86400       # 24h for DOI lookups
+http_search_cache_ttl_seconds = 3600 # 1h for search queries
+http_max_retries = 5
+http_backoff_base_ms = 250           # exponential, with jitter
 ```
 
 ---
@@ -706,7 +713,7 @@ Pass conditions:
 Resolved:
 - MCP server: none in v0.x.
 - Section dependencies: a `depends_on` list per section.
-- Waves: Kahn layering over `depends_on`, at most 5 sections side by side.
+- Waves: Kahn layering over `depends_on`, by default at most 5 sections side by side.
 - Citation styles: CSL files with citeproc.
 - Library index: a JSON pointer index with lazy status.
 - Style-match: deterministic stylometrics.

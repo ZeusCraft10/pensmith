@@ -1670,6 +1670,14 @@ A permission denial followed by a recovery is a warning in the report, not a fai
   - `how-it-works.md`, `adding-sources.md`, `export.md`, `configuration.md` and both verifier pages have no sentence over 40 words, but for the list of words that do not vote on a title's case. `tests/docs.test.ts` holds that and the writer's page's length. `claude-code.md` is unchanged.
   - The warning about an unset contact address points at `configuration.md#environment-variables`, and a test requires every address of this repository in `references/`, `templates/` and `bin/` to name a file and a heading that exist.
   - Corrected while splitting: the web-link rule (`how-it-works.md` states when a two-part name is prose: `Europa.eu/Report` is a link), and a note about an open owner question was taken out of the verifier page.
+- **As built (the guide pages, third pass):**
+  - The typed `--yolo` rules moved from `configuration.md` to `claude-code.md`, and the other page links them. The rules for citations typed as text are in one section of `verifier-rules.md`. `export.md` names the formats and the `config.toml` refusal. The plugin README's repeated sentence is gone, and `claude-code.md` states the worker agent's limit on reads and writes again.
+  - `claude-code.md`'s sentences are split, and the 40-word test now covers every guide page and `plugin/README.md`. Comments and test names that pointed at the README name the guide page.
+- **As built (the review's fixes):**
+  - The ban on claims about AI detectors covers the README, the plugin README, `PRIVACY.md` and every guide page.
+  - `open`'s help and message, and the bare command's help, name the nearest paper at or above the current folder.
+  - PRD: the separate `humanize`, `score` and `plagiarism` commands and `write --no-verify` are marked not built, the `[network]` design keys are back in §10, the wave cap reads "by default", and §5.2 and §6 say what `open` does.
+  - The npm package ships `docs/guide/` and `package.json` names the repository, so the README's links resolve.
 
 ---
 
