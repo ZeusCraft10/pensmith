@@ -38,9 +38,15 @@ function serve(origin: string, answer: (n: number, path: string) => Answer = () 
   return sent;
 }
 
-/** Let real input and output go on, without moving the mocked clock. */
+/**
+ * Let real input and output go on, without moving the mocked clock, until no
+ * file operation is under way: on a busy machine one can take as long as many
+ * ticks, and the clock would run on while nothing was waited for.
+ */
 const breathe = async (): Promise<void> => {
-  for (let i = 0; i < 4; i++) await new Promise<void>((r) => setImmediate(r));
+  do {
+    for (let i = 0; i < 4; i++) await new Promise<void>((r) => setImmediate(r));
+  } while (process.getActiveResourcesInfo().some((r) => r.startsWith('FSReq')));
 };
 
 /** Everything written to stderr while `fn` runs. */
