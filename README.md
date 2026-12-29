@@ -92,6 +92,7 @@ As one example of time and cost: a paper of about 500 words in six sections went
 
 - Its guard hook checks Claude's file tools and Bash commands in every project where the plugin is enabled. It refuses a change by Claude's file tools to a file under `.paper/`, which changes only through pensmith. It also lets pensmith's own steps run without a permission prompt. It does not stop a shell command.
 - An approval is taken from your answer in Claude Code's question dialog, not from words in the chat. The limit: a shell command you allow could write the record of that answer, or answer in its place.
+- The paper stays in `.paper/`, with lists of what pensmith did (`.paper/ACTIONS.log`), how each approval was given (`.paper/APPROVALS.log`) and what it contacted (`.paper/EGRESS.log`).
 - Your own permission rules come first. An `ask` rule on Write brings a dialog for each file pensmith saves; a `deny` rule stops it.
 - It contacts scholarly registries to search and check. [PRIVACY.md](PRIVACY.md) lists every host and what is sent. There is no telemetry.
 

@@ -95,6 +95,8 @@ A paper started with pensmith 0.2 or earlier, which kept those two files in the 
 
 `.paper/.gitignore` keeps the unredacted intake (`INTAKE.raw.local`), the added PDF texts (`sources/`) and pensmith's own working folders (`work/` and `actions/`: what a model is asked in one step, what it answered, the engine's record of that step, and the text shown to you before a question) out of git.
 
+It also holds three lists: the steps pensmith handed out (`.paper/ACTIONS.log`), how each approval was given (`.paper/APPROVALS.log`) and the requests it made (`.paper/EGRESS.log`). [PRIVACY.md](../../PRIVACY.md) says what a line of each holds.
+
 ## The parts
 
 - **The CLI** (`bin/`) holds the whole workflow: state, research adapters, the verifier, compile and export. All network access goes through one HTTP module with SSRF protection.
