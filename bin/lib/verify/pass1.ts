@@ -140,6 +140,12 @@ export interface Pass1Result {
    * as they are until the entry changes.
    */
   retryable?: true;
+  /**
+   * With `retryable`, the reason without its advice to run verify again, for
+   * a caller whose way on is another command (done, which asks every registry
+   * again itself).
+   */
+  retryReason?: string;
 }
 
 /** A bibliography entry as citation-js reads it (CSL-JSON). */
@@ -412,7 +418,8 @@ async function checkIdentifiers(
   const r = await lookUpIds(ctx, claimed, fields, ids, work);
   const printedIn = ids[0]?.printedIn;
   if (!printedIn) return r;
-  return { ...r, reason: `${r.reason}; the entry has no identifier field of its own, so ${ids[0]!.shown} was read from its ${andList(printedIn)} ${printedIn.length > 1 ? 'fields' : 'field'}` };
+  const readFrom = `; the entry has no identifier field of its own, so ${ids[0]!.shown} was read from its ${andList(printedIn)} ${printedIn.length > 1 ? 'fields' : 'field'}`;
+  return { ...r, reason: `${r.reason}${readFrom}`, ...(r.retryReason === undefined ? {} : { retryReason: `${r.retryReason}${readFrom}` }) };
 }
 
 /** Ask the registries about `ids` in order and compare the first record found with the entry. */
@@ -428,7 +435,11 @@ async function lookUpIds(
   // pass an unchecked citation and FABRICATED would accuse a real one.
   if (isOfflineMode()) {
     const what = ids[0]?.shown ?? 'this entry';
-    return { ...result(ck, 'UNRESOLVED', `registry not queried (offline) — re-run verify with network access to check ${what}`), retryable: true };
+    return {
+      ...result(ck, 'UNRESOLVED', `registry not queried (offline) — re-run verify with network access to check ${what}`),
+      retryable: true,
+      retryReason: `registry not queried (offline), so ${what} is unchecked`,
+    };
   }
   if (ids.length === 0) {
     const book = containerIsbn(claimed, fields);
@@ -460,12 +471,11 @@ async function lookUpIds(
     const unchecked = misses[0];
     if (unchecked) {
       const later = misses.every((x) => x.r.kind === 'unavailable');
-      const r = result(ck, 'UNRESOLVED',
-        `${missDetail(unchecked.id, unchecked.r)}; ${id.shown} was found, but every identifier the entry ` +
-        `prints must be confirmed — ${later ? 're-run verify later' : 'correct or remove the one that cannot be'}`);
+      const found = `${missDetail(unchecked.id, unchecked.r)}; ${id.shown} was found, but every identifier the entry prints must be confirmed`;
+      const r = result(ck, 'UNRESOLVED', `${found} — ${later ? 're-run verify later' : 'correct or remove the one that cannot be'}`);
       // A registry that does not hold every work, or an agency with no
       // metadata, says the same next time.
-      return later ? { ...r, retryable: true } : r;
+      return later ? { ...r, retryable: true, retryReason: found } : r;
     }
     return verdictForRecord(ctx, work, id, r.record);
   }
@@ -485,7 +495,7 @@ async function lookUpIds(
     return result(ck, 'UNRESOLVED', `${detail} — ${NO_METADATA_ADVICE}`);
   }
   if (misses.some((x) => x.r.kind === 'unavailable')) {
-    return { ...result(ck, 'UNRESOLVED', `${detail} — re-run verify when the registry answers`), retryable: true };
+    return { ...result(ck, 'UNRESOLVED', `${detail} — re-run verify when the registry answers`), retryable: true, retryReason: detail };
   }
   return result(ck, 'UNRESOLVED', `${detail} — check the identifier, or cite an edition a registry lists`);
 }

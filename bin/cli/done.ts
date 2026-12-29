@@ -71,7 +71,7 @@ import {
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { readOutline } from '../lib/outline-read.js';
 import { isPlaceholderText } from '../lib/placeholder.js';
-import { recheckExportText, runExportBlockingGate } from '../lib/export-gate.js';
+import { recheckExportText, runExportBlockingGate, type ExportBlock } from '../lib/export-gate.js';
 import { NO_PANDOC_WARNING } from '../lib/verify/pandoc-reading.js';
 import { canonicalJson, readVerificationRecord, sha256 } from '../lib/verify/verification-record.js';
 import { readExportRecord, writeExportRecord } from '../lib/export-record.js';
@@ -878,6 +878,22 @@ async function traceAsked(paperRoot: string, args: Record<string, unknown>, gate
   if (takesOneStep(args)) await recordIssuedGate(paperRoot, gate);
 }
 
+/**
+ * The closing line of a refused export: what the reader does next. Null when
+ * the reasons already say it (offline, where the way on is network access).
+ */
+function refusalWayOn(why: Pick<ExportBlock, 'retryOnly' | 'sections'> | undefined): string | null {
+  if (why?.retryOnly === true) {
+    if (isOfflineMode()) return null;
+    return insideClaudeCode()
+      ? "Nothing in the paper has to change: a registry did not answer. In a few minutes, type /pensmith again or ask Claude for the next step, and 'pensmith done' runs again."
+      : "Nothing in the paper has to change: a registry did not answer. Run 'pensmith done' again in a few minutes.";
+  }
+  const sections = why?.sections ?? [];
+  const verify = (sections.length > 0 ? sections.map(String) : ['<N>']).map((n) => `'pensmith verify ${n}'`).join(', ');
+  return `Fix the cited section(s) — re-run ${verify} then 'pensmith compile' — and try again.`;
+}
+
 export const doneCommand = defineCommand({
   meta: {
     name: 'done',
@@ -932,12 +948,11 @@ export const doneCommand = defineCommand({
     // gated compile wrote, from sections, verdicts and bibliography entries
     // that have not changed since; then every citation and quotation in it is
     // checked again.
-    const refuseExport = (heading: string, reasons: readonly string[]): { ok: false; blocked: true } => {
+    const refuseExport = (heading: string, reasons: readonly string[], why?: Pick<ExportBlock, 'retryOnly' | 'sections'>): { ok: false; blocked: true } => {
       process.stdout.write(`pensmith done: BLOCKED — ${heading}:\n`);
       for (const r of reasons) process.stdout.write(`  - ${r}\n`);
-      process.stdout.write(
-        "Fix the cited section(s) — re-run 'pensmith verify <N>' then 'pensmith compile' — and try again.\n",
-      );
+      const wayOn = refusalWayOn(why);
+      if (wayOn !== null) process.stdout.write(`${wayOn}\n`);
       process.exitCode = EXIT_REFUSED;
       return { ok: false, blocked: true };
     };
@@ -954,12 +969,12 @@ export const doneCommand = defineCommand({
     }
     const blocking = await runExportBlockingGate(paperRoot, draftBytes, bibText);
     if (blocking.blocked) {
-      return refuseExport('export refused (the compiled draft is not what a gated compile produced, a section is unverified, or text is placeholder)', blocking.reasons);
+      return refuseExport('export refused (the compiled draft is not what a gated compile produced, a section is unverified, or text is placeholder)', blocking.reasons, blocking);
     }
     for (const w of blocking.warnings) process.stderr.write(`pensmith done: WARN — ${w}.\n`);
     const recheck = await recheckExportText(paperRoot, draftMd, { label: '.paper/DRAFT.md', bibText });
     if (recheck.blocked) {
-      return refuseExport('export refused (a citation or quotation in the text being exported does not pass when checked again)', recheck.reasons);
+      return refuseExport('export refused (a citation or quotation in the text being exported does not pass when checked again)', recheck.reasons, recheck);
     }
     // Without Pandoc, what the export prints was not compared with what the
     // verifier read; that must not look like the full check.
@@ -1211,7 +1226,7 @@ export const doneCommand = defineCommand({
       // sections are read again: one edited since the gate is checked as it is now.
       const finalCheck = await recheckExportText(paperRoot, finalMd, { pass3: false, label: '.paper/FINAL.md', bibText });
       if (finalCheck.blocked) {
-        return refuseHumanized(refuseExport('export refused (a citation in the humanized FINAL.md does not pass when checked again)', finalCheck.reasons));
+        return refuseHumanized(refuseExport('export refused (a citation in the humanized FINAL.md does not pass when checked again)', finalCheck.reasons, finalCheck));
       }
     }
 

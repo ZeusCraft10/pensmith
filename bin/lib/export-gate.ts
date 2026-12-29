@@ -33,7 +33,7 @@ import { readAcknowledgements, type Acknowledgement } from './verify/acknowledge
 import { styleForChecks } from './citation-style.js';
 import { checkCitationsAndQuotes } from './verify/check-text.js';
 import type { CrossCheck, PandocReading } from './verify/pandoc-reading.js';
-import { blockingReasons, citationWarnings, uncheckedQuoteWarning } from './verify/verdict-rows.js';
+import { blockingReasons, citationWarnings, isBlockingVerdict, TEXT_VERDICTS, uncheckedQuoteWarning } from './verify/verdict-rows.js';
 import {
   bibEntryHashes,
   readVerificationRecord,
@@ -51,6 +51,16 @@ export interface ExportBlock {
   warnings: string[];
   /** How many quotations could not be checked against their source text: a count of its own, since it is not read back out of a warning's words. */
   uncheckedQuotes: number;
+  /**
+   * Every reason here is one that only a registry's answer can clear: nothing
+   * in the paper has to change, and the same check made again may pass.
+   */
+  retryOnly: boolean;
+  /**
+   * The numbers of the sections whose text the other reasons are about, in
+   * order; null when that is not certain for one of them.
+   */
+  sections: number[] | null;
 }
 
 /** A section the manifest lists: its DRAFT.md bytes and recorded verdicts, or why they could not be read. */
@@ -102,7 +112,15 @@ export async function runExportBlockingGate(paperRoot: string, compiled?: Buffer
   const reasons: string[] = [];
   const warnings: string[] = [];
   let uncheckedQuotes = 0;
-  const blocked = (): ExportBlock => ({ blocked: reasons.length > 0, reasons, warnings, uncheckedQuotes });
+  // The reasons a section's own files give, and that section: any other reason leaves the sections uncertain.
+  const failing = new Set<number>();
+  let inSections = 0;
+  const blocked = (): ExportBlock => ({
+    blocked: reasons.length > 0, reasons, warnings, uncheckedQuotes,
+    // What is read here is on disk: asking a registry again changes none of it.
+    retryOnly: false,
+    sections: inSections === reasons.length ? [...failing].sort((a, b) => a - b) : null,
+  });
 
   const draftPath = join(paperDir(paperRoot), 'DRAFT.md');
   const bytes = compiled ?? readFileOrNullSync(draftPath);
@@ -139,6 +157,12 @@ export async function runExportBlockingGate(paperRoot: string, compiled?: Buffer
   const sections = manifest.sections.map((s) => readSection(paperRoot, s));
   for (const { section: s, draft, record } of sections) {
     const where = `section ${s.n} (${s.slug})`;
+    const before = reasons.length;
+    const counted = (): void => {
+      if (reasons.length === before) return;
+      failing.add(s.n);
+      inSections += reasons.length - before;
+    };
     if ('error' in draft) {
       reasons.push(`${where}: DRAFT.md could not be read (${draft.error}) — ${RECOMPILE}`);
     } else {
@@ -151,6 +175,7 @@ export async function runExportBlockingGate(paperRoot: string, compiled?: Buffer
     }
     if (!record.ok) {
       reasons.push(`${where}: its recorded verdicts are ${record.problem === 'missing' ? 'missing' : `unreadable (${record.detail})`} — run 'pensmith verify ${s.n}' and ${RECOMPILE}`);
+      counted();
       continue;
     }
     if (record.sha256 !== s.verification_sha256) {
@@ -161,6 +186,7 @@ export async function runExportBlockingGate(paperRoot: string, compiled?: Buffer
     reasons.push(...gate.reasons);
     warnings.push(...gate.warnings);
     uncheckedQuotes += gate.uncheckedQuotes;
+    counted();
   }
 
   const bib = await readBib(paperRoot, bibText);
@@ -175,21 +201,43 @@ export async function runExportBlockingGate(paperRoot: string, compiled?: Buffer
   return blocked();
 }
 
+/** The keys each section's draft cites; null for a draft that cannot be read. */
+function sectionCitations(paperRoot: string, sections: readonly SectionRef[]): Array<{ section: SectionRef; cites: Set<string> | null }> {
+  return sections.map((s) => {
+    const draft = readBytes(sectionDraft(s.n, s.slug, paperRoot));
+    return { section: s, cites: 'bytes' in draft ? new Set(pass1CitedKeys(draft.bytes.toString('utf8'))) : null };
+  });
+}
+
+/**
+ * The sections that hold what `rows` block, by the keys their drafts cite, or
+ * null when that is not certain: text typed as a citation has no key, a draft
+ * cannot be read, no draft cites the key, or a quotation's work is cited by
+ * several sections, of which only one may hold the quotation.
+ */
+function sectionsOf(paperRoot: string, sections: readonly SectionRef[], rows: ReadonlyArray<{ citekey: string; verdict: string; quoteId?: string }>): number[] | null {
+  const cited = sectionCitations(paperRoot, sections);
+  const out = new Set<number>();
+  for (const row of rows) {
+    if (TEXT_VERDICTS.has(row.verdict) || cited.some((s) => s.cites === null)) return null;
+    const citing = cited.filter((s) => s.cites!.has(row.citekey));
+    if (citing.length === 0 || (row.quoteId !== undefined && citing.length > 1)) return null;
+    for (const s of citing) out.add(s.section.n);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
 /**
  * The acknowledgements that apply to `text` as a whole: a retracted work's
  * acknowledgement counts only when every section citing it acknowledged it,
  * since each acknowledgement covers its own section.
  */
 function paperAcknowledgements(paperRoot: string, sections: readonly SectionRef[]): Acknowledgement[] {
-  const perSection = sections.map((s) => {
-    const draft = readBytes(sectionDraft(s.n, s.slug, paperRoot));
-    // A missing draft cites nothing; the manifest check refuses it anyway.
-    const text = 'bytes' in draft ? draft.bytes.toString('utf8') : '';
-    return {
-      cites: new Set(pass1CitedKeys(text)),
-      acks: readAcknowledgements(sectionAcknowledgements(s.n, s.slug, paperRoot)).acknowledgements,
-    };
-  });
+  // A missing draft cites nothing; the manifest check refuses it anyway.
+  const perSection = sectionCitations(paperRoot, sections).map(({ section: s, cites }) => ({
+    cites: cites ?? new Set<string>(),
+    acks: readAcknowledgements(sectionAcknowledgements(s.n, s.slug, paperRoot)).acknowledgements,
+  }));
   const out: Acknowledgement[] = [];
   const keys = new Set(perSection.flatMap((s) => [...s.cites]));
   for (const key of keys) {
@@ -234,7 +282,7 @@ export async function recheckExportText(
 ): Promise<ExportBlock & { pandoc?: CrossCheck['status']; reading?: PandocReading }> {
   const label = opts.label ?? 'the exported text';
   const bib = await readBib(paperRoot, opts.bibText);
-  if ('error' in bib) return { blocked: true, reasons: [bib.error], warnings: [], uncheckedQuotes: 0 };
+  if ('error' in bib) return { blocked: true, reasons: [bib.error], warnings: [], uncheckedQuotes: 0, retryOnly: false, sections: null };
   const manifest = readCompileManifest(paperRoot);
   const sections = manifest.ok ? manifest.manifest.sections : [];
   const acknowledgements = paperAcknowledgements(paperRoot, sections);
@@ -242,7 +290,12 @@ export async function recheckExportText(
   // the registry, not from an earlier run's cached answer; a retraction that
   // answer held is kept when the registry gives none.
   const checked = await withFreshRetractionStatus(() => checkCitationsAndQuotes(text, { bib, acknowledgements, style: styleForChecks(paperRoot), pass3: opts.pass3 !== false }));
-  const reasons = blockingReasons([...checked.pass1, ...checked.pass3], label);
+  const blocking = [...checked.pass1, ...checked.pass3].filter((r) => isBlockingVerdict(r.verdict));
+  // What a registry's silence left unchecked is not sent to `verify`: this check asks again itself.
+  const silent = (r: (typeof blocking)[number]): boolean => 'retryable' in r && r.retryable === true;
+  const reasons = blockingReasons(blocking.map((r) => ('retryReason' in r && r.retryReason !== undefined ? { ...r, reason: r.retryReason } : r)), label);
+  const retryOnly = blocking.length > 0 && blocking.every(silent);
+  const failing = sectionsOf(paperRoot, sections, blocking.filter((r) => !silent(r)));
   if (reasons.length > 0 && isOfflineMode() && checked.pass1.some((r) => r.verdict === 'UNRESOLVED')) {
     reasons.push('done checks every citation against the registries before it exports, and the network is off (offline / --dry-run) — run it with network access');
   }
@@ -252,5 +305,5 @@ export async function recheckExportText(
   if (unchecked.length > 0) {
     warnings.push(`${uncheckedQuoteWarning(label, unchecked.length)}: ${unchecked.map((r) => `[@${r.citekey}] "${r.quoteSnippet}"`).join('; ')}`);
   }
-  return { blocked: reasons.length > 0, reasons, warnings, uncheckedQuotes: unchecked.length, pandoc: checked.pandoc, reading: checked.reading };
+  return { blocked: reasons.length > 0, reasons, warnings, uncheckedQuotes: unchecked.length, retryOnly, sections: failing, pandoc: checked.pandoc, reading: checked.reading };
 }
