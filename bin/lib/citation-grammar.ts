@@ -7321,6 +7321,12 @@ const SOURCE_DASH = String.raw`(?:---?(?!-)|[—–]|&(?:mdash|ndash|#821[12]);)
 // What opens a source line under a quotation: a dash, then a name or a citation.
 const DASH_LINE = new RegExp(String.raw`${SOURCE_DASH}[ \t]*(?=[^\s\-—–|])`, 'y');
 
+/** Where the words of a source line that starts at `at` start, past its dash, or null where none starts there. */
+export function afterSourceDash(md: string, at: number): number | null {
+  DASH_LINE.lastIndex = at;
+  return DASH_LINE.test(md) ? DASH_LINE.lastIndex : null;
+}
+
 /** Where the paragraph that holds `at` ends: the start of the next one, or `length`. */
 function paragraphBreakAfter(breaks: readonly number[], at: number, length: number): number {
   return breaks[upperBound(breaks, at)] ?? length;
