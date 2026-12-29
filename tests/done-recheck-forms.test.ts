@@ -91,3 +91,17 @@ test('GATE-04: a quotation with no citation whose words the humanizer changed bl
   assert.equal(r.passed, false);
   assert.match(r.reason, /no citation/);
 });
+
+test('GATE-04: a citation the humanizer moved to the sentence before its quotation blocks, at any length', async () => {
+  const draft = 'They wrote "islands are everywhere" [@smith2020, p. 4].';
+  const finalMd = 'Smith is blunt about it [@smith2020, p. 4]. "Islands are everywhere."';
+  const r = await reCheckFinalMd(finalMd, draft, bibPath());
+  assert.equal(r.passed, false);
+  assert.match(r.reason, /not a \[@key\] citation: \[Islands are everywhere/);
+});
+
+test('GATE-04: a quotation the humanizer changed under its footnote blocks', async () => {
+  const draft = `They wrote "${PARTICIPANT}"[^1].\n\n[^1]: @smith2020, p. 4.`;
+  const finalMd = draft.replace('cared about', 'cared for');
+  assert.equal((await reCheckFinalMd(finalMd, draft, bibPath())).passed, false);
+});
