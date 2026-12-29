@@ -184,6 +184,12 @@ function inRanges(rs: ReadonlyArray<readonly [number, number]>, i: number): bool
   return rs.some(([a, b]) => i >= a && i < b);
 }
 
+/** inRanges for ranges asked about once for each citation of a long text: sorted once, then searched. */
+function within(rs: () => ReadonlyArray<readonly [number, number]>): (i: number) => boolean {
+  let sorted: Range[] | undefined;
+  return (i) => inSorted(sorted ??= mergeRanges(rs()), i);
+}
+
 /** The index of the first of `rs`, sorted by start and not overlapping, that ends after `i`; `rs.length` if none does. */
 function firstEndingAfter(rs: ReadonlyArray<readonly [number, number]>, i: number): number {
   let lo = 0;
@@ -5643,6 +5649,9 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   const taken = mergeRanges(r.taken);
   const overlaps = (a: number, b: number): boolean => (taken[firstEndingAfter(taken, a)]?.[0] ?? b) < b;
   const out: RawCitation[] = [];
+  // Where each row of a reference starts, in order: a line under a heading is
+  // asked whether one already stands on it.
+  const referenceStarts: number[] = [];
   // `whole`: an entry read as its whole line, whatever formulas, code or
   // inline elements it holds.
   const add = (
@@ -5673,6 +5682,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       ...(kind === 'latex' && r.numericInMath(start) ? { inFormula: true as const } : {}),
     });
     taken.splice(firstEndingAfter(taken, start), 0, [start, end]);
+    if (kind === 'reference') referenceStarts.splice(upperBound(referenceStarts, start), 0, start);
   };
   // The references typed in the text from `start` to `end`, a note's or an
   // entry's under a heading that holds notes, paragraph by paragraph.
@@ -5713,6 +5723,19 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   const headings = [...text.matchAll(REFERENCE_HEADING)]
     .filter((m) => r.mayHead(m.index) && opensBlock(text, m.index, m[0]))
     .map((m) => ({ start: m.index, raw: m[0].trimEnd(), sure: !MAYBE_REFERENCE_HEADING.test(m[0]), notes: NOTES_HEADING.test(m[0]) }));
+  // For each heading, the next one that ends what stands under it, found from
+  // the end, so that a run of headings is not searched again from each.
+  const next: Array<(typeof headings)[number] | undefined> = [];
+  let after: (typeof headings)[number] | undefined;
+  let listAfter: typeof after;
+  let sureListAfter: typeof after;
+  for (let hi = headings.length - 1; hi >= 0; hi -= 1) {
+    const h = headings[hi]!;
+    next[hi] = h.notes ? after : h.sure ? sureListAfter : listAfter;
+    after = h;
+    if (!h.notes) listAfter = h;
+    if (!h.notes && h.sure) sureListAfter = h;
+  }
   for (const [hi, h] of headings.entries()) {
     const from = h.start + h.raw.length;
     // Up to the next heading, or the next reference list's heading, whose
@@ -5722,10 +5745,10 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     // heading of notes ends none here: `Primary Sources` labels a part of a list.
     // Under a heading of notes the next one reads the rest just as this one
     // would, so this one stops at the end of that heading's line.
-    const next = headings.slice(hi + 1).find((n) => h.notes || (!n.notes && (n.sure || !h.sure)));
-    let until = next?.start ?? text.length;
-    if (next?.notes) {
-      const eol = text.indexOf('\n', next.start + next.raw.length);
+    const ends = next[hi];
+    let until = ends?.start ?? text.length;
+    if (ends?.notes) {
+      const eol = text.indexOf('\n', ends.start + ends.raw.length);
       until = eol === -1 ? text.length : eol;
     }
     const rows = mdLines(text.slice(from, until)).slice(1);
@@ -5751,7 +5774,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       const at = from + line.start + line.text.indexOf(trimmed);
       const item = LIST_ITEM_LINE.exec(trimmed);
       const body = item ? trimmed.slice(item[0].length) : trimmed;
-      const flagged = (): boolean => out.some((o) => o.kind === 'reference' && o.start >= at && o.start < from + line.end);
+      const flagged = (): boolean => (referenceStarts[upperBound(referenceStarts, at - 1)] ?? Infinity) < from + line.end;
       // Pandoc's text holds no mark of the emphasis a note-style entry's title is in.
       const bodyAt = at + trimmed.length - body.length;
       const shaped = (): boolean => patterns.entryLine.test(r.marked(bodyAt, at + trimmed.length).text) || flagged();
@@ -5882,6 +5905,7 @@ export function rawCitationsInProse(
     done = at + 2;
   }
   const enumerationText = pieces.join('') + unmarked.slice(done);
+  const inTable = within(() => tables);
   const marks = prose.emphases.flatMap(([a, b]) => [a, b]).sort((a, b) => a - b);
   return readTypedCitations(text, {
     taken: [],
@@ -5892,13 +5916,13 @@ export function rawCitationsInProse(
     inFormula: () => false,
     numericInMath: () => false,
     volumeInMath: (start, end) => volumeInDraftMath?.(text.slice(start, end)) ?? false,
-    inTable: (i) => inRanges(tables, i),
-    inQuotation: (i) => inRanges(quotations, i),
-    inCitation: (i) => inRanges(citationTexts, i),
+    inTable,
+    inQuotation: within(() => quotations),
+    inCitation: within(() => citationTexts),
     style: opts.style,
     texts: () => citationTexts.map(([start, end]) => ({ start, end, keys: [] })),
     escapes: false,
-    mayHead: (i) => !inRanges(tables, i),
+    mayHead: (i) => !inTable(i),
     parted: (kind, start, end) => text.slice(start, end).includes(OBJECT_MARK) || (kind === 'author-year' && nameInElement(start, end)),
   }, quotedMarkers);
 }
@@ -6221,7 +6245,6 @@ export function findRawCitations(
   // in its block: a quotation that opens in one is followed to the block's end
   // only, and one that closes in a block it did not open in is none.
   const block = rawFormats?.code ?? [];
-  let quoted: Range[] | null = null;
   const quotations = (): Range[] => findQuotes(md, cites)
     .filter((q) => q.kind === 'inline' || mayOpenBlockQuote(md, q.start, code))
     .flatMap(({ start, end }): Range[] => {
@@ -6239,8 +6262,8 @@ export function findRawCitations(
     inFormula,
     numericInMath: (i) => inSorted(math, i),
     volumeInMath: (start) => inSorted(math, start),
-    inTable: (i) => inRanges(tables, i),
-    inQuotation: (i) => inRanges(quoted ??= quotations(), i),
+    inTable: within(() => tables),
+    inQuotation: within(quotations),
     inCitation: (i) => cites.some((c) => i >= c.start && i < c.end),
     style: opts.style,
     // A citation's own text, and a bracket that is no cluster around a

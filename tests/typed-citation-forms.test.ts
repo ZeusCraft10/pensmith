@@ -273,6 +273,28 @@ test('a line made of numbers in parentheses costs no more than the same text in 
   assert.ok(long < 3 * short + 500, `${short.toFixed(0)} then ${long.toFixed(0)} ms`);
 });
 
+// Headings, tables and note marks by the thousand. Each text is read at one
+// size and at eight times that size: a reader that walks what it has read again
+// from each of them costs far more than eight times as much on the second.
+for (const [what, part] of [
+  ['headings of notes', '## Notes\n\nx 2021\n\n'],
+  ['headings that may head a list, each with lines under it', '## Sources\n\nx 2021\n\n'],
+  ['lines under one heading that may head a list', 'see (Ghost, 2021) here\n'],
+  ['rows of one table, each with a marker', '| Islands are rare | 40 | (3) |\n'],
+  ['tables, each with a marker', '| Claim | Ref |\n|-|-|\n| Islands are rare | (3) |\n\n'],
+  ['note marks left open', '[^'],
+  ['inline notes left open', '^[a\n'],
+] as const) {
+  test(`a long run of ${what} is read in time that grows with its length`, () => {
+    const head = what.startsWith('lines under') ? '## Sources\n\n' : what.startsWith('rows of') ? '| a | b | c |\n|-|-|-|\n' : '';
+    const read = (n: number): number => cpuMs(() => findRawCitations(head + part.repeat(n), undefined, { style: 'ieee' }));
+    const size = 12_000;
+    const small = read(size);
+    const large = read(8 * size);
+    assert.ok(large < 10 * small + 400, `${small.toFixed(0)} then ${large.toFixed(0)} ms`);
+  });
+}
+
 // ---- titles under a numeric style ----
 
 /** A paper in `style` whose hand-written outline gives its one section the title `title`. */
