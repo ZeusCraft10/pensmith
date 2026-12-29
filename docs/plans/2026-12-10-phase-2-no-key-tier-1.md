@@ -1321,6 +1321,19 @@ Left for later:
 - **From T09:** the `revise-<n>` gate is opened by the swap role's apply, unanswered, as the outline gate is (`keepOutline` in `bin/lib/outline-gate.ts`; D4 allows an apply to open a gate record and nothing else of the paper). The approval line is written by the verb's settle before the draft changes, and carries the gate's `ref`.
 - **Exit:** tests pass; the journey's repair path passes; the exception list holds the two judges only.
 
+**As built** (2026-12-29; the task's text above is left as it was). The role is `revise-swap` in `bin/lib/actions/roles.ts`; `bin/lib/revise.ts` holds the checks both it and the verb call (`readRepair`, `checkRepair`, `keepRepair`); `bin/lib/revise-swap.ts` holds the system text and renders the hash-pinned prompt; the tests are `tests/revise-action.test.ts` and one case each in `tests/tier-trace.test.ts` and `tests/skill-loop.test.ts`.
+
+- **The stream.** A repairable failed section gives an `agent` action, then the `revise-<n>` question, then `verify` once the change is applied. `submit` works out the whole proposal, the patch included, so a patch that cannot be applied is a refused answer and opens no question; it is worked out again from the files when the approved change is applied. The action is bound to the draft, the verification report and the section's assigned sources. The question shows the verdict and the verifier's reason, which is kept in the gate's payload and so appears in no line of JSON a command prints.
+- **A terminal** asks its model through the same issue, run and submit, then settles the question at its prompt, with `--yolo`, or by keeping it. `runRevise` keeps its `proposeSwap` seam for tests, and `PENSMITH_NO_LLM` still answers with the placeholder removal, with no action.
+- **Attempts** are 1, or 3 where `--yolo` counts (`Role.attempts`), fixed when the action is issued: an action left open and issued without it keeps 1. The third attempt's answer is written to `OUTPUT.json` again, so the guard still lets a worker write the same two names and `hooks/` needs no change for it.
+- **Nothing changed** (answers refused, or the user rejected the change): the outcome is recorded for that draft and verification, the stream stops, and that stop now offers "try again" (`--retry`). `submit` writes no verdict; the `RETRY_EXHAUSTED` note stays the terminal verb's under `--yolo`.
+- **`--yolo` with a kept, unanswered proposal** applies it with no model call. Before this task it asked for a new one and applied that unseen.
+- **The guard was not changed.** The stream never hands out `plan` with `--revise` as a `run` step: a kept or answered question is finished by `gate answer <ref>`, a shape `issuedStep` already takes.
+- **A key removed** between issue and call, or between two attempts, stops a terminal's run of any role before the next request (`requireModel` in `run-agent.ts`).
+- **`role_not_migrated` is gone,** with `notMigrated`, `needsModel`, `refuseModelStepInTerminal` and its row in `reference/troubleshooting.md`. `plan <n> --revise` inside Claude Code, where it would ask a model, now refuses as `plan` and `write` do, sending the session to `next --json`.
+- **The exception list** holds the two judges only.
+- **Not done here:** the standalone `revise` command is still not a verb; a real nested session of the repair was not run.
+
 ### P2-T17 — Waves (M)
 
 **Goal:** the sections of one wave can be drafted at the same time without colliding.
