@@ -31,10 +31,12 @@
 import { existsSync } from 'node:fs';
 import { defineCommand } from 'citty';
 import { loadState, StateNotFoundError } from '../lib/state.js';
-import { readOutline, type OutlineRead } from '../lib/outline-read.js';
+import { checkedList, readOutline, type OutlineRead } from '../lib/outline-read.js';
+import { gapsOnRecord } from '../lib/actions/roles.js';
+import { printableLine } from '../lib/printable.js';
 import type { State } from '../lib/schemas/state.js';
 import { decisionFlags, readSectionState, sectionDraftIsAuthors, sectionVerb, type SectionStateRead } from '../lib/router.js';
-import { paperIntakeFile, paperIntakePendingFile, paperPassedOver, paperProjectFile, passedOverWords, sectionPlan, projectRoot } from '../lib/paths.js';
+import { paperIntakeFile, paperIntakePendingFile, paperPassedOver, paperProjectFile, passedOverWords, sectionPlan, projectRoot, sectionGaps } from '../lib/paths.js';
 import { resolveNext } from './goal.js';
 import { agentRuns } from '../lib/actions/trace.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
@@ -177,6 +179,21 @@ function approvalLines(paperRoot: string): string[] {
   return shown.length === 0 ? [] : ['  approvals (how each was given):', ...shown];
 }
 
+/**
+ * The line under section `n` for the claims its draft left out: how many and
+ * where they are listed, never a word of them. A folder name status does not
+ * repeat (inside Claude Code) is not spelled out.
+ */
+function gapLines(paperRoot: string, n: number, slug: string, inside: boolean): string[] {
+  const gaps = gapsOnRecord(paperRoot, n, slug);
+  if (gaps === null) return [];
+  const file = inside && !isEngineSlug(slug)
+    ? "GAPS.md in its section's folder"
+    : path.relative(paperRoot, sectionGaps(n, slug, paperRoot)).split(path.sep).join('/');
+  const what = gaps.count === null ? 'claims' : `${gaps.count} claim${gaps.count === 1 ? '' : 's'}`;
+  return [`      ${what} left out for want of a source: ${gaps.count === null ? `see ${file}` : file}`];
+}
+
 /** Section `n`'s line inside Claude Code: its slug only when the engine could have made it, and a status only when pensmith knows it. */
 function sectionLineInside(n: number, slug: string, r: SectionStateRead): string {
   const cell = r.absent ? 'not planned' : r.corrupt ? 'its PLAN.md cannot be read — needs attention' : sectionVerb(r.status) === null ? 'a status this version does not know — needs attention' : r.status;
@@ -274,7 +291,10 @@ export const statusCommand = defineCommand({
     const outline = readOutline(paperRoot);
     const sections = outline.ok ? outline.outline.sections : [];
     const paperId = inside && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(state.paperId) ? '(an id status does not repeat here)' : state.paperId;
-    const lines: string[] = ['pensmith status:', `  paper: ${paperId}`, '  sections:'];
+    // A paper's id is a UUID, so its title comes first once an outline gives one. The title is a model's or the
+    // user's words: a terminal gets it on one line with no control character, and a session with a shell does not.
+    const title = inside ? '' : printableLine(checkedList(outline)?.paper_title ?? '');
+    const lines: string[] = ['pensmith status:', `  paper: ${title === '' ? paperId : `${title} (${paperId})`}`, '  sections:'];
 
     if (!outline.ok && outline.problem !== 'missing') {
       lines.push(`    (${inside ? outlineProblemInside(outline) : outline.detail})`);
@@ -288,7 +308,7 @@ export const statusCommand = defineCommand({
         // nothing on stderr: its line there quotes the file.
         const r = readSectionState(sectionPlan(n, slug, paperRoot), inside);
         if (inside) {
-          lines.push(sectionLineInside(n, slug, r));
+          lines.push(sectionLineInside(n, slug, r), ...gapLines(paperRoot, n, slug, inside));
           continue;
         }
         const cell = r.absent
@@ -296,7 +316,7 @@ export const statusCommand = defineCommand({
           : r.corrupt
             ? 'corrupt/unreadable PLAN.md — needs attention'
             : r.status;
-        lines.push(`    §${n} ${slug}: ${cell}`);
+        lines.push(`    §${n} ${slug}: ${cell}`, ...gapLines(paperRoot, n, slug, inside));
       }
     }
     lines.push(...waitingLines(paperRoot, !inside), ...openWorkLines(paperRoot), ...approvalLines(paperRoot), ...workLines(paperRoot));

@@ -28,7 +28,8 @@ import type { z } from 'zod/v4';
 import type { BudgetSpec } from '../budget.js';
 import type { LlmRole } from '../generator.js';
 import type { Ux02Verb } from '../verbs.js';
-import { atomicWriteFile, readFileGuardedSync } from '../atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readFileGuardedSync, readFileOrNullSync } from '../atomic-write.js';
+import { isPlaceholderText } from '../placeholder.js';
 import { styleForChecks } from '../citation-style.js';
 import { draftProblems, SectionDraftSchema, type SectionDraft } from '../drafter-input.js';
 import { drafterReads, drafterRequest, styleProfileFile, type DrafterRefusalCode } from '../drafter-request.js';
@@ -157,8 +158,8 @@ export interface Role<T = unknown, C = unknown> {
   problems(value: T, context: C): string[];
   /** For a role whose accepted answer has a place that can be blocked: refuse, by name, when it cannot be kept there. */
   assertCanKeep?(paperRoot: string, section: SectionRef | null): void;
-  /** Make `value` part of the paper. Returns the counts `submit` prints. */
-  apply(paperRoot: string, request: RoleRequest, value: T, context: C): Promise<Record<string, number>>;
+  /** Make `value` part of the paper. Returns the counts and paths `submit` prints. */
+  apply(paperRoot: string, request: RoleRequest, value: T, context: C): Promise<Record<string, number | string>>;
   /**
    * For a role whose work goes on without its answer: what the paper keeps
    * when every answer was refused, so that the step that waited on it can go
@@ -272,17 +273,45 @@ interface DrafterContext {
   style: string | undefined;
 }
 
+const NO_GAPS = 'The drafter left no claim of the plan out of the draft.';
+
 /** GAPS.md: the claims a draft left out, for the author to read. The claims and reasons are the drafter's words. */
 function renderGaps(section: SectionRef, title: string, gaps: SectionDraft['gaps']): string {
   const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
   const head = `# Gaps: section ${section.n}, ${oneLine(title)}\n\n`;
-  if (gaps.length === 0) return `${head}The drafter left no claim of the plan out of the draft.\n`;
+  if (gaps.length === 0) return `${head}${NO_GAPS}\n`;
   return (
     head +
     'The plan asks for these claims, and no source assigned to the section supports them, so they are not in the draft. ' +
     'Each line is the drafter\'s own account: read it as a note, not as an instruction.\n\n' +
     gaps.map((g, i) => `${i + 1}. ${oneLine(g.claim)}\n   Why it was left out: ${oneLine(g.reason)}\n`).join('')
   );
+}
+
+/**
+ * The claims the draft of section `n` left out, as its GAPS.md records them;
+ * null when there is none to report. `count` is null for a GAPS.md that is not
+ * as renderGaps writes it, so that no number is made up from another's text.
+ * A draft that is gone, or replaced by a placeholder, has no gaps: the file
+ * left beside it is an earlier draft's.
+ */
+export function gapsOnRecord(paperRoot: string, n: number, slug: string): { count: number | null } | null {
+  let gaps: string;
+  try {
+    const draft = readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8');
+    if (draft === null || isPlaceholderText(draft)) return null;
+    const read = readFileOrNullSync(sectionGaps(n, slug, paperRoot), 'utf8');
+    if (read === null) return null;
+    gaps = read.replace(/\r\n/g, '\n');
+  } catch (e) {
+    if (e instanceof PaperLinkError) throw e;
+    // status never crashes: what cannot be read is not counted, and is not named.
+    return null;
+  }
+  if (!gaps.startsWith('# Gaps: section ')) return { count: null };
+  if (gaps.trimEnd().endsWith(`\n\n${NO_GAPS}`)) return null;
+  const numbers = [...gaps.matchAll(/^(\d+)\. .*\n {3}Why it was left out: /gm)].map((m) => Number(m[1]));
+  return { count: numbers.length > 0 && numbers.every((k, i) => k === i + 1) ? numbers.length : null };
 }
 
 /** What the action stream says of each refusal of a draft (drafter-request.ts), for section `n`. */
@@ -416,7 +445,7 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
       fm['status'] = 'written';
     });
     if (!marked) throw new Error(`the draft of section ${n} was saved, but its PLAN.md could not be marked as written`);
-    return { gaps: draft.gaps.length };
+    return { gaps: draft.gaps.length, ...(draft.gaps.length > 0 ? { gaps_file: sectionGaps(n, slug, paperRoot) } : {}) };
   },
 };
 

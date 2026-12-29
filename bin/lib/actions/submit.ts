@@ -59,8 +59,8 @@ import {
 import { recordResult } from './trace.js';
 
 export type SubmitOutcome =
-  /** The answer is part of the paper. `counts` is what the role says of it (a draft: how many gaps). */
-  | { kind: 'accepted'; already: false; counts: Record<string, number> }
+  /** The answer is part of the paper. `counts` is what the role says of it (a draft: how many gaps, and the file that lists them). */
+  | { kind: 'accepted'; already: false; counts: Record<string, number | string> }
   /** It was accepted before, and nothing was done now. */
   | { kind: 'accepted'; already: true }
   /** The answer was refused and a further attempt is issued. `problems` may quote the answer. */

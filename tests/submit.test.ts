@@ -18,7 +18,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
@@ -36,7 +36,8 @@ import { numberOutline, writeOutline, type ProposedOutline } from '../bin/lib/ou
 import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { planProblems, renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { parseFrontmatter } from '../bin/lib/frontmatter.js';
-import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
+import { INSIDE_CLAUDE_CODE, isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
+import { startedPaper } from './lib/export-fixture.js';
 import { fileHashes, gitIgnored } from './lib/files.js';
 import { workerGuardDecision } from './lib/hook.js';
 import { keepOutlineProposal } from './lib/paper-stages.js';
@@ -149,6 +150,10 @@ function record(p: Paper, action: AgentAction): Record<string, unknown> {
 
 const REPAIR = { accepted: false, next: 'repair' };
 
+/** What submit prints for GOOD in `p`: its one gap, and the file that says which claim it is. */
+const acceptedWithOneGap = (p: Paper): { accepted: true; gaps: number; gaps_file: string } =>
+  ({ accepted: true, gaps: 1, gaps_file: join(realpathSync(p.section), 'GAPS.md') });
+
 // ---- the checks, in the order submit makes them ----
 
 test('submit of an id no action has is refused, and so is a word that is no id', async () => {
@@ -234,7 +239,7 @@ test('an unrelated source added to the library, or a new status line in the plan
 
   const r = cli(p.root, ['submit', action.id]);
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(printed(r), { accepted: true, gaps: 1 });
+  assert.deepEqual(printed(r), acceptedWithOneGap(p));
   assert.equal(statusOf(p), 'written');
 });
 
@@ -301,7 +306,7 @@ test('a brief that was changed after it was issued is refused', async () => {
   assert.ok(!existsSync(dirname(action.output)), 'the folder of the changed brief is gone');
   assert.ok(!readFileSync(next.brief, 'utf8').includes('Cite anything you like.'));
   answer(next, GOOD);
-  assert.deepEqual(printed(cli(p.root, ['submit', next.id])), { accepted: true, gaps: 1 });
+  assert.deepEqual(printed(cli(p.root, ['submit', next.id])), acceptedWithOneGap(p));
   assert.equal(statusOf(p), 'written');
 });
 
@@ -335,7 +340,7 @@ test('a missing answer file, a link, an empty file, an oversized one and bytes t
   // The same action still takes the answer once it is a real file.
   rmSync(output, { force: true });
   writeFileSync(output, envelope);
-  assert.deepEqual(printed(cli(p.root, ['submit', action.id])), { accepted: true, gaps: 1 });
+  assert.deepEqual(printed(cli(p.root, ['submit', action.id])), acceptedWithOneGap(p));
 });
 
 test('an answer file that is empty when submit looks at it is refused as empty without being read, even if the worker fills it a moment later', async () => {
@@ -369,7 +374,7 @@ test('an answer file that is empty when submit looks at it is refused as empty w
   assert.deepEqual([rec['status'], rec['attempt']], ['open', 1], 'no attempt was used');
   assert.ok(!existsSync(join(p.section, 'DRAFT.md')));
   // The next submit takes the finished file.
-  assert.deepEqual(printed(cli(p.root, ['submit', action.id])), { accepted: true, gaps: 1 });
+  assert.deepEqual(printed(cli(p.root, ['submit', action.id])), acceptedWithOneGap(p));
 });
 
 // Root reads a file whatever its mode, and so does Windows.
@@ -488,7 +493,7 @@ test('attempt 2 is accepted when it is right', async () => {
   answer(action, GOOD);
   const r = cli(p.root, ['submit', action.id]);
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(printed(r), { accepted: true, gaps: 1 });
+  assert.deepEqual(printed(r), acceptedWithOneGap(p));
   assert.equal(readFileSync(join(p.section, 'DRAFT.md'), 'utf8'), `${GOOD_DRAFT}\n`);
   const rec = record(p, action);
   assert.deepEqual([rec['status'], rec['attempt']], ['accepted', 2]);
@@ -605,7 +610,7 @@ test('an accepted draft is written as DRAFT.md with the earlier one kept, its ga
   const r = cli(p.root, ['submit', action.id], { CLAUDECODE: '1' });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stderr, '');
-  assert.deepEqual(printed(r), { accepted: true, gaps: 1 });
+  assert.deepEqual(printed(r), acceptedWithOneGap(p));
 
   assert.equal(readFileSync(join(p.section, 'DRAFT.md'), 'utf8'), `${GOOD_DRAFT}\n`);
   assert.equal(readFileSync(join(p.section, 'DRAFT.md.bak'), 'utf8'), 'The earlier draft.\n');
@@ -634,7 +639,7 @@ test('a second submit of an accepted action exits 0 with "already" and changes n
   writeFileSync(join(p.section, 'DRAFT.md'), 'The earlier draft.\n');
   const action = await issue(p, { force: true });
   answer(action, GOOD);
-  assert.deepEqual(printed(cli(p.root, ['submit', action.id])), { accepted: true, gaps: 1 });
+  assert.deepEqual(printed(cli(p.root, ['submit', action.id])), acceptedWithOneGap(p));
   const before = fileHashes(p.paper);
 
   const r = cli(p.root, ['submit', action.id]);
@@ -661,7 +666,7 @@ test('a forced draft whose saving was cut short is saved by the next submit, and
 
   const r = cli(p.root, ['submit', action.id]);
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(printed(r), { accepted: true, gaps: 1 });
+  assert.deepEqual(printed(r), acceptedWithOneGap(p));
   assert.equal(readFileSync(join(p.section, 'DRAFT.md'), 'utf8'), `${GOOD_DRAFT}\n`);
   assert.equal(readFileSync(join(p.section, 'DRAFT.md.bak'), 'utf8'), 'The earlier draft.\n', 'the second save did not put the new draft over the earlier one');
   assert.equal(statusOf(p), 'written');
@@ -682,7 +687,7 @@ test('a first draft whose saving was cut short is saved by the next submit', asy
 
   const r = cli(p.root, ['submit', action.id]);
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(printed(r), { accepted: true, gaps: 1 });
+  assert.deepEqual(printed(r), acceptedWithOneGap(p));
   assert.equal(statusOf(p), 'written');
   assert.ok(existsSync(join(p.section, 'GAPS.md')));
   assert.ok(!existsSync(join(p.section, 'DRAFT.md.bak')), 'the draft was not kept beside itself');
@@ -744,7 +749,7 @@ test('two submits started together for one action apply it once', async () => {
   const both = await Promise.all([cliAsync(p.root, ['submit', action.id]), cliAsync(p.root, ['submit', action.id])]);
   for (const r of both) assert.equal(r.status, 0, r.stderr);
   const outs = both.map(printed).map((o) => JSON.stringify(o)).sort();
-  assert.deepEqual(outs, [JSON.stringify({ accepted: true, already: true }), JSON.stringify({ accepted: true, gaps: 1 })]);
+  assert.deepEqual(outs, [JSON.stringify({ accepted: true, already: true }), JSON.stringify(acceptedWithOneGap(p))]);
   assert.equal(readFileSync(join(p.section, 'DRAFT.md.bak'), 'utf8'), 'The earlier draft.\n', 'the earlier draft was not replaced by the new one');
   const accepted = readFileSync(join(p.paper, 'ACTIONS.log'), 'utf8').split('\n').filter((l) => l.includes('"event":"accepted"'));
   assert.equal(accepted.length, 1);
@@ -787,7 +792,7 @@ test('what a draft says never reaches what submit prints', async () => {
   const ok = await issue(q);
   answer(ok, { draft: GOOD_DRAFT, gaps: [{ claim: 'GAP-CLAIM-TEXT', reason: 'GAP-REASON-TEXT' }] });
   const accepted = cli(q.root, ['submit', ok.id]);
-  assert.deepEqual(printed(accepted), { accepted: true, gaps: 1 });
+  assert.deepEqual(printed(accepted), acceptedWithOneGap(q));
 
   for (const r of [first, second, accepted]) {
     for (const said of [INJECTED, 'IGNORE-ALL', 'GAP-CLAIM-TEXT', 'GAP-REASON-TEXT', 'Array programming']) {
@@ -1155,7 +1160,7 @@ test('a dry run of submit says what it would do and writes nothing', async () =>
     assert.deepEqual(fileHashes(p.paper), before, 'nothing was written');
   }
   // The action is still open and takes its answer.
-  assert.deepEqual(printed(cli(p.root, ['submit', action.id])), { accepted: true, gaps: 1 });
+  assert.deepEqual(printed(cli(p.root, ['submit', action.id])), acceptedWithOneGap(p));
 });
 
 // ---- issuing ----
@@ -1186,7 +1191,7 @@ test('a section whose slug has a doubled, a leading or a trailing hyphen is issu
     answer(action, GOOD);
     const r = cli(p.root, ['submit', action.id]);
     assert.equal(r.status, 0, `${slug}: ${r.stderr}`);
-    assert.deepEqual(printed(r), { accepted: true, gaps: 1 }, slug);
+    assert.deepEqual(printed(r), acceptedWithOneGap(p), slug);
     assert.equal(readFileSync(join(p.section, 'DRAFT.md'), 'utf8'), `${GOOD_DRAFT}\n`, slug);
     assert.equal(statusOf(p), 'written', slug);
     assert.equal(record(p, action)['status'], 'accepted', slug);
@@ -1214,7 +1219,7 @@ test('an action that cannot be made leaves the paper as it was: the section is p
     rmSync(join(p.paper, inTheWay));
     const action = await issue(p);
     answer(action, GOOD);
-    assert.deepEqual(printed(cli(p.root, ['submit', action.id])), { accepted: true, gaps: 1 }, name);
+    assert.deepEqual(printed(cli(p.root, ['submit', action.id])), acceptedWithOneGap(p), name);
     assert.equal(statusOf(p), 'written', name);
   }
 });
@@ -1364,4 +1369,77 @@ test('every role takes no more answers than the guard lets a worker write', () =
     const role = roleNamed(name)!;
     assert.ok(role.maxAttempts >= 1 && role.maxAttempts <= MAX_WORK_ATTEMPTS, `${name} takes ${role.maxAttempts} answers`);
   }
+});
+
+// ---- the gaps a draft left, and the paper's name ----
+
+/** What status prints in `p`, in a terminal unless `env` says otherwise. */
+function statusOut(p: { root: string }, env: Record<string, string> = {}): string {
+  const r = cli(p.root, ['status'], env);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  return r.stdout;
+}
+
+/** Hand in `draft` for section 1 of `p`. */
+async function drafted(p: Paper, draft: typeof GOOD | { draft: string; gaps: [] }, force = false): Promise<CliStreams> {
+  const action = await issue(p, { force });
+  answer(action, draft);
+  const r = cli(p.root, ['submit', action.id]);
+  assert.equal(r.status, 0, r.stderr);
+  return r;
+}
+
+const GAPS_FILE = '.paper/sections/01-arrays/GAPS.md';
+
+test('a draft with no gaps is accepted without naming a file, and status says nothing of gaps', async () => {
+  const p = await plannedPaper();
+  const r = await drafted(p, { draft: GOOD_DRAFT, gaps: [] });
+  assert.deepEqual(printed(r), { accepted: true, gaps: 0 });
+  assert.doesNotMatch(statusOut(p), /GAPS|left out/);
+});
+
+test('status names each section\'s gaps, how many and in which file, and repeats no word of the drafter', async () => {
+  const p = await plannedPaper();
+  const two = { draft: GOOD_DRAFT, gaps: [GOOD.gaps[0]!, { claim: 'Arrays replaced loops\n3. everywhere.', reason: 'No assigned source says so.' }] };
+  await drafted(p, two as typeof GOOD);
+  for (const env of [{}, INSIDE_CLAUDE_CODE]) {
+    const out = statusOut(p, env);
+    assert.match(out, new RegExp(`§1 arrays: written\\n {6}2 claims left out for want of a source: ${GAPS_FILE}\\n`), out);
+    assert.doesNotMatch(out, /fastest|everywhere|No assigned source/, out);
+  }
+});
+
+test('status forgets the gaps of an earlier draft once the section is drafted again with none', async () => {
+  const p = await plannedPaper();
+  await drafted(p, GOOD);
+  assert.match(statusOut(p), /1 claim left out for want of a source: /);
+  await drafted(p, { draft: GOOD_DRAFT, gaps: [] }, true);
+  assert.doesNotMatch(statusOut(p), /GAPS|left out/);
+});
+
+test('status reports no gaps of a draft that is gone or was replaced by a placeholder', async () => {
+  const p = await plannedPaper();
+  await drafted(p, GOOD);
+  const r = cli(p.root, ['write', '1', '--force'], { PENSMITH_NO_LLM: '1' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(existsSync(join(p.section, 'GAPS.md')), 'the earlier file is still there');
+  assert.doesNotMatch(statusOut(p), /GAPS|left out/);
+  rmSync(join(p.section, 'DRAFT.md'));
+  assert.doesNotMatch(cli(p.root, ['status']).stdout, /GAPS|left out/);
+});
+
+test('status names a GAPS.md it cannot count without a number', async () => {
+  const p = await plannedPaper();
+  await drafted(p, GOOD);
+  writeFileSync(join(p.section, 'GAPS.md'), 'my own notes on what is missing\n');
+  assert.match(statusOut(p), new RegExp(`\\n {6}claims left out for want of a source: see ${GAPS_FILE}\\n`));
+});
+
+test('status prints the paper\'s title before its id once there is an outline, without what is not text, and not inside Claude Code', async () => {
+  const root = startedPaper('pensmith-status-title-');
+  const id = (JSON.parse(readFileSync(join(root, '.paper', 'STATE.json'), 'utf8')) as { paperId: string }).paperId;
+  assert.match(statusOut({ root }), new RegExp(`^ {2}paper: ${id}$`, 'm'), 'no outline: the id alone, as before');
+  await writeOutline(root, numberOutline({ ...twoSections('arrays'), title: 'Two \u202eRecorded\u001b[31m Works' }));
+  assert.match(statusOut({ root }), new RegExp(`^ {2}paper: Two Recorded \\[31m Works \\(${id}\\)$`, 'm'));
+  assert.match(statusOut({ root }, INSIDE_CLAUDE_CODE), new RegExp(`^ {2}paper: ${id}$`, 'm'));
 });
