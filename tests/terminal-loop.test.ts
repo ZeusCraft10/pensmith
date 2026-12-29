@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -130,4 +130,26 @@ test('a second run on the same paper does nothing while one holds it', async () 
   } finally {
     await release();
   }
+});
+
+test('while the intake is under way, status and the dry run say which step of it the paper is at', () => {
+  const p = paper();
+  assert.equal(p.run([]).status, 3);
+  const dry = p.run(['next', '--dry-run']);
+  assert.match(dry.stdout, /the next step is `pensmith new`, because its intake is under way\./, dry.stdout + dry.stderr);
+  const status = p.run(['status']);
+  assert.match(status.stdout, /has its intake under way: 6 questions about the paper are waiting for your answers/, status.stdout + status.stderr);
+});
+
+test('with PROJECT.md a link out of the project, status refuses it by name as next --json does', { skip: process.platform === 'win32' ? 'no symlinks' : false }, () => {
+  const p = paper();
+  mkdirSync(path.join(p.root, '.paper'));
+  const outside = path.join(mkdtempSync(path.join(tmpdir(), 'pensmith-loop-out-')), 'elsewhere.md');
+  writeFileSync(outside, '# Elsewhere\n');
+  symlinkSync(outside, path.join(p.root, '.paper', 'PROJECT.md'));
+  const stream = p.run(['next', '--json']);
+  const status = p.run(['status']);
+  assert.equal(stream.status, 2, stream.stdout + stream.stderr);
+  assert.equal(status.status, 2, status.stdout + status.stderr);
+  assert.match(status.stdout + status.stderr, /PROJECT\.md/);
 });
