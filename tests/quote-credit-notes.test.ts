@@ -302,3 +302,16 @@ test('a draft of thousands of notes, or of thousands of quotations in one paragr
     assert.ok(took < 8000, `${what}: ${Math.round(took)} ms`);
   }
 });
+
+test('an abbreviation "no." before a word does not part a quotation from its citation', () => {
+  const words = 'visible islands of every size exist in every set';
+  for (const md of [
+    `"${words}," wrote the authors of report no. Seven [@islands, p. 1].`,
+    `@islands (vol. 3, no. Suppl 2) wrote that "${words}".`,
+    `@islands, writing from no. Ten Downing Street, held that "${words}".`,
+  ]) {
+    const v = verify(md);
+    assert.deepEqual(rows(v), [['islands', 'NOT_FOUND']], v.out);
+    assert.equal(v.status, 2, v.out);
+  }
+});

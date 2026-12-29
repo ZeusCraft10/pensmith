@@ -210,7 +210,10 @@ const ROWS: Row[] = [
   stays('a question and its asker', `“${W}?” asks @${K}, and rightly.`),
   stays('a citation in brackets after a stop inside the marks, mid paragraph', `“${W}.” [@${K}, p. 3]`),
   stays('a credit in the sentence after the quotation', `The report says, “${W}.” The finding stands [@${K}].`),
-  // "no." is an abbreviation only before a number.
+  // "The chair said no." ends the writer's sentence. "report no. Seven" between
+  // a quotation and its citation, and a "no." inside a parenthesis, end none.
+  stays('a citation after a "no." before a number in words', `“${W},” wrote the authors of report no. Seven [@${K}, p. 1].`),
+  stays('a "no." inside a parenthesis', `The bulletin (vol. 3, no. Suppl 2) has it that “${W}” [@${K}].`),
   stays('a sentence after one that ends in "no."', `Smith wrote “${W}” [@${K}, p. 3].`, 'The chair said no.'),
   {
     name: 'a note after a sentence that ends in "no."',

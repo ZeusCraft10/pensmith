@@ -2913,10 +2913,14 @@ export function clusterWithoutKey(c: Citation, key: string): string {
 // Sentences
 // ---------------------------------------------------------------------------
 
-// A full stop after one of these is not the end of a sentence. "no." and "nos."
-// stand for "number" only before one, so a draft's stop after them ends the
-// sentence where what follows can open one and is no number (endsDraftSentence).
+// A full stop after one of these is not the end of a sentence. "no." is also the
+// word "no" at the end of one: "The chair said no. Smith wrote". The repair
+// that takes a sentence out of a draft reads it so (endsDraftSentence), since
+// taking both sentences loses one the writer wrote. The reader of citations and
+// quotations does not: "report no. Seven" split there parts a quotation from
+// the citation after it, which then goes unchecked.
 const NUMBER_ABBREVIATION = /(?<![\p{L}.])nos?$/iu;
+const OPEN_PARENTHESIS = /\([^()]*$/;
 // A word that starts with a capital and goes on in lower case, a citation key,
 // or quoted words: no number (`A-12`, `IV` and a quoted `B-12` are).
 const NOT_A_NUMBER = /^(?:\p{Lu}\p{Ll}|@|(?:["“‘«„]|``)\p{L}\p{Ll})/u;
@@ -2967,13 +2971,14 @@ const DRAFT_WORD_LOOKBACK = WORD_LOOKBACK * 8;
  * printedBetween), so a stop or an initial typed as a character reference
  * (`et al&period;`, `U&period;S.`) is the abbreviation it prints. `floor` is
  * the offset the word cannot start before, and `next` where what follows the
- * stop and its space starts.
+ * stop and its space starts. With `noIsAWord`, "no." and "nos." end a sentence
+ * where what follows can open one and is no number, outside a parenthesis.
  */
-function endsDraftSentence(md: string, floor: number, at: number, next: number): boolean {
+function endsDraftSentence(md: string, floor: number, at: number, next: number, noIsAWord: boolean): boolean {
   if (printedAt(md, at).char !== '.') return true;
   const before = printedBetween(md, Math.max(floor, at - DRAFT_WORD_LOOKBACK), at);
   return !isAbbreviation(before)
-    || (NUMBER_ABBREVIATION.test(before) && NOT_A_NUMBER.test(printedBetween(md, next, next + DRAFT_WORD_LOOKBACK)));
+    || (noIsAWord && NUMBER_ABBREVIATION.test(before) && !OPEN_PARENTHESIS.test(before) && NOT_A_NUMBER.test(printedBetween(md, next, next + DRAFT_WORD_LOOKBACK)));
 }
 
 /**
@@ -3186,7 +3191,7 @@ interface SentenceStop {
  * and neither is a full stop after an abbreviation or an initial
  * (endsDraftSentence, which reads the word before it from `from` on).
  */
-function* sentenceStops(md: string, from: number, to: number): Generator<SentenceStop> {
+function* sentenceStops(md: string, from: number, to: number, noIsAWord = false): Generator<SentenceStop> {
   const candidate = new RegExp(STOP_CANDIDATE, 'g');
   candidate.lastIndex = from;
   for (let m = candidate.exec(md); m !== null && m.index < to; m = candidate.exec(md)) {
@@ -3205,18 +3210,18 @@ function* sentenceStops(md: string, from: number, to: number): Generator<Sentenc
       if (start === 'runs-on') continue;
       unsure = start === 'unsure';
     }
-    if (endsDraftSentence(md, from, m.index, next)) yield { at: m.index, boundary, unsure };
+    if (endsDraftSentence(md, from, m.index, next, noIsAWord)) yield { at: m.index, boundary, unsure };
   }
 }
 
 // sentenceSpan asks for the stops of a paragraph once for each quotation in it.
-let lastStops: { md: string; from: number; to: number; stops: readonly SentenceStop[] } | null = null;
+let lastStops: { md: string; from: number; to: number; noIsAWord: boolean; stops: readonly SentenceStop[] } | null = null;
 
 /** sentenceStops of the paragraph [from, to) of `md`, read once for the quotations that ask in a row. */
-function paragraphStops(md: string, from: number, to: number): readonly SentenceStop[] {
-  if (lastStops?.md === md && lastStops.from === from && lastStops.to === to) return lastStops.stops;
-  const stops = [...sentenceStops(md, from, to)];
-  lastStops = { md, from, to, stops };
+function paragraphStops(md: string, from: number, to: number, noIsAWord: boolean): readonly SentenceStop[] {
+  if (lastStops?.md === md && lastStops.from === from && lastStops.to === to && lastStops.noIsAWord === noIsAWord) return lastStops.stops;
+  const stops = [...sentenceStops(md, from, to, noIsAWord)];
+  lastStops = { md, from, to, noIsAWord, stops };
   return stops;
 }
 
@@ -3225,10 +3230,10 @@ function paragraphStops(md: string, from: number, to: number): readonly Sentence
  * [start, end): past its closing marks and notes, where the quoted words end in
  * a stop and a sure start of a sentence follows; otherwise null. sentenceSpan,
  * which ends no sentence inside the span it is asked about, runs on past such a
- * stop, as in American punctuation.
+ * stop, as in American punctuation. Read as the repair reads "no.".
  */
 export function stopClosingQuotation(md: string, start: number, end: number, breaks: readonly number[]): number | null {
-  const stop = paragraphStops(md, paragraphStart(breaks, start), nextBlankLine(md, end))
+  const stop = paragraphStops(md, paragraphStart(breaks, start), nextBlankLine(md, end), true)
     .find((s) => s.at >= start && s.at < end && s.boundary >= end);
   return stop && !stop.unsure ? stop.boundary : null;
 }
@@ -3318,6 +3323,7 @@ function nextBlankLine(md: string, from: number): number {
  * words of any of the inline `quotes`, which ends a sentence of the quoted
  * text, not the writer's (`"short. Then more"`, `"short … Then more"`), unless
  * it closes the quotation (`"a point." "..."`: the sentence ends there).
+ * `noIsAWord` is for the repair that takes a sentence out (endsDraftSentence).
  */
 export function sentenceSpan(
   md: string,
@@ -3326,6 +3332,7 @@ export function sentenceSpan(
   cites: readonly Citation[] = findCitations(md),
   breaks: readonly number[] = paragraphBreaks(md),
   quotes: readonly Quote[] = [],
+  noIsAWord = false,
 ): [number, number] {
   const paraStart = paragraphStart(breaks, start);
   const paraEnd = nextBlankLine(md, end);
@@ -3337,7 +3344,7 @@ export function sentenceSpan(
   let e = paraEnd;
   // Looked for outwards from the span, so that a paragraph of thousands of
   // quotations is not walked from its start for each of them.
-  const stops = paragraphStops(md, paraStart, paraEnd);
+  const stops = paragraphStops(md, paraStart, paraEnd, noIsAWord);
   let after = 0;
   for (let hi = stops.length; after < hi;) {
     const mid = (after + hi) >> 1;
