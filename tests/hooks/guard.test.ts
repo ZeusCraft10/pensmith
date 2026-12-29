@@ -5,6 +5,8 @@
 // agent inside its own work files: it may read its brief and write its one
 // output file, and nothing else anywhere on disk. The one paper file the main
 // session writes is the intake answers file, and that Write the guard approves.
+// The one Read it approves is the main session's, of the skill's own reference
+// files in the plugin.
 //
 // Every case runs the guard the plugin ships, plugin/dist/guard.mjs, as a
 // process, with a hook input on stdin as Claude Code gives it. The inputs are
@@ -17,11 +19,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decide, resolveToolPath, type GuardCall } from '../../hooks/guard-rules.js';
+import { decide, decideReferenceRead, namesReferenceFolder, resolveToolPath, type GuardCall, type ReferenceRead } from '../../hooks/guard-rules.js';
 import { actionWorkDir, pensmithDataDir } from '../../bin/lib/paths.js';
 import { openSessionLog } from '../../bin/lib/session-log.js';
 import { makePipe, POSIX } from '../lib/named-pipe.js';
@@ -696,6 +698,165 @@ test('the main session and other agents read what they like: the guard says noth
   // Built from it by changing the path.
   for (const file of [path.join(root, 'notes.txt'), sectionWork(root, TOKEN, 'BRIEF.md'), SESSION_RECORD]) {
     assert.equal(ask(withToolPath(r.mainRead, file)).decision, 'none', file);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The skill's reference files
+// ---------------------------------------------------------------------------
+
+const PLUGIN = fileURLToPath(new URL('../../plugin', import.meta.url));
+const REFERENCES = ['agents.md', 'gates.md', 'revise.md', 'sketch.md', 'troubleshooting.md'];
+
+/** An installed copy of the plugin: the built guard and the skill's folder, in a folder of its own. */
+function installedCopy(): string {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'pensmith-installed-')));
+  mkdirSync(path.join(root, 'dist'));
+  copyFileSync(builtPluginFile(PLUGIN, GUARD.built), path.join(root, 'dist', 'guard.mjs'));
+  cpSync(path.join(PLUGIN, 'skills'), path.join(root, 'skills'), { recursive: true });
+  return root;
+}
+
+const referenceIn = (root: string, ...rest: string[]): string => path.join(root, 'skills', 'pensmith', 'reference', ...rest);
+
+/** The recorded Read of the main session, of `file`, put to the guard of the plugin installed at `root`. */
+function askRead(root: string, file: string, change: Record<string, unknown> = {}, opts: { cwd?: string; pluginRoot?: string } = {}): ToolDecision {
+  const payload = { ...withToolPath(load(project(), 'pretooluse-read-main.json'), file), ...change };
+  return toolDecision(runToolHook({ file: path.join(root, 'dist', 'guard.mjs') }, JSON.stringify(payload), opts));
+}
+
+const NO_DECISION: ToolDecision = { decision: 'none', reason: '' };
+
+test('the main session\'s Read of a reference file of the plugin is approved, in the turn that invoked the skill and in a later one', () => {
+  const root = project();
+  const r = recorded(root);
+  // The built guard of this checkout, and the files it ships beside. The hook is told nothing of turns: each
+  // call carries a prompt id of its own, and the approval rests on none of it.
+  for (const name of REFERENCES) {
+    for (const prompt_id of ['the-invoking-turn', 'a-later-turn']) {
+      const d = ask({ ...withToolPath(r.mainRead, referenceIn(PLUGIN, name)), prompt_id });
+      assert.equal(d.decision, 'allow', `${name}: ${d.reason}`);
+      assert.match(d.reason, /reference files/);
+    }
+  }
+  for (const permission_mode of ['default', 'acceptEdits', 'bypassPermissions']) {
+    assert.equal(ask({ ...withToolPath(r.mainRead, referenceIn(PLUGIN, 'gates.md')), permission_mode }).decision, 'allow', permission_mode);
+  }
+  // Claude Code may set the plugin root for the hook. The guard goes by where it runs from either way.
+  const installed = installedCopy();
+  for (const pluginRoot of [installed, PLUGIN, path.join(installed, 'nowhere')]) {
+    assert.equal(askRead(installed, referenceIn(installed, 'gates.md'), {}, { pluginRoot }).decision, 'allow', pluginRoot);
+  }
+});
+
+test('nobody else\'s Read of a reference file is approved, nor one in plan mode', () => {
+  const root = project();
+  const r = recorded(root);
+  const file = referenceIn(PLUGIN, 'gates.md');
+  const worker = ask(withToolPath(r.workerReadBrief, file));
+  assert.equal(worker.decision, 'deny');
+  assert.match(worker.reason, /reads only its brief/);
+  assert.deepEqual(ask(asOtherAgent(withToolPath(r.mainRead, file))), NO_DECISION);
+  // synthetic: an input that names a subagent by its id alone.
+  assert.deepEqual(ask({ ...withToolPath(r.mainRead, file), agent_id: 'a0000000000000003' }), NO_DECISION);
+  assert.deepEqual(ask({ ...withToolPath(r.mainRead, file), permission_mode: 'plan' }), NO_DECISION);
+});
+
+test('only a regular file with one name, directly in the reference folder of the plugin the guard runs from, is approved', () => {
+  const installed = installedCopy();
+  const other = installedCopy();
+  const outside = mkdtempSync(path.join(tmpdir(), 'pensmith-outside-'));
+  writeFileSync(path.join(outside, 'notes.md'), 'mine\n');
+  const left = (file: string, what: string): void => assert.deepEqual(askRead(installed, file), NO_DECISION, what);
+
+  left(referenceIn(installed), 'the folder itself');
+  left(path.join(installed, 'skills', 'pensmith', 'SKILL.md'), 'a file beside the folder');
+  left(referenceIn(installed, 'missing.md'), 'a file that is not there');
+  mkdirSync(path.join(installed, 'skills', 'pensmith', 'reference-x'));
+  writeFileSync(path.join(installed, 'skills', 'pensmith', 'reference-x', 'gates.md'), 'x\n');
+  left(path.join(installed, 'skills', 'pensmith', 'reference-x', 'gates.md'), 'a sibling folder');
+  mkdirSync(referenceIn(installed, 'sub'));
+  writeFileSync(referenceIn(installed, 'sub', 'deep.md'), 'x\n');
+  left(referenceIn(installed, 'sub'), 'a folder in the folder');
+  left(referenceIn(installed, 'sub', 'deep.md'), 'a file in a folder of the folder, which the plugin has none of');
+
+  // Links that lead out, and a second name, which would read whatever else is called by it.
+  symlinkSync(path.join(outside, 'notes.md'), referenceIn(installed, 'out.md'));
+  left(referenceIn(installed, 'out.md'), 'a link in the folder that leads out');
+  symlinkSync(outside, referenceIn(installed, 'folder-out'), 'dir');
+  left(referenceIn(installed, 'folder-out', 'notes.md'), 'a linked folder in the folder that leads out');
+  linkSync(path.join(outside, 'notes.md'), referenceIn(installed, 'second-name.md'));
+  left(referenceIn(installed, 'second-name.md'), 'a file with a second name');
+  symlinkSync(referenceIn(installed, 'loop.md'), referenceIn(installed, 'loop.md'));
+  left(referenceIn(installed, 'loop.md'), 'a link to itself');
+  left(referenceIn(installed, `${'a'.repeat(300)}.md`), 'a name too long to look at');
+  left(referenceIn(installed, 'nul\0.md'), 'a name no file system takes');
+
+  left(referenceIn(other, 'gates.md'), 'the folder of another copy of the plugin');
+  assert.deepEqual(askRead(installed, referenceIn(other, 'gates.md'), {}, { pluginRoot: other }), NO_DECISION, 'nor when the environment names that copy');
+
+  // A path that is not absolute as typed, or that steps back out of a folder.
+  assert.deepEqual(askRead(installed, 'gates.md', {}, { cwd: referenceIn(installed) }), NO_DECISION, 'a relative path');
+  left(`${referenceIn(installed)}${path.sep}..${path.sep}reference${path.sep}gates.md`, 'a path with a step back');
+
+  // The install path may be reached through a link: the file is still the plugin's own.
+  const via = path.join(outside, 'via');
+  symlinkSync(installed, via, 'dir');
+  assert.equal(askRead(installed, referenceIn(via, 'gates.md')).decision, 'allow', 'through a link to the plugin');
+});
+
+test('a reference folder that is itself a link, or a plugin with none, approves nothing', () => {
+  const outside = mkdtempSync(path.join(tmpdir(), 'pensmith-outside-'));
+  writeFileSync(path.join(outside, 'gates.md'), 'mine\n');
+  const linked = installedCopy();
+  rmSync(referenceIn(linked), { recursive: true });
+  symlinkSync(outside, referenceIn(linked), 'dir');
+  assert.deepEqual(askRead(linked, referenceIn(linked, 'gates.md')), NO_DECISION);
+  assert.deepEqual(askRead(linked, path.join(outside, 'gates.md')), NO_DECISION);
+  const none = installedCopy();
+  rmSync(referenceIn(none), { recursive: true });
+  assert.deepEqual(askRead(none, referenceIn(none, 'gates.md')), NO_DECISION);
+});
+
+test('a pipe in the reference folder is left alone, and never opened', { skip: POSIX ? false : 'named pipes are POSIX' }, () => {
+  const installed = installedCopy();
+  makePipe(referenceIn(installed, 'pipe.md'));
+  assert.deepEqual(askRead(installed, referenceIn(installed, 'pipe.md')), NO_DECISION);
+});
+
+test('a Read the guard cannot make out is never blocked for naming the reference folder', () => {
+  const installed = installedCopy();
+  // synthetic: the main session's Read with no path, with a path that is not one, and with a notebook's key too.
+  for (const tool_input of [{}, { file_path: 7 }, { file_path: referenceIn(installed, 'gates.md'), notebook_path: 'x' }]) {
+    assert.deepEqual(askRead(installed, 'unused', { tool_input }), NO_DECISION, JSON.stringify(tool_input));
+  }
+});
+
+test('the reference folder is read by each system\'s own rules of a path', () => {
+  const windows = { sep: '\\', foldsCase: true, folder: 'C:\\Plugins\\pensmith\\skills\\pensmith\\reference' };
+  const linux = { sep: '/', foldsCase: false, folder: '/plugins/pensmith/skills/pensmith/reference' };
+  const read = (typed: string, target = typed): ReferenceRead => ({ plan: false, typed, target, file: true });
+  const decision = (call: ReferenceRead, place: typeof linux): string => decideReferenceRead(call, place).decision;
+
+  // synthetic: no Windows recording exists.
+  assert.equal(decision(read(`${windows.folder}\\gates.md`), windows), 'allow');
+  assert.equal(decision(read('c:/plugins/PENSMITH/skills/pensmith/Reference/gates.md', `${windows.folder}\\gates.md`), windows), 'allow');
+  assert.equal(decision(read('\\Plugins\\pensmith\\skills\\pensmith\\reference\\gates.md', `${windows.folder}\\gates.md`), windows), 'none', 'no drive');
+  assert.equal(decision(read(`${windows.folder}-x\\gates.md`), windows), 'none');
+
+  assert.equal(decision(read(`${linux.folder}/gates.md`), linux), 'allow');
+  assert.equal(decision(read('/plugins/pensmith/skills/pensmith/Reference/gates.md'), linux), 'none', 'another folder where letter case counts');
+  // A backslash is part of a name on POSIX: this file is beside the folder, not in it.
+  assert.equal(decision(read(`/plugins/pensmith/skills/pensmith/reference\\gates.md`), linux), 'none');
+  assert.equal(decision({ ...read(`${linux.folder}/gates.md`), file: false }, linux), 'none');
+  assert.equal(decision({ ...read(`${linux.folder}/gates.md`), plan: true }, linux), 'none');
+  assert.equal(decideReferenceRead(read(`${linux.folder}/gates.md`), { ...linux, folder: null }).decision, 'none');
+
+  // The test that comes before any look at the disk.
+  assert.ok(namesReferenceFolder('/a/skills/pensmith/reference/x.md', linux));
+  assert.ok(namesReferenceFolder('C:\\a\\Skills\\pensmith\\reference\\x.md', windows));
+  for (const not of ['/a/skills/pensmith/SKILL.md', '/a/skills/pensmith/reference', '/a/pensmith/reference/x.md', '/a/Skills/pensmith/reference/x.md']) {
+    assert.ok(!namesReferenceFolder(not, linux), not);
   }
 });
 

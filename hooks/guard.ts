@@ -22,14 +22,18 @@
 // cannot tell which tool it was asked about, so it neither blocks (exit 2) nor
 // passes (exit 0): it fails with exit 1, and hooks.json's `onFailure` settles
 // each case, blocking a file tool's call and letting a Bash call go on.
+// A Read by the main session, once read, is treated as a Bash call is: the
+// guard only spares the user a prompt for the skill's reference files, and
+// answers exit 0 whatever happens while it looks.
 //
 // Nothing printed here repeats the path or any other text from the call.
 
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readRegularFileOrNullSync } from '../bin/lib/atomic-write.js';
-import { WORK_BRIEF, paperActionsLog, paperDir, paperOfHookFolder } from '../bin/lib/paths.js';
-import { decide, decideBash, guardPlace, isAbsoluteAsTyped, issuedStep, readGuardInput, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
+import { WORK_BRIEF, paperActionsLog, paperDir, paperOfHookFolder, systemFoldsCase } from '../bin/lib/paths.js';
+import { decide, decideBash, decideReferenceRead, guardPlace, isAbsoluteAsTyped, issuedStep, namesReferenceFolder, readGuardInput, REFERENCE_FOLDER, resolveFolder, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
 import { decidePreToolUse, finish, readStdin } from './hook-io.js';
 
 const block = (why: string): Promise<never> => finish(2, process.stderr, `pensmith guard: ${why}\n`);
@@ -81,6 +85,43 @@ function judged(given: string): ReturnType<typeof resolveToolPath> & { brief: bo
   return { ...resolved, brief: holdsBrief(resolved.target), ownFile: isOwnFile(resolved.target) };
 }
 
+/**
+ * The reference folder of the plugin this hook runs from, as it really lands:
+ * the built guard is <plugin>/dist/guard.mjs. The script's own place is used,
+ * not CLAUDE_PLUGIN_ROOT: Claude Code starts the hook from that folder, so the
+ * two name the same one, and where the variable is unset or names another, the
+ * copy that is running is the one whose files this hook speaks for. Null when
+ * the folder is missing or is reached through a link below the plugin's root.
+ */
+function referenceFolder(): string | null {
+  const root = resolveFolder(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
+  if (root === null) return null;
+  const folder = path.join(root, ...REFERENCE_FOLDER);
+  try {
+    return lstatSync(folder).isDirectory() && resolveFolder(folder) === folder ? folder : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether what is at `file` is a regular file with one name. A missing one is not. */
+function isSoleFile(file: string): boolean {
+  try {
+    const at = lstatSync(file);
+    return at.isFile() && at.nlink === 1;
+  } catch {
+    return false;
+  }
+}
+
+/** The answer for the main session's Read of `given`: only a path that names a reference folder is looked up at all. */
+function mainRead(given: string, plan: boolean): GuardVerdict {
+  const place = { sep: path.sep, foldsCase: systemFoldsCase() };
+  if (!namesReferenceFolder(given, place)) return { decision: 'none', reason: '' };
+  const { target } = resolveToolPath(given);
+  return decideReferenceRead({ plan, typed: given, target, file: isSoleFile(target) }, { ...place, folder: referenceFolder() });
+}
+
 // An ACTIONS.log is a few hundred lines of a few hundred bytes. One past this is not read.
 const ACTIONS_LOG_MAX = 4 * 1024 * 1024;
 
@@ -129,8 +170,9 @@ function readCall(raw: string): GuardInput {
   return readGuardInput(input);
 }
 
-// Set once the call is known to be Bash's: such a call is never blocked, not even when the guard itself fails.
-let bash = false;
+// Set once the call is known to be Bash's or the main session's Read: such a call is never blocked, not even when
+// the guard itself fails.
+let neverBlocked = false;
 
 async function main(): Promise<never> {
   let raw: string;
@@ -141,11 +183,15 @@ async function main(): Promise<never> {
   }
   const call = readCall(raw);
   if (call.kind === 'skip') return finish(0);
+  if (call.kind === 'main_read') {
+    neverBlocked = true;
+    return call.path === null ? finish(0) : answer(mainRead(call.path, call.plan));
+  }
   // A call that cannot be read is blocked when it may concern a paper or a worker agent, and left alone otherwise.
   const unreadable = (): Promise<never> => (call.caller === 'pensmith' || /\.paper/i.test(raw) ? block(UNREADABLE) : finish(0));
   if (call.kind === 'unreadable') return unreadable();
   if (call.kind === 'bash') {
-    bash = true;
+    neverBlocked = true;
     return answer(decideBash(call, process.env['CLAUDE_PLUGIN_ROOT'], path.sep, () => lastIssuedStep(call.cwd)));
   }
   const place = guardPlace();
@@ -158,7 +204,7 @@ async function main(): Promise<never> {
 try {
   await main();
 } catch (err) {
-  if (bash) await finish(0);
+  if (neverBlocked) await finish(0);
   // The error's own message may hold the path, so only its code is given.
   const code = (err as { code?: unknown } | null)?.code;
   await block(`it failed while checking this tool call, so the call is blocked${typeof code === 'string' && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : ''}.`);
