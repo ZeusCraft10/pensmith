@@ -4139,6 +4139,8 @@ const LETTERS_AND_NUMBERS_ALONE = /^(?:(?<!\p{L})\p{L}(?!\p{L})|\d+(?:\.\d+)?|[\
 // a word: a number raised right after it raises nothing.
 const NUMBERED_NAME = /(?<![\p{L}\p{N}])\p{L}{2,20}(?:[-‐‑]\p{L}{1,20}){0,3}[-‐‑]\d{1,4}$/u;
 
+const PUNCTUATION_BEFORE_NUMBER = '.,;:!?"”’\'»…—–';
+
 /**
  * Whether the superscript number at `start` in `text` stands where a citation's
  * does: after a word or closing punctuation. After a digit, a unit, a variable
@@ -4146,13 +4148,16 @@ const NUMBERED_NAME = /(?<![\p{L}\p{N}])\p{L}{2,20}(?:[-‐‑]\p{L}{1,20}){0,3}
  * power, an index, an isotope or a charge.
  */
 function raisedAsMarker(text: string, start: number, raw: string): boolean {
-  const before = text.slice(Math.max(0, start - 200), start)
-    .replace(MARKS_BEFORE_NUMBER, '')
-    .replace(/(?:[ \t]|\r?\n(?![ \t]*\r?\n))+$/, '');
+  // Right after punctuation it is a marker, with nothing before it to read.
+  if (PUNCTUATION_BEFORE_NUMBER.includes(text[start - 1] ?? ' ')) return true;
+  let before = text.slice(Math.max(0, start - 200), start);
+  // Each pattern below reads the whole slice, so it runs only where it can match.
+  if (/[<>*_~]/.test(before)) before = before.replace(MARKS_BEFORE_NUMBER, '');
+  if (/\s$/.test(before)) before = before.replace(/(?:[ \t]|\r?\n(?![ \t]*\r?\n))+$/, '');
   const last = before.at(-1);
   if (last === undefined) return false;
   // A dash typed as `--` or `---` prints as one.
-  if ('.,;:!?"”’\'»…—–'.includes(last) || before.endsWith('--') || NUMBERED_NAME.test(before)) return true;
+  if (PUNCTUATION_BEFORE_NUMBER.includes(last) || before.endsWith('--') || (/\d/.test(last) && NUMBERED_NAME.test(before))) return true;
   if (last === ')' || last === ']') {
     const open = opensAt(before);
     if (open === -1) return true;
