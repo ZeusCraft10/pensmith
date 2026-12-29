@@ -561,7 +561,7 @@ Wherever a bracket stands, it puts a listed word back only where the source has 
 
 - There are at most three words between the listed word and the next quoted one, and no comma or other clause mark.
 - A bracket that ends on the listed word may not close up other words there. "The drug that was never approved reduced mortality" is not "The drug [never] reduced mortality". "Few of them had" may be "[Few apprentices] had".
-- One aside between a pair of commas, parentheses or dashes may stand between them when the bracket only puts the listed word back. "did not, in most trials, reduce" may be "… [did not] reduce". "did not, however, raise unemployment and reduced poverty" may not be "… [did not reduce] poverty".
+- One aside, set off by commas, parentheses or dashes, may stand between them when the bracket only puts the listed word back. So "did not, in most trials, reduce" may be quoted as "… [did not] reduce". But "did not, however, raise unemployment and reduced poverty" may not be quoted as "… [did not reduce] poverty".
 
 #### Starting a quote after a hyphen
 
