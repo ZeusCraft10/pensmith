@@ -4393,7 +4393,9 @@ function enumerators(paragraph: string): ReadonlySet<number> {
       || (item && opens && (endsSentenceBefore(before, AFTER_SENTENCE) || (m.index - end <= ITEM_REACH && SHORT_ITEM.test(paragraph.slice(end, m.index))))));
     if (!joined) close();
     if (item && (joined || n === 1 || marker)) {
-      if (!joined) opens = marker || endsSentenceBefore(paragraph.slice(Math.max(0, m.index - ITEM_REACH), m.index), OPENS_A_RUN);
+      // A list that starts at another number counts from no `(1)`, so the
+      // numbers in that item's words are read as in any sentence.
+      if (!joined) opens = marker ? n === 1 : endsSentenceBefore(paragraph.slice(Math.max(0, m.index - ITEM_REACH), m.index), OPENS_A_RUN);
       run.push(m.index);
       last = n;
       end = after;

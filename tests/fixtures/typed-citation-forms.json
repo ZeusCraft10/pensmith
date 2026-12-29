@@ -1494,5 +1494,8 @@
   {"text": "## Sources\n\n\\*\\*Smith, John.\\*\\* Ghost Title. Phantom Press, 2020.", "want": "block", "form": "a heading or a label over typed entries"},
   {"text": "**Sources**\n\n\\*\\*Smith, John.\\*\\* Ghost Title. Phantom Press, 2020.", "want": "block", "form": "a heading or a label over typed entries"},
   {"text": "## Citations\n\n\\*\\*Smith, John.\\*\\* Ghost Title. Phantom Press, 2020.", "want": "block", "form": "a heading or a label over typed entries"},
-  {"text": "## Sources\n\nStars mark \\*new\\* rows of the 2020 table.", "want": "pass", "form": "ordinary text under a heading or a label"}
+  {"text": "## Sources\n\nStars mark \\*new\\* rows of the 2020 table.", "want": "pass", "form": "ordinary text under a heading or a label"},
+  {"text": "(12) mortality (13) we left, (14) the trial.", "want": "block", "form": "a superscript or a number in parentheses as a marker", "style": "ama"},
+  {"text": "(12) mortality (13) we left, (14) the trial.", "want": "block", "form": "a superscript or a number in parentheses as a marker", "style": "vancouver"},
+  {"text": "(12) mortality (13) we left, (14) the trial.", "want": "block", "form": "a superscript or a number in parentheses as a marker", "style": "ieee"}
 ]
