@@ -4,10 +4,9 @@
 // (the single Tier-1/Tier-2 chokepoint, D-06). No business logic lives here.
 //
 // Surface note: `revise` is NOT one of the verbs (UX02_VERBS, owned by
-// bin/lib/verbs.ts and gated by tests/cli-verbs.test.ts +
-// tests/workflows-keyequal.test.ts, bijective with workflows/).
+// bin/lib/verbs.ts and gated by tests/cli-verbs.test.ts).
 // The canonical user-facing revise surface is `pensmith plan <N> --revise`
-// (PLAN-02; workflows/plan.md step 7), which also delegates to runRevise — so
+// (PLAN-02), which also delegates to runRevise — so
 // both the standalone command exported here and the `plan --revise` path share
 // the identical chokepoint. This file exists so the chokepoint has a citty
 // CommandDef surface (and so future top-level promotion is a one-line

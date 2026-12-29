@@ -12,7 +12,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderVerbTable, extractTable } from '../scripts/verb-table.js';
@@ -171,11 +171,12 @@ test('README makes none of the claims the code does not back', () => {
   for (const [re, why] of banned) assert.ok(!re.test(readme), `README must not claim ${re}: ${why}`);
 });
 
-test('README, the skill and the workflow docs do not offer open or resume as working', () => {
+test('README and the skill, its reference files included, do not offer open or resume as working', () => {
   // `open` records an active-paper pointer that no verb reads yet, and nothing
   // writes the handoff `resume` would summarize: every verb works on the paper
   // in the current folder.
-  const docs = ['README.md', 'plugin/skills/pensmith/SKILL.md', 'workflows/open.md', 'workflows/resume.md'];
+  const references = readdirSync(new URL('../plugin/skills/pensmith/reference/', import.meta.url)).map((f) => `plugin/skills/pensmith/reference/${f}`);
+  const docs = ['README.md', 'plugin/skills/pensmith/SKILL.md', ...references];
   for (const name of docs) {
     const text = name === 'README.md' ? readme : read(name);
     for (const re of [/switch(es|ing)? (to )?the active (paper|one)/i, /summari[sz]es? the last handoff/i, /pick up the active paper/i, /switched to "/i]) {

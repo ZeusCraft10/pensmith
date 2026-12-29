@@ -9,8 +9,7 @@
 // seventeenth: the only way to let a RETRACTED citation the paper must cite
 // pass, with the author's reason (bin/cli/ack.ts). `gate` is the eighteenth:
 // it takes back the person's answer to a decision a step stopped for when
-// there was no terminal to ask in (bin/cli/gate.ts). Keep the list in step
-// with the workflows/*.md filenames.
+// there was no terminal to ask in (bin/cli/gate.ts).
 
 import { lookalikeFlag } from './cli-flags.js';
 import { levenshtein } from './fuzzy.js';

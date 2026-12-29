@@ -14,8 +14,8 @@
 // particular) reads `goal` / `learning` / `educator_mode`. The goal-aware CLI
 // caller instantiates this subscriber ONLY for goal ∈ {learning, both}; the rest
 // of Foundation stays goal-UNAWARE. tests/lint-tutorial-no-branch.test.ts scans
-// every bin/lib/**/*.ts (EXCLUDING ONLY this file) + workflows/**/*.md for those
-// tokens and asserts ZERO matches.
+// every bin/lib/**/*.ts (EXCLUDING ONLY this file) and the skill's reference
+// files for those tokens and asserts ZERO matches.
 //
 // IDEMPOTENCE (cycle-2 MEDIUM): the render is OVERWRITE, not blind append. Each
 // emit() updates an ordered in-memory block map (keyed by a stable per-event

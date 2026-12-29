@@ -130,6 +130,30 @@ function checkSkillCommand(label, installPath) {
   check(label, r.status === 0 && r.stdout.trim() === version, `${command} --version\n${r.out}`);
 }
 
+/** The skill's reference files, which SKILL.md links. */
+const REFERENCE_FILES = ['agents.md', 'gates.md', 'revise.md', 'sketch.md', 'troubleshooting.md'];
+
+/** Check that the installed plugin has the reference files, and no other file in their folder. */
+function checkReferenceFiles(label, installPath) {
+  const found = filesUnder(path.join(installPath, 'skills', 'pensmith', 'reference')).sort();
+  check(label, found.join() === REFERENCE_FILES.join(), found.join(', '));
+}
+
+/** Run the installed hook for the tool `matcher` on `call`, as Claude Code runs it. */
+function runInstalledHook(installPath, matcher, call) {
+  const group = (hooksOf(installPath).PreToolUse ?? []).find((g) => g.matcher.split('|').includes(matcher));
+  check(`hooks.json has a hook on ${matcher}`, group !== undefined, JSON.stringify(hooksOf(installPath), null, 2));
+  const command = withInstallPath(group.hooks[0].command, installPath);
+  return { command, ...run(command, [], { shell: true, input: JSON.stringify(call), env: { ...process.env, CLAUDE_PLUGIN_ROOT: installPath } }) };
+}
+
+/** Check that the installed guard approves the main session's Read of a reference file. */
+function checkReferenceRead(label, installPath) {
+  const call = { hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: path.join(installPath, 'skills', 'pensmith', 'reference', REFERENCE_FILES[0]) } };
+  const r = runInstalledHook(installPath, 'Read', call);
+  check(label, r.status === 0 && r.stdout.includes('"permissionDecision":"allow"'), `${r.command}\n${r.out}`);
+}
+
 /**
  * Check that the installed guard refuses a write under .paper/. Claude Code
  * runs a hook's command through a shell, with the install path put in for
@@ -231,6 +255,8 @@ try {
   checkVersion('installed scripts/pensmith --version', installedShim(installed));
   checkShimWithCdpath('installed scripts/pensmith --version by a relative path with CDPATH set', installed);
   checkGuard('the installed guard denies a write under .paper/', installed);
+  checkReferenceFiles('the installed skill has its five reference files', installed);
+  checkReferenceRead('the installed guard approves a Read of a reference file', installed);
 
   // 5. The same tree through a git source. Claude Code clones a git source
   // with the user's git config, as it does the real github entry, so set the
@@ -265,6 +291,7 @@ try {
   checkSkillCommand("the git-installed skill's command prints the version", cloned);
   checkVersion('git-installed scripts/pensmith --version', installedShim(cloned));
   checkGuard('the git-installed guard denies a write under .paper/', cloned);
+  checkReferenceRead('the git-installed guard approves a Read of a reference file', cloned);
 } finally {
   rmSync(sandbox, { recursive: true, force: true });
 }

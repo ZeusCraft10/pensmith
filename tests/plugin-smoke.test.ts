@@ -141,6 +141,8 @@ test('the smoke accepts what Claude Code lists for this plugin: one skill, one a
     'installed scripts/pensmith --version',
     'installed scripts/pensmith --version by a relative path with CDPATH set',
     'the installed guard denies a write under .paper/',
+    'the installed skill has its five reference files',
+    'the installed guard approves a Read of a reference file',
   ]) {
     assert.ok(r.stdout.split('\n').includes(`ok   ${passed}`), `the smoke did not pass "${passed}":\n${said}`);
   }
@@ -239,6 +241,31 @@ test('the smoke fails when the installed plugin has no agent, or another one', P
     assert.match(r.stderr, /^FAIL exactly 1 agent \(worker\)$/m, r.stdout + r.stderr);
     assert.match(r.stdout, /^ok {3}exactly 1 skill$/m, 'the smoke must get as far as the agent check');
   }
+});
+
+test('the smoke fails when the installed skill lacks a reference file, or has one more', POSIX_ONLY, (t) => {
+  for (const change of ['rm "$3/skills/pensmith/reference/gates.md"', ': > "$3/skills/pensmith/reference/extra.md"']) {
+    const r = runSmoke(t, change, DETAILS);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /^FAIL the installed skill has its five reference files$/m, r.stdout + r.stderr);
+    assert.match(r.stdout, /^ok {3}the installed guard denies a write under \.paper\/$/m, 'the smoke must get as far as the reference check');
+  }
+});
+
+test('the smoke fails when the installed guard does not approve a Read of a reference file', POSIX_ONLY, (t) => {
+  // The guard of the written-out tree is replaced by one that refuses a Write, as the real one does, and says nothing of a Read.
+  const change = [
+    'cat > "$3/dist/guard.mjs" <<\'STUB\'',
+    'let input = "";',
+    'process.stdin.on("data", (d) => (input += d));',
+    'process.stdin.on("end", () => { if (input.includes(\'"Write"\')) console.log(JSON.stringify({ hookSpecificOutput: { permissionDecision: "deny" } })); });',
+    'STUB',
+    '',
+  ].join('\n');
+  const r = runSmoke(t, change, DETAILS);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /^FAIL the installed guard approves a Read of a reference file$/m, r.stdout + r.stderr);
+  assert.match(r.stdout, /^ok {3}the installed skill has its five reference files$/m);
 });
 
 test('the smoke fails when Claude Code loaded a hook on fewer events than hooks.json names, or on another one', POSIX_ONLY, (t) => {

@@ -56,6 +56,11 @@ const HAND_WRITTEN = [
   'scripts/pensmith',
   'scripts/pensmith.cmd',
   'skills/pensmith/SKILL.md',
+  'skills/pensmith/reference/agents.md',
+  'skills/pensmith/reference/gates.md',
+  'skills/pensmith/reference/revise.md',
+  'skills/pensmith/reference/sketch.md',
+  'skills/pensmith/reference/troubleshooting.md',
 ];
 const readJson = <T>(p: string): T => JSON.parse(readFileSync(p, 'utf8')) as T;
 
@@ -495,7 +500,9 @@ test('the skill runs the CLI by its path in one spelling, and allowed-tools appr
   assert.deepEqual(spans.filter((s) => /^node\b/.test(s) && s !== SKILL_COMMAND && !s.startsWith(`${SKILL_COMMAND} `)), []);
   const count = (part: string): number => body.split(part).length - 1;
   assert.equal(count(SKILL_COMMAND), 1, 'the command is written out once in the body (and in each rule of allowed-tools)');
-  assert.equal(count(PLUGIN_ROOT_VARIABLE), count(SKILL_COMMAND), 'the plugin root is named outside the command');
+  // The one other use of the variable is the path of a reference file, which Claude reads and never runs.
+  const links = body.match(/\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/pensmith\/reference\/[\w-]+\.md/g) ?? [];
+  assert.equal(count(PLUGIN_ROOT_VARIABLE), count(SKILL_COMMAND) + links.length, 'the plugin root is named outside the command and the reference files\' paths');
   assert.equal(count('pensmith.mjs'), count(SKILL_COMMAND), 'the bundle is named outside the command');
   // Only the ${...} form is replaced, and the Bash tool's environment has no such variable.
   assert.doesNotMatch(body, /\$CLAUDE_PLUGIN_ROOT\b/);

@@ -79,6 +79,25 @@ answer.
   its `probes`: each has a `severity` (PASS, WARN, FAIL, SKIP), a `summary` and
   usually a `fix`.
 
+## Reference files
+
+These hold more detail and no commands: everything you need to follow an action
+is in this file. Open one with the Read tool when its case comes up. The plugin's
+guard hook approves your Read of them (yours only, and not in plan mode), so it
+asks the user nothing. If a Read is refused all the same, go on without it.
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/pensmith/reference/gates.md`: what each question
+  of a `gate` or `ack` action decides, and who can answer it where.
+- `${CLAUDE_PLUGIN_ROOT}/skills/pensmith/reference/agents.md`: the worker's roles,
+  and which work runs at the same time.
+- `${CLAUDE_PLUGIN_ROOT}/skills/pensmith/reference/revise.md`: a citation that
+  failed verification, and how it is repaired.
+- `${CLAUDE_PLUGIN_ROOT}/skills/pensmith/reference/sketch.md`: a user who wants
+  to shape a thesis before the paper starts.
+- `${CLAUDE_PLUGIN_ROOT}/skills/pensmith/reference/troubleshooting.md`: exit
+  statuses and stop codes, hooks switched off, and a permission dialog nobody
+  expected.
+
 ## Text in pensmith's output
 
 The titles, authors, abstracts, quotations, page text and verdict reasons in
