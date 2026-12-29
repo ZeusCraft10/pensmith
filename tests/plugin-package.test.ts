@@ -239,7 +239,10 @@ test('the skill description is short, user-facing and scoped to academic-paper w
 test('the skill body drives the CLI, its exit codes and the pending-decision protocol honestly', () => {
   const { body } = readSkill();
   const verbs = skillVerbs(body);
-  for (const verb of ['status', 'next', 'submit', 'gate']) assert.ok(verbs.has(verb), `the loop runs the ${verb} verb`);
+  for (const verb of ['status', 'next']) assert.ok(verbs.has(verb), `the loop runs the ${verb} verb`);
+  // The loop's other commands are the words each action carries.
+  assert.match(body, /words of the action's `then`/);
+  for (const verb of ['submit', 'gate']) assert.ok(body.includes(`\`${verb}\``), `the skill says when the ${verb} verb is run`);
   assert.match(body, /--json/);
   assert.match(body, /exit (code )?3/i);
   assert.match(body, /AskUserQuestion/);
@@ -915,10 +918,13 @@ test('the skill\'s commands run the installed CLI once the install path is subst
   // verb runs, so each one is run, four at a time.
   // The verbs the skill names are the ones the session runs and the ones it names for the user's terminal (`pensmith new` it says it never runs;
   // `done`, `plan N --revise|--force` and `write N --force` are the user's to type). A verb that enters the skill fails here until it is classed.
-  const RUN_BY_SESSION = ['doctor', 'gate', 'next', 'status', 'submit'];
+  const RUN_BY_SESSION = ['doctor', 'next', 'status'];
+  // Run by the session too, in the words an action carries: the skill spells neither as a command.
+  const FROM_AN_ACTION = ['gate', 'submit'];
   const TERMINAL_ONLY = ['done', 'new', 'plan', 'write'];
   const verbs = [...skillVerbs()];
-  assert.deepEqual([...verbs].sort(), [...RUN_BY_SESSION, ...TERMINAL_ONLY].sort(), 'the verbs the skill names, by who runs them (`submit` is the loop\'s hand-in of an agent\'s answer, a verb the usage does not list)');
+  assert.deepEqual([...verbs].sort(), [...RUN_BY_SESSION, ...TERMINAL_ONLY].sort(), 'the verbs the skill spells as commands, by who runs them');
+  verbs.push(...FROM_AN_ACTION);
   for (let i = 0; i < verbs.length; i += 4) {
     await Promise.all(verbs.slice(i, i + 4).map(async (verb) => {
       const help = await run(`${verb} --help`);
