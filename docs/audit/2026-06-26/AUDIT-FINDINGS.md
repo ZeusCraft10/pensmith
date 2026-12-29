@@ -1,5 +1,7 @@
 # Pensmith — QA Audit Findings
 
+> **History.** This report describes the build of June 2026, before the rebuild that began on 2026-11-25. It does not describe pensmith now: that is in [the guide](../../guide/how-it-works.md), and what has changed since is in [the task log](../../plans/task-log.md).
+
 _Generated 2026-06-26. Method: the 971-test unit suite (all green) + a clean-room offline end-to-end CLI run + an 11-subsystem multi-agent bug hunt (153 agents) in which every candidate was adversarially verified by 3 independent skeptics; only findings surviving at least 2 of 3 votes are listed. Scoreboard: 3 CRITICAL / 11 HIGH / 18 MEDIUM / 5 LOW._
 
 ## Manual findings (hand-verified)
