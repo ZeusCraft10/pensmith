@@ -143,6 +143,21 @@ test('a footnote on a heading, a row or an item gives no work to another one', (
   }
 });
 
+test('an inline note on another line of a heading or a table still checks the quotation there', () => {
+  const says = 'so called visible islands';
+  for (const md of [
+    `Text.\n\n## "${says}"\nIn the report^[@islands, p. 1.] they said this.`,
+    `"${says}"\n=====\nIn the report^[@islands, p. 1.] they said this.`,
+    `| "${says}" | b |\n|---|---|\n| y | z^[@islands.] |`,
+    `| a | b |\n|---|---|\n| y | z^[@islands.] |\n| "${says}" | x |`,
+  ]) {
+    assert.deepEqual(credited(md), [['islands', says]], md);
+  }
+  const v = verify(`Some text here.\n\n## "${INVENTED}"\nIn the report^[@islands, p. 1.] they said this.`);
+  assert.equal(v.status, 2, v.out);
+  assert.deepEqual(rows(v), [['islands', 'NOT_FOUND']], v.out);
+});
+
 test('a note inside a note is no note, and a quotation in a note is read as before', () => {
   const md = 'See the remark.[^1]\n\n[^1]: He writes "so called visible islands"[^2] there.\n\n[^2]: @islands.';
   assert.deepEqual(credited(md), []);
@@ -164,6 +179,7 @@ const block = `> ${INVENTED}`;
 test('a block quotation takes the work of the dash line under it', () => {
   for (const line of [
     '--- [@islands, p. 3]', '-- [@islands]', '— [@islands]', '– Ada Lovelace [@islands]', '&mdash; [@islands]', '--- Lovelace[^1]',
+    '*— @islands*', '**--- Ada Lovelace [@islands]**', '_– [@islands, p. 3]_',
   ]) {
     assert.deepEqual(credited(`${block}\n\n${line}\n\n[^1]: @islands.`), [['islands', INVENTED]], line);
   }

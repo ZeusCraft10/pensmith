@@ -7366,8 +7366,9 @@ function lastQuoted(md: string, start: number, end: number): string {
 
 // A dash that opens a source line, typed or as a character reference.
 const SOURCE_DASH = String.raw`(?:---?(?!-)|[—–]|&(?:mdash|ndash|#821[12]);)`;
-// What opens a source line under a quotation: a dash, then a name or a citation.
-const DASH_LINE = new RegExp(String.raw`${SOURCE_DASH}[ \t]*(?=[^\s\-—–|])`, 'y');
+// What opens a source line under a quotation: a dash, in emphasis or not
+// (`*— Ada Lovelace [@k]*`), then a name or a citation.
+const DASH_LINE = new RegExp(String.raw`[*_]{0,3}${SOURCE_DASH}[ \t]*(?=[^\s\-—–|])`, 'y');
 
 /** Where the words of a source line that starts at `at` start, past its dash, or null where none starts there. */
 export function afterSourceDash(md: string, at: number): number | null {
@@ -7523,9 +7524,11 @@ function inlineAttribution(
   if (typed && !stopped && !asked) return { citation: typed };
   const inner = cites.filter((c) => c.start > start && c.end <= end);
   const [s, e] = sentenceSpan(md, start, end, cites, breaks, quotes);
-  // A note in a table's row or a heading credits nothing on another line.
+  // A footnote's mark in a table's row or a heading credits nothing on another
+  // line. An inline note's citation (`^[@key]`) is typed there, like any other.
   const bound = lineOfRowOrHeading(md, start, end, noting);
-  const near = (c: Citation): boolean => !bound || !noting!.cited.note.has(c) || (c.start >= bound[0] && c.start < bound[1]);
+  const near = (c: Citation): boolean =>
+    !bound || !noting!.cited.note.has(c) || md[c.start] === '^' || (c.start >= bound[0] && c.start < bound[1]);
   const preceding = cites.filter((c) => c.start >= s && c.end <= start && near(c));
   if (direct && !stopped && !asked) {
     // A note right after the quotation, and a work the sentence names as
@@ -7562,7 +7565,7 @@ function inlineAttribution(
 
 /**
  * The line of the quotation at [start, end) where it is a table's row or a
- * heading, which a note on another line is not a note on; otherwise null.
+ * heading, which a footnote on another line is not a note on; otherwise null.
  */
 function lineOfRowOrHeading(md: string, start: number, end: number, noting: Noting): Range | null {
   if (!noting || !inSorted(noting.notes.lineBound, start)) return null;
@@ -7886,7 +7889,7 @@ function followedByNote(
 }
 
 // A last line of a block quotation that opens with a dash.
-const DASH_LAST_LINE = new RegExp(String.raw`\n[ \t]*${SOURCE_DASH}[^\n]*$`);
+const DASH_LAST_LINE = new RegExp(String.raw`\n[ \t]*[*_]{0,3}${SOURCE_DASH}[^\n]*$`);
 
 /**
  * A block quotation's text without its source line, where that line holds no

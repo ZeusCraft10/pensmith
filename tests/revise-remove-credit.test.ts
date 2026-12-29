@@ -144,6 +144,7 @@ const ROWS: Row[] = [
   sourceLine('a source line with a typed reference', `&mdash; [@${K}, p. 3]`),
   sourceLine('a source line that names the author', `--- Smith [@${K}, p. 3]`),
   sourceLine('a source line that names the author and the work', `— Jane Smith, *The reefs of the north* [@${K}].`),
+  sourceLine('a source line in italics', `*— Jane Smith [@${K}, p. 3]*`),
   sourceLine('a source line credited through a note', '— Jane Smith[^1]', NOTE),
   {
     name: 'a source line inside the block',
