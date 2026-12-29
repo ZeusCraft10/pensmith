@@ -14,13 +14,14 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { EnvelopeSchema, type Action, type AckAction, type GateAction } from '../bin/lib/actions/types.js';
+import { EnvelopeSchema, type Action, type AckAction } from '../bin/lib/actions/types.js';
 import { approvalLines } from './lib/approvals-log.js';
 import { claudeCodeClis, type CliStreams } from './lib/cli-env.js';
 import { answered, ask, chooseInDialog, type Dialog } from './lib/dialog.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { runCli } from './lib/export-fixture.js';
 import { FAKE_TERMINAL_ALL } from './lib/fake-terminal.js';
+import { asGate } from './lib/next-action.js';
 import { sessionWithHooks, type HooksSession } from './lib/hooks-session.js';
 import { compiledUncitedPaper, OUTLINE_HEAD, writeApprovedOutline } from './lib/paper-stages.js';
 import { citingDraft, verifySection, WAKEFIELD_BIB } from './lib/verify-cli.js';
@@ -79,10 +80,6 @@ async function readyToExport(): Promise<string> {
 const asAck = (action: Action): AckAction => {
   assert.equal(action.type, 'ack', JSON.stringify(action));
   return action as AckAction;
-};
-const asGate = (action: Action): GateAction => {
-  assert.equal(action.type, 'gate', JSON.stringify(action));
-  return action as GateAction;
 };
 
 const reasonsKept = (ackFile: string): string[] =>

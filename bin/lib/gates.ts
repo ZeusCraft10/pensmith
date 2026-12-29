@@ -319,8 +319,8 @@ export async function recordIssuedQuestion(paperRoot: string, record: GateRecord
   if (deepEqual([record.issued, record.issued_to], [issued, issuedTo])) return record;
   // A record made as it is asked (newGateRecord) replaces what was kept under its id, and takes its shown text with it.
   const kept = readGateFile(gateFile(paperRoot, record.id));
-  if (kept !== null && kept.ref !== record.ref) await removeShownFiles(paperRoot, (kept.issued?.show ?? []).filter((f) => !issued.show.includes(f)));
-  await removeShownFiles(paperRoot, (record.issued?.show ?? []).filter((f) => !issued.show.includes(f)));
+  const replaced = kept !== null && kept.ref !== record.ref ? (kept.issued?.show ?? []) : [];
+  await removeShownFiles(paperRoot, [...replaced, ...(record.issued?.show ?? [])].filter((f) => !issued.show.includes(f)));
   return writeJsonRecord(gateFile(paperRoot, record.id), GateRecordSchema, { ...record, issued, issued_to: issuedTo });
 }
 
