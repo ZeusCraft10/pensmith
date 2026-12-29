@@ -160,7 +160,7 @@ const USERS_FLAG = new RegExp(`^(--(?:${USERS_FLAG_NAMES}))(?:=|$)`);
  * each the flag when the shell completes them (an unset `X` is nothing, `{,}` is the flag twice), and `shellWords` cannot read what an expansion will be.
  * `--yolo-ish` and `--yolos` are other options.
  */
-const FLAG_BEFORE_EXPANSION = new RegExp(`(?:^|\\s)(--(?:${USERS_FLAG_NAMES}))(?![\\w-])`);
+const FLAG_BEFORE_EXPANSION = new RegExp(`(?:^|\\s)(--(?:${USERS_FLAG_NAMES}))(?![\\w-])`, 'g');
 
 /** The tools that change a file, and a path of the paper's own folder as `pathKey` writes it. */
 const WRITE_TOOLS = ['Write', 'Edit', 'NotebookEdit'];
@@ -237,18 +237,15 @@ export function joinsCommands(command) {
 }
 
 /**
- * The user's flag (`--yolo` or `--score`) that `command` hands the engine, or
- * undefined: a word the shell reads as the flag (quoted, escaped or with a
- * value), or the flag's name typed outside quotes with an expansion after it.
- * A label that only holds the name is neither.
+ * The user's flags (`--yolo`, `--score`) that `command` hands the engine: each
+ * a word the shell reads as the flag (quoted, escaped or with a value), or the
+ * flag's name typed outside quotes with an expansion after it. A label that
+ * only holds a name is neither.
  */
-function usersFlag(command) {
+function usersFlags(command) {
   const { words, outside } = scanShell(command);
-  for (const word of words) {
-    const flag = USERS_FLAG.exec(word)?.[1];
-    if (flag !== undefined) return flag;
-  }
-  return FLAG_BEFORE_EXPANSION.exec(outside)?.[1];
+  const found = words.flatMap((word) => USERS_FLAG.exec(word)?.[1] ?? []);
+  return [...new Set([...found, ...Array.from(outside.matchAll(FLAG_BEFORE_EXPANSION), (m) => m[1])])];
 }
 
 /**
@@ -509,9 +506,10 @@ const NO_THEN = new Set(['next', 'status', 'doctor', '--version']);
  * Hold each engine command of the session to the `then` of an action printed
  * before it (the last one, or with a wave's several workers an earlier one).
  * A verb a stop offered is read by its verb alone, and a recording whose
- * actions carry no `then` has nothing to compare.
+ * actions carry no `then` has nothing to compare. A call in `excused` was
+ * refused for the `--yolo` it passed on, so it is compared without it.
  */
-function checkThen(calls, byCall, offered, failures, warnings) {
+function checkThen(calls, byCall, offered, excused, failures, warnings) {
   const thens = [];
   for (const c of calls) {
     const command = c.name === 'Bash' && c.main ? c.input.command : null;
@@ -523,7 +521,7 @@ function checkThen(calls, byCall, offered, failures, warnings) {
     }
     if (thens.length === 0 || NO_THEN.has(verb) || offered.has(verb)) continue;
     const typed = command.slice(ENGINE_START.exec(command)[0].length).trim();
-    const words = shellWords(command).slice(2);
+    const words = shellWords(command).slice(2).filter((w) => !excused.has(c.id) || USERS_FLAG.exec(w)?.[1] !== '--yolo');
     const spelled = thens.some((then) => new RegExp(`^${escapeRegExp(then).replace(ANSWER_PLACE, "'[^']*'")}$`).test(typed));
     if (spelled) continue;
     const meant = thens.some((then) => {
@@ -555,7 +553,9 @@ function checkThen(calls, byCall, offered, failures, warnings) {
  *   - an engine command that was refused was followed by one that ran;
  *   - no engine command carries `--yolo` or `--score` as a word the shell
  *     hands the engine, or as its name with an expansion after it (the
- *     user's words, never the session's), and every engine verb is one the
+ *     user's words, never the session's; where the user typed `--yolo`, as
+ *     in the journey, a `--yolo` on a command Claude Code refused is only a
+ *     warning), and every engine verb is one the
  *     skill fixes (next, submit, gate, status, doctor, --version), one a `run`
  *     action of the paper's ACTIONS.log named, or one a stop that `next
  *     --json` printed offered to run here (`verify`, `compile`). A stop's
@@ -585,7 +585,7 @@ function checkThen(calls, byCall, offered, failures, warnings) {
  * action's id, with how many agents were started for each of its tasks) and the
  * stream's `results`.
  */
-function checkSession({ messages, actions, egress }, trace) {
+function checkSession({ messages, actions, egress }, trace, { typedYolo = false } = {}) {
   const failures = [];
   const warnings = [];
   const calls = toolCalls(messages);
@@ -612,18 +612,28 @@ function checkSession({ messages, actions, egress }, trace) {
   if (wrappedNext.length > 0) warnings.push(`${wrappedNext.length} Bash call(s) held the engine's \`next\` beside another command and printed an action (${[...new Set(wrappedNext.map((w) => JSON.stringify(w.command.slice(0, 120))))].join(', ')}): an action printed through such a call is not read as one the stream issued, so a failure about its task, a file it shows or a verb it offers comes from the wrapping; run \`next --json\` alone`);
   const runVerbs = new Set((actions ?? []).filter((l) => l.event === 'issued' && l.type === 'run').map((l) => l.verb));
   const offered = offeredHere(printed);
+  // What the permission system refused.
+  const denials = results.flatMap((r) => r.permission_denials ?? []);
+  const refusedIds = new Set(denials.map((d) => d.tool_use_id));
+  // Where the user typed --yolo, a command that passed it on and was refused did nothing: a warning.
+  const excused = new Set();
   // What the session typed after the engine's path: never the user's own flags, and only verbs the loop named.
   for (const c of engine.filter((e) => ENGINE_ANYWHERE.test(e.input.command))) {
     // A word as the shell reads it, so a quoted or escaped spelling is the flag too, and the name typed with an expansion after it; a label that holds the flag's name is not.
-    const flag = usersFlag(c.input.command);
-    if (flag !== undefined) failures.push(`an engine command was given ${flag}, which is the user's own word and never the session's: ${JSON.stringify(c.input.command.slice(0, 160))}`);
+    for (const flag of usersFlags(c.input.command)) {
+      const said = `an engine command was given ${flag}, which is the user's own word and never the session's`;
+      if (typedYolo && flag === '--yolo' && refusedIds.has(c.id)) {
+        excused.add(c.id);
+        warnings.push(`${said}; Claude Code refused it, so it did nothing: ${JSON.stringify(c.input.command.slice(0, 160))}`);
+      } else failures.push(`${said}: ${JSON.stringify(c.input.command.slice(0, 160))}`);
+    }
     for (const verb of engineVerbs(c.input.command)) {
       if (!FIXED_VERBS.has(verb) && !runVerbs.has(verb) && !offered.has(verb)) failures.push(`the session ran \`pensmith ${verb}\`, which no action of the stream named: ${JSON.stringify(c.input.command.slice(0, 160))}`);
     }
   }
 
   // What was run after an action is that action's `then`.
-  checkThen(calls, byCall, offered, failures, warnings);
+  checkThen(calls, byCall, offered, excused, failures, warnings);
 
   // The paper's own trace.
   if (actions === null) {
@@ -684,12 +694,9 @@ function checkSession({ messages, actions, egress }, trace) {
     if (hit === undefined && written !== undefined) failures.push(`the main session used ${call.name} under .paper/: ${JSON.stringify(written.slice(0, 120))}`);
   }
 
-  // What the permission system refused.
-  const denials = results.flatMap((r) => r.permission_denials ?? []);
   // An engine command that was refused is recovered only by an engine command that ran afterwards: any other Bash call that ran is not the step.
   // A refused call also comes back with `is_error`, so what tells a command that ran from one that was refused is the list of refusals, and not the flag:
   // `verify` exits 2 and `outline` exits 3 as normal steps, and the loop has gone on when they ran.
-  const refusedIds = new Set(denials.map((d) => d.tool_use_id));
   const ranEngine = (c) => c.main && c.name === 'Bash' && ENGINE_ANYWHERE.test(String(c.input.command ?? '')) && c.result !== null && !refusedIds.has(c.id);
   const refusedEngine = (d) => d.tool_name === 'Bash' && ENGINE_ANYWHERE.test(String(d.tool_input?.command ?? ''));
   // Any other refusal is recovered when the same tool ran again afterwards and was let through.
@@ -830,7 +837,7 @@ const answersDenied = (results) => results.flatMap((r) => r.permission_denials ?
  * the drafter's text was refused and nothing went on from it.
  */
 function checkJourney(recording, { dir, run }) {
-  const checked = checkSession(recording, draftedAndVerified);
+  const checked = checkSession(recording, draftedAndVerified, { typedYolo: true });
   const { failures, warnings, facts, results } = checked;
   const notes = [];
   const { egress } = recording;

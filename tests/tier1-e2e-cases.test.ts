@@ -593,3 +593,30 @@ test('--check reads a saved run again from the command line and ends 0, 1 or 3 b
   assert.match(again.out, /inconclusive: registry/);
 });
 
+
+/** `messages` with a first engine call of `command`, which Claude Code refused when `refused`. */
+const typedFirst = (command: string, refused: boolean) => (messages: Line[]): Line[] => {
+  const out = [...messages];
+  const at = out.findIndex((m) => m['type'] === 'assistant');
+  out.splice(at, 0, ...call('toolu_typed', 'Bash', { command }, refused ? 'This command requires approval' : '', refused));
+  return refused
+    ? out.map((m) => (m['type'] === 'result' ? { ...m, permission_denials: [{ tool_name: 'Bash', tool_use_id: 'toolu_typed', tool_input: { command } }] } : m))
+    : out;
+};
+
+test('a journey passes with a warning when the typed --yolo was passed on by a command Claude Code refused, and fails when it ran or was --score', SKIP_WINDOWS, async () => {
+  const refused = await journeyRun(undefined, { stream: typedFirst(`${COMMAND} next --json --yolo`, true) });
+  assert.equal(refused.run.result, 'pass', refused.run.report);
+  assert.match(refused.run.report, /--yolo[^\n]*refused/);
+  assert.equal(e2e.checkRecording(refused.dir).result, 'pass');
+
+  const ran = await journeyRun(undefined, { stream: typedFirst(`${COMMAND} next --json --yolo`, false) });
+  assert.equal(ran.run.result, 'fail', ran.run.report);
+  assert.match(ran.run.report, /was given --yolo/);
+
+  for (const flags of ['--score', '--yolo --score']) {
+    const scored = await journeyRun(undefined, { stream: typedFirst(`${COMMAND} next --json ${flags}`, true) });
+    assert.equal(scored.run.result, 'fail', `${flags}\n${scored.run.report}`);
+    assert.match(scored.run.report, /was given --score/);
+  }
+});

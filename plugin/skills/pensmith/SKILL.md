@@ -141,9 +141,12 @@ the section below for that type say what you do first. Every action but a `stop`
 ends with one command: run `pensmith` with the words of the action's `then`,
 copied exactly: no quotes round them, nothing added and nothing changed but a
 `gate`'s `'THEIR ANSWER'`. Any other spelling makes Claude Code ask the user for
-permission. Run it once, not twice, then ask for the next action. Keep going
-until a `stop`, a question only the user can answer, or an agent started in the
-background (end the turn there). Say in a sentence what each step did as you go.
+permission. Run it once, not twice, then ask for the next action.
+Keep going until a `stop`, a question only the user can answer, or an agent
+started in the background (end the turn there). Say in a sentence what each step
+did as you go. A `--yolo` the user typed after `/pensmith` is known to pensmith
+already and is never passed on: add it to no command, the first `next --json`
+among them.
 The envelope's `parallel` list holds more `agent` actions to start beside
 `action`, as the `agent` section says.
 
