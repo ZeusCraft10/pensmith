@@ -61,7 +61,7 @@ test('no reference file holds a runnable command, a flag or the plugin root vari
 test('every command word a reference file sets as code is a verb the CLI has, or a word of the action stream', () => {
   const actionTypes = ActionSchema.options.map((o) => o.shape.type.value as string);
   // Fields of what `next --json` and a gate print, and the values of `capture`, which the files explain.
-  const fields = ['ask', 'deny', 'action', 'parallel', 'id', 'ref', 'show', 'capture', 'reason', 'code', 'message', 'hook', 'model_attested', 'user_can'];
+  const fields = ['ask', 'deny', 'action', 'parallel', 'id', 'ref', 'then', 'show', 'capture', 'reason', 'code', 'message', 'hook', 'model_attested', 'user_can'];
   const known = new Set<string>([...VERBS, ...actionTypes, ...STOP_REASONS, ...ROLE_NAMES, ...GATE_NAMES, ...fields]);
   // The stop codes of the troubleshooting table are held to the engine's by the next test.
   for (const [, code] of read('troubleshooting.md').matchAll(/^\| `([a-z_]+)` \|/gm)) known.add(code!);

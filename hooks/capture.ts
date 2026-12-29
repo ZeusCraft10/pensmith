@@ -21,7 +21,8 @@
 // question, in a permission mode in which the dialog waits for the user, and
 // the answer is one the decision takes. Anything else leaves no answer, so
 // the decision stays waiting and is asked again. Each asking takes the
-// earlier answer with it.
+// earlier answer with it. Where an answer was kept, and only then, the hook
+// tells Claude the command that takes it in.
 //
 // It reads the paper's decision and writes only its own session record. It
 // never loads the network code. A shell command can write that record too:
@@ -157,6 +158,15 @@ async function beforeTheDialog(input: Input, sessionId: string, toolUseId: strin
   }
 }
 
+/**
+ * What Claude is told once an answer is kept: the command that takes it in. It
+ * names the reference from the paper's own record and nothing of the dialog,
+ * whose answer may be words the user typed. Claude that composed this command
+ * itself added the option to it, which Claude Code asks the user about.
+ */
+const takeItIn = (ref: string): string =>
+  `pensmith has recorded the user's answer. The command that takes it in is \`gate answer ${ref}\`, with nothing after the reference: the answer is not part of the command.`;
+
 /** The dialog is over: keep what the user chose, when everything about the call is as it was noted. */
 async function afterTheDialog(input: Input, sessionId: string, toolUseId: string, ref: string): Promise<void> {
   const [asked, ...more] = questionsOf(input.tool_input);
@@ -165,7 +175,9 @@ async function afterTheDialog(input: Input, sessionId: string, toolUseId: string
   const record = callerOf(input) === 'main' ? decisionFor(ref, input.cwd) : null;
   const issued = record?.issued;
   const answers = fields(response?.['answers']);
+  let keptRef: string | null = null;
   await mergeSessionRecord(sessionId, (r) => {
+    keptRef = null;
     const earlier = r.answers.filter((a) => a.ref !== ref);
     const none = { ...r, dialog_capture: true, answers: earlier };
     if (record === null || issued === undefined || asked === undefined || shown === undefined || more.length > 0 || others.length > 0) return none;
@@ -176,8 +188,14 @@ async function afterTheDialog(input: Input, sessionId: string, toolUseId: string
     const answer = answers?.[issued.question];
     if (typeof answer !== 'string' || answer === '' || answer.length > DIALOG_ANSWER_CHARS || dialogAnswer(record, answer) === null) return none;
     const kept = { tool_use_id: toolUseId, ref, question_sha256: noted.question_sha256, answer, answered_at: new Date().toISOString() };
+    keptRef = record.ref;
     return { ...none, answers: [...earlier, kept].slice(-ANSWERS_KEPT) };
   });
+  // Said only once the record is written: a write that failed throws above, and nothing was kept.
+  if (keptRef !== null) {
+    const frame = { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: takeItIn(keptRef) } };
+    process.stdout.write(`${JSON.stringify(frame)}\n`);
+  }
 }
 
 /**

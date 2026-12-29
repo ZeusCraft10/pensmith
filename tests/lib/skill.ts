@@ -190,44 +190,48 @@ export const skillVerbs = (body?: string): Set<string> =>
   new Set(skillCommands(body).map((a) => a.split(/\s+/)[0]!).filter((w) => /^[a-z]/.test(w)));
 
 /**
- * The table of what the skill runs after each type of action: the rows of the
- * table headed `Action | What you do | Then you run`, as the type of action to
- * the engine command's arguments (the last cell's code span without
- * `pensmith`), or null where the cell says `nothing`.
+ * The table of what the skill does before it runs an action's words: the rows
+ * of the table headed `Action | What you do first`, as the type of action to
+ * the last cell.
  */
-export function followUpTable(body: string = readSkill().body): Record<string, string | null> {
+export function actionTable(body: string = readSkill().body): Record<string, string> {
   const lines = body.split(/\r?\n/);
-  const at = lines.findIndex((l) => /^\|\s*Action\s*\|\s*What you do\s*\|\s*Then you run\s*\|\s*$/.test(l));
-  assert.ok(at >= 0, 'SKILL.md has the table of what to run after each action (Action | What you do | Then you run)');
-  const rows: Record<string, string | null> = {};
+  const at = lines.findIndex((l) => /^\|\s*Action\s*\|\s*What you do first\s*\|\s*$/.test(l));
+  assert.ok(at >= 0, 'SKILL.md has the table of what to do for each action (Action | What you do first)');
+  const rows: Record<string, string> = {};
   for (const line of lines.slice(at + 2)) {
     if (!line.startsWith('|')) break;
     const cells = line.split('|').slice(1, -1).map((c) => c.trim());
-    assert.equal(cells.length, 3, `a row of the follow-up table has three cells: ${line}`);
+    assert.equal(cells.length, 2, `a row of the action table has two cells: ${line}`);
     const type = /^`(\w+)`$/.exec(cells[0]!)?.[1];
-    assert.ok(type, `the first cell of a follow-up row names a type of action in a code span: ${line}`);
-    assert.ok(!(type in rows), `the follow-up table gives ${type} twice`);
-    const last = cells[2]!;
-    const command = /^`pensmith ([^`]+)`$/.exec(last)?.[1];
-    assert.ok(command !== undefined || /^nothing$/i.test(last), `the last cell of the ${type} row is a pensmith command in a code span, or "nothing": ${last}`);
-    rows[type] = command ?? null;
+    assert.ok(type, `the first cell of a row names a type of action in a code span: ${line}`);
+    assert.ok(!(type in rows), `the action table gives ${type} twice`);
+    rows[type] = cells[1]!;
   }
   return rows;
 }
 
+const GATES_PATH = fileURLToPath(new URL('../../plugin/skills/pensmith/reference/gates.md', import.meta.url));
+
+/** The heading of reference/gates.md under which the label of an option is spelled. */
+export const LABEL_HEADING = 'Where no hook recorded the answer';
+
 /**
  * The command line, as text, that the skill writes to answer the question
- * `ref` with the option `label`: its example (one option, in single quotes)
- * with the ref and the label put in, and an apostrophe in the label spelled as
- * the skill spells it. Both are read from the skill's own code spans, so a
- * skill that stops saying how fails the tests that build the command from it.
+ * `ref` with the option `label` where no hook recorded the answer: the words
+ * of the action's `then` and after them the example of reference/gates.md (one
+ * option, in single quotes) with the label put in, and an apostrophe in it
+ * spelled as that file spells it. Both are read from the file's own code
+ * spans, so a file that stops saying how fails the tests that build the
+ * command from it.
  */
 export function gateAnswerText(ref: string, label: string): string {
-  const spans = codeSpans(readSkill().body);
-  const example = spans.find((s) => /^pensmith gate answer <ref> '[^']+'$/.test(s));
-  assert.ok(example, "SKILL.md shows the command that answers a question with the option as one argument in single quotes, as `pensmith gate answer <ref> 'Keep recommended'`");
-  assert.ok(spans.includes("'\\''"), "SKILL.md spells an apostrophe inside the quotes as `'\\''`");
-  return example.replace('<ref>', () => ref).replace(/'[^']+'$/, () => `'${label.split("'").join("'\\''")}'`);
+  const spans = codeSpans(section(readFileSync(GATES_PATH, 'utf8'), LABEL_HEADING), 'gates.md');
+  const example = spans.find((s) => /^<then> '[^']+'$/.test(s));
+  assert.ok(example, 'gates.md shows the option after the words of `then` as one argument in single quotes, as `<then> \'Keep recommended\'`');
+  assert.ok(spans.includes("'\\''"), "gates.md spells an apostrophe inside the quotes as `'\\''`");
+  const words = example.replace('<then>', () => `gate answer ${ref}`).replace(/'[^']+'$/, () => `'${label.split("'").join("'\\''")}'`);
+  return `${SHORTHAND} ${words}`;
 }
 
 /** The arguments a POSIX shell makes of `text` (what follows the command's name), by running it as the argument words of `printf`. */

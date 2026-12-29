@@ -24,7 +24,7 @@ import { FAKE_TERMINAL_ALL } from './lib/fake-terminal.js';
 import { asGate } from './lib/next-action.js';
 import { sessionWithHooks, type HooksSession } from './lib/hooks-session.js';
 import { compiledUncitedPaper, OUTLINE_HEAD, writeApprovedOutline } from './lib/paper-stages.js';
-import { citingDraft, verifySection, WAKEFIELD_BIB } from './lib/verify-cli.js';
+import { retractedSection } from './lib/retracted-section.js';
 
 const KEY = 'gptzero-test-key-not-sent';
 const WITH_KEY = { GPTZERO_API_KEY: KEY, PENSMITH_COST_CAP_USD: '100' };
@@ -59,15 +59,6 @@ const consented = (root: string): boolean | null => {
 const sentToDetector = (root: string): number => egressLines(egressLogOf(root)).filter((l) => l.host === 'api.gptzero.me').length;
 const exportedFiles = (root: string): string[] => (existsSync(join(root, '.paper', 'export')) ? readdirSync(join(root, '.paper', 'export')) : []);
 const gatesKept = (root: string): string[] => (existsSync(join(root, '.paper', 'gates')) ? readdirSync(join(root, '.paper', 'gates')).filter((f) => f.endsWith('.json')).sort() : []);
-
-/** A section whose verify found one RETRACTED work, and the file an acknowledgement would add. */
-function retractedSection(): { root: string; ackFile: string } {
-  const verified = verifySection(citingDraft(['wakefield1998']), WAKEFIELD_BIB, { PENSMITH_OFFLINE: '0' });
-  assert.equal(verified.record.citations.find((c) => c.citekey === 'wakefield1998')?.verdict, 'RETRACTED', verified.out);
-  // The mark of a paper that the hooks find it by.
-  writeFileSync(join(verified.root, '.paper', 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'retracted', createdAt: new Date().toISOString(), sections: [{ n: 1, slug: 'intro' }] }));
-  return { root: verified.root, ackFile: join(verified.root, '.paper', 'sections', '01-intro', 'ACKNOWLEDGEMENTS.json') };
-}
 
 /** A compiled paper with no citation whose next step, as the action stream reads it, is the export. */
 async function readyToExport(): Promise<string> {
@@ -115,7 +106,9 @@ test('--ack hands out the question, and only a reason typed in the dialog acknow
   }
   assert.equal(existsSync(ackFile), false);
 
-  chooseInDialog(action.ask, REASON, s.dialog(root));
+  const told = chooseInDialog(action.ask, REASON, s.dialog(root));
+  assert.ok(told.includes(`\`gate answer ${action.ref}\``), told);
+  assert.ok(!told.includes(REASON), 'the user\'s own words are no part of what Claude is told to run');
   const r = s.cli(root, ['gate', 'answer', action.ref]);
   assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
   assert.deepEqual(reasonsKept(ackFile), [REASON]);

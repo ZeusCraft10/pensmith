@@ -25,11 +25,13 @@
 //   - a question (`gate`) is answered as the session relays the user's answer:
 //     `gate answer <ref> <label>` from the same bundle, with the label `answer`
 //     gives for it ("Approve" unless a test says otherwise). The command is
-//     written as text the way SKILL.md says to write the label (one argument, in
-//     single quotes) and split by a real shell, so a label of two words stays
-//     one argument. In a session whose hooks record the dialog (`session`),
-//     the question is put through the plugin's capture hook first, as the
-//     dialog is, the user's choice is the label, and the command names none;
+//     the words of the action's `then` and then the label, written as text the
+//     way reference/gates.md says to write it (one argument, in single quotes)
+//     and split by a real shell, so a label of two words stays one argument. In
+//     a session whose hooks record the dialog (`session`), the question is put
+//     through the plugin's capture hook first, as the dialog is, the user's
+//     choice is the label, the hook names the command that takes it in, and the
+//     command names no label;
 //
 //   - questions for the user (`converse`) are answered as the session relays
 //     the user's words: the recorded call of the main session's write of an
@@ -38,9 +40,9 @@
 //     layout it protects), the file is written unless the answer is `deny`,
 //     and `submit <id>` from the same bundle takes it in;
 //
-// What the skill runs after each action is FOLLOW_UP, and the simulator builds
-// its commands from it. SKILL.md holds the same table, and
-// tests/skill-loop.test.ts holds the two equal, so the simulator cannot drift
+// What the skill runs after each action is the words of the action's `then`,
+// which the simulator runs as they are. SKILL.md tells Claude the same, and
+// tests/skill-loop.test.ts holds that it does, so the simulator cannot drift
 // from the text Claude is given.
 //
 // Where the stream lists further actions beside one (`parallel`), a worker
@@ -61,51 +63,24 @@
 import assert from 'node:assert/strict';
 import { promptSha256, readBrief, type PromptParts } from '../../bin/lib/actions/brief.js';
 import { readActionRecord } from '../../bin/lib/actions/store.js';
-import { EnvelopeSchema, type Action, type AgentAction, type ConverseAction, type GateAction, type RunAction, type StopAction } from '../../bin/lib/actions/types.js';
+import { EnvelopeSchema, type AgentAction, type ConverseAction, type GateAction, type PrintedAction, type RunAction, type StopAction } from '../../bin/lib/actions/types.js';
 import { claudeCodeClis, type CliStreams } from './cli-env.js';
 import { chooseInDialog } from './dialog.js';
 import type { HooksSession } from './hooks-session.js';
 import { mainWriteDecision, workerGuardDecision, type ToolDecision } from './hook.js';
-import { throughTheShell } from './skill.js';
+import { shellSplit, throughTheShell } from './skill.js';
 import { answer, answerConverse, howToAnswer } from './worker-answer.js';
 
 /**
- * What the skill runs after each type of action, as SKILL.md's table has it:
- * the engine command's arguments, with a field of the action in angle brackets
- * (`<id>`), `<args>` for the several arguments of a `run`, and `[<label>]` for
- * the option the user chose, which goes only where the answer is the session's
- * word for the user's (`capture` is `model_attested`). Null: nothing is run.
+ * The arguments the skill runs after `action`: the words of its `then`, copied
+ * as they are, or none for a stop. `label` is the user's answer to a question,
+ * which goes after them only where the session's word is all there is to go on
+ * (`capture` is `model_attested`).
  */
-export const FOLLOW_UP: Readonly<Record<Action['type'], string | null>> = {
-  run: '<verb> <args>',
-  agent: 'submit <id>',
-  converse: 'submit <id>',
-  gate: 'gate answer <ref> [<label>]',
-  ack: 'gate answer <ref> [<label>]',
-  stop: null,
-};
-
-/** The arguments the skill runs after `action`, from its row of FOLLOW_UP; `label` is the user's answer to a question. */
-export function followUp(action: Action, label?: string): string[] | null {
-  const template = FOLLOW_UP[action.type];
-  if (template === null) return null;
-  const values: Record<string, string[]> = {
-    verb: action.type === 'run' ? [action.verb] : [],
-    args: action.type === 'run' ? action.args : [],
-    id: 'id' in action ? [action.id] : [],
-    ref: 'ref' in action ? [action.ref] : [],
-    label: 'capture' in action && action.capture === 'model_attested' && label !== undefined ? [label] : [],
-  };
-  return template.split(/\s+/).flatMap((word) => {
-    // `[<name>]` may come to nothing, `<name>` must not (but `<args>` may); any other word is the command's own.
-    const field = /^(?:\[<(\w+)>\]|<(\w+)>)$/.exec(word);
-    if (!field) return [word];
-    const name = (field[1] ?? field[2])!;
-    const found = values[name];
-    assert.ok(found, `the follow-up of a ${action.type} action names <${name}>, which the simulator does not know`);
-    assert.ok(field[1] !== undefined || found.length > 0 || name === 'args', `the ${action.type} action has no ${name} to put in its follow-up`);
-    return found;
-  });
+export function followUp(action: PrintedAction, label?: string): string[] | null {
+  if (action.type === 'stop') return null;
+  const words = action.then.split(' ');
+  return action.type === 'gate' && action.capture === 'model_attested' && label !== undefined ? [...words, label] : words;
 }
 
 /** The model's part: the `result` the worker writes for `action`, given the prompt its brief holds (the two texts a terminal sends its provider). */
@@ -170,7 +145,7 @@ export interface Tier1Options {
 const failed = (r: CliStreams): boolean => r.status !== 0 && r.status !== 3;
 
 /** The action `next --json` prints in `root`, from `cli`, and the actions it lists beside it. */
-function nextStep(cli: (args: string[]) => CliStreams): { action: Action; parallel: AgentAction[] } {
+function nextStep(cli: (args: string[]) => CliStreams): { action: PrintedAction; parallel: AgentAction[] } {
   const r = cli(['next', '--json']);
   assert.equal(r.status, 0, `next --json\n${r.stdout}${r.stderr}`);
   const envelope = EnvelopeSchema.parse(JSON.parse(r.stdout));
@@ -211,10 +186,12 @@ export function playTier1(root: string, { model, answer: pick, say, until, sessi
     calls.push({ entry, args });
     return clis[entry](root, args);
   };
-  /** What the skill runs after `action`: the command of its row of FOLLOW_UP, from the CLI the simulator runs that command from. */
-  const after = (entry: Tier1Call['entry'], action: Action, label?: string): CliStreams => {
+  /** What the skill runs after `action`: the words of its `then`, from the CLI the simulator runs that command from. */
+  const after = (entry: Tier1Call['entry'], action: PrintedAction, label?: string): CliStreams => {
     const args = followUp(action, label);
-    assert.ok(args, `a ${action.type} action is followed by no command`);
+    assert.ok(args && action.type !== 'stop', `a ${action.type} action is followed by no command`);
+    // The words are copied into a shell as they are, so it has to read them as the same arguments.
+    if (process.platform !== 'win32') assert.deepEqual(shellSplit(action.then), action.then.split(' '), `a shell reads other arguments than ${action.then}`);
     // The answer to a question is written as the skill says to write it, as a line of text, and split by a shell, which is how the engine receives it.
     assert.deepEqual(throughTheShell(args), args, `the line the skill writes for ${args.join(' ')} reaches the engine as other arguments`);
     return run(entry, args);
@@ -223,7 +200,7 @@ export function playTier1(root: string, { model, answer: pick, say, until, sessi
   const asked = new Set<string>();
   // The action whose command failed last, and was handed out again since.
   let failedBefore: string | null = null;
-  const stuck = (action: Action, r: CliStreams): boolean => {
+  const stuck = (action: PrintedAction, r: CliStreams): boolean => {
     if (!failed(r)) {
       failedBefore = null;
       return false;
@@ -257,7 +234,8 @@ export function playTier1(root: string, { model, answer: pick, say, until, sessi
         const label = pick?.(action) ?? action.ask.options[0]!.label;
         if (action.capture === 'hook') {
           assert.ok(session, 'the stream holds a question for the dialog, and the run has no `session` whose hooks could record the answer');
-          chooseInDialog(action.ask, label, { project: root, session });
+          const told = chooseInDialog(action.ask, label, { project: root, session });
+          assert.ok(told === '' || told.includes(`\`${action.then}\``), `the hook names another command than the action: ${told}`);
         }
         steps.push({ action, label, answered: after('bundle', action, label) });
         break;

@@ -29,6 +29,28 @@ decision is. The user answers it. You never do, and silence is not an answer.
 - A decision whose files changed since it was made is not applied. The step
   works it out again, or asks again with a new `ref`.
 
+## Where no hook recorded the answer
+
+Only where `capture` is `model_attested`: the option the user chose (their own
+words, if they chose another answer) goes after the words of `then`, as one
+argument in single quotes whatever it holds, as in `<then> 'Keep recommended'`.
+The labels have spaces, and without the quotes the command takes the first word
+and refuses it. An apostrophe inside the quotes is written `'\''`.
+
+With an option in it, the command is not one of the commands that run without
+asking: Claude Code asks the user to allow it, and shows it to them with the
+option in it. Their yes there is theirs, so wait for it. A session with no one
+to ask (plain `claude -p`) denies the command, and the question stays open: tell
+the user so, and end the turn.
+
+If it exited 2 and printed "not an option here" or "no option given", nothing
+was recorded and the question is still open: the answer did not reach pensmith
+as the option. Tell the user in one sentence that it did not, write the command
+again with the label exactly as one of the action's `ask` options words it, and
+run it once more. If that exits 2 as well, tell them what it printed and stop.
+Never end the turn by saying the answer settled nothing when the command was
+refused.
+
 ## What to show
 
 - Show what the files in `show` say before you ask, as they are.

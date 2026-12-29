@@ -1,11 +1,11 @@
 // tests/skill-loop.test.ts — the skill's loop, held to the engine it runs.
 //
 // The skill (plugin/skills/pensmith/SKILL.md) follows `pensmith next --json`:
-// it does what each action says and then runs one command, which SKILL.md
-// gives in a table. The simulator that plays the skill in tests
-// (tests/lib/tier1-sim.ts) builds the same commands from its own copy of that
-// table, so a row of the text that drifts from the simulator fails here, and
-// every journey test that plays the skill is a test of what the text says.
+// it does what each action says and then runs `pensmith` with the words of the
+// action's `then`. The simulator that plays the skill in tests
+// (tests/lib/tier1-sim.ts) runs the same words, and this file holds that the
+// text tells Claude to, so every journey test that plays the skill is a test
+// of what the text says.
 //
 // What the skill does when the loop does not move on is played here too:
 // an action whose command is refused twice running is told to the user and not
@@ -20,14 +20,14 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ActionSchema, type GateAction } from '../bin/lib/actions/types.js';
+import { ActionSchema, type PrintedAction } from '../bin/lib/actions/types.js';
 import { claudeCodeClis } from './lib/cli-env.js';
 import { draftAnswer, requestOf } from './lib/draft-script.js';
 import { asAgent, nextAction } from './lib/next-action.js';
 import { TABLE_MD } from './lib/paper-stages.js';
 import { newPaper, researchedPaper, sectionDir, statusOf } from './lib/planned-paper.js';
-import { followUpTable, gateAnswerText, shellSplit, throughTheShell } from './lib/skill.js';
-import { FOLLOW_UP, followUp, NO_ANSWER, playTier1, stepName } from './lib/tier1-sim.js';
+import { actionTable, gateAnswerText, LABEL_HEADING, readSkill, section, shellSplit, skillCommands, throughTheShell } from './lib/skill.js';
+import { followUp, NO_ANSWER, playTier1, stepName } from './lib/tier1-sim.js';
 import { flaggedPaper, swapAnswer } from './lib/repair-script.js';
 import { printed } from './lib/worker-answer.js';
 
@@ -35,23 +35,37 @@ const noModel = (): never => {
   throw new Error('no model step is expected here');
 };
 
-test('the command SKILL.md gives after each type of action is the simulator\'s, and every type of action has a row', () => {
-  const table = followUpTable();
-  assert.deepEqual(table, { ...FOLLOW_UP }, 'the table of SKILL.md and the simulator\'s differ');
+const gatesText = (): string => readFileSync(new URL('../plugin/skills/pensmith/reference/gates.md', import.meta.url), 'utf8');
+
+test('SKILL.md has a row for each type of action, runs the words of its `then` as they are, and spells no command with a label', () => {
+  const { body } = readSkill();
   const types = ActionSchema.options.map((o) => o.shape.type.value);
   assert.ok(types.length >= 6, `the stream's types of action: ${types.join(', ')}`);
-  assert.deepEqual(Object.keys(table).sort(), [...types].sort(), 'a row for each type of action the stream hands out, and for no other');
+  assert.deepEqual(Object.keys(actionTable()).sort(), [...types].sort(), 'a row for each type of action the stream hands out, and for no other');
+  const loop = section(body, 'The loop').replace(/\s+/g, ' ');
+  assert.match(loop, /run `pensmith` with the words of the action's `then`, copied exactly: no quotes (a)?round them, nothing added/, 'the words are copied, not composed');
+  // No command in the skill carries the option the user chose: where one is needed, reference/gates.md says how.
+  assert.deepEqual(skillCommands().filter((c) => /^gate answer \S+ \S/.test(c)), []);
+  assert.doesNotMatch(body, /<label>|Keep recommended/);
+  assert.match(section(gatesText(), LABEL_HEADING).replace(/\s+/g, ' '), /^## [^`]*Only where `capture` is `model_attested`/, 'and the label is for that capture only');
 });
 
-test('the answer to a question goes back with the user\'s choice only where the session\'s word is all there is to go on', () => {
-  const gate = (capture: GateAction['capture']): GateAction => ({
-    type: 'gate', id: 'outline', ref: 'gate-1', ask: { question: 'Approve it?', header: 'Outline', options: [{ label: 'Approve', description: '' }, { label: 'Revise', description: '' }], multiSelect: false },
+test('SKILL.md tells Claude to write out the material of a question before the dialog opens: the user does not see what a tool returns', () => {
+  const loop = section(readSkill().body, 'The loop').replace(/\s+/g, ' ');
+  const gate = loop.slice(loop.indexOf('### For a `gate` action'), loop.indexOf('### For an `ack` action'));
+  assert.match(gate, /The user does not see what a tool returns/);
+  assert.match(gate, /write the whole text of each file in a message of your own, word for word, before you open the dialog/);
+  assert.ok(gate.indexOf('before you open the dialog') < gate.indexOf('ask with AskUserQuestion'), 'and says it before it says to ask');
+});
+
+test('the words run after an action are its `then`, and the option the user chose goes after them only where the session\'s word is all there is to go on', () => {
+  const gate = (capture: 'hook' | 'model_attested' | 'command_line'): PrintedAction => ({
+    type: 'gate', then: 'gate answer gate-1', id: 'outline', ref: 'gate-1', ask: { question: 'Approve it?', header: 'Outline', options: [{ label: 'Approve', description: '' }, { label: 'Revise', description: '' }], multiSelect: false },
     show: [], capture, yolo: 'never',
   });
   assert.deepEqual(followUp(gate('model_attested'), 'Revise'), ['gate', 'answer', 'gate-1', 'Revise']);
   assert.deepEqual(followUp(gate('hook'), 'Revise'), ['gate', 'answer', 'gate-1'], 'a question the dialog answers is finished with no option');
-  assert.deepEqual(followUp({ type: 'run', verb: 'verify', args: ['1'], why: 'x' }), ['verify', '1']);
-  assert.deepEqual(followUp({ type: 'run', verb: 'compile', args: [], why: 'x' }), ['compile']);
+  assert.deepEqual(followUp({ type: 'run', then: 'verify 1', verb: 'verify', args: ['1'], why: 'x' }), ['verify', '1']);
   assert.equal(followUp({ type: 'stop', reason: 'done', code: 'done', message: 'x', report: null, user_can: [] }), null);
 });
 

@@ -21,6 +21,14 @@
 //   converse  questions asked in conversation, the user's words written to a file.
 //   stop      nothing to run: what the user is told, and what they can ask for.
 //
+// Every printed action but a stop also carries `then`: the words after
+// `pensmith` that end the step. It names no program, so the consumer still
+// spells the command. It is there because a session that composed those words
+// from the other fields quoted an id, added an option or named the wrong id,
+// and each of those made Claude Code ask the user for permission. The engine
+// makes it from the fields (printedAction), and every word of it is one a
+// shell reads as written.
+//
 // Every object is strict, so a field this file does not describe is a bug in
 // the engine and not an extension a consumer has to guess at.
 
@@ -171,6 +179,30 @@ export const ActionSchema = z.discriminatedUnion('type', [
   StopActionSchema,
 ]);
 
+/**
+ * The words of a `then`: the verb, then words of letters, digits, dots, hyphens
+ * and underscores, each opening with a letter or a digit, one space apart. A
+ * shell reads such a line as exactly these words, and none is a flag. The
+ * engine's ids, references, numbers and verbs are all of this shape; an
+ * argument that is not could not be printed without quotes a session might
+ * drop or add, so an envelope holding one fails its schema and is not handed out.
+ */
+const THEN_WORDS = /^[a-z][a-z-]*(?: [A-Za-z0-9][A-Za-z0-9._-]*)*$/;
+
+const thenField = { then: z.string().regex(THEN_WORDS) };
+
+const PrintedAgentActionSchema = AgentActionSchema.extend(thenField);
+
+/** An action as `next --json` prints it: with the words that end its step, but for a stop, which ends in none. */
+export const PrintedActionSchema = z.discriminatedUnion('type', [
+  RunActionSchema.extend(thenField),
+  PrintedAgentActionSchema,
+  GateActionSchema.extend(thenField),
+  AckActionSchema.extend(thenField),
+  ConverseActionSchema.extend(thenField),
+  StopActionSchema,
+]);
+
 /** What `next --json` prints: one action, and where and how it was issued. */
 export const EnvelopeSchema = z.object({
   protocol: z.literal(PROTOCOL),
@@ -180,9 +212,9 @@ export const EnvelopeSchema = z.object({
   paper: text,
   /** Whether a `--yolo` the user typed is in force. */
   yolo: z.boolean(),
-  action: ActionSchema,
+  action: PrintedActionSchema,
   /** Further agent actions that may run at the same time as `action`. */
-  parallel: z.array(AgentActionSchema),
+  parallel: z.array(PrintedAgentActionSchema),
 }).strict();
 
 export type RunAction = z.infer<typeof RunActionSchema>;
@@ -193,4 +225,30 @@ export type ConverseAction = z.infer<typeof ConverseActionSchema>;
 export type StopAction = z.infer<typeof StopActionSchema>;
 export type UserCan = z.infer<typeof UserCanSchema>;
 export type Action = z.infer<typeof ActionSchema>;
+export type PrintedAgentAction = z.infer<typeof PrintedAgentActionSchema>;
+export type PrintedAction = z.infer<typeof PrintedActionSchema>;
 export type Envelope = z.infer<typeof EnvelopeSchema>;
+
+/** The words after `pensmith` that end the step of `action`, from the fields that are there. */
+function wordsThatEnd(action: Exclude<Action, StopAction>): string {
+  switch (action.type) {
+    case 'run':
+      return [action.verb, ...action.args].join(' ');
+    case 'agent':
+    case 'converse':
+      return `submit ${action.id}`;
+    case 'gate':
+    case 'ack':
+      // Never the option: the dialog's hook records it, and where none does, the skill's reference says how it is added.
+      return `gate answer ${action.ref}`;
+  }
+}
+
+/** `action` as it is printed: with its `then`, set right after its type where a reader looks first. */
+export function printedAction(action: AgentAction): PrintedAgentAction;
+export function printedAction(action: Action): PrintedAction;
+export function printedAction(action: Action): PrintedAction {
+  if (action.type === 'stop') return action;
+  const { type, ...rest } = action;
+  return { type, then: wordsThatEnd(action), ...rest } as PrintedAction;
+}

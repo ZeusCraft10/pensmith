@@ -61,16 +61,29 @@ export function ask(q: Question, d: Dialog): ToolDecision {
   return toolDecision(capture(payload('pre', q, null, d), d));
 }
 
-/** The PostToolUse call for `q`, answered with `answer` (null: no answer at all). The hook prints nothing and exits 0. */
-export function answered(q: Question, answer: string | null, d: Dialog): void {
+/**
+ * What the hook told Claude after the dialog: the context it added to the
+ * call's result, or '' where it printed nothing. It gives no decision and no
+ * other field, so anything else it printed fails here.
+ */
+export function addedContext(r: HookRun): string {
+  if (r.stdout === '') return '';
+  const frame = JSON.parse(r.stdout) as { hookSpecificOutput: { additionalContext: string } };
+  const text = frame.hookSpecificOutput.additionalContext;
+  assert.deepEqual(frame, { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } }, r.stdout);
+  return text;
+}
+
+/** The PostToolUse call for `q`, answered with `answer` (null: no answer at all). The hook exits 0; returns what it told Claude. */
+export function answered(q: Question, answer: string | null, d: Dialog): string {
   const r = capture(payload('post', q, answer, d), d);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, '', r.stdout);
+  return addedContext(r);
 }
 
 /** One whole dialog the hook let through: asked, and answered with `answer`. */
-export function chooseInDialog(q: Question, answer: string | null, d: Dialog): void {
+export function chooseInDialog(q: Question, answer: string | null, d: Dialog): string {
   const before = ask(q, d);
   assert.equal(before.decision, 'none', before.reason);
-  answered(q, answer, d);
+  return answered(q, answer, d);
 }

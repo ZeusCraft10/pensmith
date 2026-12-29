@@ -44,7 +44,7 @@ import { TARGETED_FLAGS, typedTargetFlags } from '../lib/verbs.js';
 import { isPlainKey } from '../lib/verify/verdict-rows.js';
 import { issueResolved, parallelWork, type TargetedRequest } from '../lib/actions/resolve.js';
 import { ActionLogError, recordIssued } from '../lib/actions/trace.js';
-import { EnvelopeSchema, PROTOCOL, type AgentAction, type Envelope } from '../lib/actions/types.js';
+import { EnvelopeSchema, printedAction, PROTOCOL, type AgentAction, type Envelope } from '../lib/actions/types.js';
 
 type NextArgs = Record<string, unknown> & { _?: unknown };
 
@@ -126,7 +126,9 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
       if (issued?.type === 'agent') parallel.push(issued);
     }
   }
-  const envelope: Envelope = { protocol: PROTOCOL, tier, paper: paperRoot, yolo, action, parallel };
+  const envelope: Envelope = {
+    protocol: PROTOCOL, tier, paper: paperRoot, yolo, action: printedAction(action), parallel: parallel.map((a) => printedAction(a)),
+  };
 
   const notIssued = (why: string): { ok: false; mode: 'json' } => {
     process.stderr.write(`pensmith next: the next step was worked out but not handed out: ${why}.\n`);

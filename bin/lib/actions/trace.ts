@@ -162,7 +162,7 @@ export async function recordAnswered(paperRoot: string, answered: { id: string; 
  * Throws ActionLogError when the paper has a `.paper/` folder and the line
  * cannot be written there (PaperLinkError when that is because of a link).
  */
-export async function recordIssued(paperRoot: string, envelope: Pick<Envelope, 'tier' | 'action'>, section: string | null): Promise<void> {
+export async function recordIssued(paperRoot: string, envelope: { tier: Envelope['tier']; action: Action }, section: string | null): Promise<void> {
   if (!isFolder(paperDir(paperRoot))) return;
   const line = {
     time: new Date().toISOString(),
