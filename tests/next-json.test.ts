@@ -1257,6 +1257,13 @@ test('the exported schema takes each action type of the stream and refuses a com
     envelope({ type: 'run', verb: 'verify', args: ['3'], why: 'x' }),
     ...['', 'verify 3 ', ' verify 3', 'verify  3', 'verify "3"', "verify '3'", 'verify 3;ls', 'verify $(id)', 'verify 3 && ls', 'verify *', 'verify ~', 'verify 3\nls', 'verify --yolo', 'gate answer x approve now"'].map((words) =>
       envelope({ type: 'run', then: words, verb: 'verify', args: ['3'], why: 'x' })),
+    // An argument or an id a shell would read as two words, and words that are not what the action's own fields say.
+    envelope({ type: 'run', then: 'write a b', verb: 'write', args: ['a b'], why: 'x' }),
+    envelope({ ...agent, id: 'x y', then: 'submit x y' }),
+    envelope(good[0], { parallel: [{ ...agent, id: 'x y', then: 'submit x y' }] }),
+    envelope({ ...gate, ref: '1a2b approve', then: 'gate answer 1a2b approve' }),
+    envelope({ type: 'run', then: 'verify 4', verb: 'verify', args: ['3'], why: 'x' }),
+    envelope(good[0], { parallel: [{ ...agent, then: 'submit another-1f9c2ab4' }] }),
     envelope({ type: 'stop', then: 'status', reason: 'done', code: 'x', message: 'x', report: null, user_can: [] }),
     envelope(good[0], { parallel: [{ ...agent, then: undefined }] }),
     // The place for the answer stands where the answer is relayed and nowhere else, and there it is not left out.

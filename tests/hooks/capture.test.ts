@@ -117,6 +117,12 @@ test('a question replaced by another while the dialog was open names no command:
   assert.deepEqual(answersOf(k.session), []);
 });
 
+test('a question handed to another session names no command: `gate answer` would refuse it here', () => {
+  const k = waiting(undefined, { issued_to: { session_id: 'another-session', hooks: false } });
+  feed(`${PRE}.ui.json`, k);
+  assert.equal(feed(`${POST}.ui.json`, k).stdout, '');
+});
+
 test('each permission mode the dialog was seen to wait in is recorded, on every version recorded', () => {
   for (const [pre, post, label] of [
     ['-acceptedits.ui.json', '-acceptedits.ui.json', 'Approve'],

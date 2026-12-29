@@ -180,17 +180,17 @@ export const ActionSchema = z.discriminatedUnion('type', [
 ]);
 
 /**
- * The words of a `then`: the verb, then words of letters, digits, dots, hyphens
- * and underscores, each opening with a letter or a digit, one space apart. A
- * shell reads such a line as exactly these words, and none is a flag. The
- * engine's ids, references, numbers and verbs are all of this shape; an
- * argument that is not could not be printed without quotes a session might
- * drop or add, so an envelope holding one fails its schema and is not handed out.
- * The one quoted word is ANSWER_PLACE, at the end of a gate whose answer is relayed.
+ * One word of a `then`: letters, digits, dots, hyphens and underscores, opening
+ * with a letter or a digit. A shell reads a line of these, one space apart, as
+ * exactly these words, and none is a flag. The engine's ids, references,
+ * numbers and verbs are all of this shape; an argument that is not could not be
+ * printed without quotes a session might drop or add, so an envelope holding
+ * one fails its schema and is not handed out. The one quoted word is
+ * ANSWER_PLACE, at the end of a gate whose answer is relayed.
  */
-const THEN_WORDS = /^[a-z][a-z-]*(?: [A-Za-z0-9][A-Za-z0-9._-]*)*$/;
+const THEN_WORD = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-const thenField = { then: z.string().regex(THEN_WORDS) };
+const thenField = { then: z.string() };
 
 /** What stands for the user's answer in a command they have yet to fill. It is never an answer (bin/cli/gate.ts). */
 export const THEIR_ANSWER = 'THEIR ANSWER';
@@ -202,23 +202,23 @@ export const THEIR_ANSWER = 'THEIR ANSWER';
  */
 const ANSWER_PLACE = ` '${THEIR_ANSWER}'`;
 
+/** Holds a `then` to the words the action's own fields make, each a THEN_WORD. */
+function endsItsStep(action: Action & { then?: string }, ctx: z.RefinementCtx): void {
+  if (action.type === 'stop' || (wordsThatEnd(action).every((w) => THEN_WORD.test(w)) && action.then === lineThatEnds(action))) return;
+  ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['then'], message: 'not the plain words that end this action' });
+}
+
 const PrintedAgentActionSchema = AgentActionSchema.extend(thenField);
 
 /** An action as `next --json` prints it: with the words that end its step, but for a stop, which ends in none. */
 export const PrintedActionSchema = z.discriminatedUnion('type', [
   RunActionSchema.extend(thenField),
   PrintedAgentActionSchema,
-  // Which end a gate's words may have goes by its capture, so they are held below.
-  GateActionSchema.extend({ then: z.string() }),
+  GateActionSchema.extend(thenField),
   AckActionSchema.extend(thenField),
   ConverseActionSchema.extend(thenField),
   StopActionSchema,
-]).superRefine((action, ctx) => {
-  if (action.type !== 'gate') return;
-  const place = action.capture === 'model_attested' ? ANSWER_PLACE : '';
-  if (action.then.endsWith(place) && THEN_WORDS.test(action.then.slice(0, action.then.length - place.length))) return;
-  ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['then'], message: 'not the words that end a gate of this capture' });
-});
+]).superRefine(endsItsStep);
 
 /** What `next --json` prints: one action, and where and how it was issued. */
 export const EnvelopeSchema = z.object({
@@ -231,7 +231,7 @@ export const EnvelopeSchema = z.object({
   yolo: z.boolean(),
   action: PrintedActionSchema,
   /** Further agent actions that may run at the same time as `action`. */
-  parallel: z.array(PrintedAgentActionSchema),
+  parallel: z.array(PrintedAgentActionSchema.superRefine(endsItsStep)),
 }).strict();
 
 export type RunAction = z.infer<typeof RunActionSchema>;
@@ -249,20 +249,23 @@ export type Envelope = z.infer<typeof EnvelopeSchema>;
 /** The words after `pensmith` that take in the answer to the question `ref`, with no option. */
 export const gateWords = (ref: string): string => `gate answer ${ref}`;
 
-/** The words after `pensmith` that end the step of `action`, from the fields that are there. */
-function wordsThatEnd(action: Exclude<Action, StopAction>): string {
+/** The words after `pensmith` that end the step of `action`, from the fields that are there, but for ANSWER_PLACE. */
+function wordsThatEnd(action: Exclude<Action, StopAction>): string[] {
   switch (action.type) {
     case 'run':
-      return [action.verb, ...action.args].join(' ');
+      return [action.verb, ...action.args];
     case 'agent':
     case 'converse':
-      return `submit ${action.id}`;
+      return ['submit', action.id];
     case 'gate':
     case 'ack':
-      // No option where the dialog's hook records it, or a person at a terminal types it.
-      return `${gateWords(action.ref)}${action.type === 'gate' && action.capture === 'model_attested' ? ANSWER_PLACE : ''}`;
+      return ['gate', 'answer', action.ref];
   }
 }
+
+/** Those words as one line. A gate's names no option where the dialog's hook records it, or a person at a terminal types it. */
+const lineThatEnds = (action: Exclude<Action, StopAction>): string =>
+  wordsThatEnd(action).join(' ') + (action.type === 'gate' && action.capture === 'model_attested' ? ANSWER_PLACE : '');
 
 /** `action` as it is printed: with its `then`, set right after its type where a reader looks first. */
 export function printedAction(action: AgentAction): PrintedAgentAction;
@@ -270,5 +273,5 @@ export function printedAction(action: Action): PrintedAction;
 export function printedAction(action: Action): PrintedAction {
   if (action.type === 'stop') return action;
   const { type, ...rest } = action;
-  return { type, then: wordsThatEnd(action), ...rest } as PrintedAction;
+  return { type, then: lineThatEnds(action), ...rest } as PrintedAction;
 }
