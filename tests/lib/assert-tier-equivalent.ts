@@ -86,6 +86,8 @@ export function traceOf(lines: readonly TraceLine[]): TraceLine[] {
     const kept: TraceLine = {};
     for (const k of KEPT) if (k in line) kept[k] = line[k];
     if (line['type'] === 'gate' || line['type'] === 'ack' || line['type'] === 'converse') kept['id'] = line['id'];
+    // A decision's reference is a hash of when it was kept, so two runs never give it the same one.
+    if (line['verb'] === 'gate' && Array.isArray(kept['args'])) kept['args'] = (kept['args'] as string[]).map((w) => w.replace(/-[0-9a-f]{12}$/, '-<ref>'));
     return kept;
   });
 }

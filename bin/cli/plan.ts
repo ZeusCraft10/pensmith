@@ -142,15 +142,17 @@ export const planCommand = defineCommand({
     if (args.revise === true) {
       const noModel = asksModel(args, root) ? await modelUnavailable() : null;
       if (noModel !== null) return refuseNoModel('plan', noModel, CLAUDE_REPAIRS);
+      // The loop takes proposing a change and asking about it as two steps; with a change already kept, this step is the asking.
+      const proposingOnly = takesOneStep(args) && asksModel(args, root);
       let result: Awaited<ReturnType<typeof runRevise>>;
       try {
         // Inside Claude Code --yolo is what the user typed, whatever this line says.
-        result = await runRevise({ paperRoot: root, n, slug, yolo: yoloEstablished(args.yolo === true), keepOnly: takesOneStep(args) });
+        result = await runRevise({ paperRoot: root, n, slug, yolo: yoloEstablished(args.yolo === true), keepOnly: proposingOnly });
       } catch (e) {
         if (e instanceof InsideClaudeCodeError || e instanceof MissingApiKeyError) return refuseNoModel('plan', e, CLAUDE_REPAIRS);
         throw e;
       }
-      if (result.pending && takesOneStep(args)) return { ok: true, mode: 'revise-proposed' };
+      if (result.pending && proposingOnly) return { ok: true, mode: 'revise-proposed' };
       if (result.pending) {
         // No terminal to ask in: the checked change waits for the user's answer.
         // The change is shown as revise prepares it now (with the replacement

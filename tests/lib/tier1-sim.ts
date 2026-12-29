@@ -237,7 +237,8 @@ export function playTier1(root: string, { model, answer: pick, say, until, sessi
           const told = chooseInDialog(action.ask, label, { project: root, session });
           assert.ok(told === '' || told.includes(`\`${action.then}\``), `the hook names another command than the action: ${told}`);
         }
-        steps.push({ action, label, answered: after('bundle', action, label) });
+        // The answer to the export question runs the export, which checks the citations again: from source, as a run step.
+        steps.push({ action, label, answered: after(action.id === 'export' ? 'source' : 'bundle', action, label) });
         break;
       }
       case 'converse': {
