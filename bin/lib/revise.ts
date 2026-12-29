@@ -1017,7 +1017,7 @@ export interface Repair {
   failing: FailingCitation;
   rules: ProposalRules;
   vars: ReviseSwapVars;
-  /** The hashes of the DRAFT.md and VERIFICATION.md the proposal is made for. */
+  /** The hashes of the DRAFT.md, VERIFICATION.md and kept retracted works the proposal is made for. */
   binding: ReturnType<typeof reviseBinding>;
   draftMd: string;
   draftCites: readonly Citation[];
@@ -1088,7 +1088,7 @@ export async function readRepair(paperRoot: string, n: number, slug: string, qui
       : ''),
     voice_hint: voiceHint(planMd),
   };
-  return { ok: true, repair: { failing, rules, vars, binding: reviseBinding(draftMd, verificationMd), draftMd, draftCites, sources } };
+  return { ok: true, repair: { failing, rules, vars, binding: reviseBinding(paperRoot, n, slug, draftMd, verificationMd), draftMd, draftCites, sources } };
 }
 
 /** A proposal that can be applied: the patch, and what the approval gate shows for it. */
@@ -1338,7 +1338,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
       // With the draft and the report as they were, it is the check of the change itself that fails now: a
       // source taken out of the plan since it was proposed, say.
       const why = checked === null
-        ? `The change answered was proposed for an earlier DRAFT.md or VERIFICATION.md of section ${opts.n}`
+        ? `The change answered was proposed before DRAFT.md, VERIFICATION.md or ACKNOWLEDGEMENTS.json of section ${opts.n} changed`
         : `The change answered can no longer be used in section ${opts.n} (${checked.reason})`;
       return {
         ...base, accepted: false, rejected: true, answerStale: true,

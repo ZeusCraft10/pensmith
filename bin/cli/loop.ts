@@ -31,7 +31,7 @@ import { readdirGuardedSync, readFileGuardedSync } from '../lib/atomic-write.js'
 import { dispatchVerb, nextStepLine, verbArgsDef } from '../pensmith.js';
 import { renderLearningEndState, resolveNext } from './goal.js';
 import { canonicalVerb, type Ux02Verb } from '../lib/verbs.js';
-import { actionWords, issueResolved, stepOfResolved, type EngineStep, type Resolved, type TargetedRequest } from '../lib/actions/resolve.js';
+import { actionWords, closeOutdated, issueResolved, stepOfResolved, type EngineStep, type Resolved, type TargetedRequest } from '../lib/actions/resolve.js';
 import { roleNamed } from '../lib/actions/roles.js';
 import { recordIssued } from '../lib/actions/trace.js';
 import { ONE_STEP } from '../lib/actions/one-step.js';
@@ -233,6 +233,7 @@ export async function takeNext(root: string, prefix: string, flags: LoopFlags): 
     await issueResolved(root, resolved);
     resolved = await resolveNext(root, { yolo: flags.yolo });
   }
+  await closeOutdated(root, resolved);
   const { action, decision } = resolved;
   if (action.type === 'stop') {
     process.exitCode = await stopped(root, resolved, action, 0, { prefix, flags }, false);
@@ -269,6 +270,7 @@ async function takeSteps(root: string, opts: LoopOptions): Promise<number> {
   for (let first = true; ; first = false) {
     const resolved = await resolveNext(root, { yolo: flags.yolo, ...(request ? { request } : {}) });
     request = undefined;
+    await closeOutdated(root, resolved);
     const { action, decision, section } = resolved;
     // A stop that only closes work the role now refuses (a draft the author wrote since it was asked for) is
     // said, and the paper is looked at again, as the next `next --json` call looks at it.

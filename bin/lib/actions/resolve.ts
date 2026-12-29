@@ -40,6 +40,7 @@
 //
 //   an open action whose answer is written     → run submit <id>
 //   an open action with no answer yet          → that action again
+//   an open repair of a paper changed since    → passed over, and closed: what the router says
 //   one submit could only refuse as it stands  → last, after the rest of its wave
 //   router plan n or write n, whose last
 //     action of that role failed               → stop failed, until --retry
@@ -132,6 +133,8 @@ import {
   outputFile,
   recordFile,
   requestOf,
+  stillAsAsked,
+  supersede,
   type ActionRecord,
 } from './store.js';
 import type { AckAction, Action, GateAction, RunAction, StopAction, UserCan } from './types.js';
@@ -221,6 +224,11 @@ export interface Resolved {
    * and issuing the work (issueResolved) closes it.
    */
   refused?: PendingAgent;
+  /**
+   * Open work the paper no longer calls for (Role.asAskedOnly), which was
+   * passed over: closeOutdated closes it when the step is handed out or taken.
+   */
+  outdated?: RoleRecord[];
 }
 
 /** A step as the engine names one: a verb and its arguments, never a command line. */
@@ -406,8 +414,12 @@ const give = (paperRoot: string, work: PendingAgent): Resolved => afterTable(pap
  * So it comes last: after the other open actions, and after the sections of
  * its wave that are not issued yet. Then it is given as it is, for `submit` or
  * the step itself to say what is wrong. Null when no action is open.
+ *
+ * A role's work that stands only as it was asked (Role.asAskedOnly) is passed
+ * over once the paper changed under it, and put in `outdated`: a repair is not
+ * wanted because it was once, so what comes next is the router's to say.
  */
-async function openAction(paperRoot: string): Promise<Resolved | null> {
+async function openAction(paperRoot: string, outdated: RoleRecord[]): Promise<Resolved | null> {
   const records = openActionRecords(paperRoot);
   if (records.length === 0) return null;
   // The outline is read once for all of them, and the records are looked at until a current one has its answer.
@@ -417,6 +429,11 @@ async function openAction(paperRoot: string): Promise<Resolved | null> {
   for (const record of records) {
     const one = current(paperRoot, record, outline);
     if (one === null) continue;
+    const role = roleOf(one.role);
+    if (role.asAskedOnly === true && !(await stillAsAsked(paperRoot, one, role))) {
+      outdated.push(one);
+      continue;
+    }
     const held = heldAnswer(paperRoot, one);
     if (held === 'written') return handIn(paperRoot, one);
     if (held === 'stuck') stuck.push(one);
@@ -990,10 +1007,19 @@ export async function resolveAction(paperRoot: string, opts: ResolveActionOption
   if (opts.request) return checkedWork(paperRoot, await targeted(paperRoot, opts.request, opts));
   const waiting = waitingDecision(paperRoot, yoloEstablished(opts.yolo === true));
   if (waiting !== null) return waiting;
-  const open = await openAction(paperRoot);
-  if (open !== null) return checkedWork(paperRoot, open);
-  const decision = await routerDecision(paperRoot, opts);
-  return checkedWork(paperRoot, (PAST_OUTLINE.has(decision.verb) ? unapprovedTable(paperRoot) : null) ?? actionFor(paperRoot, decision));
+  const outdated: RoleRecord[] = [];
+  let next = await openAction(paperRoot, outdated);
+  if (next === null) {
+    const decision = await routerDecision(paperRoot, opts);
+    next = (PAST_OUTLINE.has(decision.verb) ? unapprovedTable(paperRoot) : null) ?? actionFor(paperRoot, decision);
+  }
+  const checked = await checkedWork(paperRoot, next);
+  return outdated.length === 0 ? checked : { ...checked, outdated };
+}
+
+/** Close the open work `resolved` passed over, so that nothing lists it as open and no answer to it is waited for. */
+export async function closeOutdated(paperRoot: string, resolved: Pick<Resolved, 'outdated'>): Promise<void> {
+  for (const record of resolved.outdated ?? []) await supersede(paperRoot, record, roleOf(record.role));
 }
 
 /**
@@ -1146,7 +1172,8 @@ function refusedWork(role: Role, request: RoleRequest, code: string): StopAction
  * issue changed is put back. Without that the section would stay `writing`,
  * listed as open work, behind a stop that no step can clear.
  */
-export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 'action' | 'refused'>, yolo = false): Promise<Action> {
+export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 'action' | 'refused' | 'outdated'>, yolo = false): Promise<Action> {
+  await closeOutdated(paperRoot, resolved);
   const { action, refused } = resolved;
   // Questions are handed out only where their answers could be taken, as a brief is written only where it can be.
   if (action.type === 'converse') await assertAnswersCanBeTaken(paperRoot, action.answers_file);

@@ -145,6 +145,13 @@ export interface Role<T = unknown, C = unknown> {
    * `answering` is set when an answer to the action is being handed in, and not when it is issued.
    */
   prepare(paperRoot: string, request: RoleRequest, answering?: boolean): Promise<PrepareResult<C>>;
+  /**
+   * Set for a role whose open action is the next step only while the paper is
+   * as it was asked about. A plan or a draft is still wanted when a source of
+   * it changes, and is asked for again; a repair of a citation is not, once
+   * the user has mended the draft, kept the source or verified the section.
+   */
+  asAskedOnly?: true;
   /** The words of the refusal `prepare` gave with this `code`; null for a code the role does not name. */
   refusal(request: RoleRequest, code: string): Refusal | null;
   /**
@@ -799,6 +806,7 @@ const reviseSwap: Role<ReviseSwapProposal, Repair> = {
   maxAttempts: reviseAttempts(true),
   attempts: reviseAttempts,
   schema: ReviseSwapSchema,
+  asAskedOnly: true,
 
   async prepare(paperRoot, request) {
     const { n, slug } = sectionOf(request);
@@ -809,7 +817,7 @@ const reviseSwap: Role<ReviseSwapProposal, Repair> = {
       ok: true,
       prepared: {
         prompt: reviseSwapRequest(repair.vars),
-        // The draft and the report the flagged citation was read from, and the sources a replacement may come from.
+        // The draft and the report the flagged citation was read from, what the user keeps knowingly, and the sources a replacement may come from.
         binding: { ...repair.binding, assigned_sources: sha256(JSON.stringify(repair.rules.assignedSources)) },
         inputs: [
           sectionVerification(n, slug, paperRoot),

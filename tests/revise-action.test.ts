@@ -23,7 +23,10 @@ import { hookPayload } from './lib/hook-payload.js';
 import { asAgent, asGate, asStop, nextAction } from './lib/next-action.js';
 import { PLUGIN_ROOT_VARIABLE, SKILL_COMMAND } from './lib/skill.js';
 import { sessionWithHooks } from './lib/hooks-session.js';
-import { sectionFolder } from './lib/paper-stages.js';
+import { chooseInDialog } from './lib/dialog.js';
+import { runCli } from './lib/export-fixture.js';
+import { sectionFolder, writeApprovedOutline } from './lib/paper-stages.js';
+import { retractedSection } from './lib/retracted-section.js';
 import { flaggedPaper as flagged, PLANTED, swapAnswer } from './lib/repair-script.js';
 import { answer, howToAnswer, printed } from './lib/worker-answer.js';
 
@@ -40,6 +43,21 @@ function bashDecision(project: string, words: readonly string[]): string {
   const payload = { ...recorded, tool_input: { ...recorded.tool_input, command } };
   return toolDecision(runToolHook({ built: 'dist/guard.mjs' }, JSON.stringify(payload), { pluginRoot: PLUGIN_ROOT })).decision;
 }
+
+/** A paper past its outline whose one section cites a retracted work, as the real verify recorded it. */
+function retractedPaper(): string {
+  const { root } = retractedSection();
+  const paper = join(root, '.paper');
+  writeFileSync(join(paper, 'RESEARCH.md'), '# Research\n');
+  writeApprovedOutline(paper, readFileSync(join(paper, 'OUTLINE.md'), 'utf8'));
+  return root;
+}
+
+/** A worker's proposal to take the citation out. */
+const REMOVED = { ...swapAnswer(null), flagged_citekey: 'wakefield1998', patch: { before_excerpt: '[@wakefield1998]', after_excerpt: '' } };
+
+/** How many repairs the paper's log says were approved. */
+const readApprovedRepairs = (root: string): number => approvalTuples(root).filter(([gate]) => gate === 'revise').length;
 
 type Run = ((...args: string[]) => CliStreams) & { next: (...flags: string[]) => Action };
 
@@ -142,6 +160,61 @@ test('a RETRACTED citation gives the swap first; after a swap that could not rep
   assert.notEqual(no.status, 1, no.stdout + no.stderr);
   assert.equal(draftOf(rejectedRoot), 'Section 1 rests on prior work [@a2020].\n');
   assert.ok(ackFor(userCan(other.next())));
+});
+
+for (const waiting of [false, true]) {
+  test(`a retracted source the user keeps is not offered for repair any more: the repair ${waiting ? 'waits for approval' : 'is with a worker'}`, () => {
+    const root = retractedPaper();
+    const session = sessionWithHooks();
+    const run = claude(root, session.env);
+    const work = asAgent(run.next());
+    assert.equal(work.role, 'revise-swap');
+    if (waiting) {
+      handIn(root, run, work, REMOVED);
+      assert.equal(asGate(run.next()).id, 'revise-1');
+    }
+    const before = draftOf(root);
+    const asked = run.next('--ack', '1', 'wakefield1998');
+    assert.ok(asked.type === 'ack', JSON.stringify(asked));
+    chooseInDialog(asked.ask, 'keep because the section discusses the retraction', { project: root, session });
+    const kept = run('gate', 'answer', asked.ref);
+    assert.equal(kept.status, 0, kept.stdout + kept.stderr);
+
+    // The section is checked again with the user's reason on record; the repair would have taken the citation out.
+    const next = run.next();
+    assert.deepEqual(next.type === 'run' && [next.verb, ...next.args], ['verify', '1'], JSON.stringify(next));
+    if (!waiting) {
+      // The worker's answer, had it come after that, is not taken.
+      const late = run('submit', work.id);
+      assert.equal(late.status, 2, late.stdout + late.stderr);
+      assert.match(late.stderr, /changed after it was issued/);
+    }
+    assert.equal(readApprovedRepairs(root), 0);
+    assert.equal(draftOf(root), before);
+  });
+}
+
+test('an open repair is not asked for again once the section no longer calls for it: a draft the user mended, a section verified since', () => {
+  const mended = (root: string): void => writeFileSync(join(sectionFolder(root, 1), 'DRAFT.md'), '# Introduction\n\nNothing here rests on that work now.\n');
+  const verified = (root: string): void => {
+    for (const args of [['ack', '1', 'wakefield1998', '--reason', 'It is about the retraction.'], ['verify', '1']]) {
+      const r = runCli(args, root, { PENSMITH_OFFLINE: '0' });
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+    }
+  };
+  for (const [change, step] of [[mended, 'verify 1'], [verified, 'compile']] as const) {
+    for (const answeredFirst of [false, true]) {
+      const root = retractedPaper();
+      const run = claude(root, sessionWithHooks().env);
+      const work = asAgent(run.next());
+      if (answeredFirst) answer(work, REMOVED);
+      change(root);
+      const next = run.next();
+      assert.equal(next.type === 'run' && [next.verb, ...next.args].join(' '), step, JSON.stringify(next));
+      assert.equal(readActionRecord(root, work.id)?.status, 'superseded', 'the work is closed, so nothing lists it as open');
+      assert.doesNotMatch(run('status').stdout, /open work/);
+    }
+  }
 });
 
 test('an answer for a draft or a report that changed after it was asked for is superseded and opens no question', () => {

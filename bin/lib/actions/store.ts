@@ -106,6 +106,16 @@ export function bindingOf(prepared: Pick<Prepared<unknown>, 'binding' | 'prompt'
   return { ...prepared.binding, first_prompt: promptHash };
 }
 
+/**
+ * Whether the paper is as the open `record` was asked about it: its role would
+ * still ask, and every file it named is as it was. A prompt that reads
+ * otherwise for another reason (a source's title) does not count.
+ */
+export async function stillAsAsked(paperRoot: string, record: ActionRecord, role: Role): Promise<boolean> {
+  const now = await role.prepare(paperRoot, requestOf(record));
+  return now.ok && deepEqual(bindingOf(now.prepared, record.binding['first_prompt']), record.binding);
+}
+
 /** The request the action was issued for, as its role is asked again. */
 export function requestOf(record: ActionRecord): RoleRequest {
   return { section: record.section, force: record.force, noCounter: record.no_counter === true };
@@ -195,6 +205,14 @@ export async function endAction(
   if (status !== 'accepted') await role.undo(paperRoot, requestOf(record), record.restore);
   await closeAction(paperRoot, record, status, fields);
   await recordResult(paperRoot, { event: status, ...traced(record), ...trace });
+}
+
+/** End the open action `id` as superseded, unless another process has ended it by now. */
+export async function supersede(paperRoot: string, record: Pick<ActionRecord, 'id' | 'section'>, role: Role): Promise<void> {
+  await withActionLock(paperRoot, record, async () => {
+    const now = readActionRecord(paperRoot, record.id);
+    if (now?.status === 'open') await endAction(paperRoot, now, role, 'superseded');
+  });
 }
 
 // ---- where the worker may write ----
