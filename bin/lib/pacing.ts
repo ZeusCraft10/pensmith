@@ -39,6 +39,8 @@ interface Registry {
   search: Limit;
   /** The limits when the request carries the user's contact address. */
   polite?: { lookup: Limit; search: Limit };
+  /** Its 429 says `daily_budget` when a free daily allowance is used up. */
+  dailyBudget?: true;
   /** The pauses searches sent without a key get in one command, where that is less than every registry gets. */
   searchBudgetMs?: number;
 }
@@ -52,11 +54,13 @@ const each = (perSecond: number, concurrency?: number): Limit => ({
 const one = (name: string, limit: Limit): Registry => ({ name, lookup: limit, search: limit });
 
 const FIVE_MINUTES_MS = 5 * 60_000;
+const DAY_MS = 24 * 3_600_000;
 
 /** The published limits, each with the page it is from and the day it was read. */
 const REGISTRIES: Readonly<Record<string, Registry>> = {
   // https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/ (2026-12-29):
   // anonymous, a DOI lookup 5/s and a query 1/s, one at a time; with a contact address 10/s and 3/s, three at a time.
+  // The rates are for each kind, the number open at once for both together.
   'api.crossref.org': {
     name: 'Crossref',
     lookup: each(5, 1),
@@ -64,7 +68,7 @@ const REGISTRIES: Readonly<Record<string, Registry>> = {
     polite: { lookup: each(10, 3), search: each(3, 3) },
   },
   // https://help.openalex.org/api/authentication/ (updated 2026-12-25, read 2026-12-29): 10/s without a key.
-  'api.openalex.org': one('OpenAlex', each(10)),
+  'api.openalex.org': { ...one('OpenAlex', each(10)), dailyBudget: true },
   // https://support.datacite.org/docs/rate-limit (2026-12-29): anonymous, 500 requests in 5 minutes from one address;
   // content negotiation for DataCite DOIs, 1000 in 5 minutes.
   'api.datacite.org': one('DataCite', { max: 500, perMs: FIVE_MINUTES_MS }),
@@ -123,18 +127,46 @@ export class RegistryPausedError extends Error {
 
 // ---- one queue of requests under one limit ----
 
+/** The requests open at one host, of every kind: a host counts them together, whatever rate each kind has. */
+class Open {
+  private active = 0;
+  private waiting: Array<() => void> = [];
+  /** What an answer's header has lowered the table to. */
+  private slots = Infinity;
+
+  lower(slots: number): void {
+    this.slots = Math.min(this.slots, slots);
+  }
+
+  full(concurrency = Infinity): boolean {
+    return this.active >= Math.min(concurrency, this.slots);
+  }
+
+  /** Until one of them is over. */
+  freed(): Promise<void> {
+    return new Promise((resolve) => this.waiting.push(resolve));
+  }
+
+  enter(): () => void {
+    this.active += 1;
+    return () => {
+      this.active -= 1;
+      for (const wake of this.waiting.splice(0)) wake();
+    };
+  }
+}
+
 class Lane {
   private readonly starts: number[] = [];
-  private active = 0;
   private readonly turn = new Semaphore(1);
-  private freed: (() => void) | null = null;
-  /** What answers' headers have lowered the table to. */
+  /** What an answer's headers have widened the table's spacing to. */
   private gapMs = 0;
-  private slots = Infinity;
+
+  constructor(private readonly host: Open) {}
 
   lower(gapMs: number, slots: number): void {
     this.gapMs = Math.max(this.gapMs, gapMs);
-    this.slots = Math.min(this.slots, slots);
+    this.host.lower(slots);
   }
 
   private waitMs(limit: Limit): number {
@@ -157,8 +189,8 @@ class Lane {
     return this.turn.withLock(async () => {
       for (;;) {
         if (!open()) return null;
-        if (this.active >= Math.min(limit.concurrency ?? Infinity, this.slots)) {
-          await new Promise<void>((resolve) => { this.freed = resolve; });
+        if (this.host.full(limit.concurrency)) {
+          await this.host.freed();
           continue;
         }
         const wait = this.waitMs(limit);
@@ -166,12 +198,7 @@ class Lane {
         await sleep(wait);
       }
       this.starts.push(Date.now());
-      this.active += 1;
-      return () => {
-        this.active -= 1;
-        this.freed?.();
-        this.freed = null;
-      };
+      return this.host.enter();
     });
   }
 }
@@ -190,6 +217,7 @@ interface Gate {
   why: string;
 }
 
+const hosts = new Map<string, Open>();
 const lanes = new Map<string, Lane>();
 const gates = new Map<string, Gate>();
 interface Budget { ms: number; readonly max: number; over: boolean }
@@ -208,13 +236,15 @@ let command = nothingWaited();
 
 /** Test-only: forget everything this process has learned and counted. */
 export function _resetPacingForTest(): void {
+  hosts.clear();
   lanes.clear();
   gates.clear();
   command = nothingWaited();
 }
 
-/** "about 3 hours", for a wait a Retry-After gave. */
+/** "about 3 hours", for a wait a Retry-After gave. It is data from outside, so past a day its figure is not repeated. */
 function about(ms: number): string {
+  if (ms > DAY_MS) return 'more than a day';
   const minutes = Math.round(ms / 60_000);
   const count = (n: number, unit: string): string => `about ${n} ${unit}${n === 1 ? '' : 's'}`;
   return minutes < 60 ? count(Math.max(1, minutes), 'minute') : count(Math.round(minutes / 60), 'hour');
@@ -277,8 +307,10 @@ export function pacingFor(url: string, polite: boolean, keyed = false): { acquir
   const limit = ((polite && registry.polite) || registry)[kind];
 
   const laneKey = registry.lookup === registry.search ? host : `${host} ${kind}`;
+  let open = hosts.get(host);
+  if (!open) hosts.set(host, (open = new Open()));
   let lane = lanes.get(laneKey);
-  if (!lane) lanes.set(laneKey, (lane = new Lane()));
+  if (!lane) lanes.set(laneKey, (lane = new Lane(open)));
   const gateKey = `${registry.name} ${kind}`;
   let gate = gates.get(gateKey);
   if (!gate) gates.set(gateKey, (gate = { pausedUntil: 0, step: 0, pauses: 0, blockedUntil: 0, why: '' }));
@@ -286,10 +318,10 @@ export function pacingFor(url: string, polite: boolean, keyed = false): { acquir
   const budgetKey = own === undefined ? registry.name : gateKey;
   let budget = command.budgets.get(budgetKey);
   if (!budget) command.budgets.set(budgetKey, (budget = { ms: 0, max: own ?? PAUSE_BUDGET_MS, over: false }));
-  return { acquire: () => turn(registry.name, lane!, limit, gate!, budget!) };
+  return { acquire: () => turn(registry, lane!, limit, gate!, budget!) };
 }
 
-async function turn(name: string, lane: Lane, limit: Limit, gate: Gate, budget: Budget): Promise<Slot> {
+async function turn(registry: Registry, lane: Lane, limit: Limit, gate: Gate, budget: Budget): Promise<Slot> {
   for (;;) {
     if (Date.now() < gate.blockedUntil) throw new RegistryPausedError(gate.why);
     const pause = gate.pausedUntil - Date.now();
@@ -311,25 +343,25 @@ async function turn(name: string, lane: Lane, limit: Limit, gate: Gate, budget: 
         );
         const asked = retryAfterMs(headers['retry-after']);
         // A 503 without a time is a fault like any 5xx, and holds no other request.
-        if (status !== 429 && !(status === 503 && asked !== null && asked > 0)) {
+        if (status !== 429 && !(status === 503 && asked !== null)) {
           if (sentAfter === gate.pauses) gate.step = 0;
           return null;
         }
-        return refused(name, gate, budget, sentAfter, status, asked, body);
+        return refused(registry, gate, budget, sentAfter, status, asked, body);
       },
     };
   }
 }
 
-/** A Retry-After header in milliseconds from now, or null when it is absent or in neither of its two forms. */
+/** A Retry-After header in milliseconds from now, or null when it is absent, in neither of its two forms, or over already. */
 function retryAfterMs(value: string | undefined): number | null {
   if (value === undefined || !/^\s*(?:\d+\s*$|[A-Z][a-z]{2},)/.test(value)) return null;
-  return parseRetryAfter(value, Date.now());
+  return parseRetryAfter(value, Date.now()) || null;
 }
 
 /** A refusal (429 or 503) of a request sent after `sentAfter` pauses, with the wait it asked for. */
 function refused(
-  name: string,
+  { name, dailyBudget }: Registry,
   gate: Gate,
   budget: Budget,
   sentAfter: number,
@@ -338,11 +370,10 @@ function refused(
   body: string,
 ): Refusal {
   const now = Date.now();
-  // OpenAlex's free daily allowance: a 429 whose reason says so.
-  const daily = /\bdaily_budget\b/.test(body.slice(0, 4096));
+  const daily = dailyBudget === true && status === 429 && /\bdaily_budget\b/.test(body.slice(0, 4096));
   if ((asked !== null && asked > MAX_RETRY_AFTER_MS) || (daily && asked === null)) {
     // Without a time, the allowance is good for the rest of this command.
-    const wait = asked ?? 24 * 3_600_000;
+    const wait = asked ?? DAY_MS;
     gate.blockedUntil = now + wait;
     gate.why = daily
       ? `${name}'s free allowance for today is used up on this network; it refills ${asked === null ? 'within a day' : `in ${about(asked)}`}`
