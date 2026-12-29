@@ -61,6 +61,7 @@ import {
   LINE_MARKER,
   mdLines,
   NOT_A_NOTE_REFERENCE,
+  bracketEscape,
   NOT_A_REFERENCE_LIST,
   OBJECT_MARK,
   QUOTE_MARKERS,
@@ -721,6 +722,8 @@ function clearedByEscape(row: RawCitation, printed: string, escapes: DraftEscape
   if (row.whole === true) return row.kind === 'reference' && escapes.stopped(printed);
   if (isIdentifierKind(row.kind)) return false;
   if (row.bare && !row.namesWork && escapes.commaed(printed)) return true;
+  // An entry with no bracket is escaped at its comma or full stop.
+  if (row.kind === 'reference' && bracketEscape(row.raw) === null) return escapes.noted(printed);
   return escapes.bracketed(printed);
 }
 

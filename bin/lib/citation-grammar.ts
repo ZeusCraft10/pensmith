@@ -3988,6 +3988,9 @@ const WORK_LEAD = /^(?:(?:see(?:[ \t]+also)?|cf\.|compare|also|and|but|especiall
 const WORK_MARKUP = /^(?:<[A-Za-z][^<>\n]{0,100}>[ \t]*|\[(?![@^])){0,3}/;
 // An escaped bracket in an entry says it is none.
 const ESCAPED_BRACKET = /\\[([]/;
+// And before a journal's tail, whose entry no shape reads from a start, an
+// escaped comma or full stop does too, as the reason says.
+const ESCAPED_STOP = /\\[.,]/;
 // How much of a note is read from each place a work may start, and how many
 // such places: a long note is read in time that grows with its length.
 const ENTRY_REACH = 600;
@@ -4051,7 +4054,7 @@ function noteEntries(note: string, authorUnit: RegExp): Range[] {
   if (tail && (/:[ \t]*\d/.test(tail[0]) || /["“‘*_]|(?<![\p{L}\p{N}])'\p{L}/u.test(note.slice(0, tail.index)))
     && !out.some(([a, b]) => tail.index < b && tail.index + tail[0].length > a)) {
     const to = tail.index + tail[0].length;
-    if (!ESCAPED_BRACKET.test(note.slice(0, to))) out.push([0, to]);
+    if (!ESCAPED_BRACKET.test(note.slice(0, to)) && !ESCAPED_STOP.test(note.slice(0, tail.index))) out.push([0, to]);
   }
   return out;
 }

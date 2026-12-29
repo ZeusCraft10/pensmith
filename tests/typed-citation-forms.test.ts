@@ -377,3 +377,33 @@ bothReadings('verify names the same escapes for a reference in a note, and passe
   const after = verifyRows(notes.map(([, fixed]) => fixed.replace('[^1]', '[^7]').replace('[^1]:', '[^7]:')), 'chicago-notes-bib', env);
   assert.deepEqual(rawKeys(after), [], after.out);
 });
+
+/** Rows whose reason names a comma or a full stop, in each place they stand. */
+const STOPPED: ReadonlyArray<readonly [string, string]> = [
+  // An entry with no bracket to escape: in a note, a paragraph and a list.
+  ...['', 'Such islands are rare.^[', '## Notes\n\n- ', '## Notes\n\n1. '].flatMap((lead): Array<readonly [string, string]> => {
+    const row = (body: string): string => `${lead}${body}${lead.endsWith('[') ? ']' : ''}`;
+    return [
+      [row('Smith, John. 1920. A remark.'), row('Smith, John\\. 1920. A remark.')],
+      [row('Smith, John. 1920. A remark.'), row('Smith\\, John. 1920. A remark.')],
+    ];
+  }),
+  // A journal's tail, the comma after the first words and after the title.
+  [NOTE('The figures are in "Islands," *Letters* 3, no. 2 (2021): 1-10.'), NOTE('The figures are in "Islands,"\\, *Letters* 3, no. 2 (2021): 1-10.')],
+  [NOTE('The figures, as printed in "Islands," *Letters* 3, no. 2 (2021): 1-10.'), NOTE('The figures\\, as printed in "Islands," *Letters* 3, no. 2 (2021): 1-10.')],
+];
+
+test('the drafter’s check passes each row once a comma or a full stop is escaped as its reason says', () => {
+  for (const [typed, fixed] of STOPPED) {
+    assert.match(typedProblems(typed, 'chicago-notes-bib').join('\n'), /backslash before/, typed);
+    assert.deepEqual(typedProblems(fixed, 'chicago-notes-bib'), [], fixed);
+  }
+});
+
+bothReadings('verify passes each row once a comma or a full stop is escaped as its reason says', (env) => {
+  for (const [typed, fixed] of STOPPED) {
+    assert.equal(verifyRows([typed], 'chicago-notes-bib', env).status, 2, typed);
+    const after = verifyRows([fixed], 'chicago-notes-bib', env);
+    assert.deepEqual(rawKeys(after), [], `${fixed}: ${after.out}`);
+  }
+});
