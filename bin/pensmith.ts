@@ -411,7 +411,7 @@ export const command = defineCommand({
     // (scripts/prebuild.mjs writes bin/lib/version.generated.ts). NEVER
     // inline a literal here — it will drift from npm's view of the package.
     version: VERSION,
-    description: 'Pensmith — Tier 2 portable CLI. Section-as-phase academic writing. With no command, takes the steps of the paper in this folder until it needs you.',
+    description: 'Pensmith — Tier 2 portable CLI. Section-as-phase academic writing. With no command, takes the steps of the nearest paper at or above the current folder until it needs you.',
   },
   args: ROOT_ARGS,
   // NO run() — bare routing happens in the pre-dispatch wrapper below (H2).

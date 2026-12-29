@@ -115,14 +115,15 @@ test('STYL-04: the style-match dual-use disclosure is present + honest', () => {
   assert.match(settings, /##\s*Style Match/i, 'the settings page has its Style Match disclosure section');
   assert.match(settings, /match your.*voice|established voice/i,
     'STYL-04: disclosure must frame the feature as matching the user\'s own/established voice');
-  // The page that holds the disclosure, and the README with it, never promise more.
-  const both = settings + read('README.md');
-  assert.ok(!/impersonate/i.test(both),
-    'STYL-04: the settings page and the README must NOT frame style-match as impersonation');
-  assert.ok(!/evade detection/i.test(both),
-    'STYL-04: the settings page and the README must NOT claim detection evasion');
-  assert.ok(!/undetectable/i.test(both),
-    'STYL-04: the settings page and the README must NOT claim undetectability');
+  // No page a user reads promises more: the humanizer and the AI-likelihood score are described on
+  // several of them, not only beside the disclosure.
+  const guide = fs.readdirSync(path.resolve('docs/guide')).filter((f) => f.endsWith('.md')).map((f) => `docs/guide/${f}`);
+  for (const page of ['README.md', 'plugin/README.md', 'PRIVACY.md', ...guide]) {
+    const text = read(page);
+    assert.ok(!/impersonate/i.test(text), `STYL-04: ${page} must NOT frame style-match as impersonation`);
+    assert.ok(!/evade detection/i.test(text), `STYL-04: ${page} must NOT claim detection evasion`);
+    assert.ok(!/undetectable/i.test(text), `STYL-04: ${page} must NOT claim undetectability`);
+  }
 });
 
 test('directory contract from D-21', () => {
