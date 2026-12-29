@@ -4245,23 +4245,42 @@ const NUMBERED_NAME = /(?<![\p{L}\p{N}])\p{L}{2,20}(?:[-‐‑]\p{L}{1,20}){0,3}
 
 const PUNCTUATION_BEFORE_NUMBER = '.,;:!?"”’\'»…—–';
 
+// A dash, or the hyphens Pandoc prints as one, right before a number.
+const DASH_BEFORE = /(?:[–—]|-{2,3})$/u;
+
 /**
  * Whether the superscript number at `start` in `text` stands where a citation's
  * does: after a word or closing punctuation. After a digit, a unit, a variable
  * of one letter, a Greek letter, an operator or a formula in brackets it is a
- * power, an index, an isotope or a charge.
+ * power, an index, an isotope or a charge, also with a dash typed for its minus
+ * sign (`10–³`, `m–²`).
  */
 function raisedAsMarker(text: string, start: number, raw: string): boolean {
-  // Right after punctuation it is a marker, with nothing before it to read.
-  if (PUNCTUATION_BEFORE_NUMBER.includes(text[start - 1] ?? ' ')) return true;
+  // Right after punctuation it is a marker, with nothing before it to read; a
+  // dash may stand for a minus sign, so what is before one is read.
+  const previous = text[start - 1] ?? ' ';
+  if (previous !== '–' && previous !== '—' && PUNCTUATION_BEFORE_NUMBER.includes(previous)) return true;
   let before = text.slice(Math.max(0, start - 200), start);
   // Each pattern below reads the whole slice, so it runs only where it can match.
   if (/[<>*_~]/.test(before)) before = before.replace(MARKS_BEFORE_NUMBER, '');
   if (/\s$/.test(before)) before = before.replace(/(?:[ \t]|\r?\n(?![ \t]*\r?\n))+$/, '');
   const last = before.at(-1);
   if (last === undefined) return false;
-  // A dash typed as `--` or `---` prints as one.
-  if (PUNCTUATION_BEFORE_NUMBER.includes(last) || before.endsWith('--') || (/\d/.test(last) && NUMBERED_NAME.test(before))) return true;
+  const dash = DASH_BEFORE.exec(before);
+  if (dash !== null) {
+    // With no space before the dash, a number or the word a power follows
+    // makes it a minus sign.
+    const rest = before.slice(0, dash.index);
+    if (/\d$/.test(rest)) return false;
+    return !/[\p{L}\p{M})\]]$/u.test(rest) || citesAfter(rest, raw);
+  }
+  if (PUNCTUATION_BEFORE_NUMBER.includes(last) || (/\d/.test(last) && NUMBERED_NAME.test(before))) return true;
+  return citesAfter(before, raw);
+}
+
+/** Whether a number raised after `before`, which ends in no punctuation, cites: after a word or a bracket that no power follows. */
+function citesAfter(before: string, raw: string): boolean {
+  const last = before.at(-1);
   if (last === ')' || last === ']') {
     const open = opensAt(before);
     if (open === -1) return true;
