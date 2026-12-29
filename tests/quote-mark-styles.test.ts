@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { findQuotes } from '../bin/lib/citation-grammar.js';
+import { findQuotes, findRawCitations } from '../bin/lib/citation-grammar.js';
 import { FAITHFUL_SENTENCE as FAITHFUL, INVENTED_SENTENCE as INVENTED, VISIBLE_ISLANDS_BIB, verifySection } from './lib/verify-cli.js';
 import { compiledPaper, inBothReadings, needsTool, nothingExported, refusedDone } from './lib/export-fixture.js';
 import { cpuMs } from './lib/cpu-ms.js';
@@ -79,6 +79,23 @@ bothReadings('verify checks a quotation in these marks against its source: an in
   assert.equal(v.status, 2, v.out);
   assert.deepEqual(v.record.quotes.map((q) => q.verdict), MARKS.flatMap(() => ['NOT_FOUND', 'OK']), v.out);
   assert.deepEqual(v.record.citations.map((c) => `${c.citekey}:${c.verdict}`), [`${KEY}:OK`], v.out);
+});
+
+bothReadings('a name and a page right after any closing mark is a citation typed as text', (env) => {
+  const closed: ReadonlyArray<readonly [string, string]> = [
+    ...MARKS, ['“', '&#8221;'], ['‹', '›'], ['›', '‹'], ['»', '«'], ['„', '“'], ['‚', '‘'], ['「', '」'], ['『', '』'], ['«', '&#187;'],
+  ];
+  const paragraphs = closed.map(([open, close], k) => `Claim ${k}: ${open}${FAITHFUL}${close} (Smith ${40 + k}).`);
+  const v = verifySection(`# Introduction\n\nIslands exist [@${KEY}].\n\n${paragraphs.join('\n\n')}\n`, BIB, env);
+  const found = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  assert.deepEqual(closed.filter((_, k) => !found.some((f) => f.includes(`Smith ${40 + k}`))), [], v.out);
+  assert.equal(v.status, 2, v.out);
+});
+
+test('a name and a number after a guillemet that closes nothing is ordinary text', () => {
+  for (const text of ['Press » (Room 12) to go on.', 'The path is Home › (Level 3) here.', 'Il a écrit « (Louis 14) sans plus.']) {
+    assert.deepEqual(findRawCitations(text).map((r) => r.raw), [], text);
+  }
 });
 
 test('done refuses to export invented words in these marks', async () => {

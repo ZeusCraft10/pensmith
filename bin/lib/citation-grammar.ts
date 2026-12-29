@@ -4772,20 +4772,38 @@ const EMPHASIS = /(?<![\p{L}\p{N}])([*_]{1,3})(?=[^\s*_])([^*_]{1,200})(?<=\S)\1
 // What may stand between a closing quotation mark and the bracket that cites
 // it: a stop, emphasis, a footnote's mark or `[sic]`, and one line break.
 const AFTER_QUOTE = String.raw`[*_]{0,3}[.,;:]?[*_]{0,3}(?:[ \t]*(?:\[\^[^\]\n]{1,40}\]|\[sic\])[.,;:]?)?[ \t]*(?:\r?\n[ \t]*)?[*_]{0,3}$`;
-// A closing quotation mark right before a bracket. An apostrophe after an `s`
-// is a possessive (`the students' (Grade 5) work`) unless a single mark opened
-// a quotation that nothing has closed since.
-const QUOTE_BEFORE = new RegExp(String.raw`(?:["”“»]|(?<![sS])['’]|&(?:rdquo|quot|raquo);)${AFTER_QUOTE}`, 'u');
+// A closing quotation mark right before a bracket: any mark the readers close
+// a quotation with (QUOTE_MARKS), typed as itself or, once decoded, as a
+// character reference. An apostrophe after an `s` is a possessive (`the
+// students' (Grade 5) work`) unless a single mark opened a quotation that
+// nothing has closed since. A `‘`, a `«` or a single guillemet closes only
+// where the mark it answers opened before it in the paragraph, since each
+// more often opens a quotation, or points the way in a menu path.
+const QUOTE_BEFORE = new RegExp(String.raw`(?:["”“»」』〞〟＂]|(?<![sS])['’])${AFTER_QUOTE}`, 'u');
 const QUOTE_AFTER_S = new RegExp(String.raw`(?<=[sS])['’]${AFTER_QUOTE}`, 'u');
-const OPEN_SINGLE_QUOTE = /(?<![\p{L}\p{N}])[‘'](?=\p{L})(?:[^‘'’\n]|(?<=\p{L})['’](?=\p{L})|\n(?![ \t]*\r?\n))*$/u;
+const PAIRED_BEFORE = new RegExp(String.raw`[‘«‹›]${AFTER_QUOTE}`, 'u');
+const ANSWERS: Readonly<Record<string, RegExp>> = { '‘': /‚(?=\S)/u, '«': /»(?=\S)/u, '‹': /›(?=\S)/u, '›': /‹/u };
+const OPEN_SINGLE_QUOTE = /(?<![\p{L}\p{N}])(?:[‘'‚]|’(?!(?:em|tis|twas|til|cause|n|round)(?!\p{L})))(?=\p{L})(?:[^‘'’\n]|(?<=\p{L})['’](?=\p{L})|\n(?![ \t]*\r?\n))*$/u;
+// The furthest back the mark that opened a quotation is looked for.
+const OPENER_REACH = 600;
+
+/** `text` with each character reference that names a character as that character. */
+const decoded = (text: string): string => text.replace(CHARACTER_REFERENCE, (m) => decodeEntities(m));
 
 /** Whether a quotation closes right before `at`. */
 function quoteCloses(text: string, at: number): boolean {
   const from = Math.max(0, at - 64);
-  const near = text.slice(from, at);
+  const near = decoded(text.slice(from, at));
   if (QUOTE_BEFORE.test(near)) return true;
-  const m = QUOTE_AFTER_S.exec(near);
-  return m !== null && OPEN_SINGLE_QUOTE.test(text.slice(Math.max(0, from + m.index - 600), from + m.index));
+  // What stands before the mark at `i` in `near`, back to the last blank line.
+  const before = (i: number): string => {
+    const typed = decoded(text.slice(Math.max(0, from - OPENER_REACH), from)) + near.slice(0, i);
+    return typed.split(/\n[ \t]*\r?\n/).at(-1)!;
+  };
+  const paired = PAIRED_BEFORE.exec(near);
+  if (paired !== null) return ANSWERS[paired[0][0]!]!.test(before(paired.index));
+  const single = QUOTE_AFTER_S.exec(near);
+  return single !== null && OPEN_SINGLE_QUOTE.test(before(single.index));
 }
 
 /** The brackets of `text` in which some part is a citation, each given to `add` as `r` reads it; `rowed` says where a row already stands. */
