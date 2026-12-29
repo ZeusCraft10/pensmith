@@ -229,6 +229,9 @@ export type PrintedAgentAction = z.infer<typeof PrintedAgentActionSchema>;
 export type PrintedAction = z.infer<typeof PrintedActionSchema>;
 export type Envelope = z.infer<typeof EnvelopeSchema>;
 
+/** The words after `pensmith` that take in the answer to the question `ref`. Never the option. */
+export const gateWords = (ref: string): string => `gate answer ${ref}`;
+
 /** The words after `pensmith` that end the step of `action`, from the fields that are there. */
 function wordsThatEnd(action: Exclude<Action, StopAction>): string {
   switch (action.type) {
@@ -240,7 +243,7 @@ function wordsThatEnd(action: Exclude<Action, StopAction>): string {
     case 'gate':
     case 'ack':
       // Never the option: the dialog's hook records it, and where none does, the skill's reference says how it is added.
-      return `gate answer ${action.ref}`;
+      return gateWords(action.ref);
   }
 }
 

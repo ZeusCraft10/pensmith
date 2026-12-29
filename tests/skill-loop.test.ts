@@ -26,7 +26,7 @@ import { draftAnswer, requestOf } from './lib/draft-script.js';
 import { asAgent, nextAction } from './lib/next-action.js';
 import { TABLE_MD } from './lib/paper-stages.js';
 import { newPaper, researchedPaper, sectionDir, statusOf } from './lib/planned-paper.js';
-import { actionTable, gateAnswerText, LABEL_HEADING, readSkill, section, shellSplit, skillCommands, throughTheShell } from './lib/skill.js';
+import { actionTable, gateAnswerText, LABEL_HEADING, readGates, readSkill, section, shellSplit, skillCommands, throughTheShell } from './lib/skill.js';
 import { followUp, NO_ANSWER, playTier1, stepName } from './lib/tier1-sim.js';
 import { flaggedPaper, swapAnswer } from './lib/repair-script.js';
 import { printed } from './lib/worker-answer.js';
@@ -34,8 +34,6 @@ import { printed } from './lib/worker-answer.js';
 const noModel = (): never => {
   throw new Error('no model step is expected here');
 };
-
-const gatesText = (): string => readFileSync(new URL('../plugin/skills/pensmith/reference/gates.md', import.meta.url), 'utf8');
 
 test('SKILL.md has a row for each type of action, runs the words of its `then` as they are, and spells no command with a label', () => {
   const { body } = readSkill();
@@ -47,7 +45,7 @@ test('SKILL.md has a row for each type of action, runs the words of its `then` a
   // No command in the skill carries the option the user chose: where one is needed, reference/gates.md says how.
   assert.deepEqual(skillCommands().filter((c) => /^gate answer \S+ \S/.test(c)), []);
   assert.doesNotMatch(body, /<label>|Keep recommended/);
-  assert.match(section(gatesText(), LABEL_HEADING).replace(/\s+/g, ' '), /^## [^`]*Only where `capture` is `model_attested`/, 'and the label is for that capture only');
+  assert.match(section(readGates(), LABEL_HEADING).replace(/\s+/g, ' '), /^## [^`]*Only where `capture` is `model_attested`/, 'and the label is for that capture only');
 });
 
 test('SKILL.md tells Claude to write out the material of a question before the dialog opens: the user does not see what a tool returns', () => {

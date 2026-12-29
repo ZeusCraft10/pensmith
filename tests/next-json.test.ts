@@ -136,7 +136,7 @@ function issue(root: string, extra: readonly string[] = [], env: Env = {}): Enve
   const envelope = EnvelopeSchema.parse(printed);
   assert.deepEqual(envelope, printed, 'the schema describes every field printed');
   assert.deepEqual([envelope.protocol, envelope.parallel], [1, []]);
-  assert.equal((envelope.action as { then?: string }).then ?? null, wordsFor(envelope.action), 'then says what the action\'s other fields say');
+  assert.equal('then' in envelope.action ? envelope.action.then : null, wordsFor(envelope.action), 'then says what the action\'s other fields say');
   assert.equal(realpathSync(envelope.paper), realpathSync(root), 'the paper is this folder');
   for (const s of stringsIn(envelope)) assert.doesNotMatch(s, /pensmith |node /, `no string holds a command: ${JSON.stringify(s)}`);
   const afterFirst = paperFiles(root);
@@ -259,7 +259,7 @@ test('every action but a stop carries `then`, the words after pensmith that end 
   for await (const { name, envelope } of issuedEverywhere()) {
     beside += envelope.parallel.length;
     for (const action of [envelope.action, ...envelope.parallel]) {
-      const then = (action as { then?: string }).then ?? null;
+      const then = 'then' in action ? action.then : null;
       assert.equal(then, wordsFor(action), `${name}: ${JSON.stringify(action)}`);
       if (then === null) continue;
       types.add(action.type);

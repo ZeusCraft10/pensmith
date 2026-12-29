@@ -213,6 +213,9 @@ export function actionTable(body: string = readSkill().body): Record<string, str
 
 const GATES_PATH = fileURLToPath(new URL('../../plugin/skills/pensmith/reference/gates.md', import.meta.url));
 
+/** The text of reference/gates.md. */
+export const readGates = (): string => readFileSync(GATES_PATH, 'utf8');
+
 /** The heading of reference/gates.md under which the label of an option is spelled. */
 export const LABEL_HEADING = 'Where no hook recorded the answer';
 
@@ -226,7 +229,7 @@ export const LABEL_HEADING = 'Where no hook recorded the answer';
  * command from it.
  */
 export function gateAnswerText(ref: string, label: string): string {
-  const spans = codeSpans(section(readFileSync(GATES_PATH, 'utf8'), LABEL_HEADING), 'gates.md');
+  const spans = codeSpans(section(readGates(), LABEL_HEADING), 'gates.md');
   const example = spans.find((s) => /^<then> '[^']+'$/.test(s));
   assert.ok(example, 'gates.md shows the option after the words of `then` as one argument in single quotes, as `<then> \'Keep recommended\'`');
   assert.ok(spans.includes("'\\''"), "gates.md spells an apostrophe inside the quotes as `'\\''`");
