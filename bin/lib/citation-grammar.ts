@@ -4356,8 +4356,9 @@ const OPENS_A_SENTENCE_ITEM = /^[ \t\r\n]+(?:["“”‘'„‚«‹»›*_]\p{Z
 /**
  * Where each number of an enumeration in `paragraph` stands (`we tested (1)
  * speed and (2) range`): `(1)`, `(2)` and so on, each with its item after it,
- * and each after the first joined to the one before, straight after its short
- * item, or after a sentence's end where `(1)` opens a sentence too.
+ * and each after the first joined to the one before. Where `(1)` opens a
+ * paragraph, a line or a sentence or follows a colon, a number may also stand
+ * straight after the short item before it, or after a sentence's end.
  */
 function enumerators(paragraph: string): ReadonlySet<number> {
   const out = new Set<number>();
@@ -4389,7 +4390,7 @@ function enumerators(paragraph: string): ReadonlySet<number> {
       (ITEM_JOINED.test(before) && !SENTENCE_BETWEEN.test(paragraph.slice(end, m.index)))
       // A sentence that is an item, or a short item before this one. Each
       // needs its own item after it: a number with none is a citation.
-      || (item && ((opens && endsSentenceBefore(before, AFTER_SENTENCE)) || (m.index - end <= ITEM_REACH && SHORT_ITEM.test(paragraph.slice(end, m.index))))));
+      || (item && opens && (endsSentenceBefore(before, AFTER_SENTENCE) || (m.index - end <= ITEM_REACH && SHORT_ITEM.test(paragraph.slice(end, m.index))))));
     if (!joined) close();
     if (item && (joined || n === 1 || marker)) {
       if (!joined) opens = marker || endsSentenceBefore(paragraph.slice(Math.max(0, m.index - ITEM_REACH), m.index), OPENS_A_RUN);
@@ -5742,6 +5743,9 @@ const STAND_INS = /[\u0001\uFFFC\uFFFE\uFFFF]/g;
  */
 export const withoutStandIns = (text: string): string => text.replace(STAND_INS, '\uFFFD');
 
+// OBJECT_MARK, and what a typed stand-in became.
+const NOT_OF_A_NUMBER = /[\uFFFC\uFFFD]/g;
+
 /** What stands in PrintedProse's text where Pandoc prints something that is not prose: the object replacement character. */
 export const OBJECT_MARK = '￼';
 
@@ -5880,7 +5884,12 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   const view = r.marked(0, text.length);
   const headingLines = [...view.text.matchAll(REFERENCE_HEADING)].map((m) => {
     const line = m[0].trimEnd();
-    return { start: view.at(m.index), end: view.at(m.index + line.length - 1) + 1, line };
+    const start = view.at(m.index);
+    let end = view.at(m.index + line.length - 1) + 1;
+    // A mark put back at the line's end stands for the line break, which the
+    // heading does not hold: the line under it is its list's first.
+    while (end > start && /\s/.test(text[end - 1]!)) end -= 1;
+    return { start, end, line };
   });
   const plain = withoutEmphasis(view.text);
   if (plain.text !== view.text) {
@@ -6026,9 +6035,12 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     for (const [a, b] of typedInNote(start, end)) add('reference', a, text.slice(a, b), { whole: true, note: true });
   }
   for (const [a, b] of numbered ? r.superscripts : []) {
-    const inner = text.slice(a, b).replaceAll(OBJECT_MARK, '').trim();
+    // Neither what Pandoc prints as no words nor a typed mark of the readers'
+    // own (withoutStandIns) is part of the number.
+    const held = text.slice(a, b);
+    const inner = held.replace(NOT_OF_A_NUMBER, '').trim();
     if (!ONE_NUMBER_RUN.test(inner) || OPENS_A_WORD_IN_PROSE.test(text.slice(b, b + 4)) || !raisedAsMarker(text, a, inner)) continue;
-    add('numeric', text.indexOf(inner, a), inner, { raised: true });
+    add('numeric', a + held.indexOf(inner[0]!), inner, { raised: true });
   }
   for (const m of text.matchAll(PASTED_MARKER)) {
     if (isNumberList(m[0])) add('numeric', m.index, m[0]);
