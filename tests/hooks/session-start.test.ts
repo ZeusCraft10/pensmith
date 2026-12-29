@@ -467,8 +467,9 @@ test('with open work for a model, only a session that may still have an agent ru
   const mayRun = /An agent started earlier in this session may still be running, so wait for its notice before starting one for the same `id` again\./;
   // Compaction keeps the session and its agents. A resume has lost them: Claude
   // Code's docs say a background agent ends with the process that ran it. A new start and /clear have none.
-  // Whether a branch hears from an agent of the session it came from was not
-  // seen, so it is not told to wait for a notice that may never come.
+  // A branch hears from an agent only when it was made in the window the agent
+  // was started in, so it is told of both cases in words of its own.
+  const branched = /An agent started for it before a `\/branch` in this window goes on, and its notice comes here, so start none for the same `id` before that\. One started in another window is not heard from here\./;
   const bySource: Array<[string, boolean]> = [['startup', false], ['resume', false], ['clear', false], ['compact', true], ['fork', false]];
   for (const [source, told] of bySource) {
     const r = s.run({ ...hookPayload('sessionstart-compact.json', { project: root, sessionId: s.id }), source }, root);
@@ -476,11 +477,13 @@ test('with open work for a model, only a session that may still have an agent ru
     const ctx = parseContext(r.stdout);
     assert.match(ctx, /Work for a model is open/, source);
     assert.equal(mayRun.test(ctx), told, `${source}: ${ctx}`);
+    assert.equal(branched.test(ctx), source === 'fork', `${source}: ${ctx}`);
     assert.ok(Buffer.byteLength(ctx, 'utf8') < 1500, `${source}: context is ${Buffer.byteLength(ctx, 'utf8')} bytes`);
   }
   // With nothing open there is no agent to wait for.
   const idle = await paperWorkspace(1);
   assert.doesNotMatch(parseContext(s.hook('sessionstart-compact.json', idle).stdout), /may still be running/);
+  assert.doesNotMatch(parseContext(s.hook('sessionstart-fork.ui.json', idle).stdout), /\/branch/);
 });
 
 test('after a compaction the context names the open action and a command that, run as printed, gives that action; no nonce or work folder is printed', async () => {
@@ -513,10 +516,9 @@ test('after a compaction the context names the open action and a command that, r
   }
 });
 
-test('a branch goes on with the same conversation, so it is told what a resume is told', async () => {
+test('a branch goes on with the same conversation, so with no work handed out it is told what a resume is told', async () => {
   const s = session();
   const root = await newPaper();
-  assert.equal(s.next(root).type, 'agent');
   const resumed = s.context('sessionstart-resume.json', root);
   for (const fixture of ['sessionstart-fork.json', 'sessionstart-fork.ui.json']) assert.equal(s.context(fixture, root), resumed, fixture);
 });
