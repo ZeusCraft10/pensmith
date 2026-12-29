@@ -119,11 +119,11 @@ function openWorkLines(paperRoot: string): string[] {
 }
 
 /** How much of Claude Code's agent the paper has used, and whether a typed --yolo is skipping its approvals; none of either to say, no line. */
-function workLines(paperRoot: string, inside: boolean): string[] {
+function workLines(paperRoot: string): string[] {
   const runs = agentRuns(paperRoot);
   return [
     ...(runs > 0 ? [`  agent runs: ${runs} in Claude Code (pensmith sends no tokens there)`] : []),
-    ...(inside && yoloEstablished() ? ['  --yolo: you typed it, so the approval gates are skipped until you type /pensmith without it'] : []),
+    ...(yoloEstablished() ? ['  --yolo: you typed it, so the approval gates are skipped until you type /pensmith without it'] : []),
   ];
 }
 
@@ -280,7 +280,7 @@ export const statusCommand = defineCommand({
         lines.push(`    §${n} ${slug}: ${cell}`);
       }
     }
-    lines.push(...waitingLines(paperRoot, !inside), ...openWorkLines(paperRoot), ...approvalLines(paperRoot), ...workLines(paperRoot, inside));
+    lines.push(...waitingLines(paperRoot, !inside), ...openWorkLines(paperRoot), ...approvalLines(paperRoot), ...workLines(paperRoot));
 
     if (inside) {
       // The step `next --json` hands out, in the stream's words.

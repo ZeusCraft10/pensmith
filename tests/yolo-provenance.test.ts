@@ -21,6 +21,7 @@ import { readApprovals } from '../bin/lib/approvals.js';
 import { tryAcquire } from '../bin/lib/lock.js';
 import { claudeCodeClis, scriptedCli, type CliStreams } from './lib/cli-env.js';
 import { chooseInDialog, capture } from './lib/dialog.js';
+import { withEnv } from './lib/env.js';
 import { compiledPaper, runCli } from './lib/export-fixture.js';
 import { fileHashes } from './lib/files.js';
 import { hookPayload, type HookPayload } from './lib/hook-payload.js';
@@ -141,15 +142,9 @@ test('a session that starts again clears it, and a compaction keeps it', () => {
 });
 
 /** Hold the lock the hooks write the record of `s` under, as another writer of it would. */
-async function holdRecord(s: HooksSession): Promise<() => Promise<void>> {
-  const names = ['HOME', 'XDG_DATA_HOME', 'LOCALAPPDATA'] as const;
-  const before = names.map((k) => process.env[k]);
-  for (const k of names) process.env[k] = s.env[k];
-  try {
-    return await tryAcquire(s.record);
-  } finally {
-    names.forEach((k, i) => (before[i] === undefined ? delete process.env[k] : (process.env[k] = before[i])));
-  }
+function holdRecord(s: HooksSession): Promise<() => Promise<void>> {
+  const { HOME, XDG_DATA_HOME, LOCALAPPDATA } = s.env;
+  return withEnv({ HOME, XDG_DATA_HOME, LOCALAPPDATA }, () => tryAcquire(s.record));
 }
 
 test('a clearing write that cannot get the lock removes the record, so no --yolo from before is left', async () => {

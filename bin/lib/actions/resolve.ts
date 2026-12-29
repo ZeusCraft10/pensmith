@@ -538,7 +538,7 @@ async function targeted(paperRoot: string, request: TargetedRequest, opts: Resol
       return withoutDecision(pendingAgent('section-planner', section, true), section.folder);
     }
     case 'ack':
-      return ackStep(paperRoot, request.n, request.key, yoloEstablished(opts.yolo === true));
+      return ackStep(paperRoot, request.n, request.key);
     case 'retry':
       return retried(paperRoot, opts);
   }
@@ -552,7 +552,7 @@ async function targeted(paperRoot: string, request: TargetedRequest, opts: Resol
  * already kept for this citation, about the paper as it is, is the one asked
  * again; a new one is written down only once it is handed out (next --json).
  */
-async function ackStep(paperRoot: string, n: number, key: string, yolo: boolean): Promise<Resolved> {
+async function ackStep(paperRoot: string, n: number, key: string): Promise<Resolved> {
   const section = outlineSection(paperRoot, n);
   if (section === null) return withoutDecision(notInOutline(paperRoot, n));
   const found = await retractedCitation(paperRoot, n, section.slug, key);
@@ -580,7 +580,7 @@ async function ackStep(paperRoot: string, n: number, key: string, yolo: boolean)
     payload: { section: n, key, notice: [found.title, found.notice].filter((s) => s !== '').join('\n') },
     shown: { pending: 'retraction-reason', extra: { section: n, citekey: key } },
   });
-  const asked = insideClaudeCode() && insideCapture(record) === 'hook' ? gateActionFor(paperRoot, record, 1, yolo) : null;
+  const asked = insideClaudeCode() && insideCapture(record) === 'hook' ? gateActionFor(paperRoot, record, 1, false) : null;
   return asked ?? withoutDecision({
     type: 'stop',
     reason: 'needs_terminal',
