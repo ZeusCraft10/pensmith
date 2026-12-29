@@ -1444,5 +1444,12 @@
   {"text": "These islands are warm–² and small.", "want": "block", "form": "a superscript after a dash", "style": "ieee"},
   {"text": "Such islands are rare--^3^ and small.", "want": "block", "form": "a superscript after a dash", "style": "vancouver"},
   {"text": "Such islands are rare--^3^ and small.", "want": "block", "form": "a superscript after a dash", "style": "ama"},
-  {"text": "Such islands are rare--^3^ and small.", "want": "block", "form": "a superscript after a dash", "style": "ieee"}
+  {"text": "Such islands are rare--^3^ and small.", "want": "block", "form": "a superscript after a dash", "style": "ieee"},
+  {"text": "The parts are:\n\n- **References**\n- **Notes**", "want": "pass", "form": "an ordinary list of names"},
+  {"text": "The parts are:\n\n- **References**\n- **Notes**", "want": "pass", "form": "an ordinary list of names", "style": "vancouver"},
+  {"text": "The parts are:\n\n1. **References**\n2. **Notes**", "want": "pass", "form": "an ordinary list of names"},
+  {"text": "The parts are:\n\n- *References*\n\n- The harbour wall.", "want": "pass", "form": "an ordinary list of names"},
+  {"text": "6. **References**\n\nThe list is made at the end.", "want": "pass", "form": "an ordinary list of names"},
+  {"text": "6. **References**\n\nSmith, John. Ghost Title. Phantom Press, 2020.", "want": "block", "form": "a reference list under a name with a list’s mark"},
+  {"text": "- **References**\n\n    - Smith, John. Ghost Title. Phantom Press, 2020.", "want": "block", "form": "a reference list under a name with a list’s mark"}
 ]

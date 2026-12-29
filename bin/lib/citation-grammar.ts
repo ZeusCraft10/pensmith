@@ -5542,6 +5542,21 @@ function opensBlock(md: string, at: number, line: string): boolean {
   return above === null || !LIST_ITEM_LINE.test(above.text);
 }
 
+// A list's mark before a heading's name, and the next line with anything on it.
+const LIST_MARK_BEFORE_NAME = /^ {0,3}(?:(?:\d{1,3}|[ivxl]{1,6}|[a-z])[.)]|[-+])[ \t]/i;
+const NEXT_WORDS = /\S[^\n]*/g;
+
+/**
+ * Whether the heading's line `line`, which ends at `end`, can head anything: a
+ * name under a list's mark is one item of a list of names unless the next
+ * line with anything on it holds a year, as an entry does.
+ */
+function namesAList(md: string, end: number, line: string): boolean {
+  if (!LIST_MARK_BEFORE_NAME.test(line)) return true;
+  NEXT_WORDS.lastIndex = end;
+  return YEAR_IN_LINE.test(NEXT_WORDS.exec(md)?.[0] ?? '');
+}
+
 // A heading's line that a number or a bullet opens.
 const LIST_MARKED_NAME = /^ {0,3}(?:\d|[a-z]\.\d|[ivxl]{1,6}[.)]|[-+][ \t])/i;
 
@@ -5863,12 +5878,12 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     }
     headingLines.sort((a, b) => a.start - b.start);
   }
-  const headable = headingLines.filter((h) => r.mayHead(h.start));
+  const headable = headingLines.filter((h) => r.mayHead(h.start) && opensBlock(text, h.start, h.line) && namesAList(text, h.end, h.line));
   for (const p of patterns.raw) {
     if (p.numberedStylesOnly && !numbered) continue;
     // The heading's own row: one that surely heads a list is reported.
     const matches = p.heading
-      ? headable.filter((h) => opensBlock(text, h.start, h.line) && !MAYBE_REFERENCE_HEADING.test(h.line))
+      ? headable.filter((h) => !MAYBE_REFERENCE_HEADING.test(h.line))
         .map((h) => ({ index: h.start, raw: text.slice(h.start, h.end) }))
       : [...text.matchAll(p.re)].map((m) => ({ index: m.index, raw: m[0] }));
     for (const m of matches) {
@@ -5885,7 +5900,6 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   // entry's pattern may already have found. A heading that surely heads one
   // was reported with the patterns above.
   const headings = headable
-    .filter((h) => opensBlock(text, h.start, h.line))
     .map((h) => ({ start: h.start, raw: text.slice(h.start, h.end), sure: !MAYBE_REFERENCE_HEADING.test(h.line), notes: NOTES_HEADING.test(h.line) }));
   // For each heading, the next one that ends what stands under it, found from
   // the end, so that a run of headings is not searched again from each.
