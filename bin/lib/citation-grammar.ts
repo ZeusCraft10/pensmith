@@ -6065,8 +6065,9 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   return out.sort((a, b) => a.start - b.start);
 }
 
-// A run of `*` or `_`.
-const EMPHASIS_RUN = /\*+|_+/g;
+// A run of `*` or of `_`, a backslash before any of them included: Pandoc
+// prints an escaped mark bare, and its text is read without it.
+const EMPHASIS_RUN = /(?:\\?\*)+|(?:\\?_)+/g;
 // Where a note's or an entry's title starts after its names, marked as one.
 const BEFORE_A_TITLE = /,[ \t]+(?=[*_"“‘])/g;
 // How far before such a title the names are looked for.
@@ -6074,8 +6075,8 @@ const NAMES_REACH = 120;
 
 /**
  * `text` without the marks of its emphasis, or without those in `within`, and
- * where each character left stands in it: a run of `*` or `_` that no `\`
- * escapes and that touches a word on one side, an underscore inside one aside.
+ * where each character left stands in it: a run of `*` or `_`, typed bare or
+ * escaped, that touches a word on one side, an underscore inside one aside.
  */
 function withoutEmphasis(text: string, within?: ReadonlyArray<readonly [number, number]>): ReturnType<TypedReading['marked']> {
   let out = '';
@@ -6087,7 +6088,7 @@ function withoutEmphasis(text: string, within?: ReadonlyArray<readonly [number, 
     const before = text[m.index - 1] ?? ' ';
     const after = text[m.index + m[0].length] ?? ' ';
     if (before === '\\' || (/\s/.test(before) && /\s/.test(after))) continue;
-    if (m[0][0] === '_' && /[\p{L}\p{N}]/u.test(before) && /[\p{L}\p{N}]/u.test(after)) continue;
+    if (m[0].endsWith('_') && /[\p{L}\p{N}]/u.test(before) && /[\p{L}\p{N}]/u.test(after)) continue;
     if (within !== undefined && !inSorted(within, m.index)) continue;
     out += text.slice(from, m.index);
     cuts.push(out.length);

@@ -1490,5 +1490,9 @@
   {"text": "* **References**\n\n* **Notes**", "want": "pass", "form": "ordinary text under a heading or a label"},
   {"text": "* **References**\n\nWe list them at the end.", "want": "pass", "form": "ordinary text under a heading or a label"},
   {"text": "- **Our references**\n\nThe list below was compiled in 2020 by the team.", "want": "pass", "form": "ordinary text under a heading or a label"},
-  {"text": "* **Our bibliography**\n\n* **Index, 2020 edition**", "want": "pass", "form": "ordinary text under a heading or a label"}
+  {"text": "* **Our bibliography**\n\n* **Index, 2020 edition**", "want": "pass", "form": "ordinary text under a heading or a label"},
+  {"text": "## Sources\n\n\\*\\*Smith, John.\\*\\* Ghost Title. Phantom Press, 2020.", "want": "block", "form": "a heading or a label over typed entries"},
+  {"text": "**Sources**\n\n\\*\\*Smith, John.\\*\\* Ghost Title. Phantom Press, 2020.", "want": "block", "form": "a heading or a label over typed entries"},
+  {"text": "## Citations\n\n\\*\\*Smith, John.\\*\\* Ghost Title. Phantom Press, 2020.", "want": "block", "form": "a heading or a label over typed entries"},
+  {"text": "## Sources\n\nStars mark \\*new\\* rows of the 2020 table.", "want": "pass", "form": "ordinary text under a heading or a label"}
 ]
