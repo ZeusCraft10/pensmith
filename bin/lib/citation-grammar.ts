@@ -6332,7 +6332,197 @@ export interface Quote {
    * (sourceKeys in quote-extractor.ts), not this reader's.
    */
   rival?: Citation;
+  /**
+   * Set when `citation` is a note's: the citation as typed in the note. The
+   * note's work is credited where its mark stands, which is where `citation`
+   * stands.
+   */
+  noteCitation?: Citation;
+  /** `rival` is the work of a note right after the quotation, not one typed in its sentence. */
+  rivalFromNote?: true;
+  /** It cites nothing, and a note that cites nothing follows it: it is listed at any length. */
+  noted?: true;
 }
+
+/** Where a note is referred to in the text: a footnote's mark or a whole inline note. */
+interface NoteMark {
+  end: number;
+  /** Null for a label whose definition has a citation that the note reader does not read. */
+  note: NoteBody | null;
+}
+
+/**
+ * The notes of a draft as its quotations are credited through them. Pandoc
+ * prints a note's text elsewhere and leaves a mark, so a quotation of the text
+ * is attributed in `view`, the draft with every note's text blanked, where a
+ * note stands for its first citation at its mark, as `[@key]` typed there
+ * would. A quotation inside a note is attributed in the draft as typed.
+ */
+interface DraftNotes {
+  view: string;
+  /** Each note's own text, sorted and merged. */
+  spans: Range[];
+  marks: ReadonlyMap<number, NoteMark>;
+  /** Where each mark starts, ascending. */
+  starts: readonly number[];
+  /** Spans in which a note credits nothing on another line: table rows and headings. */
+  lineBound: Range[];
+}
+
+// A footnote's mark, or what opens its definition. The label is bounded, so
+// that a run of marks left open is not read to its end from each.
+const ANY_NOTE_MARK = /\[\^([^\]\s]{1,200})\]/g;
+const ANY_NOTE_DEFINITION = /\[\^([^\]\s]{1,200})\]:/g;
+// How much of a definition the reader does not read is looked at for a citation.
+const UNREAD_NOTE_LOOKAHEAD = 1000;
+// A heading typed with `#`, and the line under one typed the other way.
+const HASH_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const HEADING_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
+
+/** `md` with each of `spans` blanked: its line breaks stay, and every other character is `fill`. */
+function blanked(md: string, spans: ReadonlyArray<readonly [number, number, string]>): string {
+  let out = '';
+  for (const [a, b, fill] of spans) {
+    if (a < out.length) continue;
+    out += md.slice(out.length, a) + md.slice(a, b).replace(/[^\s]/g, fill);
+  }
+  return out + md.slice(out.length);
+}
+
+/** The notes of `md`, or null when it refers to none. */
+function draftNotes(md: string): DraftNotes | null {
+  if (!md.includes('[^') && !md.includes('^[')) return null;
+  const bodies = noteBodies(md);
+  // Pandoc prints the last definition of a label.
+  const defined = new Map<string, NoteBody>();
+  // Each note's own text, as [from, to, what blanks it]: a definition leaves
+  // blank lines, an inline note a word with no stop or comma in it.
+  const own: Array<[number, number, string]> = [];
+  const inline: NoteBody[] = [];
+  let inlineEnd = 0;
+  for (const body of bodies) {
+    if (body.label !== null) {
+      defined.set(body.label, body);
+      own.push([md.lastIndexOf('[^', body.start - 1), body.end, ' ']);
+    } else if (body.start >= inlineEnd) {
+      inline.push(body);
+      inlineEnd = body.end;
+      own.push([body.start, body.end, 'x']);
+    }
+  }
+  own.sort((a, b) => a[0] - b[0]);
+  const spans = mergeRanges([
+    ...own.filter(([, , fill]) => fill === ' ').map(([a, b]): Range => [a, b]),
+    ...inline.map((b): Range => [b.start - 2, b.end + 1]),
+  ]);
+  const skip = structureOf(md).notProse;
+  const unread = new Set<string>();
+  for (const m of md.matchAll(ANY_NOTE_DEFINITION)) {
+    if (defined.has(m[1]!) || inSorted(skip, m.index)) continue;
+    const text = md.slice(m.index + m[0].length, m.index + m[0].length + UNREAD_NOTE_LOOKAHEAD);
+    const blank = text.search(BLANK_LINE);
+    if ((blank === -1 ? text : text.slice(0, blank)).includes('@')) unread.add(m[1]!);
+  }
+  const marks = new Map<number, NoteMark>();
+  for (const m of md.matchAll(ANY_NOTE_MARK)) {
+    // A mark inside a note is no note: Pandoc prints it as typed.
+    if (escapedAt(md, m.index) || inSorted(skip, m.index) || inSorted(spans, m.index)) continue;
+    const note = defined.get(m[1]!) ?? null;
+    if (note !== null || unread.has(m[1]!)) marks.set(m.index, { end: m.index + m[0].length, note });
+  }
+  let outer = 0;
+  for (const note of inline) {
+    const at = note.start - 2;
+    if (at < outer || inSorted(spans, at - 1)) continue;
+    outer = note.end + 1;
+    marks.set(at, { end: note.end + 1, note });
+  }
+  if (marks.size === 0 && own.length === 0) return null;
+  const view = blanked(md, own);
+  const lines = mdLines(view);
+  const headings = lines.flatMap((l, i): Range[] =>
+    (HASH_HEADING.test(l.text) || (!BLANK_TEXT.test(l.text) && HEADING_UNDERLINE.test(lines[i + 1]?.text ?? '')) ? [[l.start, l.end]] : []));
+  return {
+    view, spans, marks,
+    starts: [...marks.keys()].sort((a, b) => a - b),
+    lineBound: mergeRanges([...tableRanges(view), ...headings]),
+  };
+}
+
+/** The citations of a draft's text as its notes add to them, for one list of the citations typed in it. */
+interface NotedCitations {
+  /** The citations typed outside every note. */
+  typed: readonly Citation[];
+  /** Those and, at each mark, its note's first citation, in order. */
+  all: readonly Citation[];
+  /** For each citation that stands for a note, the one typed in the note. */
+  note: ReadonlyMap<Citation, Citation>;
+  /** For each mark whose note cites a work, what stands for it. */
+  at: ReadonlyMap<number, Citation>;
+}
+
+function notedCitations(md: string, notes: DraftNotes, cites: readonly Citation[]): NotedCitations {
+  const typed = cites.filter((c) => !inSorted(notes.spans, c.start));
+  const starts = cites.map((c) => c.start);
+  const note = new Map<Citation, Citation>();
+  const at = new Map<number, Citation>();
+  for (const [start, mark] of notes.marks) {
+    if (mark.note === null) continue;
+    const first = cites[upperBound(starts, mark.note.start - 1)];
+    if (first === undefined || first.end > mark.note.end) continue;
+    const stands: Citation = {
+      start, end: mark.end, raw: md.slice(start, mark.end), narrative: false,
+      items: first.items.map((i) => ({ ...i, suppressAuthor: false })),
+    };
+    note.set(stands, first);
+    at.set(start, stands);
+  }
+  return { typed, all: [...typed, ...note.keys()].sort((a, b) => a.start - b.start), note, at };
+}
+
+/** What attribution asks of a draft's notes; a draft with none asks nothing. */
+type Noting = { notes: DraftNotes; cited: NotedCitations } | null;
+
+// The punctuation that may stand between a closing mark, a note's mark and a citation.
+const MARKS_AT = /[\s,.;:*_~]*/y;
+// What may stand between a note's mark inside a quotation and the quotation's end.
+const ONLY_MARKS = /^[\p{P}\s*_~]*$/u;
+
+/**
+ * Past the note marks that start at `from`, and the punctuation between them:
+ * where they end, and the citation of the first note among them that cites one.
+ */
+function pastMarks(md: string, from: number, noting: Noting): { at: number; noted?: Citation; any: boolean } {
+  let at = from;
+  let noted: Citation | undefined;
+  let any = false;
+  for (let mark = noting?.notes.marks.get(at); mark; mark = noting?.notes.marks.get(at)) {
+    noted ??= noting!.cited.at.get(at);
+    any = true;
+    MARKS_AT.lastIndex = mark.end;
+    at = mark.end + (MARKS_AT.exec(md)?.[0].length ?? 0);
+  }
+  return { at, ...(noted ? { noted } : {}), any };
+}
+
+/** The marks of `noting` that start in [from, to). */
+function marksIn(noting: Noting, from: number, to: number): number[] {
+  if (!noting) return [];
+  const { starts } = noting.notes;
+  return starts.slice(upperBound(starts, from - 1), upperBound(starts, to - 1));
+}
+
+/** `text` with the note marks and space at its end taken off. */
+function withoutEndMarks(text: string, noting: Noting): string {
+  let out = text.trimEnd();
+  if (!noting) return out;
+  for (;;) {
+    const last = marksIn(noting, Math.max(0, out.length - INLINE_NOTE_LIMIT - 3), out.length).at(-1);
+    if (last === undefined || noting.notes.marks.get(last)!.end !== out.length) return out;
+    out = out.slice(0, last).trimEnd();
+  }
+}
+
 
 /**
  * A quotation mark: the marks that close it, and whether a space may stand
@@ -7008,14 +7198,21 @@ function blockAttribution(
   end: number,
   cites: readonly Citation[],
   breaks: readonly number[],
+  noting: Noting,
 ): Citation | null {
   // A citation inside the block, usually on its last line.
   const inside = cites.filter((c) => c.start >= start && c.start < end);
-  if (inside.length > 0) return inside.at(-1)!;
+  if (inside.length > 0) {
+    // One typed right before a note's mark is the block's own, not the note's.
+    const last = inside.at(-1)!;
+    const before = inside.at(-2);
+    return before && noting?.cited.note.has(last) && !noting.cited.note.has(before) && ONLY_MARKS.test(md.slice(before.end, last.start))
+      ? before : last;
+  }
   // The paragraph before introduces it: `As @key argues:`.
   const before = md.slice(0, start).replace(/\s+$/, '');
   let intro: Citation | undefined;
-  if (before.endsWith(':')) {
+  if (withoutEndMarks(before, noting).endsWith(':')) {
     const from = paragraphStart(breaks, before.length);
     intro = cites.filter((c) => c.start >= from && c.end <= before.length).at(-1);
   }
@@ -7052,17 +7249,33 @@ function inlineAttribution(
   cites: readonly Citation[],
   breaks: readonly number[],
   quotes: readonly Quote[],
-): { citation: Citation | null; rival?: Citation } {
+  noting: Noting,
+): { citation: Citation | null; rival?: Citation; rivalFromNote?: true } {
   // Right after the closing mark: `"..." [@key, p. 4]`, `"...," [@key]`,
   // `"..." (p. 4) [@key]`, `*"..."* [@key]`, `"..." -@key`. Where none starts
   // there, one that opens a parenthesis there does, before the page note or
   // after it: `"..." (@key)`, `"..." (p. 4) (@key, ch. 2)`.
+  // A note's mark there stands for the note's work, after any citation typed
+  // there: `"..."[^1]`, `"...[^1]"`, `"..."^[@key]`.
   const rest = md.slice(end);
   const after = end + (AFTER_MARK.exec(rest)?.[0].length ?? 0);
-  const bare = citationAt(md, cites, after);
-  const direct = bare
-    ?? openingParenthesis(md, cites, end + (BEFORE_PAREN.exec(rest)?.[0].length ?? 0))
-    ?? openingParenthesis(md, cites, after);
+  const beforeParen = end + (BEFORE_PAREN.exec(rest)?.[0].length ?? 0);
+  const marked = pastMarks(md, beforeParen, noting);
+  const markedAfter = pastMarks(md, after, noting);
+  const typedCites = noting ? noting.cited.typed : cites;
+  const bare = citationAt(md, typedCites, after)
+    ?? (marked.any ? citationAt(md, typedCites, marked.at) : undefined)
+    ?? (markedAfter.any ? citationAt(md, typedCites, markedAfter.at) : undefined);
+  const typed = bare
+    ?? openingParenthesis(md, typedCites, beforeParen)
+    ?? openingParenthesis(md, typedCites, after)
+    ?? (marked.any ? openingParenthesis(md, typedCites, marked.at) : undefined)
+    ?? (markedAfter.any ? openingParenthesis(md, typedCites, markedAfter.at) : undefined);
+  const noted = marked.noted ?? markedAfter.noted ?? marksIn(noting, start, end)
+    .filter((m) => ONLY_MARKS.test(md.slice(noting!.notes.marks.get(m)!.end, end)))
+    .map((m) => noting!.cited.at.get(m))
+    .find((c) => c !== undefined);
+  const direct = typed ?? noted;
   // A bare `@b` that goes on as a sentence's subject is not this quotation's
   // where the quoted sentence ended before it and the writer's sentence names
   // an earlier work. After a `?` or `!` of the quoted words the sentence may
@@ -7072,10 +7285,24 @@ function inlineAttribution(
   const last = subject ? lastQuoted(md, start, end) : '';
   const stopped = subject && (/\.|\n[ \t\r]*\n/.test(between) || last === '.' || last === '\u2026');
   const asked = !stopped && (last === '?' || last === '!');
-  if (direct && !stopped && !asked) return { citation: direct };
+  if (typed && !stopped && !asked) return { citation: typed };
   const inner = cites.filter((c) => c.start > start && c.end <= end);
   const [s, e] = sentenceSpan(md, start, end, cites, breaks, quotes);
-  const preceding = cites.filter((c) => c.start >= s && c.end <= start);
+  // A note in a table's row or a heading credits nothing on another line.
+  const bound = lineOfRowOrHeading(md, start, end, noting);
+  const near = (c: Citation): boolean => !bound || !noting!.cited.note.has(c) || (c.start >= bound[0] && c.start < bound[1]);
+  const preceding = cites.filter((c) => c.start >= s && c.end <= start && near(c));
+  if (direct && !stopped && !asked) {
+    // A note right after the quotation, and a work the sentence names as
+    // the words' author that the note does not cite: two works could be the
+    // source, so the quotation is neither's.
+    const credit = preceding.at(-1);
+    if (credit && (credit.narrative || credit.items.some((i) => i.suppressAuthor))) {
+      const named = new Set(credit.items.map((i) => i.key));
+      if (!direct.items.some((i) => named.has(i.key))) return { citation: credit, rival: direct, rivalFromNote: true };
+    }
+    return { citation: direct };
+  }
   if (direct) {
     const earlier = inner.at(-1) ?? preceding.at(-1);
     if (!earlier) return { citation: direct };
@@ -7083,7 +7310,7 @@ function inlineAttribution(
     return asked && direct.items.some((i) => !named.has(i.key)) ? { citation: earlier, rival: direct } : { citation: earlier };
   }
   if (inner.length > 0) return { citation: inner.at(-1)! };
-  const following = cites.find((c) => c.start >= end && c.start < e);
+  const following = cites.find((c) => c.start >= end && c.start < e && near(c));
   // A work the sentence names before the quotation as its author (`@key`,
   // `[-@key]`: the prose says who wrote the words) keeps it over a citation
   // that only comes later in the sentence, while the clause that names it
@@ -7094,6 +7321,16 @@ function inlineAttribution(
     return { citation: credited };
   }
   return { citation: following ?? credited ?? null };
+}
+
+/**
+ * The line of the quotation at [start, end) where it is a table's row or a
+ * heading, which a note on another line is not a note on; otherwise null.
+ */
+function lineOfRowOrHeading(md: string, start: number, end: number, noting: Noting): Range | null {
+  if (!noting || !inSorted(noting.notes.lineBound, start)) return null;
+  const to = md.indexOf('\n', end);
+  return [md.lastIndexOf('\n', start) + 1, to === -1 ? md.length : to];
 }
 
 // The words that join one clause to another, anywhere between a work a
@@ -7220,9 +7457,12 @@ export function findQuotes(md: string, cites: readonly Citation[] = findCitation
     .map(([, b]) => b));
   const breaks = paragraphBreaks(md);
   const noted = notedDraft(md);
+  const notes = draftNotes(md);
+  const noteBreaks = notes ? paragraphBreaks(notes.view) : breaks;
   const readings = (sources: readonly Citation[], a: Agreed): Quote[] => {
-    const first = quotesIn(md, noted, sources, a.notProse, mathEnds, tables, breaks);
-    return [...first, ...quotesIn(md, noted, sources, a.pandocNotProse, mathEnds, tables, breaks, first)];
+    const credit = { breaks, noteBreaks, noting: notes ? { notes, cited: notedCitations(md, notes, sources) } : null };
+    const first = quotesIn(md, noted, sources, a.notProse, mathEnds, tables, credit);
+    return [...first, ...quotesIn(md, noted, sources, a.pandocNotProse, mathEnds, tables, credit, first)];
   };
   const found = readings(cites, structure);
   // A bracket left open at a blank line is text to Pandoc, but was typed for
@@ -7393,6 +7633,21 @@ const LATER_MARK_AT = new RegExp(MAY_HOLD_LATER_MARK.source, 'g');
 
 const quoteId = (q: Quote): string => `${q.kind}:${q.start}:${q.end}`;
 
+/** Whether a note follows the quotation, in it, right after it or later in its sentence. */
+function followedByNote(
+  md: string,
+  quote: Quote,
+  breaks: readonly number[],
+  cites: readonly Citation[],
+  quotes: readonly Quote[],
+  noting: Noting,
+): boolean {
+  const end = quote.kind === 'block'
+    ? quote.end + (/^\s*/.exec(md.slice(quote.end))?.[0].length ?? 0) + 1
+    : lineOfRowOrHeading(md, quote.start, quote.end, noting)?.[1] ?? sentenceSpan(md, quote.start, quote.end, cites, breaks, quotes)[1];
+  return marksIn(noting, quote.start, end).some((m) => noting!.notes.marks.get(m)!.note !== null);
+}
+
 /**
  * The quotations of `md`, reading nothing in `skip` as prose; `mathEnds` are
  * the offsets just past each span of math that ends a word, `tables` the
@@ -7409,7 +7664,7 @@ function quotesIn(
   skip: readonly Range[],
   mathEnds: ReadonlySet<number>,
   tables: readonly Range[],
-  breaks: readonly number[],
+  { breaks, noteBreaks, noting }: { breaks: readonly number[]; noteBreaks: readonly number[]; noting: Noting },
   known: readonly Quote[] = [],
 ): Quote[] {
   const notProse = (i: number): boolean => inSorted(skip, i);
@@ -7420,10 +7675,7 @@ function quotesIn(
   const blocks = blockQuoteSpans(worded, notProse);
   for (const b of blocks) {
     if (found.has(`block:${b.start}:${b.end}`)) continue;
-    out.push({
-      kind: 'block', start: b.start, end: b.end, text: quoteText(b.inner), ...notesIn(b.start, b.end),
-      citation: blockAttribution(md, b.start, b.end, cites, breaks),
-    });
+    out.push({ kind: 'block', start: b.start, end: b.end, text: quoteText(b.inner), ...notesIn(b.start, b.end), citation: null });
   }
   const inBlock = (i: number): boolean => blocks.some((b) => i >= b.start && i < b.end);
   const citeAt = (i: number): Citation | undefined => cites.find((c) => i >= c.start && i < c.end);
@@ -7591,9 +7843,26 @@ function quotesIn(
   // A quotation of a first reading is credited as if there were no second
   // one, so that what a sentence credits there does not change.
   const early = all.filter((q) => !SECOND_READINGS.has(q));
-  for (const quote of unattributed) {
-    const among = SECOND_READINGS.has(quote) ? all : early;
-    Object.assign(quote, inlineAttribution(md, quote.start, quote.end, cites, breaks, among));
+  // A quotation in a note is read with the note's own citations; one in the
+  // text with each note standing for its work at its mark. The two are read
+  // in turn, as each reads a different text.
+  const toCredit = [...out.filter((q) => q.kind === 'block'), ...unattributed];
+  const inNote = (q: Quote): boolean => noting !== null && inSorted(noting.notes.spans, q.start);
+  for (const quote of toCredit.filter(inNote)) credit(quote, md, cites, breaks, null);
+  for (const quote of toCredit.filter((q) => !inNote(q))) {
+    if (noting) credit(quote, noting.notes.view, noting.cited.all, noteBreaks, noting);
+    else credit(quote, md, cites, breaks, null);
+  }
+  function credit(quote: Quote, text: string, sources: readonly Citation[], paragraphs: readonly number[], notesOfText: Noting): void {
+    if (quote.kind === 'block') quote.citation = blockAttribution(text, quote.start, quote.end, sources, paragraphs, notesOfText);
+    else {
+      const among = SECOND_READINGS.has(quote) ? all : early;
+      Object.assign(quote, inlineAttribution(text, quote.start, quote.end, sources, paragraphs, among, notesOfText));
+    }
+    if (!notesOfText) return;
+    const own = quote.citation ? notesOfText.cited.note.get(quote.citation) : undefined;
+    if (own) quote.noteCitation = own;
+    if (!quote.citation && followedByNote(text, quote, paragraphs, sources, early, notesOfText)) quote.noted = true;
   }
   return out.sort((a, b) => a.start - b.start);
 }

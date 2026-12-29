@@ -65,6 +65,7 @@ import {
   clusterWithoutKey,
   findCitations,
   findQuotes,
+  noteBodies,
   paragraphBreaks,
   renameCitedKey,
   sentenceSpan,
@@ -308,8 +309,10 @@ function quotationASwapWouldMove(draftMd: string, failing: FailingCitation, cite
   const span = shownSentence(draftMd, failing, cites);
   if (!span) return undefined;
   // Every quotation here is attributed to a citation of the key.
+  // A quotation credited through a note has a second citation, in the note.
   return quotationsOf(draftMd, failing.citekey, undefined, cites)
-    .find((q) => inside(span)(q.citation!) || (q.start < span[1] && q.end > span[0]));
+    .find((q) => inside(span)(q.citation!) || (q.noteCitation !== undefined && inside(span)(q.noteCitation))
+      || (q.start < span[1] && q.end > span[0]));
 }
 
 /**
@@ -439,13 +442,19 @@ function withoutQuotations(
   const breaks = paragraphBreaks(md);
   const spans: Array<[number, number]> = [];
   const rewrites: Array<{ s: number; e: number; text: string }> = [];
+  // The footnotes that credit a quotation taken out.
+  const credited = new Set<string>();
   for (const q of quotationsOf(md, key, misquoted?.start, cites)) {
     const c = q.citation!;
     if (!misquoted && c.items.some((i) => i.key !== key)) continue;
     if (misquoted && c.items.some((i) => i.key !== key && misquoted.foundIn.includes(i.key))) {
-      if (!c.narrative) rewrites.push({ s: c.start, e: c.end, text: clusterWithoutKey(c, key) });
+      // In a note, the note's own citation is the one that changes.
+      const typed = q.noteCitation ?? c;
+      if (!typed.narrative) rewrites.push({ s: typed.start, e: typed.end, text: clusterWithoutKey(typed, key) });
       continue;
     }
+    const label = q.noteCitation && noteBodies(md).find((n) => q.noteCitation!.start >= n.start && q.noteCitation!.end <= n.end)?.label;
+    if (label) credited.add(label);
     if (q.kind === 'inline') {
       spans.push(sentenceSpan(md, Math.min(q.start, c.start), Math.max(q.end, c.end), cites, breaks));
     } else {
@@ -454,6 +463,16 @@ function withoutQuotations(
       if (intro.endsWith(':')) spans.push(sentenceSpan(md, intro.length - 1, intro.length, cites, breaks));
       if (c.start >= q.end || c.end <= q.start) spans.push([c.start, c.end]);
     }
+  }
+  // A footnote with no mark left goes too: Pandoc prints none, and its
+  // citation of the key would stand in no sentence.
+  for (const label of credited) {
+    const mark = `[^${label}]`;
+    const definitions = noteBodies(md).filter((n) => n.label === label)
+      .map((n): [number, number] => [md.lastIndexOf('[^', n.start - 1), n.end]);
+    let at = md.indexOf(mark);
+    while (at !== -1 && (definitions.some(([s]) => s === at) || spans.some(([s, e]) => at >= s && at < e))) at = md.indexOf(mark, at + 1);
+    if (at === -1) spans.push(...definitions);
   }
   // Overlapping deletions become one; a rewrite inside a deletion goes with it.
   const deletions: Array<[number, number]> = [];

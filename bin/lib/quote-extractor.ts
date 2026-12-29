@@ -41,6 +41,8 @@ export interface ExtractedQuote {
    * checked against none of them.
    */
   ambiguousWith?: readonly string[];
+  /** `ambiguousWith` is the work of a note right after the quotation. */
+  fromNote?: true;
 }
 
 /**
@@ -62,14 +64,18 @@ export function extractQuotes(draftMd: string, cites: readonly Citation[] = find
   const out: ExtractedQuote[] = [];
   for (const q of findQuotes(draftMd, cites)) {
     if (!q.citation) {
-      if (wordCount(q.text) >= MIN_WORDS) out.push({ text: q.text, citekey: '', kind: q.kind, unattributed: true });
+      // A note after it was typed for it, so a shorter one is listed too.
+      if (wordCount(q.text) >= MIN_WORDS || (q.noted && checkedWordCount(q.text) >= MIN_SHORT_WORDS)) out.push({ text: q.text, citekey: '', kind: q.kind, unattributed: true });
       continue;
     }
     if (checkedWordCount(q.text) < MIN_SHORT_WORDS) continue;
     const keys = sourceKeys(q.citation);
     const ambiguousWith = q.rival ? sourceKeys(q.rival).filter((k) => !keys.includes(k)) : [];
     for (const citekey of keys) {
-      out.push({ text: q.text, citekey, kind: q.kind, unattributed: false, ...(ambiguousWith.length > 0 ? { ambiguousWith } : {}) });
+      out.push({
+        text: q.text, citekey, kind: q.kind, unattributed: false,
+        ...(ambiguousWith.length > 0 ? { ambiguousWith, ...(q.rivalFromNote ? { fromNote: true as const } : {}) } : {}),
+      });
     }
   }
   return out;
