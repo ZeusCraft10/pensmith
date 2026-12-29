@@ -40,7 +40,7 @@
 import { defineCommand } from 'citty';
 import { capturedByOf } from '../lib/approvals.js';
 import { deepEqual } from '../lib/deep-equal.js';
-import { answerGate, askedUnasked, DIALOG_ANSWER_CHARS, DIALOG_REASON_WORDS, dialogAnswer, dialogReasonProblem, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, questionSha256, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
+import { answerGate, askedUnasked, DIALOG_ANSWER_CHARS, dialogAnswer, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, questionSha256, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { claudeSessionId, insideClaudeCode, readSessionRecord } from '../lib/host.js';
 import { canAskInTerminal } from '../lib/prompts.js';
@@ -80,12 +80,10 @@ function fromTheDialog(record: GateRecord, typed: string): Taken {
   const kept = readSessionRecord(id)?.answers.filter((a) => a.ref === record.ref).at(-1);
   const options = kept === undefined || kept.question_sha256 !== questionSha256(record.issued) ? null : dialogAnswer(record, kept.answer);
   if (options === null && record.gate === 'ack') {
-    const problem = kept === undefined ? null : dialogReasonProblem(kept.answer);
     return {
       refused:
-        'no choice and no reason of the user\'s from the dialog is recorded for this question' +
-        `${problem === null ? '' : `, since what was typed is not taken as a reason: ${problem}`}. A dismissed dialog is no answer, a reason is one line of ${DIALOG_REASON_WORDS} words or more ` +
-        `and at most ${DIALOG_ANSWER_CHARS.toLocaleString('en-US')} characters, neither a question nor a refusal and not beginning with a yes or an ok, with no control, invisible or direction-changing character, ` +
+        'no choice and no reason of the user\'s from the dialog is recorded for this question. Only an answer typed there that begins with `keep because`, followed by the reason, keeps the source. ' +
+        `A dismissed dialog is no answer, the reason is one line with no control, invisible or direction-changing character, the answer is at most ${DIALOG_ANSWER_CHARS.toLocaleString('en-US')} characters, ` +
         `and nothing is recorded in a permission mode other than default, acceptEdits, plan, bypassPermissions or auto. ${NOT_ASKED_AGAIN}`,
     };
   }

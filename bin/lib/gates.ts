@@ -374,40 +374,20 @@ export function reasonProblem(reason: string): string | null {
   return null;
 }
 
-/** The fewest words typed in the dialog that are taken as a reason. */
-export const DIALOG_REASON_WORDS = 4;
-
-/** First words that decline or give an order instead of saying why; a "please" before one changes nothing. */
-const DECLINING_STARTS: ReadonlySet<string> = new Set(['no', 'nope', 'nah', 'never', 'nevermind', 'not', 'dont', "don't", 'cancel', 'stop', 'skip', 'forget', 'remove', 'delete', 'drop']);
-/** First words that agree to something, which says nothing about why the paper cites the work. */
-const AGREEING_STARTS: ReadonlySet<string> = new Set(['yes', 'yeah', 'ok', 'okay']);
-/** First words of a question typed without its mark. */
-const ASKING_STARTS: ReadonlySet<string> = new Set(['what', "what's", 'why', 'how', 'who', 'when', 'which', 'is', 'are', 'can', 'could', 'should', 'does', 'do']);
-/** Words that decline wherever they stand. */
-const DECLINING_WORDS = /\b(?:do not want|don't want|dont want|not keep|take (?:it|that) out|leave (?:it|that) out|remove (?:it|that))\b/;
+/** How an answer typed in the dialog opens when it keeps a retracted source. */
+const KEEP_BECAUSE = /^[\t\p{Zs}]*keep[\t\p{Zs}]+(?:it[\t\p{Zs}]+)?because(?=[\t\p{Zs}:,])[\t\p{Zs}]*[:,]?/iu;
 
 /**
- * Why `typed`, the free text of the dialog, is not taken as the reason a
- * retracted source is kept, or null when it is. That box is also how a user
- * talks back to the session, and no command undoes an acknowledgement, so it is
- * held to more than a reason typed after `--reason`: a question, a refusal, a
- * yes or an ok and a few words keep nothing. These are signs, not a reading of
- * the sentence, so a real reason that shows one is refused and worded again,
- * which costs little; SKILL.md also has Claude run nothing for a refusal.
+ * The reason in `typed`, the free text of the dialog, or null when it keeps no
+ * source. That box is also how a user talks back to the session, and no command
+ * undoes an acknowledgement, so only words that say "keep because" are taken:
+ * there is no end to the ways of saying no. The reason is what follows them.
  */
-export function dialogReasonProblem(typed: string): string | null {
-  const basic = reasonProblem(typed);
-  if (basic !== null) return basic;
-  const words = typed.toLowerCase().replace(/\u2019/g, "'").replace(/[^\p{L}\p{M}\p{N}']+/gu, ' ').trim();
-  // Without the marks a quoted word carries.
-  const first = words.replace(/^(?:please )+/, '').split(' ')[0]!.replace(/^'+|'+$/g, '');
-  const [keepNothing, later] = GATE_LABELS.ack.map((l) => l.toLowerCase()) as [string, string];
-  if (DECLINING_STARTS.has(first) || words.startsWith('do not ') || DECLINING_WORDS.test(words) || [keepNothing, later].some((l) => words.includes(l))) return 'it reads as a refusal';
-  if (AGREEING_STARTS.has(first)) return 'it begins with a yes or an ok, not with why the paper cites the work';
-  if (/[?\uFF1F\u061F][^\p{L}\p{N}]*$/u.test(typed) || ASKING_STARTS.has(first)) return 'it reads as a question';
-  // Counted by word boundaries, not spaces: some scripts are written without any.
-  const count = [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(typed)].filter((s) => s.isWordLike).length;
-  return count < DIALOG_REASON_WORDS ? `it is shorter than ${DIALOG_REASON_WORDS} words` : null;
+export function dialogReason(typed: string): string | null {
+  const opening = KEEP_BECAUSE.exec(typed);
+  if (opening === null) return null;
+  const rest = typed.slice(opening[0].length);
+  return reasonProblem(rest) === null && /[\p{L}\p{N}]/u.test(rest) ? rest.trim() : null;
 }
 
 /**
@@ -415,13 +395,16 @@ export function dialogReasonProblem(typed: string): string | null {
  * as the user's decision on `record`; null when it is not one. A label the
  * question offers always is. Words the user typed are one only for research's
  * two choices, where they name a scope or candidates, and for a retracted
- * source, where they are the reason it is kept (`['reason', <the words>]`):
+ * source, where those after "keep because" are the reason (`['reason', <them>]`):
  * typed text approves no outline, repair, export or consent.
  */
 export function dialogAnswer(record: GateRecord, answer: string): string[] | null {
   const byLabel = optionsForLabel(record, answer);
   if (byLabel !== null) return byLabel;
-  if (record.gate === 'ack') return dialogReasonProblem(answer) === null ? ['reason', answer.trim()] : null;
+  if (record.gate === 'ack') {
+    const reason = dialogReason(answer);
+    return reason === null ? null : ['reason', reason];
+  }
   if (record.gate !== 'research-scope' && record.gate !== 'research-candidates') return null;
   const typed = parseAnswer(record, answer);
   return 'error' in typed ? null : typed.options;

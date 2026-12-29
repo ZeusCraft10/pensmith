@@ -569,14 +569,14 @@ export function gptzeroConsentQuestion(facts: { ref: string; words: number }): B
 
 /**
  * Whether a retracted source stays in a section. Neither option keeps it:
- * the reason the user types is the answer, and the only thing that
- * acknowledges the retraction. The retraction notice is a registry's text,
+ * an answer the user types, "keep because" and a reason, is the only thing
+ * that acknowledges the retraction. The retraction notice is a registry's text,
  * so it is in the text shown and not in the question.
  */
 export function ackQuestion(facts: { ref: string; section: number; key: string; notice: string }): BuiltQuestion {
   return built(
     'Retraction',
-    `Keep the retracted source in section ${facts.section}? To keep it, type your reason.`,
+    `Keep the retracted source in section ${facts.section}? To keep it, type "keep because" and your reason.`,
     facts.ref,
     [
       {
@@ -584,7 +584,7 @@ export function ackQuestion(facts: { ref: string; section: number; key: string; 
         description: paragraph([
           `Citation key: ${fact(facts.key)}`,
           `The work was retracted. Its notice is ${IN_THE_TEXT_SHOWN}.`,
-          'Only a reason you type, of four words or more, keeps it.',
+          'Only an answer that begins "keep because" keeps it.',
           'Neither option does.',
         ]),
       },
