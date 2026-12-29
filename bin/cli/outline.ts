@@ -34,7 +34,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFile, readFileGuardedSync, removePath } from '../lib/atomic-write.js';
 import { paperDir, paperOutlineFile, projectRoot } from '../lib/paths.js';
-import { canAskForApproval, closeGate, readGate, stopForAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
+import { canAskForApproval, closeGate, readGate, stopForAnswer, yoloSettles, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { approvedOutline, capturedByOf, recordApproval } from '../lib/approvals.js';
 import { modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode, refuseInsideClaudeCode, typedByUser, yoloEstablished } from '../lib/host.js';
@@ -296,17 +296,18 @@ async function takeInTable(root: string, flags: OutlineFlags, outlinePath: strin
 /**
  * Apply the decision `pending` keeps, which is still about the paper as it is
  * (`kept` is what an approval would write): its answer when it has one;
- * otherwise `--yolo` approves it, a person at a terminal is asked, and with
+ * otherwise `--yolo` approves it (yoloSettles), a person at a terminal is asked, and with
  * neither it is printed again and the command stops for the answer (exit 3).
  */
 async function settle(root: string, pending: GateRecord, kept: KeptOutline, flags: OutlineFlags, yolo: boolean): Promise<Record<string, unknown>> {
-  if (!pending.answer && !yolo && !canAskForApproval(process.stdout)) return showPending(pending, kept.md);
+  const skip = yoloSettles(pending, yolo);
+  if (!pending.answer && !skip && !canAskForApproval(process.stdout)) return showPending(pending, kept.md);
   let approved: boolean;
   let capturedBy: CapturedBy;
   if (pending.answer) {
     approved = pending.answer.options[0] === APPROVE;
     capturedBy = capturedByOf(pending);
-  } else if (yolo) {
+  } else if (skip) {
     const dropped = dropNote(root, kept.outline);
     if (dropped) process.stderr.write(`pensmith outline: WARN — ${dropped}\n`);
     approved = true;

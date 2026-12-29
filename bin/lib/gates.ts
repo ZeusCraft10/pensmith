@@ -425,6 +425,15 @@ export function chosenInDialog(record: GateRecord): string[] | null {
 }
 
 /**
+ * Whether a `--yolo` in force (`yolo`) settles the waiting `record`: not one
+ * the user has answered, whether the answer is taken in or still in this
+ * session's record of the dialog. What they chose says more than the flag.
+ */
+export function yoloSettles(record: GateRecord, yolo: boolean): boolean {
+  return yolo && record.answer === undefined && chosenInDialog(record) === null;
+}
+
+/**
  * Whether a decision of `gate` is settled inside Claude Code while pensmith's
  * hooks keep no record of the session: Claude's relayed answer is taken. The
  * others go to a terminal. The user documents name both lists, and

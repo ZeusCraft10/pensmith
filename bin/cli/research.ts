@@ -53,7 +53,7 @@ import { GenerationError, InsideClaudeCodeError } from '../lib/generator.js';
 import { insideClaudeCode, refuseInsideClaudeCode, yoloEstablished } from '../lib/host.js';
 import { ask } from '../lib/prompts.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
-import { canAskForApproval, closeGate, readGate, stopForAnswer, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
+import { canAskForApproval, closeGate, readGate, stopForAnswer, yoloSettles, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
 import { researchBinding } from '../lib/gate-binding.js';
 import { approvedResearch, approvedSources, capturedByOf, recordApproval } from '../lib/approvals.js';
 import { readIntake } from '../lib/intake-record.js';
@@ -305,7 +305,7 @@ export const researchCommand = defineCommand({
       if (record.answer) {
         keys = record.answer.options;
         capturedBy = capturedByOf(record);
-      } else if (yolo) {
+      } else if (yoloSettles(record, yolo)) {
         if (!kept.evaluated) {
           // Nothing is recommended, so there is nothing for --yolo to keep. The decision stays for the user.
           return refuse(
@@ -328,7 +328,8 @@ export const researchCommand = defineCommand({
 
     // ── The scope decision: chosen as the sources are, and written as the scope the search is made under. ──
     const settleScope = async (record: GateRecord, scopes: Scope[]): Promise<Result | typeof MOVED> => {
-      if (!record.answer && !yolo && !canAskForApproval(process.stdout)) {
+      const skip = yoloSettles(record, yolo);
+      if (!record.answer && !skip && !canAskForApproval(process.stdout)) {
         // Asked again under another --queries: the answer searches under the one asked last.
         return showScopes(await askedUnder(root, record, args.queries), scopes);
       }
@@ -341,7 +342,7 @@ export const researchCommand = defineCommand({
         const chosen = record.answer.options[0];
         at = Math.max(0, scopes.findIndex((sc) => sc.label === chosen));
         capturedBy = capturedByOf(record);
-      } else if (yolo) {
+      } else if (skip) {
         at = 0;
         capturedBy = 'yolo';
       } else {

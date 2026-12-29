@@ -90,7 +90,7 @@ import { sectionDraft, sectionPlan, sectionVerification, sectionResearch, paperD
 import { assignedSourcesFrom } from './plan-status.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 import { reconcileWithRegistry } from './sources/reconcile.js';
-import { canAskForApproval, closeGate, gateStillApplies, openGate, readGate, type CapturedBy, type GateRecord } from './gates.js';
+import { canAskForApproval, closeGate, gateStillApplies, openGate, readGate, yoloSettles, type CapturedBy, type GateRecord } from './gates.js';
 import { capturedByOf, recordApproval } from './approvals.js';
 import { reviseBinding } from './gate-binding.js';
 import { InsideClaudeCodeError } from './generator.js';
@@ -1312,9 +1312,10 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   const settleKept = async (kept: GateRecord, proposal: ReviseSwapProposal, prepared: Prepared): Promise<ReviseResult> => {
     base.action = proposal.action;
     base.replacement_citekey = proposal.replacement_citekey;
-    if (!kept.answer && !opts.yolo && !interactive) return waits(proposal.action, kept, prepared);
-    const accepted = kept.answer ? kept.answer.options[0] === 'approve' : opts.yolo || await approve(prepared.shown, prepared.context);
-    const capturedBy = kept.answer ? capturedByOf(kept) : opts.yolo ? 'yolo' : 'terminal';
+    const skip = yoloSettles(kept, opts.yolo);
+    if (!kept.answer && !skip && !interactive) return waits(proposal.action, kept, prepared);
+    const accepted = kept.answer ? kept.answer.options[0] === 'approve' : skip || await approve(prepared.shown, prepared.context);
+    const capturedBy = kept.answer ? capturedByOf(kept) : skip ? 'yolo' : 'terminal';
     const result = await settle(proposal, prepared, accepted, { ref: kept.ref, capturedBy });
     await closeGate(opts.paperRoot, 'revise', opts.n);
     return result;
