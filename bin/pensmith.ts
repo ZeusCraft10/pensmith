@@ -88,7 +88,7 @@ import { reportFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
 import { paperPassedOver, passedOverWords, projectRoot } from './lib/paths.js';
 import { YOLO_HELP_ALL_COMMANDS } from './lib/gates.js';
-import { actionWords, parallelWork, stepOfResolved, wordsWithRetry, type Resolved } from './lib/actions/resolve.js';
+import { actionWords, closeOutdated, parallelWork, stepOfResolved, wordsWithRetry, type Resolved } from './lib/actions/resolve.js';
 
 // CommandDef<any> is intentional here: each real verb declares its own
 // strongly-typed ArgsDef (e.g., doctor declares { json: BooleanArgDef }),
@@ -1110,6 +1110,7 @@ async function dispatchArgv(argv: string[]): Promise<void> {
     return;
   }
 
+  await closeOutdated(paperRoot, resolved);
   if (resolved.decision !== null) process.stderr.write(`${nextStepLine('pensmith', resolved.decision)}\n`);
   const { runStep } = await import('./cli/loop.js');
   process.exitCode = (await runStep(step, flags, false)).code;

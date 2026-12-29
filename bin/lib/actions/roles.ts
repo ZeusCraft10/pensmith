@@ -145,13 +145,6 @@ export interface Role<T = unknown, C = unknown> {
    * `answering` is set when an answer to the action is being handed in, and not when it is issued.
    */
   prepare(paperRoot: string, request: RoleRequest, answering?: boolean): Promise<PrepareResult<C>>;
-  /**
-   * Set for a role whose open action is the next step only while the paper is
-   * as it was asked about. A plan or a draft is still wanted when a source of
-   * it changes, and is asked for again; a repair of a citation is not, once
-   * the user has mended the draft, kept the source or verified the section.
-   */
-  asAskedOnly?: true;
   /** The words of the refusal `prepare` gave with this `code`; null for a code the role does not name. */
   refusal(request: RoleRequest, code: string): Refusal | null;
   /**
@@ -784,6 +777,11 @@ const REPAIR_REFUSALS: Record<NoRepairCode, Refusal> = {
     why: 'no citation of the section is flagged, so there is nothing to repair.',
     userCan: [continueOn(), whereAmI()],
   },
+  kept_since_verified: {
+    reason: 'blocked',
+    why: 'a retracted source was kept in the section since it was verified, so the section is verified again first.',
+    userCan: [continueOn(), whereAmI()],
+  },
   section_incomplete: {
     reason: 'needs_user',
     why: 'the section\'s plan or its draft is missing.',
@@ -806,7 +804,6 @@ const reviseSwap: Role<ReviseSwapProposal, Repair> = {
   maxAttempts: reviseAttempts(true),
   attempts: reviseAttempts,
   schema: ReviseSwapSchema,
-  asAskedOnly: true,
 
   async prepare(paperRoot, request) {
     const { n, slug } = sectionOf(request);

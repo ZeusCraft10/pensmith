@@ -90,7 +90,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { deepEqual } from '../deep-equal.js';
-import { ackBinding, gateAppliesNow } from '../gate-binding.js';
+import { ackBinding, gateAppliesNow, workAppliesNow } from '../gate-binding.js';
 import { askedUnasked, gateStep, insideCapture, listGates, newGateRecord, readGate, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, insideClaudeCode, yoloEstablished } from '../host.js';
 import { checkTable, type TableProblemKind } from '../outline-gate.js';
@@ -133,7 +133,6 @@ import {
   outputFile,
   recordFile,
   requestOf,
-  stillAsAsked,
   supersede,
   type ActionRecord,
 } from './store.js';
@@ -225,7 +224,7 @@ export interface Resolved {
    */
   refused?: PendingAgent;
   /**
-   * Open work the paper no longer calls for (Role.asAskedOnly), which was
+   * Open work the paper no longer calls for (workAppliesNow), which was
    * passed over: closeOutdated closes it when the step is handed out or taken.
    */
   outdated?: RoleRecord[];
@@ -415,9 +414,8 @@ const give = (paperRoot: string, work: PendingAgent): Resolved => afterTable(pap
  * its wave that are not issued yet. Then it is given as it is, for `submit` or
  * the step itself to say what is wrong. Null when no action is open.
  *
- * A role's work that stands only as it was asked (Role.asAskedOnly) is passed
- * over once the paper changed under it, and put in `outdated`: a repair is not
- * wanted because it was once, so what comes next is the router's to say.
+ * Work the paper no longer calls for (workAppliesNow) is passed over, and put
+ * in `outdated`: what comes next is then the router's to say.
  */
 async function openAction(paperRoot: string, outdated: RoleRecord[]): Promise<Resolved | null> {
   const records = openActionRecords(paperRoot);
@@ -429,8 +427,7 @@ async function openAction(paperRoot: string, outdated: RoleRecord[]): Promise<Re
   for (const record of records) {
     const one = current(paperRoot, record, outline);
     if (one === null) continue;
-    const role = roleOf(one.role);
-    if (role.asAskedOnly === true && !(await stillAsAsked(paperRoot, one, role))) {
+    if (!workAppliesNow(paperRoot, one)) {
       outdated.push(one);
       continue;
     }

@@ -22,7 +22,7 @@ import path from 'node:path';
 import { lastRecord, openActionRecords } from '../bin/lib/actions/records.js';
 import { attentionStop, sectionWords } from '../bin/lib/actions/attention.js';
 import type { RoleName } from '../bin/lib/actions/roles.js';
-import { gateAppliesNow } from '../bin/lib/gate-binding.js';
+import { gateAppliesNow, workAppliesNow } from '../bin/lib/gate-binding.js';
 import { askedUnasked, insideCapture, listGates, settledInsideClaudeCode, terminalOnlyWords, type GateRecord } from '../bin/lib/gates.js';
 import { dialogCaptureRunning } from '../bin/lib/host.js';
 import { readOutline, tableKind, unapprovedTableRead } from '../bin/lib/outline-read.js';
@@ -107,10 +107,10 @@ function waitingDecision(paperRoot: string): string | null {
   return `A decision only the user can make is waiting (${record.id}): it is asked as pensmith words it, and an answer is never chosen for the user.`;
 }
 
-/** The open action that was issued first, by its role and section; null for none. */
+/** The work that is open and still wanted, by role and section; null for none. */
 function openWork(paperRoot: string): string | null {
   // Several can be open at once: the sections of a wave are worked on side by side.
-  const open = openActionRecords(paperRoot).filter((r) => Object.hasOwn(WORK, r.role));
+  const open = openActionRecords(paperRoot).filter((r) => Object.hasOwn(WORK, r.role) && workAppliesNow(paperRoot, r));
   if (open.length === 0) return null;
   const work = open.map((r) => `${WORK[r.role as RoleName]}${r.section === null ? '' : ` of ${section(r.section.n, r.section.slug)}`}`);
   const roles = [...new Set(open.map((r) => r.role))];

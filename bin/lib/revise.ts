@@ -86,7 +86,8 @@ import { oneLine, parseVerdictRowDetails, REPAIRABLE_VERDICTS, type VerdictRow }
 import { addToLibrary, loadLibrary, type Library } from './library.js';
 import { renderSourceContext, sourceContext, type SourceContextEntry } from './source-context.js';
 import { stripFenceMarkers } from './untrusted-fence.js';
-import { sectionDraft, sectionPlan, sectionVerification, sectionResearch, paperDir } from './paths.js';
+import { sectionAcknowledgements, sectionDraft, sectionPlan, sectionVerification, sectionVerificationRecord, sectionResearch, paperDir } from './paths.js';
+import { fileSha256, readVerificationRecord } from './verify/verification-record.js';
 import { assignedSourcesFrom } from './plan-status.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 import { reconcileWithRegistry } from './sources/reconcile.js';
@@ -1026,7 +1027,7 @@ export interface Repair {
 }
 
 /** Why a section has no repair to propose. */
-export type NoRepairCode = 'not_verified' | 'unrepairable' | 'nothing_flagged' | 'section_incomplete';
+export type NoRepairCode = 'not_verified' | 'kept_since_verified' | 'unrepairable' | 'nothing_flagged' | 'section_incomplete';
 
 export type ReadRepair =
   | { ok: true; repair: Repair }
@@ -1065,6 +1066,12 @@ export async function readRepair(paperRoot: string, n: number, slug: string, qui
     return none('nothing_flagged', `No ${FAILING_VERDICT_LIST} citation in section ${n}.`);
   }
 
+  // The flagged source may be the one the user has kept since: the report does not say so until the section is
+  // verified again, which is what the router asks for too.
+  const recorded = readVerificationRecord(sectionVerificationRecord(n, slug, paperRoot));
+  if (recorded.ok && recorded.record.checked && recorded.record.acknowledgements_sha256 !== fileSha256(sectionAcknowledgements(n, slug, paperRoot))) {
+    return none('kept_since_verified', `Section ${n}'s ACKNOWLEDGEMENTS.json changed since it was verified, so no repair is made from its report. Run \`pensmith verify ${n}\` first.`, failing.citekey);
+  }
   if (!existsSync(planPath) || !existsSync(draftPath)) {
     return none('section_incomplete', `Section ${n} is missing PLAN.md or DRAFT.md.`, failing.citekey);
   }

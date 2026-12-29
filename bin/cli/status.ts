@@ -45,7 +45,7 @@ import { insideClaudeCode, yoloEstablished } from '../lib/host.js';
 import { askedUnasked, gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
 import { isTableDecision } from '../lib/outline-gate.js';
 import { approvedOutline, approvedResearch, approvedSources, capturedByOf, readApprovals, type ApprovalLine } from '../lib/approvals.js';
-import { gateAppliesNow, researchBinding } from '../lib/gate-binding.js';
+import { gateAppliesNow, researchBinding, workAppliesNow } from '../lib/gate-binding.js';
 import { readExportRecord } from '../lib/export-record.js';
 import { fileSha256 } from '../lib/verify/verification-record.js';
 import { paperDir } from '../lib/paths.js';
@@ -110,12 +110,12 @@ function waitingLines(paperRoot: string, terminal: boolean): string[] {
 
 /**
  * The lines for each agent action that is open: handed out and not answered
- * yet. A user who stopped between the two is told what is open. Its role, its
+ * yet, and still wanted. A user who stopped between the two is told what is open. Its role, its
  * section and its attempt: nothing a model wrote, and no path.
  */
 function openWorkLines(paperRoot: string): string[] {
   // Work issued in the same moment stays in the order it was found: the paper's own, then each section's.
-  const open = allActionRecords(paperRoot).filter((r) => r.status === 'open').sort((a, b) => a.issued_at.localeCompare(b.issued_at));
+  const open = allActionRecords(paperRoot).filter((r) => r.status === 'open' && workAppliesNow(paperRoot, r)).sort((a, b) => a.issued_at.localeCompare(b.issued_at));
   if (open.length === 0) return [];
   return ['  open work:', ...open.map((r) => `    ${r.role} for ${workWhere(r.section)}, attempt ${r.attempt} of ${r.max_attempts}`)];
 }
