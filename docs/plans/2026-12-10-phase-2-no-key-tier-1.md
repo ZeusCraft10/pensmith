@@ -1587,6 +1587,11 @@ A permission denial followed by a recovery is a warning in the report, not a fai
 - **approve-for-me.** The fixture's outline question is handed out by the built CLI to a session with the hooks' record, so the engine takes no relayed answer for it.
 - **Workflow.** A first step keeps only whether the secret is set; every other step is skipped without it, so a fork's job ends green. The token is in the environment of the script's step alone. The journey's budget (2.50 USD) and 30 minutes apply to each of its at most two runs, so the job's limit is 120 minutes. `wave` is not in the nightly.
 - **Left open.** Turning the schedule on, by adding the secret, is the owner's (A12). Whether `--accept-edits` is needed, and the cost of each case, come from the controller's runs.
+- **From the controller's real runs** (2026-12-29, Claude Code 2.1.358): every case passed but `wave`, and three places were fixed where pensmith said something wrong or nothing.
+  - A refused export ended "Fix the cited section(s)" when only a registry's 429 blocked it, and the session guessed a section. The gate now carries `retryOnly` and `sections`: `done` says nothing in the paper has to change and to run `done` again (offline, the network sentence alone), or names the sections to verify, `<N>` where that is not certain. What blocks is unchanged.
+  - `submit` of a draft with gaps prints `gaps_file`, SKILL.md says to name it, and `status` lists each section's count and file.
+  - `status` prints the paper's title before its id, in a terminal only: inside Claude Code status repeats nothing a model or a file wrote.
+  - The nightly's pin (2.1.341) stays: loop, approve-for-me, write-outside-work and no-trigger pass on it.
 
 ### P2-T23 — Documents and PRD edits (M)
 
