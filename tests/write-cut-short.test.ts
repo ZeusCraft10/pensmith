@@ -100,7 +100,7 @@ test('a bare `pensmith` in a terminal takes the answer of a first draft whose sa
   const r = cli(root, [], { PENSMITH_TEST_CALLS: calls });
   // The loop takes the answer in and goes on through verify and compile to the export's question.
   assert.equal(r.status, 3, r.stdout + r.stderr);
-  assert.match(r.stderr, /→ submit section-drafter-01-arrays-[0-9a-f]{8} /, 'the loop leads to the step that takes the answer');
+  assert.match(r.stderr, /→ pensmith submit section-drafter-01-arrays-[0-9a-f]{8} /, 'the loop leads to the step that takes the answer');
   assertPickedUp(root, calls, draft, 'verified');
 });
 
