@@ -1364,6 +1364,26 @@ As built (P2-M2):
 - **Hooks-off sessions repeated on `75b5e1c6`** (the controller, 2026-12-29): 12 of 12 with an option, and 3 of 3 with words the user typed in the dialog (a source's id), each with the answer in the command at the first try and the one permission prompt that is meant to be there.
 - **Left for the controller:** the real sessions with hooks repeated on this head, and `scripts/tier1-e2e.mjs --case loop` on the merge (neither was run in the lane).
 
+### P2-M3 — Registry pacing, and the counterargument answer (M)
+
+**Goal:** pensmith asks each registry no faster than it says it may be asked, waits when told to, and says so when waiting will not help. A user who wants no counterargument section gets none.
+
+- **Found by** the controller in real sessions on 2026-12-29. Of three papers written inside Claude Code, two had `done` refused because a citation read UNRESOLVED (HTTP 429 from Crossref and doi.org), and in two research lost queries to 429. Crossref was asked up to 13 times in one second, and each request retried a 429 on its own within about three seconds. In the two papers whose user answered `none` to the counterargument question, the outline had a section "Objections and Replies": the author was told `optional`.
+- **Depends on:** nothing.
+- **Files:** `bin/lib/pacing.ts` (new), `bin/lib/http.ts`, `bin/lib/retry.ts`, `bin/lib/sources/work-record.ts`, `bin/lib/outline-request.ts`, `bin/lib/actions/roles.ts`, `templates/prompts/outline-author.md`, `plugin/skills/pensmith/SKILL.md`, README.
+- **Exit:** the tests pass, none waiting whole seconds and none on the live network.
+
+As built (P2-M3):
+
+- **One table, `bin/lib/pacing.ts`,** by host and kind of request (a lookup, or a search: a URL with a query or filter parameter): starts per period, requests at a time, and the figures that hold with a contact address where pensmith sends it. No burst above a published per-second rate; DataCite's is five hundred (content negotiation a thousand) in any five minutes. A redirected request counts against the host it is sent to. Crossref's three rate headers can only lower a figure, bounded, for the rest of the process. The older per-source buckets stay for requests no registry limit covers, and for POSTs, whose rules are unchanged.
+- **A 429** pauses that registry's kind of request: every waiting lookup waits the same pause (Retry-After, else 1, 2, 4, 8 s with jitter), five tries a request, no pause above 30 s and about a minute of pauses per registry per command, after which each request is sent once. A pause of more than two seconds prints one line on stderr. A Retry-After above 30 s (or `daily_budget` with none) is not waited for: later requests of that kind fail at once, saying when the registry will answer. `retry.ts` gained `delayFor`, so the retry adds no wait of its own to a paced pause. Verdicts are unchanged: UNRESOLVED, never OK.
+- **Repeated requests:** none found. On a simulated paper (60 found works, 12 cited, 3 sections, `tests/lib/registry-sim.ts`) no command asked for the same answer twice, before or after, so nothing was removed, and the retraction status before an export is still asked anew.
+- **Counts and times** for that paper, anonymous, answers taking 250 ms, before and after. The counts are the same: research 70, verify 10, 9 and 9, compile 0, done 24. Times: research 21.6 s and 27.1 s; verify 3.3, 3.1, 3.0 s and 3.8, 3.8, 3.6 s; compile 1.3 s and 1.4 s; done 8.6 s and 8.9 s.
+- **Two minutes.** SKILL.md gives every engine Bash call a `timeout` of 600000. The guard already allowed `timeout` in the tool input (`hooks/guard-rules.ts`), so it is unchanged. `research`, `verify` and `done` cut short by SIGTERM or SIGKILL against the simulated registries ran to the end when run again.
+- **The counterargument answer** is passed on as `required`, `optional` or `none`. Under `none` a model's proposal that marks a section `counterargument: true` is sent back to its author; a table the user wrote or edited is not refused, and no title is read as proof. `--no-counter` keeps its meaning and does not turn `none` into `optional`. The outline author's prompt gained one line, and its pinned hash changed with it.
+- **What it leaves** (no task yet): pacing is kept per process, so one command does not know what the last was told; a 503 with a long Retry-After keeps the old per-request wait (up to 30 s before each of four retries); Crossref's one request at a time means a lookup that hangs holds the ones behind it until its own deadline; the figures for PubMed and Unpaywall were not read again.
+- **Left for the controller:** a real session against the live registries (none was run in the lane) and `npm run check` from a clean checkout of the merge.
+
 ### P2-T17 — Waves (M)
 
 **Goal:** the sections of one wave can be drafted at the same time without colliding.
