@@ -97,17 +97,27 @@ test('next --json, status, submit and gate answer with no option are approved in
 
 test('what an action says to run is approved as the skill spells it, in the state in which the action is printed', async () => {
   const seen = new Set<string>();
+  let relayed = 0;
   for await (const { name, root, envelope } of issuedEverywhere()) {
     for (const action of [envelope.action, ...envelope.parallel]) {
       if (action.type === 'stop') continue;
       seen.add(action.type);
       assert.equal(typeof action.then, 'string', `${name}: the action carries no words to run`);
+      // Where no hook records the answer, the command holds the option the user chose: their own prompt decides it, as it did.
+      if (action.type === 'gate' && action.capture === 'model_attested') {
+        for (const label of ['THEIR ANSWER', ...action.ask.options.map((o) => o.label)]) {
+          assert.equal(answer(root, `${engine()} ${action.then.replace('THEIR ANSWER', label)}`), 'none', `${name}: ${label}`);
+        }
+        relayed += 1;
+        continue;
+      }
       assert.equal(answer(root, `${engine()} ${action.then}`), 'allow', `${name}: ${action.then}`);
       // The same words with a quote round the last one are another command, and the user's own prompt decides it.
       assert.equal(answer(root, `${engine()} ${action.then.replace(/(\S+)$/, '"$1"')}`), 'none', `${name}: quoted, ${action.then}`);
     }
   }
   assert.deepEqual([...seen].sort(), ['ack', 'agent', 'converse', 'gate', 'run']);
+  assert.ok(relayed > 0, 'a question whose answer no hook records was seen');
 });
 
 test('every other pensmith command is left to the user, and so is an approved one with anything more', () => {

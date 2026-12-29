@@ -394,7 +394,7 @@ test('the skill names the commands its rules pre-approve, and says that any othe
   assert.match(prose, /a session with no one to ask denies it/);
   // The one command of the loop that asks is named where it is spelled, and an answer the user refuses there is not recorded.
   const gate = section(read('plugin/skills/pensmith/reference/gates.md'), LABEL_HEADING).replace(/\s+/g, ' ');
-  assert.match(skillBetween('### For a `gate` action', '### For an `ack` action'), /`capture` is `model_attested`, for which `reference\/gates\.md` says what to add/, 'the gate section sends the reader there');
+  assert.match(skillBetween('### For a `gate` action', '### For an `ack` action'), /inside the single quotes, as its label words it\.\s+Claude Code then asks the user to allow the command/, 'the gate section says so where the option is put in');
   assert.match(gate, /not one of the commands that run without asking[^.]*Claude Code asks the user to allow it/, 'a gate answer asks the user to allow the command');
   assert.match(gate, /shows it to them with the option in it/);
   assert.match(gate, /with no one to ask[^.]*denies the command[^.]*the question stays open/, 'and plain -p denies it, which leaves the question open');
@@ -500,7 +500,7 @@ test('the skill says what to do with each type of action next --json hands out, 
   assert.match(gate, /AskUserQuestion/, 'a gate is asked with the question dialog');
   assert.match(gate, /exactly the action's `ask`/, 'with the question exactly as it was issued');
   assert.match(gate, /Never choose for them/);
-  assert.match(gate, /`ref`[^.]*`capture` is `model_attested`[^.]*`capture` is `hook`|`capture` is `model_attested`[\s\S]*`hook`/, 'the option goes back only where capture is model_attested');
+  assert.match(gate, /`capture` is `model_attested`: no `hook` recorded it/, 'the option goes back only where capture is model_attested');
   assert.match(gate, /no AskUserQuestion tool[^.]*do not ask in your own words and do not answer/, 'with no dialog the session does not ask or answer');
   assert.match(gate, /A new `\/pensmith` is a new start, so a `gate` action is put to the dialog again, also when it was dismissed earlier in this session/, 'a dismissed question is asked in the dialog at the next start, not in the session\'s own words');
   assert.match(gate, /the same `id`\) with no agent between, the user's answer settled nothing[\s\S]*do not ask it again in this turn[\s\S]*end the turn/, 'a question the stream puts again with nothing between is not asked again in the turn');

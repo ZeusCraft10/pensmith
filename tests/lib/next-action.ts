@@ -70,5 +70,7 @@ export function answer(action: AgentAction, result: unknown): void {
 export function wordsFor(action: Action): string | null {
   if (action.type === 'stop') return null;
   if (action.type === 'run') return [action.verb, ...action.args].join(' ');
-  return action.type === 'agent' || action.type === 'converse' ? `submit ${action.id}` : `gate answer ${action.ref}`;
+  if (action.type === 'agent' || action.type === 'converse') return `submit ${action.id}`;
+  // Where no hook recorded the answer, the command keeps a place for the option the user chose.
+  return action.type === 'gate' && action.capture === 'model_attested' ? `gate answer ${action.ref} 'THEIR ANSWER'` : `gate answer ${action.ref}`;
 }

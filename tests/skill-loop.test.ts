@@ -42,7 +42,7 @@ test('SKILL.md has a row for each type of action, runs the words of its `then` a
   assert.deepEqual(Object.keys(actionTable()).sort(), [...types].sort(), 'a row for each type of action the stream hands out, and for no other');
   const loop = section(body, 'The loop').replace(/\s+/g, ' ');
   assert.match(loop, /run `pensmith` with the words of the action's `then`, copied exactly: no quotes (a)?round them, nothing added/, 'the words are copied, not composed');
-  // No command in the skill carries the option the user chose: where one is needed, reference/gates.md says how.
+  // No command in the skill carries the option the user chose: where one is needed, the action's `then` keeps its place.
   assert.deepEqual(skillCommands().filter((c) => /^gate answer \S+ \S/.test(c)), []);
   assert.doesNotMatch(body, /<label>|Keep recommended/);
   assert.match(section(readGates(), LABEL_HEADING).replace(/\s+/g, ' '), /^## [^`]*Only where `capture` is `model_attested`/, 'and the label is for that capture only');
@@ -56,9 +56,21 @@ test('SKILL.md tells Claude to write out the material of a question before the d
   assert.ok(gate.indexOf('before you open the dialog') < gate.indexOf('ask with AskUserQuestion'), 'and says it before it says to ask');
 });
 
-test('the words run after an action are its `then`, and the option the user chose goes after them only where the session\'s word is all there is to go on', () => {
+test('SKILL.md says where the user\'s answer goes in a `then` that keeps a place for it, and nothing else of a `then` is changed', () => {
+  const loop = section(readSkill().body, 'The loop').replace(/\s+/g, ' ');
+  const intro = loop.slice(0, loop.indexOf('| Action |'));
+  assert.match(intro, /copied exactly: no quotes round them, nothing added and nothing changed but a `gate`'s `'THEIR ANSWER'`\./, 'every `then` is copied, but for the one place');
+  const gate = loop.slice(loop.indexOf('### For a `gate` action'), loop.indexOf('### For an `ack` action'));
+  const step = gate.slice(gate.indexOf('4. Run the words of `then`'), gate.indexOf('5. If the command exited 2'));
+  assert.match(step, /a `then` that ends in `'THEIR ANSWER'` \(the action's `capture` is `model_attested`: no `hook` recorded it\)/);
+  assert.match(step, /put the option they chose there, inside the single quotes, as its label words it\. Claude Code then asks the user to allow the command\./);
+  // A session whose Read of the reference file is refused must still run the right command at the first try.
+  assert.doesNotMatch(gate.slice(0, gate.indexOf('5. If the command exited 2')), /gates\.md/);
+});
+
+test('the words run after an action are its `then`, and the option the user chose stands in its place there only where the session\'s word is all there is to go on', () => {
   const gate = (capture: 'hook' | 'model_attested' | 'command_line'): PrintedAction => ({
-    type: 'gate', then: 'gate answer gate-1', id: 'outline', ref: 'gate-1', ask: { question: 'Approve it?', header: 'Outline', options: [{ label: 'Approve', description: '' }, { label: 'Revise', description: '' }], multiSelect: false },
+    type: 'gate', then: capture === 'model_attested' ? "gate answer gate-1 'THEIR ANSWER'" : 'gate answer gate-1', id: 'outline', ref: 'gate-1', ask: { question: 'Approve it?', header: 'Outline', options: [{ label: 'Approve', description: '' }, { label: 'Revise', description: '' }], multiSelect: false },
     show: [], capture, yolo: 'never',
   });
   assert.deepEqual(followUp(gate('model_attested'), 'Revise'), ['gate', 'answer', 'gate-1', 'Revise']);
