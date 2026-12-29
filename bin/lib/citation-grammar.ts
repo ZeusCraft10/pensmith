@@ -3165,8 +3165,11 @@ function noteMarkEnd(md: string, i: number, to: number): number {
   return -1;
 }
 
-/** Where the notes, closing marks and brackets that follow a stop ending at `i` end. */
-function afterClosers(md: string, i: number, to: number): number {
+/**
+ * Where the notes, closing marks and brackets that follow a stop ending at `i`
+ * end. `closing` holds where the second readings' quotations close.
+ */
+function afterClosers(md: string, i: number, to: number, closing: ReadonlySet<number>): number {
   let at = i;
   while (at < to) {
     const note = noteMarkEnd(md, at, to);
@@ -3175,7 +3178,7 @@ function afterClosers(md: string, i: number, to: number): number {
       continue;
     }
     const closer = printedAt(md, at);
-    if (!SENTENCE_CLOSERS.has(closer.char)) break;
+    if (!SENTENCE_CLOSERS.has(closer.char) && !closing.has(at)) break;
     at += closer.width;
   }
   return at;
@@ -3234,13 +3237,13 @@ interface SentenceStop {
  * and neither is a full stop after an abbreviation or an initial
  * (endsDraftSentence, which reads the word before it from `from` on).
  */
-function* sentenceStops(md: string, from: number, to: number): Generator<SentenceStop> {
+function* sentenceStops(md: string, from: number, to: number, closing: ReadonlySet<number>): Generator<SentenceStop> {
   const candidate = new RegExp(STOP_CANDIDATE, 'g');
   candidate.lastIndex = from;
   for (let m = candidate.exec(md); m !== null && m.index < to; m = candidate.exec(md)) {
     const stop = printedAt(md, m.index);
     if (!STOP_CHARACTERS.has(stop.char)) continue;
-    const boundary = afterClosers(md, m.index + stop.width, to);
+    const boundary = afterClosers(md, m.index + stop.width, to, closing);
     const next = afterBlank(md, boundary, to);
     let unsure = true;
     if (next === boundary) {
@@ -3258,13 +3261,13 @@ function* sentenceStops(md: string, from: number, to: number): Generator<Sentenc
 }
 
 // sentenceSpan asks for the stops of a paragraph once for each quotation in it.
-let lastStops: { md: string; from: number; to: number; stops: readonly SentenceStop[] } | null = null;
+let lastStops: { md: string; from: number; to: number; closing: ReadonlySet<number>; stops: readonly SentenceStop[] } | null = null;
 
 /** sentenceStops of the paragraph [from, to) of `md`, read once for the quotations that ask in a row. */
-function paragraphStops(md: string, from: number, to: number): readonly SentenceStop[] {
-  if (lastStops?.md === md && lastStops.from === from && lastStops.to === to) return lastStops.stops;
-  const stops = [...sentenceStops(md, from, to)];
-  lastStops = { md, from, to, stops };
+function paragraphStops(md: string, from: number, to: number, closing: ReadonlySet<number>): readonly SentenceStop[] {
+  if (lastStops?.md === md && lastStops.from === from && lastStops.to === to && lastStops.closing === closing) return lastStops.stops;
+  const stops = [...sentenceStops(md, from, to, closing)];
+  lastStops = { md, from, to, closing, stops };
   return stops;
 }
 
@@ -3275,7 +3278,11 @@ interface QuotationIndex {
   ends: readonly number[];
   /** The furthest end among the quotations from the first up to each one. */
   reach: readonly number[];
+  /** Where the second readings among them close (QUOTE_MARKS). */
+  closing: ReadonlySet<number>;
 }
+
+const NONE_CLOSING: ReadonlySet<number> = new Set();
 
 // sentenceSpan asks once for each quotation of a draft; the index of a list is
 // built once, for as long as the list lives (a list is not changed after it is
@@ -3291,6 +3298,7 @@ function quotationIndexOf(quotes: readonly Quote[]): QuotationIndex {
       starts: inline.map((q) => q.start),
       ends: inline.map((q) => q.end),
       reach: inline.map((q) => (furthest = Math.max(furthest, q.end))),
+      closing: new Set(inline.filter((q) => SECOND_READINGS.has(q)).map((q) => CLOSED_AT.get(q)!)),
     };
     quotationIndexes.set(quotes, index);
   }
@@ -3346,7 +3354,7 @@ export function sentenceSpan(
 
   let s = paraStart;
   let e = paraEnd;
-  for (const { at, boundary, unsure } of paragraphStops(md, paraStart, paraEnd)) {
+  for (const { at, boundary, unsure } of paragraphStops(md, paraStart, paraEnd, index?.closing ?? NONE_CLOSING)) {
     if (unsure || masked(at) || (index !== null && inQuotationWords(index, at, boundary))) continue;
     if (boundary <= start) s = boundary;
     else if (at >= end) { e = boundary; break; }
@@ -6712,7 +6720,7 @@ interface QuoteMark {
   closers: string;
   spaced: boolean;
   twoCharacters?: true;
-  /** A mark that reads only where its shape says it opens and closes (tightlyOpens, markClosesAt). */
+  /** A mark that reads only where its shape says it opens and closes (markOpeningAt, markClosesAt). */
   tight?: true;
   /** No other use has the character, so it opens wherever it is tight against what follows. */
   directed?: true;
@@ -6814,12 +6822,16 @@ function printedBetween(md: string, from: number, to: number): string {
 }
 
 // Every mark that opens a quotation in a first reading, and every character
-// that closes one in either.
+// that closes one there.
 const OPENING_MARKS: ReadonlySet<string> = new Set(Object.keys(QUOTE_MARKS).filter((m) => QUOTE_MARKS[m]!.closers !== ''));
-const CLOSING_MARKS: ReadonlySet<string> = new Set(Object.values(QUOTE_MARKS).flatMap((m) => [...m.closers, ...(m.later?.closers ?? '')]));
+const CLOSING_MARKS: ReadonlySet<string> = new Set(Object.values(QUOTE_MARKS).flatMap((m) => [...m.closers]));
 // What may stand between a stop and the space that follows it, after the
 // stop's own words: a closing mark, a closing bracket or an emphasis
-// delimiter (`point.”`, `point.)`, `*point.*`).
+// delimiter (`point.”`, `point.)`, `*point.*`). A mark that only a second
+// reading closes with (`＂`) is not among them: stray after a stop, it would
+// take away the sentence's end, and with it the credit of a quotation read
+// without it. It stands after a stop only where it closes a quotation that was
+// read (afterClosers' `closing`).
 const SENTENCE_CLOSERS: ReadonlySet<string> = new Set([...CLOSING_MARKS, ')', ']', ...EMPHASIS_DELIMITERS]);
 
 // What a second reading's mark may open right after and right before. Before
@@ -6837,7 +6849,9 @@ const NOT_BEFORE_CLOSER = /^[\s([{]?$/u;
 // What `’` sets off as an apostrophe at a word's start: English, Dutch and
 // other clipped words (’em, ’tis, ’round, ’s avonds, ’t Hooft), and a decade
 // or any number (’60s, ’90).
-const CLIPPED_AFTER_APOSTROPHE = /^(?:\p{N}|(?:em|im|er|is|tis|twas|til|cause|bout|nuff|round|cept|neath|gainst|scuse|fraid|ave|ello|ouse|ead|ere|ow|n|s|t|k|m|r|d|ll|ve|re)(?![\p{L}\p{N}]))/iu;
+// A single letter, `is`, `re` and `ere` are clipped words only in lower case:
+// in capitals they open a sentence (`’Is it …?’`, `’Re-reading …’`).
+const CLIPPED_AFTER_APOSTROPHE = /^(?:\p{N}|(?:is|re|ere|[nstkmrd]|[Ee]m|[Ii]m|[Ee]r|[Tt]is|[Tt]was|[Tt]il|[Cc]ause|[Bb]out|[Nn]uff|[Rr]ound|[Cc]ept|[Nn]eath|[Gg]ainst|[Ss]cuse|[Ff]raid|[Aa]ve|[Ee]llo|[Oo]use|[Ee]ad|[Oo]w|[Ll][Ll]|[Vv][Ee]|N(?=[’']))(?![\p{L}\p{N}]))/u;
 
 /** The character right before `i`, a character reference that ends there read as the one it names. */
 function printedBefore(md: string, i: number): string {
@@ -6917,22 +6931,26 @@ export function markShape(text: string, i: number, apostrophe: boolean): { opens
  * before a letter, as “…” does; `’` (`apostrophe`) is an apostrophe there.
  */
 function tightlyCloses(md: string, j: number, width: number, before: string, apostrophe?: boolean): boolean {
-  return !NOT_BEFORE_CLOSER.test(before) && !(apostrophe && (isWordChar(md[j + width]) || mayBeApostrophe(md, j, width)));
+  return !NOT_BEFORE_CLOSER.test(before) && !(apostrophe && (isWordChar(md[j + width]) || mayBeApostrophe(md, j, width, before)));
 }
 
 // The sign that leaves open whether a `’` closes a quotation: words go on
-// after it on the same line or the next, so it may be a plural's possessive
-// (the workers’ councils). Punctuation, a bracket or the end of the block
-// right after it is no possessive's.
-const WORDS_GO_ON = /^[*_~]{0,3}(?:[ \t]+|[ \t]*\r?\n[ \t]*(?![ \t\r\n]))[*_~]{0,3}[\p{L}\p{N}]/u;
+// after it on the same line or the next, with no stop or bracket between
+// (the workers’ councils, the clans’, and the bosses’). A full stop, a
+// question or exclamation mark, a bracket or the end of the block right after
+// it is no apostrophe's.
+const WORDS_GO_ON = /^[*_~]{0,3}[,;:]?[*_~]{0,3}(?:[ \t]+|[ \t]*\r?\n[ \t]*(?![ \t\r\n]))[*_~]{0,3}[\p{L}\p{N}]/u;
 
 /**
- * Whether the `’` at `j` may be an apostrophe that ends a word, so that it
- * closes no quotation: after an `s` (`the students’ work`) or a word's `in`
- * that dropped its g (`goin’ home`), where words go on.
+ * Whether the `’` at `j`, after `before`, may be an apostrophe that ends a
+ * word, so that it closes no quotation: it follows a letter or a digit and
+ * words go on. A possessive (`the students’ work`), a clipped word (`goin’
+ * home`, `ol’ boys`), a transliterated one (`the ’ulama’ of`) and another
+ * language's (`un po’ diversa`) all look like this.
  */
-function mayBeApostrophe(md: string, j: number, width: number): boolean {
-  return /(?:[sS]|\p{Ll}in)$/u.test(md.slice(Math.max(0, j - 4), j)) && WORDS_GO_ON.test(md.slice(j + width, j + width + 24));
+function mayBeApostrophe(md: string, j: number, width: number, before: string): boolean {
+  const last = /[*_~]/.test(before) ? md.slice(Math.max(0, j - 8), j).replace(/[*_~]+$/, '').slice(-1) : before;
+  return isWordChar(last) && WORDS_GO_ON.test(md.slice(j + width, j + width + 24));
 }
 
 /**
@@ -7378,12 +7396,18 @@ function goesOn(md: string, c: Citation): boolean {
   return c.narrative && SENTENCE_GOES_ON.test(rest) && splitLabel(rest.replace(/^\s*,?\s*/, '')).label === undefined;
 }
 
+// What may follow the last of a quotation's words: its closing mark and what
+// stands with it. A second reading may close with a mark that in a first
+// reading's words is one of the words' own.
+const AFTER_LAST_WORD = /(?:\[\^[^\]]*\]|[\s*_~)\]"'“”‘’«»‹›])+$/u;
+const AFTER_LAST_WORD_LATER = /(?:\[\^[^\]]*\]|[\s*_~)\]"'“”‘’«»‹›‟〝〞〟＂])+$/u;
+
 /**
  * The mark that ends the quoted words of the inline quotation at [start, end):
  * the last character Pandoc prints inside its closing mark.
  */
-function lastQuoted(md: string, start: number, end: number): string {
-  return printedBetween(md, Math.max(start, end - 80), end).replace(/(?:\[\^[^\]]*\]|[\s*_~)\]"'“”‘’«»‹›‟〝〞〟＂])+$/u, '').slice(-1);
+function lastQuoted(md: string, start: number, end: number, after: RegExp): string {
+  return printedBetween(md, Math.max(start, end - 80), end).replace(after, '').slice(-1);
 }
 
 /** The citation a block quotation is attributed to. */
@@ -7437,6 +7461,7 @@ function inlineAttribution(
   cites: readonly Citation[],
   breaks: readonly number[],
   quotes: readonly Quote[],
+  secondReading: boolean,
 ): { citation: Citation | null; rival?: Citation } {
   // Right after the closing mark: `"..." [@key, p. 4]`, `"...," [@key]`,
   // `"..." (p. 4) [@key]`, `*"..."* [@key]`, `"..." -@key`. Where none starts
@@ -7454,7 +7479,7 @@ function inlineAttribution(
   // run on, so the two are ambiguous.
   const subject = bare !== undefined && goesOn(md, bare);
   const between = subject ? md.slice(end, bare.start).replace(SHORT_PARENS, ' ') : '';
-  const last = subject ? lastQuoted(md, start, end) : '';
+  const last = subject ? lastQuoted(md, start, end, secondReading ? AFTER_LAST_WORD_LATER : AFTER_LAST_WORD) : '';
   const stopped = subject && (/\.|\n[ \t\r]*\n/.test(between) || last === '.' || last === '\u2026');
   const asked = !stopped && (last === '?' || last === '!');
   if (direct && !stopped && !asked) return { citation: direct };
@@ -7559,7 +7584,7 @@ function unsureStopBetween(md: string, from: number, to: number, cites: readonly
     cites.some((c) => i >= c.start && i < c.end)
     || quotes.some((q) => i >= q.start && i < q.end)
     || inRanges(parens, i);
-  for (const { at, unsure } of sentenceStops(md, from, to)) {
+  for (const { at, unsure } of sentenceStops(md, from, to, quotationIndexOf(quotes).closing)) {
     if (unsure && !covered(at)) return true;
   }
   return false;
@@ -7978,8 +8003,8 @@ function quotesIn(
   // one, so that what a sentence credits there does not change.
   const early = all.filter((q) => !SECOND_READINGS.has(q));
   for (const quote of unattributed) {
-    const among = SECOND_READINGS.has(quote) ? all : early;
-    Object.assign(quote, inlineAttribution(md, quote.start, quote.end, cites, breaks, among));
+    const second = SECOND_READINGS.has(quote);
+    Object.assign(quote, inlineAttribution(md, quote.start, quote.end, cites, breaks, second ? all : early, second));
   }
   return out.sort((a, b) => a.start - b.start);
 }

@@ -126,12 +126,6 @@
   "text": "The authors report that ’the model wins on\nevery benchmark’ [@islands, p. 2]."
  },
  {
-  "form": "right single, opening a paragraph",
-  "want": "read",
-  "words": "the model wins on every benchmark",
-  "text": "’the model wins on every benchmark’ is how the report puts it [@islands]."
- },
- {
   "form": "right single, after a dash",
   "want": "read",
   "words": "the model wins on every benchmark",
@@ -436,12 +430,6 @@
   "want": "read",
   "words": "the model wins on all benchmarks",
   "text": "They report ’the model wins on all benchmarks’ [@islands]."
- },
- {
-  "form": "right single, ending in s before a comma",
-  "want": "read",
-  "words": "the model wins on all benchmarks",
-  "text": "They report ’the model wins on all benchmarks’, and stop there [@islands]."
  },
  {
   "form": "right single, an apostrophe inside",
@@ -1568,5 +1556,79 @@
   "form": "a lone mark in text written without spaces",
   "want": "pass",
   "text": "この記号＂は一度だけ出ます。"
+ },
+ {
+  "form": "right single, comma inside, words going on",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "’the model wins on every benchmark,’ is how the report puts it [@islands]."
+ },
+ {
+  "form": "right single, a question",
+  "want": "read",
+  "words": "Is the model better than every benchmark?",
+  "text": "He wrote ’Is the model better than every benchmark?’ [@islands]."
+ },
+ {
+  "form": "right single, opening with Re-",
+  "want": "read",
+  "words": "Re-reading the model wins every benchmark",
+  "text": "He wrote ’Re-reading the model wins every benchmark’ [@islands]."
+ },
+ {
+  "form": "right single, opening with a capital letter",
+  "want": "read",
+  "words": "M is larger than every other benchmark",
+  "text": "He wrote ’M is larger than every other benchmark’ [@islands]."
+ },
+ {
+  "form": "right single, two leading names and a transliteration",
+  "want": "pass",
+  "text": "’Umar II and ’Ali were both praised by the fuqaha’, as later chroniclers note."
+ },
+ {
+  "form": "right single, a leading name and a transliterated word",
+  "want": "pass",
+  "text": "The caliph ’Abd al-Malik consulted the ’ulama’ of Damascus before the reform."
+ },
+ {
+  "form": "right single, a leading name and a possessive before a comma",
+  "want": "pass",
+  "text": "The ’Ndrangheta took over the clans’, and later the bosses’, share of the trade."
+ },
+ {
+  "form": "right single, an Italian clipped word",
+  "want": "pass",
+  "text": "La ’ndrangheta è un po’ diversa dalle altre mafie."
+ },
+ {
+  "form": "right single, an English clipped word",
+  "want": "pass",
+  "text": "In the ’hood where the good ol’ boys meet, the rules differ."
+ },
+ {
+  "form": "right single, a leading name and two clipped words",
+  "want": "pass",
+  "text": "The ’Ndrangheta and the good ol’ boys met in the hills."
+ },
+ {
+  "form": "a right single mark after a word, words going on",
+  "want": "limit",
+  "text": "’the model wins on every benchmark’ is how the report puts it [@islands]."
+ },
+ {
+  "form": "a right single mark after a word, a comma and words",
+  "want": "limit",
+  "text": "They report ’the model wins on all benchmarks’, and stop there [@islands]."
+ },
+ {
+  "form": "a leading name and a transliteration before a full stop",
+  "want": "cost",
+  "text": "’Ali was often praised by the fuqaha’."
+ },
+ {
+  "form": "a right single mark after a word, a comma and words",
+  "want": "limit",
+  "text": "They report ’the model wins on every benchmark’, and stop there [@islands]."
  }
 ]

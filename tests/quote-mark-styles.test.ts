@@ -19,7 +19,9 @@ import { compiledPaper, inBothReadings, needsTool, nothingExported, refusedDone 
 import { cpuMs } from './lib/cpu-ms.js';
 import { mapPool } from './lib/map-pool.js';
 
-interface Row { form: string; want: 'read' | 'pass' | 'limit'; text: string; words?: string }
+// `limit`: a quotation left unread because no sign decides. `cost`: ordinary
+// prose read as a quotation all the same, because it is shaped as one.
+interface Row { form: string; want: 'read' | 'pass' | 'limit' | 'cost'; text: string; words?: string }
 
 const ROWS = JSON.parse(readFileSync(new URL('./fixtures/quote-mark-forms.json', import.meta.url), 'utf8')) as Row[];
 const KEY = 'islands';
@@ -50,6 +52,10 @@ test('every typed form is read with its words and the work cited after it', () =
 test('no ordinary row, and no row left unread, is read as a quotation', () => {
   const wrong = [...rows('pass'), ...rows('limit')].flatMap((r) => findQuotes(amid(r.text)).map((q) => `${r.form}: ${q.text}`));
   assert.deepEqual(wrong, []);
+});
+
+test('a row shaped like a quotation is read as one', () => {
+  assert.deepEqual(rows('cost').filter((r) => findQuotes(amid(r.text)).length === 0).map((r) => r.text), []);
 });
 
 test('Pandoc’s reading blocks no row of the corpus', needsTool('pandoc'), async () => {
@@ -123,6 +129,9 @@ test('done refuses to export invented words in these marks', async () => {
 // the page still takes for a quotation.
 const MISMATCHED: ReadonlyArray<readonly [string, string]> = [
   ['”', '“'], ['“', '«'], ['»', '”'], ['‟', '‟'], ['〝', '＂'], ['＂', '”'], ['”', '"'], ['❝', '❞'], ['‚', '‛'], ['’', '‘'], ['‛', '’'],
+  // A single mark closed by a double one, or the other way: a nested
+  // quotation's closing mark taken for the outer one.
+  ['“', '’'], ['‘', '”'], ["'", '”'], ['‚', '”'], ['„', '’'], ['“', "'"],
 ];
 
 test('with Pandoc, words between marks the grammar pairs no quotation in are blocked, and the reason says which marks to type', needsTool('pandoc'), async () => {
@@ -164,4 +173,53 @@ test('reading a long run of any one mark takes time in step with the text', () =
     const ms = cpuMs(() => findQuotes(full(open, close)));
     assert.ok(ms < Math.max(3 * curly, 1_500), `${open}: ${ms} ms, “…” ${curly} ms`);
   }
+});
+
+// Characters that only a second reading closes with, set stray after a stop or
+// a closing mark. They close nothing there, so each quotation and the work it
+// is credited with are what they are with a character no reader knows (`¤`) in
+// their place.
+const STRAY = ['＂', '〞', '〟', '&#x301E;', '&#xFF02;'];
+const credited = (md: string): string[] =>
+  findQuotes(md).map((q) => JSON.stringify([q.text.replaceAll(/[＂〞〟¤]/gu, ''), q.citation?.items[0]?.key, q.rival?.items[0]?.key]));
+
+test('a stray closing mark after a stop takes no quotation’s credit', () => {
+  for (const stray of STRAY) {
+    for (const md of [
+      `Its authors wrote “visible islands of every size”.${stray} @islands said so.`,
+      `«n»?${stray} @islands`,
+      `@islands?${stray} "s"`,
+      `@a argued that “visible islands of every size”.${stray} Others agree [@islands].`,
+    ]) {
+      assert.deepEqual(credited(md), credited(md.replace(stray, '¤')), md);
+    }
+  }
+});
+
+test('stray closing marks in random paragraphs change no quotation’s words or credit', () => {
+  const parts = ['“', '”', '"', '‘', '’', '«', '»', 'the model', ' wins', ' every', ' benchmark', ' ', ' ', '. ', '? ', ', ', '; ', ' [@a]', ' @b ', ' [-@c]', '\n', '(p. 4)'];
+  let seed = 7;
+  const pick = <T>(list: readonly T[]): T => {
+    seed = (seed * 48_271) % 2_147_483_647;
+    return list[seed % list.length]!;
+  };
+  for (let n = 0; n < 4_000; n += 1) {
+    const plain = Array.from({ length: 6 + (n % 30) }, () => pick(parts)).join('');
+    // One stray mark after each stop that a space follows.
+    const strayed = plain.replaceAll(/[.?]”?(?= )/gu, (m) => `${m}${pick(STRAY.slice(0, 3))}`);
+    const found = credited(strayed);
+    assert.deepEqual(credited(strayed.replaceAll(/[＂〞〟]/gu, '¤')).filter((q) => !found.includes(q)), [], JSON.stringify(strayed));
+  }
+});
+
+bothReadings('a stray closing mark after a stop leaves the quotation checked against its work', (env) => {
+  const v = verifySection(`# Introduction\n\nIts authors wrote “${INVENTED}”.＂ @${KEY} said so.\n`, BIB, env);
+  assert.equal(v.status, 2, v.out);
+  assert.match(v.out, /NOT_FOUND/);
+});
+
+bothReadings('verify passes ordinary prose with a leading apostrophe and a later one that ends a word', (env) => {
+  const prose = rows('pass').filter((r) => r.form.startsWith('right single, ')).map((r) => r.text);
+  const v = verifySection(`# Introduction\n\nIslands exist [@${KEY}].\n\n${prose.map((t) => t.replace(/\.$/, ` [@${KEY}].`)).join('\n\n')}\n`, BIB, env);
+  assert.equal(v.status, 0, v.out);
 });
