@@ -15,8 +15,8 @@
 //
 // Without a terminal (Claude Code's Bash tool, CI, a pipe) nothing is asked on
 // stdin: sketch prints what it would ask as one JSON line and exits 3, having
-// written nothing. Claude talks the thesis through with the user, and starts
-// the paper with `pensmith new --thesis "<their thesis>"` once they agree.
+// written nothing. Claude talks the thesis through with the user, and the user
+// starts the paper with it in a terminal of their own: the skill never runs `new`.
 //
 // TEST SEAMS (Tier-2): the confirm gate and the downstream dispatch are
 // injectable so tests can observe the delegation without running the full
@@ -31,6 +31,7 @@ import { dispatchVerb, type GlobalFlags } from '../pensmith.js';
 import type { Ux02Verb } from '../lib/verbs.js';
 import { EXIT_NEEDS_ANSWER } from '../lib/exit-codes.js';
 import { yoloEstablished } from '../lib/host.js';
+import { shellQuote } from '../lib/printable.js';
 
 /** Dispatcher seam — matches the dispatchVerb signature the tests spy on. */
 type Dispatcher = (
@@ -45,6 +46,10 @@ const QUESTIONS = [
   { id: 'sketch-audience', label: 'Who is your target audience?' },
   { id: 'sketch-claim', label: 'In one sentence, what is your candidate thesis claim?' },
 ] as const;
+
+/** How a paper starts from a thesis the user agreed to; `quoted` is the thesis as a shell reads it. */
+const userStarts = (quoted: string): string =>
+  `To start the paper with it, the user runs \`pensmith new --thesis ${quoted}\` in their own terminal.`;
 
 /** Print what sketch waits for, as one JSON line, and stop (exit 3). Nothing is written. */
 function reportPending(decision: Record<string, unknown>): { ok: false; pending: true } {
@@ -86,7 +91,7 @@ export const sketchCommand = defineCommand({
         gate: 'sketch',
         summary: 'Sketch a thesis with the user before starting the paper.',
         questions: QUESTIONS.map(({ id, label }) => ({ id, question: label })),
-        how_to_answer: 'Talk these questions through with the user and help them shape one thesis sentence; when they agree to it, run `pensmith new --thesis "<their thesis>"`.',
+        how_to_answer: `Talk these questions through with the user and help them shape one thesis sentence. ${userStarts("'<their thesis>'")}`,
       });
     } else {
       const answers: string[] = [];
@@ -117,7 +122,7 @@ export const sketchCommand = defineCommand({
         thesis: synthesized,
         options: ['proceed', 'cancel'],
         default: 'cancel',
-        how_to_answer: `Ask the user whether to start the paper with this thesis. If they proceed, run \`pensmith new --thesis ${JSON.stringify(synthesized)}\`; if not, nothing was written.`,
+        how_to_answer: `Nothing was written. ${userStarts(shellQuote(synthesized))}`,
       });
     } else {
       proceed = await confirmOrNo({

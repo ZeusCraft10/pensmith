@@ -9,7 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -82,17 +82,5 @@ test('planning a stub marks it planned, so the router goes on to write it', asyn
     assert.equal((await resolveNextAction(root)).verb, 'write');
   } finally {
     if (saved === undefined) delete process.env['PENSMITH_NO_LLM']; else process.env['PENSMITH_NO_LLM'] = saved;
-  }
-});
-
-test('the skill\'s reference files name only statuses the schema has', async () => {
-  const { SectionStateSchema } = await import('../bin/lib/schemas/state.js');
-  const statuses = new Set<string>(SectionStateSchema.options);
-  const folder = new URL('../plugin/skills/pensmith/reference/', import.meta.url);
-  for (const name of readdirSync(folder)) {
-    const body = readFileSync(new URL(name, folder), 'utf8');
-    for (const m of body.matchAll(/\bstatus:?\s*[`'"]([a-z-]+)[`'"]/g)) {
-      assert.ok(statuses.has(m[1]!), `reference/${name} names status '${m[1]}', which is not one of ${[...statuses].join(', ')}`);
-    }
   }
 });

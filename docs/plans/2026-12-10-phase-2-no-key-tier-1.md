@@ -553,7 +553,7 @@ A registry outage in the nightly gives UNRESOLVED, not a wrong verdict. The scri
 Carried over from Phase 1:
 
 - **Non-negotiables** in CLAUDE.md hold in every commit: section-as-phase, two tiers from one source, single-command UX, verifier blocks compile and export, no trace in exports, honest framing, gates default-on, live sources with honest verdicts.
-- **Chokepoints.** `bin/lib/http.ts` is the only egress. `bin/lib/atomic-write.ts` is the only way to write under `.paper/`. `bin/lib/paths.ts` is the only place that resolves the package root and home folders. `bin/lib/network-mode.ts` decides live, offline or cassette.
+- **Chokepoints.** `bin/lib/http.ts` is the only egress. `bin/lib/atomic-write.ts` is the only way to write under `.paper/`. `bin/lib/paths.ts` is the only place that resolves the package root and home folders (the guard hook takes its own plugin's folder from where it runs, P2-T21). `bin/lib/network-mode.ts` decides live, offline or cassette.
 - **Exit codes** 0, 1, 2, 3 keep their meanings. A registry that cannot be reached gives UNRESOLVED.
 - **Tests** are behavioural: they drive real behaviour, never structure or a hash pin written to match the code. Cassettes only under the test runner. No new skip-when-missing guard.
 - **Before every commit:** `npm run check` and `node scripts/plugin-smoke.mjs`, both run and read. From T10 on, after any task that changes SKILL.md, the agent file or a hook, the controller also runs `node scripts/tier1-e2e.mjs --case loop` and reads the result.

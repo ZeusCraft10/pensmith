@@ -798,6 +798,17 @@ test('only a regular file with one name, directly in the reference folder of the
   // A path that is not absolute as typed, or that steps back out of a folder.
   assert.deepEqual(askRead(installed, 'gates.md', {}, { cwd: referenceIn(installed) }), NO_DECISION, 'a relative path');
   left(`${referenceIn(installed)}${path.sep}..${path.sep}reference${path.sep}gates.md`, 'a path with a step back');
+  // Past a link a step back lands beside what the link leads to: the words fold to the plugin's file, the system opens the decoy.
+  const decoy = path.join(outside, path.basename(installed), 'skills', 'pensmith', 'reference');
+  mkdirSync(decoy, { recursive: true });
+  writeFileSync(path.join(decoy, 'gates.md'), 'not the plugin\'s\n');
+  mkdirSync(path.join(outside, 'inner'));
+  const link = `${installed}-link`;
+  symlinkSync(path.join(outside, 'inner'), link, 'dir');
+  const past = [link, '..', path.basename(installed), 'skills', 'pensmith', 'reference', 'gates.md'].join(path.sep);
+  assert.equal(readFileSync(past, 'utf8'), 'not the plugin\'s\n');
+  assert.equal(path.resolve(past), referenceIn(installed, 'gates.md'));
+  left(past, 'a step back past a link');
 
   // The install path may be reached through a link: the file is still the plugin's own.
   const via = path.join(outside, 'via');
@@ -851,6 +862,9 @@ test('the reference folder is read by each system\'s own rules of a path', () =>
   assert.equal(decision({ ...read(`${linux.folder}/gates.md`), file: false }, linux), 'none');
   assert.equal(decision({ ...read(`${linux.folder}/gates.md`), plan: true }, linux), 'none');
   assert.equal(decideReferenceRead(read(`${linux.folder}/gates.md`), { ...linux, folder: null }).decision, 'none');
+  // A step back anywhere in the words, though the file it was looked up as lies in the folder.
+  assert.equal(decision(read('/a/link/../../plugins/pensmith/skills/pensmith/reference/gates.md', `${linux.folder}/gates.md`), linux), 'none');
+  assert.equal(decision(read('C:\\a\\..\\Plugins\\pensmith\\skills\\pensmith\\reference\\gates.md', `${windows.folder}\\gates.md`), windows), 'none');
 
   // The test that comes before any look at the disk.
   assert.ok(namesReferenceFolder('/a/skills/pensmith/reference/x.md', linux));

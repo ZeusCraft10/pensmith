@@ -187,8 +187,6 @@ const MIDDLE_SECTION = '3';  // D-02 LOCKED — derived from known-good-fixture 
 const MIDDLE_SLUG = 'methods';
 
 // These cases assert real CLI execution against a temp .paper/ fixture.
-// Workflow-static invariants (`## Body`, REAL_VERB_LOADERS keys) live in
-// tests/workflow-static.test.ts.
 //
 // CYCLE-3 NAMING NOTE: `new` is the canonical UX02 key; the intake is its body.
 
