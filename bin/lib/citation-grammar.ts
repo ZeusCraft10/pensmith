@@ -4331,6 +4331,13 @@ const ITEM_NUMBER_MARK = '\u0001';
 const withoutItemMarks = (text: string): string => text.replaceAll(ITEM_NUMBER_MARK, '\uFFFD');
 // How far back the signs of an item are looked for.
 const ITEM_REACH = 60;
+// A full stop, `!` or `?` right before a number on its line, but for `vs.`,
+// which joins two items; and what a sentence opens with after the number: a
+// capital, a digit or a letter of a script with no case, maybe inside a
+// quotation or emphasis mark. A numeric style puts a citation before a stop or
+// inside its sentence, so a number that no sentence follows cites something.
+const AFTER_STOP = /(?<!(?<!\p{L})vs)[.!?]["”“’'»›)\]*_]*[\p{Zs}\t]*$/u;
+const OPENS_A_SENTENCE_ITEM = /^[ \t\r\n]+(?:["“”‘'„‚«‹»›*_]\p{Zs}?){0,4}[\p{Lu}\p{Lt}\p{Lo}\p{Lm}\p{N}]/u;
 
 /**
  * Where each number of an enumeration in `paragraph` stands (`we tested (1)
@@ -4355,9 +4362,10 @@ function enumerators(paragraph: string): ReadonlySet<number> {
     const marker = m[2] !== undefined;
     const n = marker ? m[2]!.charCodeAt(0) : Number(m[1]);
     const after = m.index + m[0].length;
-    const item = marker || ITEM_FOLLOWS.test(paragraph.slice(after, after + 20));
+    const before = paragraph.slice(Math.max(0, m.index - 20), m.index);
+    const words = paragraph.slice(after, after + 20);
+    const item = marker || (ITEM_FOLLOWS.test(words) && (OPENS_A_SENTENCE_ITEM.test(words) || !AFTER_STOP.test(before)));
     const next = run.length > 0 && n === last + 1;
-    const before = next ? paragraph.slice(Math.max(0, m.index - 20), m.index) : '';
     // An equation's own `(1)` opens no enumeration.
     if (!next && !marker && NAMES_AN_EQUATION.test(paragraph.slice(Math.max(0, m.index - ITEM_REACH), m.index).replace(/[*_~]+/g, '').trimEnd())) {
       close();
