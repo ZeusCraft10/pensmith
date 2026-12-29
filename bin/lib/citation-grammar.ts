@@ -5424,7 +5424,7 @@ function entryFollows(rows: readonly MdLine[], i: number): boolean {
   while (j < rows.length && rows[j]!.text.trim() === '') j += 1;
   const text = rows[j]?.text.trim() ?? '';
   const item = LIST_ITEM_LINE.exec(text);
-  return text !== '' && typedCitationPatterns().entryLine.test(item ? text.slice(item[0].length) : text);
+  return text !== '' && isEntryLine(item ? text.slice(item[0].length) : text);
 }
 
 // A capitalised word, an initial with its full stop, or joined initials
@@ -5501,7 +5501,8 @@ function sentenceOpensAt(md: string, at: number): Opening {
 
 /** Whether `text`, one line, is the heading of a reference list (`References`, `## Bibliography`, `Works Cited`). */
 export function isReferenceHeading(text: string): boolean {
-  return REFERENCE_HEADING_ONLY.test(`# ${text.trim().replace(/^#{1,6}[ \t]+/, '')}`);
+  const title = `# ${text.trim().replace(/^#{1,6}[ \t]+/, '')}`;
+  return REFERENCE_HEADING_ONLY.test(title) || REFERENCE_HEADING_ONLY.test(withoutEmphasis(title).text);
 }
 
 /**
@@ -5811,8 +5812,10 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     const quoted = marked.text.replace(/(?<=^|\n)(?:[ \t]*>)+/g, (marks) => ' '.repeat(marks.length));
     for (const paragraph of quoted.split(/(\n[ \t\r]*\n)/)) {
       // Pandoc prints a no-break space after an abbreviation (`Dr. Ghost`).
-      for (const [a, b] of noteEntries(paragraph.replace(/[\r\n\u00a0]/g, ' '), patterns.authorUnit)) {
-        out.push([marked.at(from + a), marked.at(from + b - 1) + 1]);
+      for (const view of entryViews(paragraph.replace(/[\r\n\u00a0]/g, ' '))) {
+        for (const [a, b] of noteEntries(view.text, patterns.authorUnit)) {
+          out.push([marked.at(from + view.at(a)), marked.at(from + view.at(b - 1)) + 1]);
+        }
       }
       from += paragraph.length;
     }
@@ -5821,17 +5824,32 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   const numbered = r.style !== undefined && NUMERIC_STYLES.has(r.style);
   // A heading is read with the marks of its emphasis, which Pandoc's printed
   // text drops: a number, a stop or a list's mark stands before or after a
-  // name only in bold.
+  // name only in bold. And without them: emphasis on a part of a name hides
+  // no heading (`## References *and Notes*`).
   const view = r.marked(0, text.length);
   const headingLines = [...view.text.matchAll(REFERENCE_HEADING)].map((m) => {
     const line = m[0].trimEnd();
     return { start: view.at(m.index), end: view.at(m.index + line.length - 1) + 1, line };
-  }).filter((h) => r.mayHead(h.start));
+  });
+  const plain = withoutEmphasis(view.text);
+  if (plain.text !== view.text) {
+    const lineStartOf = (i: number): number => (i === 0 ? 0 : text.lastIndexOf('\n', i - 1) + 1);
+    const found = new Set(headingLines.map((h) => lineStartOf(h.start)));
+    for (const m of plain.text.matchAll(REFERENCE_HEADING)) {
+      const start = lineStartOf(view.at(plain.at(m.index)));
+      if (found.has(start)) continue;
+      const eol = text.indexOf('\n', start);
+      const end = start + text.slice(start, eol === -1 ? text.length : eol).trimEnd().length;
+      headingLines.push({ start, end, line: m[0].trimEnd() });
+    }
+    headingLines.sort((a, b) => a.start - b.start);
+  }
+  const headable = headingLines.filter((h) => r.mayHead(h.start));
   for (const p of patterns.raw) {
     if (p.numberedStylesOnly && !numbered) continue;
     // The heading's own row: one that surely heads a list is reported.
     const matches = p.heading
-      ? headingLines.filter((h) => opensBlock(text, h.start, h.line) && !MAYBE_REFERENCE_HEADING.test(h.line))
+      ? headable.filter((h) => opensBlock(text, h.start, h.line) && !MAYBE_REFERENCE_HEADING.test(h.line))
         .map((h) => ({ index: h.start, raw: text.slice(h.start, h.end) }))
       : [...text.matchAll(p.re)].map((m) => ({ index: m.index, raw: m[0] }));
     for (const m of matches) {
@@ -5847,7 +5865,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   // entry follows it: a list item, or a line shaped like an entry, which an
   // entry's pattern may already have found. A heading that surely heads one
   // was reported with the patterns above.
-  const headings = headingLines
+  const headings = headable
     .filter((h) => opensBlock(text, h.start, h.line))
     .map((h) => ({ start: h.start, raw: text.slice(h.start, h.end), sure: !MAYBE_REFERENCE_HEADING.test(h.line), notes: NOTES_HEADING.test(h.line) }));
   // For each heading, the next one that ends what stands under it, found from
@@ -5904,7 +5922,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       const flagged = (): boolean => (referenceStarts.firstEndingAfter(at)?.[0] ?? Infinity) < from + line.end;
       // Pandoc's text holds no mark of the emphasis a note-style entry's title is in.
       const bodyAt = at + trimmed.length - body.length;
-      const shaped = (): boolean => patterns.entryLine.test(r.marked(bodyAt, at + trimmed.length).text) || flagged();
+      const shaped = (): boolean => isEntryLine(r.marked(bodyAt, at + trimmed.length).text) || flagged();
       // Under a heading that holds notes, only what has the signs of an entry is one.
       if (h.notes) {
         for (const [a, b] of typedInNote(bodyAt, at + trimmed.length)) add('reference', a, text.slice(a, b), { whole: true, note: true });
@@ -5967,6 +5985,57 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   }
   return out.sort((a, b) => a.start - b.start);
 }
+
+// A run of `*` or `_`.
+const EMPHASIS_RUN = /\*+|_+/g;
+// Where a note's or an entry's title starts after its names, marked as one.
+const BEFORE_A_TITLE = /,[ \t]+(?=[*_"“‘])/g;
+// How far before such a title the names are looked for.
+const NAMES_REACH = 120;
+
+/**
+ * `text` without the marks of its emphasis, or without those in `within`, and
+ * where each character left stands in it: a run of `*` or `_` that no `\`
+ * escapes and that touches a word on one side, an underscore inside one aside.
+ */
+function withoutEmphasis(text: string, within?: ReadonlyArray<readonly [number, number]>): ReturnType<TypedReading['marked']> {
+  let out = '';
+  let from = 0;
+  // Where each run taken out stood in the result, and how much was gone by then.
+  const cuts: number[] = [];
+  const gone: number[] = [0];
+  for (const m of text.matchAll(EMPHASIS_RUN)) {
+    const before = text[m.index - 1] ?? ' ';
+    const after = text[m.index + m[0].length] ?? ' ';
+    if (before === '\\' || (/\s/.test(before) && /\s/.test(after))) continue;
+    if (m[0][0] === '_' && /[\p{L}\p{N}]/u.test(before) && /[\p{L}\p{N}]/u.test(after)) continue;
+    if (within !== undefined && !inSorted(within, m.index)) continue;
+    out += text.slice(from, m.index);
+    cuts.push(out.length);
+    gone.push(gone.at(-1)! + m[0].length);
+    from = m.index + m[0].length;
+  }
+  return { text: out + text.slice(from), at: (i) => i + gone[upperBound(cuts, i)]! };
+}
+
+/**
+ * The ways the shapes of an entry are tried on `text`, typed with emphasis: as
+ * it stands, without the marks around the names before a title (`**Gary
+ * Ghost**, *The Book*`), and without any, as Pandoc prints it (`**Smith,
+ * John.** Ghost Title.`). An author in bold hides no entry.
+ */
+function entryViews(text: string): Array<ReturnType<TypedReading['marked']>> {
+  const views = [{ text, at: (i: number) => i }];
+  if (!/[*_]/.test(text)) return views;
+  const names = mergeRanges([...text.matchAll(BEFORE_A_TITLE)].map((m): Range => [Math.max(0, m.index - NAMES_REACH), m.index]));
+  for (const view of [withoutEmphasis(text, names), withoutEmphasis(text)]) {
+    if (views.every((v) => v.text !== view.text)) views.push(view);
+  }
+  return views;
+}
+
+/** Whether `text`, a line with its marks, is shaped like an entry in any of the ways it is read (entryViews). */
+const isEntryLine = (text: string): boolean => entryViews(text).some((v) => typedCitationPatterns().entryLine.test(v.text));
 
 /** A span of a draft, which holds its own marks. */
 const asTyped = (text: string, start: number, end: number): ReturnType<TypedReading['marked']> =>
