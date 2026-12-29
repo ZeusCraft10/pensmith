@@ -6321,7 +6321,22 @@ export interface Quote {
  * inside it. `twoCharacters`: its closer is the one mark `closers` spells in
  * two characters (TeX's `''`), not one of the characters it lists.
  */
-interface QuoteMark { closers: string; spaced: boolean; twoCharacters?: true }
+interface QuoteMark {
+  closers: string;
+  spaced: boolean;
+  twoCharacters?: true;
+  /** A mark that reads only where its shape says it opens and closes (tightlyOpens, markClosesAt). */
+  tight?: true;
+  /** The closing mark is also the apostrophe, so it closes only where no apostrophe could stand. */
+  apostrophe?: true;
+}
+
+/**
+ * A mark's readings: how it is read first, with no closer where it opens
+ * nothing that way, and how it is read over the text those readings leave
+ * (`later`).
+ */
+interface QuoteMarkReadings extends QuoteMark { later?: QuoteMark }
 
 // Straight and curly marks, and the marks other languages quote with:
 // guillemets (French « », German » «, and the single ones), low-high marks
@@ -6329,19 +6344,32 @@ interface QuoteMark { closers: string; spaced: boolean; twoCharacters?: true }
 // prints all of them as they stand, so a reader takes each for a quotation.
 // Guillemets and corner brackets are never apostrophes, and French sets them
 // off with spaces.
-const QUOTE_MARKS: Readonly<Record<string, QuoteMark>> = {
+// Swedish and Finnish open and close with the same mark (”…”, ’…’, »…»),
+// some typists double the opening mark (“…“), and ‟…”, 〝…〞 and ＂…＂ are
+// marks a word processor or an East Asian keyboard types. Most of those
+// characters mostly close a quotation or stand for an apostrophe, so each is a
+// second reading, which opens only tight against a word and closes only tight
+// against one, and which never replaces a first reading (quotesIn).
+const ONLY_LATER = { closers: '', spaced: false } as const;
+const tight = (closers: string): QuoteMark => ({ closers, spaced: false, tight: true });
+const QUOTE_MARKS: Readonly<Record<string, QuoteMarkReadings>> = {
   '"': { closers: '"”', spaced: false },
-  '“': { closers: '”"', spaced: false },
+  '“': { closers: '”"', spaced: false, later: tight('“') },
   "'": { closers: "'’", spaced: false },
   '‘': { closers: '’\'', spaced: false },
   '„': { closers: '“”"', spaced: false },
   '‚': { closers: '‘’\'', spaced: false },
   '«': { closers: '»', spaced: true },
-  '»': { closers: '«', spaced: true },
+  '»': { closers: '«', spaced: true, later: tight('»') },
   '‹': { closers: '›', spaced: true },
   '›': { closers: '‹', spaced: true },
   '「': { closers: '」', spaced: true },
   '『': { closers: '』', spaced: true },
+  '”': { ...ONLY_LATER, later: tight('”') },
+  '’': { ...ONLY_LATER, later: { closers: '’', spaced: false, tight: true, apostrophe: true } },
+  '‟': { ...ONLY_LATER, later: tight('”') },
+  '〝': { ...ONLY_LATER, later: tight('〞〟') },
+  '＂': { ...ONLY_LATER, later: tight('＂') },
 };
 // TeX's ``double quotes'', which Pandoc prints as two backticks and two apostrophes.
 const TEX_QUOTE: QuoteMark = { closers: "''", spaced: false, twoCharacters: true };
@@ -6396,46 +6424,101 @@ function printedBetween(md: string, from: number, to: number): string {
   return md.slice(from, to).replace(CHARACTER_REFERENCE, (m, _name: string, at: number) => referenceAt(md, from + at)?.char ?? m);
 }
 
-// Every character that closes a quotation some mark opens.
-const OPENING_MARKS: ReadonlySet<string> = new Set(Object.keys(QUOTE_MARKS));
-const CLOSING_MARKS: ReadonlySet<string> = new Set(Object.values(QUOTE_MARKS).flatMap((mark) => [...mark.closers]));
+// Every mark that opens a quotation in a first reading, and every character
+// that closes one in either.
+const OPENING_MARKS: ReadonlySet<string> = new Set(Object.keys(QUOTE_MARKS).filter((m) => QUOTE_MARKS[m]!.closers !== ''));
+const CLOSING_MARKS: ReadonlySet<string> = new Set(Object.values(QUOTE_MARKS).flatMap((m) => [...m.closers, ...(m.later?.closers ?? '')]));
 // What may stand between a stop and the space that follows it, after the
 // stop's own words: a closing mark, a closing bracket or an emphasis
 // delimiter (`point.”`, `point.)`, `*point.*`).
 const SENTENCE_CLOSERS: ReadonlySet<string> = new Set([...CLOSING_MARKS, ')', ']', ...EMPHASIS_DELIMITERS]);
 
+// What a second reading's mark may stand right after and right before. Before
+// it: nothing, space, a bracket, a dash, a slash, a colon, emphasis, a block
+// quote's `>` or another opening mark, never a letter, a digit or a stop,
+// which is what the same character follows where it closes a quotation, ends
+// a measurement (12”) or is an apostrophe (dogs’). After it: the start of a
+// word, so that a lone closing mark opens nothing.
+const TIGHT_BEFORE = /^[\s([{<>:*_~/=\-—–‒―«‹“‘„‚"']$/u;
+const TIGHT_AFTER = /^(?:[\p{L}\p{N}¿¡$[(*_`“‘„«‹"'’…]|\.\.)/u;
+// What `’` sets off as an apostrophe at a word's start: English, Dutch and
+// other clipped words (’em, ’tis, ’round, ’s avonds, ’t Hooft), and a decade
+// or any number (’60s, ’90).
+const CLIPPED_AFTER_APOSTROPHE = /^(?:\p{N}|(?:em|im|er|is|tis|twas|til|cause|bout|nuff|round|cept|neath|gainst|scuse|fraid|ave|ello|ouse|ead|ere|ow|n|s|t|k|m|r|d|ll|ve|re)(?![\p{L}\p{N}]))/iu;
+
+/** The character right before `i`, a character reference that ends there read as the one it names. */
+function printedBefore(md: string, i: number): string {
+  if (md[i - 1] === ';') {
+    const at = md.lastIndexOf('&', i - 2);
+    const ref = at >= 0 && i - at <= 40 ? referenceAt(md, at) : null;
+    if (ref && at + ref.width === i) return ref.char;
+  }
+  return md[i - 1] ?? '';
+}
+
 /**
  * The quotation mark that may open a quotation at `i` in `md`, with how many
  * characters spell it, the name of its kind (the mark it is, however it is
  * typed) and whether it is typed as a character reference; null where none
- * may. In a draft (`references`) a mark may be typed as a character
- * reference; Pandoc's printed prose holds none. No mark opens at the end of
- * a line, or before a space unless its language sets it off with one. A note
- * right after the mark (`notes`, as quotationsInPlainMarks has them) prints
- * its number there, so the mark opens.
+ * may. `later` asks for the mark's second reading (QUOTE_MARKS). In a draft
+ * (`references`) a mark may be typed as a character reference; Pandoc's
+ * printed prose holds none. No mark opens at the end of a line, or before a
+ * space unless its language sets it off with one. A note right after the mark
+ * (`notes`, as quotationsInPlainMarks has them) prints its number there, so
+ * the mark opens.
  */
 function markOpeningAt(
   md: string,
   i: number,
   references: boolean,
   notes?: ReadonlyMap<number, number>,
+  later = false,
 ): { mark: QuoteMark; width: number; key: string; reference: boolean } | null {
   let key = md[i]!;
   let width = 1;
   let mark: QuoteMark | undefined;
   let reference = false;
   if (key === '`') {
-    if (md[i + 1] !== '`' || md[i + 2] === '`' || md[i - 1] === '`') return null;
+    if (later || md[i + 1] !== '`' || md[i + 2] === '`' || md[i - 1] === '`') return null;
     [key, width, mark] = ['``', 2, TEX_QUOTE];
   } else {
     if (references) ({ char: key, width, reference } = printedAt(md, i));
-    mark = QUOTE_MARKS[key];
+    const readings = QUOTE_MARKS[key];
+    mark = later ? readings?.later : readings?.closers ? readings : undefined;
   }
   if (!mark) return null;
+  if (mark.tight) {
+    const before = references ? printedBefore(md, i) : md[i - 1] ?? '';
+    if (before !== '' && !TIGHT_BEFORE.test(before)) return null;
+  }
   if (notes?.has(i + width)) return { mark, width, key, reference };
   const next = md[i + width];
   if (next === undefined || next === '\n' || (!mark.spaced && /\s/.test(next))) return null;
+  if (mark.tight) {
+    const after = md.slice(i + width, i + width + 12);
+    const printed = references && next === '&' ? printedAt(md, i + width).char : after;
+    if (!TIGHT_AFTER.test(printed) || (mark.apostrophe && CLIPPED_AFTER_APOSTROPHE.test(printed))) return null;
+  }
   return { mark, width, key, reference };
+}
+
+// The sign that leaves open whether a `’` closes a quotation: words go on
+// after it on the same line or the next, so it may be a plural's possessive
+// (the workers’ councils). Punctuation, a bracket or the end of the block
+// right after it is no possessive's.
+const WORDS_GO_ON = /^[*_~]{0,3}(?:[ \t]+|[ \t]*\r?\n[ \t]*(?![ \t\r\n]))[*_~]{0,3}[\p{L}\p{N}]/u;
+
+/**
+ * Whether the `’` at `j` may be an apostrophe that ends a word, so that it
+ * closes no quotation: after an `s`, where words go on (`the students’
+ * work`), and after a word's `in`, which drops its g (`goin’ home`,
+ * `goin’, then`) unless a citation's bracket follows.
+ */
+function mayBeApostrophe(md: string, j: number, width: number): boolean {
+  const before = md.slice(Math.max(0, j - 4), j);
+  const rest = md.slice(j + width, j + width + 24);
+  if (/[sS]$/.test(before)) return WORDS_GO_ON.test(rest);
+  return /\p{Ll}[iI]n$/u.test(before) && !/^[ \t]*[([]/.test(rest);
 }
 
 /**
@@ -6455,6 +6538,11 @@ function markClosesAt(md: string, j: number, mark: QuoteMark, references: boolea
     if (references) ({ char, width } = printedAt(md, j));
     if (char.length !== 1 || !mark.closers.includes(char)) return -1;
   }
+  if (mark.tight) {
+    const before = references ? printedBefore(md, j) : md[j - 1] ?? '';
+    if (/^\s?$/u.test(before) || isWordChar(md[j + width])) return -1;
+    return mark.apostrophe && mayBeApostrophe(md, j, width) ? -1 : width;
+  }
   const closesBeforeWord = char === '"' || char === '”';
   return mark.spaced || !(/\s/.test(md[j - 1]!) || (isWordChar(md[j + width]) && !closesBeforeWord)) ? width : -1;
 }
@@ -6468,7 +6556,11 @@ function markClosesAt(md: string, j: number, mark: QuoteMark, references: boolea
 // reasons advise), so that one opens none.
 const PANDOC_PAIRED_MARKS = '"“\'‘';
 // A mark that may open a quotation Pandoc reads none in, of those it does not pair.
-const PLAIN_OPENING_MARK = new RegExp(`[${Object.keys(QUOTE_MARKS).filter((m) => !PANDOC_PAIRED_MARKS.includes(m)).join('')}]|\`\``);
+const PLAIN_OPENING_MARK = new RegExp(`[${[...OPENING_MARKS].filter((m) => !PANDOC_PAIRED_MARKS.includes(m)).join('')}]|\`\``);
+// A mark with a second reading that may open one there: after no letter,
+// digit or stop.
+const LATER_MARKS = Object.keys(QUOTE_MARKS).filter((m) => QUOTE_MARKS[m]!.later).join('');
+const LATER_OPENING_MARK = new RegExp(String.raw`(?<![\p{L}\p{N}.,;!?])[${LATER_MARKS}](?=\S)`, 'u');
 // A mark it pairs that may open one, out of the quotations it reads.
 const PAIRED_OPENING_MARK = new RegExp(`[${PANDOC_PAIRED_MARKS.replace("'", '')}]`, 'g');
 
@@ -6545,26 +6637,33 @@ export function quotationsInPlainMarks(
   };
   // Most prose holds none of those marks, or only in quotations Pandoc reads,
   // and then no character need be read.
-  if (!PLAIN_OPENING_MARK.test(text)
+  const secondReadings = LATER_OPENING_MARK.test(text);
+  if (!PLAIN_OPENING_MARK.test(text) && !secondReadings
     && [...text.matchAll(PAIRED_OPENING_MARK)].every((m) => heldByPandoc(m.index))
     && !citationTexts.some(([a, b]) => text.slice(a, b).includes('”') && inPandocQuotation([a, b]))) return [];
   const out: PlainQuotation[] = [];
-  const read = (from: number, to: number): void => {
+  // The quotations of the first readings, which the second ones leave as they
+  // are: what they hold, and where they close (readsOver).
+  const first = { parts: [] as Range[], closers: new Set<number>() };
+  const read = (from: number, to: number, later: boolean): void => {
     // Where a mark out of any citation's text found no closer, up to where
     // its block ends: a later mark of its kind there finds none either.
     const unclosed = new Map<string, { from: number; to: number }>();
     for (let i = from; i < to; i += 1) {
       const noteEnd = notes.get(i);
       if (noteEnd !== undefined) {
-        read(i + 1, noteEnd);
+        read(i + 1, noteEnd, later);
         i = noteEnd - 1;
         continue;
       }
-      const plain = markOpeningAt(text, i, false, notes);
-      if (!plain && text[i] !== '”') continue;
+      const plain = markOpeningAt(text, i, false, notes, later);
+      if (!plain && (later || text[i] !== '”')) continue;
       const within = citationTextAt(i);
       const opening = plain ?? (opensNestedDouble(i, within) ? NESTED_DOUBLE_OPENING : null);
       if (!opening) continue;
+      // A second reading stands in no quotation read before it, Pandoc's own
+      // included.
+      if (later && (heldByPandoc(i) || inRanges(first.parts, i))) continue;
       const { width, key } = opening;
       // In a quotation Pandoc reads, a double or single mark is its own.
       if (key === "'" || (PANDOC_PAIRED_MARKS.includes(key) && heldByPandoc(i))) continue;
@@ -6591,6 +6690,8 @@ export function quotationsInPlainMarks(
         if (stops.has(j)) break;
         // No mark here is typed as a reference, so its closer is as wide as it is.
         if (markClosesAt(text, j, mark, false) < 0 || (!within && inRanges(citationTexts, j))) continue;
+        // A second reading takes no mark that closes a quotation of its own.
+        if (later && (first.closers.has(j) || (heldByPandoc(j) && inSorted(pandocQuoted, j)))) continue;
         close = j;
         break;
       }
@@ -6599,12 +6700,20 @@ export function quotationsInPlainMarks(
         continue;
       }
       const end = close + width;
-      out.push({ parts: [...parts, [start, end]], words: [i + width, close], within });
-      for (const [a, b] of inside) read(a, b);
+      // A second reading of fewer than two words is a mark set around a term.
+      if (!later || wordCount(text.slice(i + width, close)) >= 2) {
+        out.push({ parts: [...parts, [start, end]], words: [i + width, close], within });
+        if (!later) {
+          first.parts.push(...parts, [start, end]);
+          first.closers.add(close);
+        }
+      }
+      for (const [a, b] of inside) read(a, b, later);
       i = end - 1;
     }
   };
-  read(0, text.length);
+  read(0, text.length, false);
+  if (secondReadings) read(0, text.length, true);
   return out.sort((a, b) => a.parts[0]![0] - b.parts[0]![0]);
 }
 
@@ -6856,7 +6965,7 @@ function goesOn(md: string, c: Citation): boolean {
  * the last character Pandoc prints inside its closing mark.
  */
 function lastQuoted(md: string, start: number, end: number): string {
-  return printedBetween(md, Math.max(start, end - 80), end).replace(/(?:\[\^[^\]]*\]|[\s*_~)\]"'“”‘’«»‹›])+$/u, '').slice(-1);
+  return printedBetween(md, Math.max(start, end - 80), end).replace(/(?:\[\^[^\]]*\]|[\s*_~)\]"'“”‘’«»‹›‟〝〞〟＂])+$/u, '').slice(-1);
 }
 
 /** The citation a block quotation is attributed to. */
@@ -7043,7 +7152,9 @@ function unsureStopBetween(md: string, from: number, to: number, cites: readonly
  * item too), and text in quote marks: straight or curly, double or single,
  * guillemets, low-high marks, corner brackets and TeX ``quotes'', each typed
  * as itself or as a character reference (`&ldquo;`, `&#8220;`), which Pandoc
- * prints as the mark. A straight mark opens after anything but a letter or a
+ * prints as the mark. Over the text those leave, ”…”, »…», ’…’, “…“, ‟…”,
+ * 〝…〞 and ＂…＂ are read too, where each mark stands tight against the words
+ * (QUOTE_MARKS' second readings). A straight mark opens after anything but a letter or a
  * digit, so emphasis (`*"..."*`) and a colon (`wrote:"..."`) open one. Each is
  * attributed to the citation right after it or a citation inside it; else, in
  * the same sentence, to the work credited before it (the last citation before
@@ -7238,6 +7349,14 @@ function emphasisOf(md: string, skip: readonly Range[], tables: readonly Range[]
   return out;
 }
 
+// Where each inline quotation's closing mark stands, and which quotations are
+// second readings of their marks.
+const CLOSED_AT = new WeakMap<Quote, number>();
+const SECOND_READINGS = new WeakSet<Quote>();
+// Whether a draft may hold a mark with a second reading, as itself or as a
+// character reference.
+const MAY_HOLD_LATER_MARK = new RegExp(`[${LATER_MARKS}&]`);
+
 const quoteId = (q: Quote): string => `${q.kind}:${q.start}:${q.end}`;
 
 /**
@@ -7291,6 +7410,22 @@ function quotesIn(
   // paragraph: a later mark of its kind there, out of a citation, finds none
   // either, since every closer it could take the first could too.
   const unclosed = new Map<string, { from: number; to: number }>();
+  // Set once the first readings are done: the marks are then read their
+  // second way (QUOTE_MARKS), over what those readings left.
+  let later = false;
+  const unclosedLater = new Map<string, { from: number; to: number }>();
+  // The quotations of the first readings and of this pass, and where each
+  // closes: a second reading changes none of them.
+  const first: Quote[] = known.filter((q) => q.kind === 'inline' && !SECOND_READINGS.has(q));
+  const closedAt = new Set<number>(first.map((q) => CLOSED_AT.get(q)!));
+  let firstSpans: Range[] = [];
+  // Whether `at` stands in one of them. A quotation inside a citation's own
+  // text is no part of the quotation around the citation.
+  const readBefore = (at: number): boolean => {
+    if (!inSorted(firstSpans, at)) return false;
+    const cite = citeAt(at);
+    return cite === undefined || first.some((q) => q.start >= cite.start && q.start <= at && at < q.end);
+  };
   const endsWord = (at: number): boolean => {
     let j = at;
     if (md[j - 1] === '.' && md[j - 2] !== '.') j -= 1;
@@ -7337,8 +7472,8 @@ function quotesIn(
     // prints as the mark: its kind (`open`) is the mark it names, and its
     // width how many characters spell it. Its closer's width may differ
     // (`&ldquo;` and `&#x201D;`, or `“`), so each is read where it stands.
-    const opening = markOpeningAt(md, i, true);
-    if (!opening || notProse(i)) return i;
+    const opening = markOpeningAt(md, i, true, undefined, later);
+    if (!opening || notProse(i) || (later && readBefore(i))) return i;
     const { mark, width, key: open, reference } = opening;
     const tex = mark === TEX_QUOTE;
     if ((open === '"' || open === "'" || tex) && !afterCite(i)
@@ -7361,7 +7496,8 @@ function quotesIn(
     // In a citation's prefix or suffix, a quotation closes there too; out of
     // one, a mark inside a citation closes nothing.
     const limit = within ? within.end : md.length;
-    const known = within ? undefined : unclosed.get(open);
+    const openLeft = later ? unclosedLater : unclosed;
+    const known = within ? undefined : openLeft.get(open);
     if (known && i > known.from && i < known.to) return i;
     let close = -1;
     let closeWidth = 0;
@@ -7369,21 +7505,26 @@ function quotesIn(
     for (; j < limit; j += 1) {
       if (md[j] === '\n' && blankLineAt(md, j)) break;
       const w = markClosesAt(md, j, mark, true);
-      if (w < 0 || notProse(j) || (!within && citeAt(j))) continue;
+      if (w < 0 || notProse(j) || (!within && citeAt(j)) || (later && closedAt.has(j))) continue;
       close = j;
       closeWidth = w;
       break;
     }
     if (close === -1) {
-      if (!within) unclosed.set(open, { from: i, to: j });
+      if (!within) openLeft.set(open, { from: i, to: j });
       return i;
     }
     if (single && pandocMayOpen && !surelyCloses(i, close)) holdOpen(paragraphEnd(i));
     const end = close + closeWidth;
+    if (!later) closedAt.add(close);
     if (!found.has(`inline:${i}:${end}`)) {
       const text = quoteText(worded.slice(i + width, close));
-      if (text.length > 0) {
+      // A second reading of fewer than two words is a mark set around a term.
+      if (text.length > 0 && (!later || wordCount(text) >= 2)) {
         const quote: Quote = { kind: 'inline', start: i, end, text, ...notesIn(i, end), citation: within ?? null };
+        CLOSED_AT.set(quote, close);
+        if (later) SECOND_READINGS.add(quote);
+        else first.push(quote);
         out.push(quote);
         if (!within) unattributed.push(quote);
       }
@@ -7403,7 +7544,18 @@ function quotesIn(
     return end - 1;
   };
   for (let i = 0; i < md.length; i += 1) i = readAt(i);
+  if (MAY_HOLD_LATER_MARK.test(md)) {
+    later = true;
+    firstSpans = mergeRanges(first.map((q): Range => [q.start, q.end]));
+    for (let i = 0; i < md.length; i += 1) i = readAt(i);
+  }
   const all = [...known, ...out];
-  for (const quote of unattributed) Object.assign(quote, inlineAttribution(md, quote.start, quote.end, cites, breaks, all));
+  // A quotation of a first reading is credited as if there were no second
+  // one, so that what a sentence credits there does not change.
+  const early = all.filter((q) => !SECOND_READINGS.has(q));
+  for (const quote of unattributed) {
+    const among = SECOND_READINGS.has(quote) ? all : early;
+    Object.assign(quote, inlineAttribution(md, quote.start, quote.end, cites, breaks, among));
+  }
   return out.sort((a, b) => a.start - b.start);
 }
