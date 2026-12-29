@@ -113,7 +113,7 @@ export function installScriptedModel(answer: (req: GenerateRequest, step: Step) 
         const call: ModelCall = { step, shown: [...worksShown(req).keys()], user: req.messages.at(-1)?.content ?? '' };
         appendFileSync(file, `${JSON.stringify(call)}\n`);
       }
-      const a = advisoryAnswer(step) ?? answer(req, step);
+      const a = advisoryAnswer(step) ?? await answer(req, step);
       if (a === undefined) throw new Error(`scripted model: no answer for a ${step} request`);
       return {
         text: typeof a === 'string' ? a : JSON.stringify(a),

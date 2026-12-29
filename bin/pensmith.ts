@@ -653,8 +653,19 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: rea
     return EXIT_OK;
   }
 
+  // `next --retry` starts a terminal's run at the failed work, and a flag that goes with --json is refused.
+  let request: { kind: 'retry' } | null = null;
+  if (verb === 'next' && tier === 2) {
+    const { terminalRequest } = await import('./cli/next.js');
+    const asked = terminalRequest(parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef(verb)) as Record<string, unknown>);
+    if (asked !== null && 'problem' in asked) {
+      process.stdout.write(refusedAtArguments(verb, typedWords, `pensmith next: ${asked.problem}.`));
+      return EXIT_OK;
+    }
+    request = asked;
+  }
   // In a terminal the router says on stderr what it could not read, as it does for the run itself.
-  const resolved = await resolveNext(paperRoot, { quiet: tier === 1 });
+  const resolved = await resolveNext(paperRoot, { quiet: tier === 1, ...(request === null ? {} : { request }) });
   // A section verb typed without its number describes that verb's step only.
   if (bareSectionVerb && tier === 1) {
     const refused = refuseSectionVerbInside(verb, resolved);

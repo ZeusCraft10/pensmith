@@ -118,7 +118,7 @@ The command line does the same steps outside Claude Code. It makes its own model
 pensmith
 ```
 
-One run takes step after step until it needs you: a question, a flagged citation, a refusal or a failure. It can spend up to the paper's cost cap ($5 unless you set another) before it stops. Naming a step, such as `pensmith plan 2`, takes that one step. An outline table you wrote by hand is taken as approved in a terminal; Claude Code asks you first. In an editor's built-in terminal pensmith may refuse to call a model ([why](docs/guide/claude-code.md#your-terminal-is-inside-an-editor)).
+One run takes step after step until it needs you: a question, a source no registry could be asked about, a refusal or a failure. It can spend up to the paper's cost cap ($5 unless you set another) before it stops. Naming a step, such as `pensmith plan 2`, takes that one step. An outline table you wrote by hand is taken as approved in a terminal; Claude Code asks you first. In an editor's built-in terminal pensmith may refuse to call a model ([why](docs/guide/claude-code.md#your-terminal-is-inside-an-editor)).
 
 ## Guide
 

@@ -9,6 +9,7 @@ import { isCostCapRefusal } from './budget.js';
 import { DryRunWriteError, PaperLinkError } from './atomic-write.js';
 import { RelativeProgramPathError } from './ecosystem-presence.js';
 import { ApprovalLogError } from './approvals.js';
+import { ActionLogError } from './actions/trace.js';
 import { ProjectConfigError } from './project-config.js';
 import { RuntimeConfigError } from './runtime.js';
 
@@ -18,12 +19,15 @@ import { RuntimeConfigError } from './runtime.js';
  * failing), a read or write refused because it would go through a symbolic
  * link out of `.paper/`, or a program refused because PATH offers it only
  * through a relative entry, or an approval not applied because its line in
- * APPROVALS.log could not be written, or a write a dry run refused (a step
+ * APPROVALS.log could not be written, or a step not taken because its line in
+ * ACTIONS.log could not be, or a write a dry run refused (a step
  * that tried to write in one), or a setting the paper's choice rests on
  * (its citation style) in a config.toml that cannot be read, or a
  * runtime.json that cannot be read; null for anything else.
  */
 export function describeFailure(e: unknown): { text: string; exitCode: number } | null {
+  // The error says only what happened to the line: `next --json` and `submit` say what became of the step in words of their own.
+  if (e instanceof ActionLogError) return { text: `ERROR — the step went no further: ${e.message}.`, exitCode: e.exitCode };
   if (!(e instanceof GenerationError || isCostCapRefusal(e) || e instanceof PaperLinkError || e instanceof RelativeProgramPathError || e instanceof ApprovalLogError || e instanceof DryRunWriteError || e instanceof ProjectConfigError || e instanceof RuntimeConfigError)) return null;
   return { text: `${e.exitCode === EXIT_REFUSED ? 'REFUSED' : 'ERROR'} — ${e.message}`, exitCode: e.exitCode };
 }

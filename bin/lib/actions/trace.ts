@@ -41,6 +41,7 @@
 
 import { atomicAppendFile, errnoOf, PaperLinkError, readFileOrNullSync } from '../atomic-write.js';
 import { loadProviderCapabilities } from '../capabilities.js';
+import { EXIT_ERROR } from '../exit-codes.js';
 import { insideClaudeCode } from '../host.js';
 import { isFolder, paperActionsLog, paperDir } from '../paths.js';
 import type { Action, Envelope } from './types.js';
@@ -48,6 +49,7 @@ import type { Action, Envelope } from './types.js';
 /** An action's line could not be written, so the action was not handed out. */
 export class ActionLogError extends Error {
   readonly code = 'PENSMITH_ACTIONS_LOG';
+  readonly exitCode = EXIT_ERROR;
   constructor(cause: unknown) {
     super(`its line could not be written to .paper/ACTIONS.log (${errnoOf(cause) ?? 'the file cannot be written'})`, { cause });
     this.name = 'ActionLogError';

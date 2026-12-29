@@ -86,6 +86,19 @@ function targetedRequest(args: NextArgs): TargetedRequest | null | { problem: st
   return { kind: flag, n };
 }
 
+/**
+ * The step a terminal's `next` starts at, as its flags name it: null for the
+ * paper's own next step, or why it is refused. A terminal can ask by name only
+ * for failed work to be tried again; the other steps have verbs of their own.
+ * The dry run asks this too.
+ */
+export function terminalRequest(args: Record<string, unknown>): { kind: 'retry' } | null | { problem: string } {
+  const targets = typedTargetFlags(args);
+  const [other] = targets.filter((t) => t !== 'retry');
+  if (other !== undefined) return { problem: `--${other} asks the action stream for a step, so it goes with --json` };
+  return targets.length > 0 ? { kind: 'retry' } : null;
+}
+
 /** Bad usage: one line on stderr, exit 2, and nothing printed or written. */
 function refuseUsage(problem: string): { ok: false; mode: 'usage' } {
   process.stderr.write(`pensmith next: ${problem}.\n`);
@@ -178,9 +191,8 @@ export const nextCommand = defineCommand({
   },
   async run({ args, rawArgs }) {
     if (args.json === true) return printNextAction(args, rawArgs);
-    // A terminal can ask by name only for failed work to be tried again; the other steps have verbs of their own.
-    const targets = typedTargetFlags(args);
-    if (targets.some((t) => t !== 'retry')) return refuseUsage(`--${targets[0]} asks the action stream for a step, so it goes with --json`);
+    const request = terminalRequest(args);
+    if (request !== null && 'problem' in request) return refuseUsage(request.problem);
 
     // `next` takes the paper's steps one after the other, as a terminal's loop
     // does. Inside Claude Code the session runs the loop, so it is refused
@@ -189,7 +201,7 @@ export const nextCommand = defineCommand({
     await runLoop({
       prefix: 'pensmith next',
       flags: { yolo: args.yolo === true, estimate: args.estimate === true, showPrompts: args['show-prompts'] === true },
-      ...(targets.length > 0 ? { request: { kind: 'retry' as const } } : {}),
+      ...(request === null ? {} : { request }),
     });
     return { ok: process.exitCode === 0 || process.exitCode === undefined, mode: 'loop' };
   },

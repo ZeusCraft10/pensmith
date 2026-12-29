@@ -7,7 +7,10 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
+import { mkdirSync, rmSync, utimesSync } from 'node:fs';
+import path from 'node:path';
 import type { GenerateRequest } from '../../bin/lib/generator.js';
+import { stubFor } from '../../bin/lib/lock.js';
 import { fencedBlocks } from './fence.js';
 import { installScriptedModel, requestText, worksShown, type Step } from './scripted-model.js';
 
@@ -114,9 +117,34 @@ export function answer(req: Pick<GenerateRequest, 'system' | 'messages'>, step: 
       if (process.env['PENSMITH_JOURNEY_BAD_DRAFT'] === '1') return { draft: 'A claim of nobody [@nobody2099].\n', gaps: [] };
       return { draft: DRAFTS[sec.slug](key), gaps: [] };
     }
+    case 'revise': {
+      // A repair that swaps the flagged work for the other one, whichever that is.
+      const flagged = /- Citekey: (\S+)/.exec(requestText(req))?.[1] ?? '';
+      const other = [...worksShown(req).keys()].find((key) => key !== flagged) ?? null;
+      return {
+        action: 'swap', flagged_citekey: flagged, replacement_citekey: other,
+        rationale: 'the other assigned work', patch: { before_excerpt: flagged, after_excerpt: other ?? '' },
+      };
+    }
     default:
       return undefined;
   }
 }
 
-installScriptedModel(answer);
+/**
+ * With PENSMITH_JOURNEY_TAKEOVER=1 the research call stands for a run that was
+ * suspended: while it is out, another run takes the paper's lock over (the
+ * folder is made again, as a taker makes it), and the answer comes too late.
+ */
+async function takenOver(): Promise<void> {
+  const lock = `${await stubFor(path.join(process.cwd(), '.pensmith-loop'))}.lock`;
+  rmSync(lock, { recursive: true, force: true });
+  mkdirSync(lock);
+  utimesSync(lock, new Date(0), new Date(0));
+  await new Promise((done) => setTimeout(done, 60_000));
+}
+
+installScriptedModel(async (req, step) => {
+  if (step === 'research' && process.env['PENSMITH_JOURNEY_TAKEOVER'] === '1') await takenOver();
+  return answer(req, step);
+});
