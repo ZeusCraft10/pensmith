@@ -104,3 +104,93 @@ test('every test that needs Pandoc or TeX runs in the export lane, where a missi
   assert.ok(gated.length > 0);
   assert.deepEqual(gated.filter((f) => !listed.has(f)), [], 'tests that need Pandoc or TeX but never run where it is required');
 });
+
+// ---- the nightly run of the plugin in a real session ----
+
+interface NightlyStep extends Step { id?: string; if?: string; env?: Record<string, string>; with?: Record<string, string | number> }
+interface Nightly {
+  on: { schedule?: Array<{ cron: string }>; workflow_dispatch?: unknown; push?: unknown; pull_request?: unknown };
+  permissions: Record<string, string>;
+  env?: Record<string, string>;
+  jobs: Record<string, { 'runs-on': string; 'timeout-minutes'?: number; env?: Record<string, string>; steps: NightlyStep[] }>;
+}
+
+const nightlyFile = (): { text: string; flow: Nightly; steps: NightlyStep[] } => {
+  const text = readFileSync(new URL('../.github/workflows/nightly-tier1.yml', import.meta.url), 'utf8');
+  const flow = parseYaml(text) as Nightly;
+  return { text, flow, steps: Object.values(flow.jobs).flatMap((j) => j.steps) };
+};
+const SECRET = 'secrets.CLAUDE_CODE_OAUTH_TOKEN';
+
+test('the nightly runs once a night off the hour, or by hand, as one time-limited job on Linux that may only read the repository', () => {
+  const { flow } = nightlyFile();
+  assert.deepEqual(Object.keys(flow.on).sort(), ['schedule', 'workflow_dispatch'], 'never on a push or a pull request: a run costs money');
+  const [cron, ...more] = flow.on.schedule ?? [];
+  assert.ok(cron && more.length === 0);
+  const [minute, hour, ...rest] = cron.cron.split(' ');
+  assert.match(minute!, /^[1-9]\d?$/, 'one minute, not the hour itself');
+  assert.match(hour!, /^\d{1,2}$/, 'one hour: once a night');
+  assert.deepEqual(rest, ['*', '*', '*']);
+  assert.deepEqual(flow.permissions, { contents: 'read' });
+  const [only, ...others] = Object.values(flow.jobs);
+  assert.ok(only && others.length === 0);
+  assert.match(only['runs-on'], /^ubuntu-/);
+  assert.ok((only['timeout-minutes'] ?? 0) > 0 && only['timeout-minutes']! <= 180);
+});
+
+test('the nightly installs the pinned Claude Code, builds the bundle and runs the five cases', () => {
+  const { steps } = nightlyFile();
+  const all = steps.map((s) => s.run ?? '').join('\n');
+  const pin = /npm install -g @anthropic-ai\/claude-code@(\d+\.\d+\.\d+)(\s|$)/.exec(all)?.[1];
+  assert.equal(pin, /npm install -g @anthropic-ai\/claude-code@(\d+\.\d+\.\d+)(\s|$)/.exec(runs)?.[1], 'the version CI smokes with');
+  const at = (re: RegExp): number => steps.findIndex((s) => re.test(s.run ?? ''));
+  const script = at(/scripts\/tier1-e2e\.mjs/);
+  for (const [before, re] of [['npm ci', /^npm ci\s*$/m], ['the derived sources', /npm run prebuild/], ['the bundle', /npm run bundle/]] as const) {
+    assert.ok(at(re) >= 0 && at(re) < script, `${before} comes before the script`);
+  }
+  const step = steps[script]!;
+  assert.match(step.run!, /for \w+ in loop journey approve-for-me write-outside-work no-trigger; do/);
+  assert.match(step.run!, /--out /);
+  assert.doesNotMatch(step.run!, /--with-bash|--accept-edits/, 'the cases run as a user\'s session would');
+  assert.match(step.run!, /3\)[^\n]*::warning::/, 'an inconclusive case warns and does not fail the night');
+  // Actions are pinned as the other workflows pin them.
+  for (const use of steps.flatMap((s) => (s.uses ? [s.uses] : []))) assert.match(use, /^actions\/(checkout|setup-node|upload-artifact)@v\d+$/);
+});
+
+test('the sign-in token reaches the script\'s step and no other, and no provider key is named', () => {
+  const { text, flow, steps } = nightlyFile();
+  const holders = steps.filter((s) => s.env?.['CLAUDE_CODE_OAUTH_TOKEN'] !== undefined);
+  assert.equal(holders.length, 1);
+  assert.equal(holders[0]!.env!['CLAUDE_CODE_OAUTH_TOKEN'], `\${{ ${SECRET} }}`);
+  assert.match(holders[0]!.run ?? '', /scripts\/tier1-e2e\.mjs/);
+  assert.equal(flow.env, undefined);
+  for (const job of Object.values(flow.jobs)) assert.equal(job.env, undefined);
+  // The only other use of the secret asks whether it is set, and keeps a true or false.
+  const uses = text.split(SECRET).length - 1;
+  assert.equal(uses, 2);
+  assert.ok(text.includes(`\${{ ${SECRET} != '' }}`));
+  assert.doesNotMatch(text, /ANTHROPIC_API_KEY|OPENAI_API_KEY|API_KEY/);
+});
+
+test('with no token set the job ends green at a step that says so, and runs nothing else', () => {
+  const { steps } = nightlyFile();
+  const [asks, ...after] = steps;
+  assert.ok(asks?.id, 'the first step answers whether there is a token');
+  assert.match(asks.run ?? '', /::notice::/);
+  assert.doesNotMatch(asks.run ?? '', /exit [1-9]/);
+  const gate = `steps.${asks.id}.outputs.present == 'true'`;
+  assert.ok(after.length > 0);
+  for (const step of after) assert.ok(step.if?.includes(gate), `${step.name ?? step.uses} runs only with a token`);
+});
+
+test('the nightly keeps the saved recordings, which the script has cut the token out of', () => {
+  const { steps } = nightlyFile();
+  const upload = steps.find((s) => s.uses?.startsWith('actions/upload-artifact@'));
+  assert.ok(upload, 'an artifact is uploaded');
+  assert.match(upload.if ?? '', /always\(\)/, 'also when a case failed: that is when it is needed');
+  const out = /--out "\$(\w+)\/\$\w+"/.exec(steps.map((s) => s.run ?? '').join('\n'))?.[1];
+  assert.ok(out, 'the script saves under one folder');
+  assert.match(String(upload.with?.['path']), /recordings/);
+  const script = readFileSync(new URL('../scripts/tier1-e2e.mjs', import.meta.url), 'utf8');
+  assert.match(script, /const keep = \(file, text, env\) => writeFileSync\(file, redact\(/);
+});

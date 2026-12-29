@@ -1251,17 +1251,27 @@ export const WORK_ANSWERS = 'ANSWERS.json';
  * The most answers one action takes. The file-tool guard lets a worker write
  * the answer file of these attempts and of no later one.
  */
-export const MAX_WORK_ATTEMPTS = 2;
+export const MAX_WORK_ATTEMPTS = 3;
 
-/** The file attempt `attempt` of an action is answered in: OUTPUT.json, then OUTPUT-2.json. */
+/** How many names answer files have: the guard lets a worker write those and no other. */
+const WORK_OUTPUT_FILES = 2;
+
+/** The answer file name number `index`, from 0: OUTPUT.json, then the numbered one. */
+const outputNameAt = (index: number): string => (index === 0 ? 'OUTPUT.json' : `OUTPUT-${index + 1}.json`);
+
+/**
+ * The file attempt `attempt` of an action is answered in: OUTPUT.json, then
+ * OUTPUT-2.json, then OUTPUT.json again (whatever stands at an attempt's
+ * name is removed when the attempt is written).
+ */
 export function workOutputName(attempt: number): string {
   if (!Number.isInteger(attempt) || attempt < 1 || attempt > MAX_WORK_ATTEMPTS) throw new Error(`no action has an attempt ${attempt}`);
-  return attempt === 1 ? 'OUTPUT.json' : `OUTPUT-${attempt}.json`;
+  return outputNameAt((attempt - 1) % WORK_OUTPUT_FILES);
 }
 
-/** The answer file of every attempt an action can have, in the order of the attempts. */
+/** The names an answer file of an action can have, in the order they are first used. */
 export function workOutputNames(): string[] {
-  return Array.from({ length: MAX_WORK_ATTEMPTS }, (_, i) => workOutputName(i + 1));
+  return Array.from({ length: WORK_OUTPUT_FILES }, (_, i) => outputNameAt(i));
 }
 
 /** Whether `name` is the answer file of an attempt an action can have. */

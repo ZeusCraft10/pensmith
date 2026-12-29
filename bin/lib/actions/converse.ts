@@ -142,7 +142,7 @@ export function converseFor(root: string, stage: Asked): ConverseAction {
 }
 
 /** The `converse` action the paper's intake is at, with the step it asks; null when the step is not one the user is asked. */
-function currentConverse(root: string): { action: ConverseAction; stage: Asked } | null {
+export function currentConverse(root: string): { action: ConverseAction; stage: Asked } | null {
   const stage = intakeStage(root);
   return stage.kind === 'clarify' ? null : { action: converseFor(root, stage), stage };
 }

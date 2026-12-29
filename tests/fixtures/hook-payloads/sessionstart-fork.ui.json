@@ -1,0 +1,13 @@
+{
+  "session_id": "{{SESSION_ID}}",
+  "transcript_path": "{{HOME}}/.claude/projects/{{PROJECT_SLUG}}/{{SESSION_ID}}.jsonl",
+  "cwd": "{{PROJECT}}",
+  "scratchpad_dir": "{{SCRATCHPAD}}",
+  "prompt_id": "{{PROMPT_ID}}",
+  "hook_event_name": "SessionStart",
+  "source": "fork",
+  "seconds_since_last_response": 12,
+  "context_tokens": 34000,
+  "model": "{{MODEL}}",
+  "session_title": "A short paper (Branch)"
+}

@@ -61,3 +61,16 @@ export function answer(action: AgentAction, result: unknown): void {
   assert.equal(howToAnswer(action).output, action.output, 'the brief names the output the action names');
   writeAnswer(action, result);
 }
+
+/**
+ * The words that end the step of `action`, worked out here from its other
+ * fields and never by the engine's own function, so that a test holds the
+ * `then` an action prints to what its fields say. Null for a stop.
+ */
+export function wordsFor(action: Action): string | null {
+  if (action.type === 'stop') return null;
+  if (action.type === 'run') return [action.verb, ...action.args].join(' ');
+  if (action.type === 'agent' || action.type === 'converse') return `submit ${action.id}`;
+  // Where no hook recorded the answer, the command keeps a place for the option the user chose.
+  return action.type === 'gate' && action.capture === 'model_attested' ? `gate answer ${action.ref} 'THEIR ANSWER'` : `gate answer ${action.ref}`;
+}

@@ -62,7 +62,11 @@ import { SUPPORTED_STYLES } from '../lib/citations.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { currentFolderRoot, isFolder, paperDir, paperIntakeFile, paperIntakePendingFile, paperProjectFile, paperStateFile, projectRoot } from '../lib/paths.js';
 import { ensurePaperGitignore } from '../lib/paper-gitignore.js';
+import { currentConverse } from '../lib/actions/converse.js';
+import { takesOneStep } from '../lib/actions/one-step.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
+import { recordAnswered } from '../lib/actions/trace.js';
+import type { ConverseAction } from '../lib/actions/types.js';
 import { withoutAskAgain } from '../lib/actions/answer-file.js';
 import {
   ASSIGNMENT_QUESTION_TEXT,
@@ -461,8 +465,17 @@ export const intakeCommand = defineCommand({
       if (asks) return refuseInsideClaudeCode('pensmith new', ASKS);
     }
 
-    // PRD §3 disclaimer, before any question or model call.
-    process.stdout.write(DISCLAIMER + '\n\n');
+    // PRD §3 disclaimer, before any question or model call. A terminal's loop takes intake in several steps of one run, and says it once.
+    if (!disclaimed) process.stdout.write(DISCLAIMER + '\n\n');
+    disclaimed = takesOneStep(args);
+    // The questions this run finds waiting, which the stream would hand out: each one answered here leaves its line in ACTIONS.log, as `submit` leaves one.
+    const waitingFor = (): Waiting => (insideClaudeCode() ? null : currentConverse(root)?.action ?? null);
+    const waitedAtStart = waitingFor();
+    const answered = async (converse: Waiting): Promise<void> => {
+      if (converse !== null) await recordAnswered(root, { id: converse.id, topic: converse.topic });
+    };
+    // Whether this run asked for the assignment at the terminal.
+    let askedForIt = false;
 
     // The file is read, and must be text, before anything is written: one
     // refused here leaves no .paper/ behind.
@@ -584,6 +597,7 @@ export const intakeCommand = defineCommand({
         if (!typedAssignment?.trim()) return refuse('no assignment was given; nothing was saved.');
         announce();
         assignment = await keepAssignment(root, typedAssignment.trim(), piiRedact);
+        askedForIt = true;
       } else {
         // The options and answers given so far are kept for the run that brings the assignment.
         const keptAnswers: Answers = { ...readPending(root, null)?.answers, ...storableAnswers(answers, piiRedact) };
@@ -619,6 +633,12 @@ export const intakeCommand = defineCommand({
       await atomicWriteFile(projectMd, renderProjectMd(meta.name, assignment));
       process.stdout.write(`pensmith new: kept the assignment in ${projectMd}\n`);
     }
+    // The question that asks for the assignment is answered, whoever brought it.
+    if (waitedAtStart?.questions[0]?.id === 'assignment') await answered(waitedAtStart);
+    // In a terminal's loop the answer is that step: the clarifier's work is the next.
+    if (askedForIt && takesOneStep(args)) return { ok: true, mode: 'step' };
+    // The six questions as they wait, when an earlier step worded them.
+    let asked: Waiting = waitedAtStart?.questions[0]?.id === 'assignment' ? null : waitedAtStart;
 
     // ── 2. The questions still to answer, with the clarifier's suggestions. ──
     // Answers an earlier run kept for this assignment count; one given now wins.
@@ -640,8 +660,11 @@ export const intakeCommand = defineCommand({
         if (noModel) return refuseNoModel('new', noModel, ASKS, `Or give every answer with --answers (${QUESTION_IDS.join(', ')}).`);
         // A reader is given the assignment without the thesis mark.
         const readable = withoutThesisMark(assignment);
-        const asked = await askClarifier(root);
-        if (asked !== null) return asked;
+        const refusal = await askClarifier(root);
+        if (refusal !== null) return refusal;
+        // In a terminal's loop the clarifier's work is one step, and the questions it worded the next.
+        if (takesOneStep(args)) return { ok: true, mode: 'step' };
+        asked = waitingFor();
         questions = readPending(root, assignment)?.questions ?? buildQuestions(readable, null);
       }
       // The counterargument default is the discipline's, once the discipline is known.
@@ -692,12 +715,19 @@ export const intakeCommand = defineCommand({
 
     // ── 4. Save. ──
     const intake = await saveIntake(root, { answers, settings, projectRules: PROJECT_SETTING_RULES, piiRedact, keepsPaper }, terminalIo);
+    await answered(asked);
     // The stream may have handed out the clarifier before this terminal was given every answer. With the intake saved that work
     // is refused, so its open action is closed here and `next --json` goes on to research, not to a stop about work nobody wants.
     await closeRefusedWork(root, CLARIFIER);
     return { ok: true, path: paperIntakeFile(root), mode: 'real', intake };
   },
 });
+
+/** The questions the stream would be asking the user, if any. */
+type Waiting = ConverseAction | null;
+
+/** The disclaimer has been said by an earlier step of the loop that is running. */
+let disclaimed = false;
 
 /** The clarifier's work as the stream and a terminal both ask for it: the paper's, with no section and no redo. */
 const CLARIFIER = { role: 'intake-clarifier', section: null, force: false } as const;

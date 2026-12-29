@@ -16,8 +16,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { initState } from '../../bin/lib/state.js';
-import { answered, ask, capture, type Question } from '../lib/dialog.js';
+import { addedContext, answered, ask, capture, type Question } from '../lib/dialog.js';
 import { hookPayload, type HookPayload } from '../lib/hook-payload.js';
 import { toolDecision } from '../lib/hook.js';
 import { sessionWithHooks, type HooksSession } from '../lib/hooks-session.js';
@@ -77,12 +78,49 @@ test('the exact question answered with a label is recorded with the tool-use id,
   const pre = feed(`${PRE}.ui.json`, k);
   assert.deepEqual([pre.status, pre.stdout], [0, ''], `no decision and no rewrite: ${pre.stderr}`);
   const post = feed(`${POST}.ui.json`, k);
-  assert.deepEqual([post.status, post.stdout], [0, ''], post.stderr);
+  assert.equal(post.status, 0, post.stderr);
   const [answer, ...more] = kept(k.session).answers ?? [];
   assert.deepEqual(more, []);
   assert.deepEqual([answer?.ref, answer?.answer, answer?.tool_use_id], [REF, 'Approve', 'toolu_test0000000000000000001']);
   assert.equal(readFileSync(k.gate, 'utf8'), before, 'the hook writes only its own session record');
   assert.equal(kept(k.session)['dialog_capture'], true);
+});
+
+test('an answer the hook kept is followed by the command that takes it in, which holds the reference and none of the answer', () => {
+  const k = waiting();
+  feed(`${PRE}.ui.json`, k);
+  const told = addedContext(feed(`${POST}.ui.json`, k));
+  assert.deepEqual(answersOf(k.session), ['Approve']);
+  assert.deepEqual([...told.matchAll(/`([^`]+)`/g)].map((m) => m[1]), [`gate answer ${REF}`], told);
+  assert.match(told, /recorded the user's answer/);
+  assert.match(told, /the answer is not part of the command/);
+  assert.doesNotMatch(told, /Approve|Revise/, 'no word of the dialog: an answer may be words the user typed');
+});
+
+test('where the answer cannot be written to the session\'s record, no command is named', () => {
+  const k = waiting();
+  feed(`${PRE}.ui.json`, k);
+  const refusing = pathToFileURL(fileURLToPath(new URL('../lib/unwritable-folder.mjs', import.meta.url))).href;
+  const session = { ...k.session, env: { ...k.session.env, NODE_OPTIONS: `--import ${refusing}`, PENSMITH_TEST_UNWRITABLE: k.session.sessions } };
+  const post = feed(`${POST}.ui.json`, { ...k, session });
+  assert.equal(post.status, 0, post.stderr);
+  assert.match(post.stderr, /\[pensmith capture\] skipped/, 'the write failed');
+  assert.equal(post.stdout, '');
+  assert.deepEqual(answersOf(k.session), []);
+});
+
+test('a question replaced by another while the dialog was open names no command: its reference is stale', () => {
+  const k = waiting();
+  feed(`${PRE}.ui.json`, k);
+  writeFileSync(k.gate, readFileSync(k.gate, 'utf8').replace(`"ref":"${REF}"`, '"ref":"outline-000000000000"'));
+  assert.equal(feed(`${POST}.ui.json`, k).stdout, '');
+  assert.deepEqual(answersOf(k.session), []);
+});
+
+test('a question handed to another session names no command: `gate answer` would refuse it here', () => {
+  const k = waiting(undefined, { issued_to: { session_id: 'another-session', hooks: false } });
+  feed(`${PRE}.ui.json`, k);
+  assert.equal(feed(`${POST}.ui.json`, k).stdout, '');
 });
 
 test('each permission mode the dialog was seen to wait in is recorded, on every version recorded', () => {
@@ -121,7 +159,7 @@ test('a question that differs from the issued one in anything is denied before i
   for (const [what, change] of changed) {
     const k = waiting();
     assert.equal(ask(recordedQuestion(), k).decision, 'none');
-    answered(change(recordedQuestion()), 'Approve', k);
+    assert.equal(answered(change(recordedQuestion()), 'Approve', k), '', what);
     assert.deepEqual(answersOf(k.session), [], what);
   }
 });
@@ -150,7 +188,7 @@ test('anything the dialog would show beside the issued question is denied: a pre
 test('nothing is recorded for no answers, an answer that is no label, several labels, another mode or another session', () => {
   const nothing = (what: string, k: Kept, post: string, change?: (p: HookPayload) => HookPayload, pre = `${PRE}.ui.json`): void => {
     feed(pre, k);
-    feed(post, k, change);
+    assert.equal(feed(post, k, change).stdout, '', `${what}: no command is named for an answer that was not kept`);
     assert.deepEqual(answersOf(k.session), [], what);
     // Only the thing named is wrong: the same question asked again and answered properly is recorded.
     feed(`${PRE}.ui.json`, k);
@@ -177,7 +215,7 @@ test('nothing is recorded for no answers, an answer that is no label, several la
 
   // A PostToolUse whose PreToolUse half the hook never saw.
   const unseen = waiting();
-  feed(`${POST}.ui.json`, unseen);
+  assert.equal(feed(`${POST}.ui.json`, unseen).stdout, '');
   assert.deepEqual(answersOf(unseen.session), []);
 });
 
@@ -195,7 +233,7 @@ test('a question pensmith does not hold is left alone, and one that carries a re
   const own: Question = { question: 'Approve this outline?', header: 'Outline', options: recordedQuestion().options };
   const r = ask(own, k);
   assert.equal(r.decision, 'none');
-  answered(own, 'Approve', k);
+  assert.equal(answered(own, 'Approve', k), '', 'a dialog that is not pensmith\'s gets no words of pensmith\'s');
   assert.equal(kept(k.session).answers, undefined, 'a question with no reference writes nothing');
 
   const stale = ask({ ...own, question: 'Approve this outline? [ref: outline-000000000000]' }, k);

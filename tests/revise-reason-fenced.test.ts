@@ -18,7 +18,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _setGeneratorForTest } from '../bin/lib/anthropic.js';
 import { runRevise } from '../bin/lib/revise.js';
-import { proposeSwap } from '../bin/lib/revise-swap.js';
 import type { WorkRecord } from '../bin/lib/sources/work-record.js';
 import { renderPass1VerdictRow } from '../bin/lib/verify/verdict-rows.js';
 import { matchWork } from '../bin/lib/verify/work-match.js';
@@ -75,7 +74,7 @@ async function promptSent(root: string): Promise<string> {
       };
     },
   });
-  await runRevise({ paperRoot: root, n: 1, slug: 'arrays', yolo: false, proposeSwap, approve: () => Promise.resolve(false) });
+  await runRevise({ paperRoot: root, n: 1, slug: 'arrays', yolo: false, approve: () => Promise.resolve(false) });
   assert.equal(sent.length, 1, 'one proposal was asked for');
   return sent[0]!;
 }

@@ -1096,7 +1096,7 @@ export function compareReadings(
         '(`[^1]: The note.`), or take the mark out of the quotation'
       : `Pandoc prints a ${block ? 'block quotation' : 'quotation'}${onLines([...lines].sort((a, b) => a - b))} that the verifier did not read as one, ` +
       'so it was not checked against its source — if it quotes a source, write it in double quotes (or as a `>` block quote) ' +
-      'with its [@key] citation right after it; if its single marks are apostrophes (’90s, ’em), type them as ’ or \\\'',
+      'with its [@key] citation right after it; if its single marks are apostrophes (’90s, ’em), type each as ’',
   }));
   return { status: 'checked', pandocOnlyKeys, rows };
 }

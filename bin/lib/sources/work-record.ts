@@ -20,6 +20,7 @@
 
 import { decodeEntities } from '../csl-html.js';
 import { earlierRunAnswer, fetch as httpFetch, type FetchOptions, type HttpResponse } from '../http.js';
+import { RegistryPausedError } from '../pacing.js';
 
 /**
  * A personal or corporate name as a registry gives it. Structured registries
@@ -277,6 +278,8 @@ export const isGone = (status: number): boolean => status === 404 || status === 
 
 /** Why a request got no answer, in a few words, without the URL. */
 export function unavailableDetail(err: unknown): string {
+  // A registry that asked for a long wait: the sentence says until when.
+  if (err instanceof RegistryPausedError) return err.message;
   const e = err as { status?: number; code?: string; name?: string } | null;
   if (e && typeof e.status === 'number') return `HTTP ${e.status}`;
   if (e && typeof e.code === 'string') return e.code;

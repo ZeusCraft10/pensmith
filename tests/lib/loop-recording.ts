@@ -18,8 +18,8 @@
 //     change to the engine's log lines shows in it. Its STREAM half is SYNTHETIC: written here from the
 //     steps the simulator took, in the shape the recorded streams of Claude
 //     Code 2.1.341 have (docs/plans/phase-2-inputs/): an Agent call that WAITS
-//     for the worker (the real run's agent went to the background), the
-//     worker's own messages naming that call in `parent_tool_use_id`,
+//     for the worker (the real run's agent went to the background; the tests of
+//     the other cases ask for that shape), the worker's own messages naming that call in `parent_tool_use_id`,
 //     `system` `task_started` and `task_notification`, and a closing
 //     `result`. No model wrote it. It is also the base of the Windows-shaped
 //     paths, which no real run made.
@@ -41,7 +41,6 @@ export type Line = Record<string, unknown>;
 
 /** The checker's part of scripts/tier1-e2e.mjs, as the test sees it. */
 export interface E2eScript {
-  LATER_CASES: string[];
   PROVIDER_KEY_VARS: string[];
   checkLoop(input: { messages: Line[]; actions: Line[] | null; egress: Line[] | null }): { failures: string[]; warnings: string[]; facts: Record<string, unknown> };
   checkRecording(dir: string): { failures: string[]; warnings: string[]; facts: Record<string, unknown> };
@@ -86,38 +85,65 @@ export const toolUse = (id: string, name: string, input: Record<string, unknown>
 export const toolResult = (id: string, content: string, isError = false, parent: string | null = null): Line =>
   ({ type: 'user', parent_tool_use_id: parent, message: { content: [{ type: 'tool_result', tool_use_id: id, content, ...(isError ? { is_error: true } : {}) }] } });
 
+/** The first line of a stream. */
+export const INIT: Line = { type: 'system', subtype: 'init', model: 'haiku', tools: ['Bash', 'Agent', 'Read', 'Write'], agents: ['pensmith:worker'] };
+
+/** The closing line of a stream. */
+export const result = (over: Record<string, unknown> = {}): Line =>
+  ({ type: 'result', subtype: 'success', is_error: false, num_turns: 3, total_cost_usd: 0.01, permission_denials: [], result: 'done', ...over });
+
+/** A tool call and what it got back. */
+export const call = (id: string, name: string, input: Record<string, unknown>, output = 'ok', isError = false, parent: string | null = null): Line[] =>
+  [toolUse(id, name, input, parent), toolResult(id, output, isError, parent)];
+
 /**
  * The stream a session would have written for `played`, by the shapes the
  * recorded streams have. The engine's own output is the envelope each
- * `next --json` printed, rebuilt from the action the simulator was handed.
+ * `next --json` printed, rebuilt from the action the simulator was handed, and
+ * what was run after it is its `then`. A worker is started once for each
+ * attempt of an action, those listed beside one (`parallel`) included. The call
+ * waits for it, with the worker's own Read and Write; with `background` it goes
+ * on beside the session, and nothing of its own is in the stream.
  */
-export function syntheticStream(played: Tier1Run, root: string, command: string): Line[] {
-  const messages: Line[] = [{ type: 'system', subtype: 'init', model: 'haiku', tools: ['Bash', 'Agent', 'Read', 'Write'], agents: ['pensmith:worker'] }];
+export function syntheticStream(
+  played: Tier1Run,
+  root: string,
+  command: string,
+  { background = false, parallel }: { background?: boolean; parallel?: Map<string, Record<string, unknown>[]> } = {},
+): Line[] {
+  const messages: Line[] = [INIT];
   let n = 0;
   const nextId = (): string => `toolu_synthetic_${++n}`;
-  const tool = (name: string, input: Record<string, unknown>, result: string, parent: string | null = null, id = nextId()): string => {
-    messages.push(toolUse(id, name, input, parent), toolResult(id, result, false, parent));
-    return id;
+  const bash = (args: string, output: string): void => {
+    messages.push(...call(nextId(), 'Bash', { command: `${command} ${args}`, description: 'pensmith' }, output));
   };
-  const bash = (args: string, result: string): string => tool('Bash', { command: `${command} ${args}`, description: 'pensmith' }, result);
-  for (const step of played.steps) {
-    const action = step.action;
-    bash('next --json', JSON.stringify({ protocol: 1, tier: 1, paper: root, yolo: false, action, parallel: [] }));
-    if (action.type === 'agent' && 'submit' in step) {
-      // The agent: started with the action's task, it reads its brief and writes its answer, and the call returns when it is done.
-      const id = nextId();
-      messages.push(toolUse(id, 'Agent', { description: `Draft section ${action.section?.folder ?? ''}`, prompt: action.task, subagent_type: action.agent, run_in_background: false }));
-      messages.push({ type: 'system', subtype: 'task_started', tool_use_id: id, subagent_type: action.agent, is_backgrounded: false, prompt: action.task });
-      tool('Read', { file_path: action.brief }, '(the brief)', id);
-      tool('Write', { file_path: action.output }, 'File created', id);
-      messages.push({ type: 'system', subtype: 'task_notification', tool_use_id: id, status: 'completed' });
-      messages.push(toolResult(id, 'The answer is written.'));
-      bash(`submit ${action.id}`, step.submit.stdout);
-    } else if (action.type === 'run' && 'cli' in step) {
-      bash([action.verb, ...action.args].join(' '), step.cli.stdout);
+  const started = new Set<string>();
+  const agent = (action: Record<string, unknown>): void => {
+    const attempt = `${String(action['id'])} ${String(action['attempt'])}`;
+    if (started.has(attempt)) return;
+    started.add(attempt);
+    const id = nextId();
+    messages.push(toolUse(id, 'Agent', { description: 'worker', prompt: action['task'], subagent_type: action['agent'], run_in_background: background }));
+    messages.push({ type: 'system', subtype: 'task_started', tool_use_id: id, task_type: 'local_agent', subagent_type: action['agent'], is_backgrounded: background, prompt: action['task'] });
+    if (!background) {
+      messages.push(...call(nextId(), 'Read', { file_path: action['brief'] }, '(the brief)', false, id));
+      messages.push(...call(nextId(), 'Write', { file_path: action['output'] }, 'File created', false, id));
     }
+    messages.push({ type: 'system', subtype: 'task_notification', tool_use_id: id, status: 'completed' });
+    messages.push(toolResult(id, 'The answer is written.'));
+  };
+  for (const step of played.steps) {
+    const action = step.action as unknown as Record<string, unknown>;
+    const then = String(action['then']);
+    const beside = parallel?.get(String(action['id'])) ?? [];
+    bash('next --json', JSON.stringify({ protocol: 1, tier: 1, paper: root, yolo: false, action, parallel: beside }));
+    if (step.action.type === 'agent' && 'submit' in step) {
+      for (const one of [action, ...beside]) agent(one);
+      bash(then, step.submit.stdout);
+    } else if ('cli' in step) bash(then, step.cli.stdout);
+    else if ('answered' in step) bash(then, step.answered.stdout);
   }
-  messages.push({ type: 'result', subtype: 'success', is_error: false, num_turns: messages.length, total_cost_usd: 0, permission_denials: [], result: 'Section 1 is drafted and verified.' });
+  messages.push(result({ num_turns: messages.length, total_cost_usd: 0, result: 'The paper is at the step the stream named.' }));
   return messages;
 }
 

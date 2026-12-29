@@ -16,6 +16,7 @@ import { REGISTRY_NAMES } from '../bin/lib/dry-run.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { compiledPaper, runCli } from './lib/export-fixture.js';
 import { INSIDE_CLAUDE_CODE, TIERS } from './lib/cli-env.js';
+import { sessionWithHooks } from './lib/hooks-session.js';
 import { reportLine } from './lib/dry-run-report.js';
 import { answer, asAgent, nextAction } from './lib/next-action.js';
 import { changedBesidesSessionLog, changedFiles, fileHashes } from './lib/files.js';
@@ -88,8 +89,11 @@ test('`done --dry-run --yolo` does not say it asks for the export confirmation, 
     assert.equal(dry.status, 0, dry.stdout + dry.stderr);
     assert.equal(reportLine(dry.stdout, 'Asks'), null, words.join(' '));
   }
-  // Inside Claude Code a --yolo is not the user's, so the real done still keeps the confirmation for a terminal.
-  assert.equal(doneAsks(root, ['--yolo'], INSIDE_CLAUDE_CODE), 'confirm the export');
+  // Inside Claude Code a --yolo on the command line is not the user's: the real done refuses it, and so does the dry run.
+  const refused = runCli(['done', '--dry-run', '--yolo'], root, INSIDE_CLAUDE_CODE);
+  assert.match(refused.stdout, /would be refused with exit 2 as typed/, refused.stdout + refused.stderr);
+  // One the user typed skips the confirmation there too.
+  assert.equal(doneAsks(root, [], sessionWithHooks({ record: { dialog_capture: true, yolo: true } }).env), null);
   // The real done agrees. With no terminal the confirmation is kept and done stops with the question (exit 3); --yolo exports.
   const asked = runCli(['done', '--format', 'md'], root);
   assert.equal(asked.status, 3, asked.stdout + asked.stderr);
@@ -116,8 +120,11 @@ test('`done --dry-run` names the GPTZero consent question whenever the real done
     writeFileSync(join(kept, '.paper', 'config.toml'), `[honesty]\ngptzero_consent = ${answer}\n`);
     assert.equal(doneAsks(kept, ['--yolo'], GPTZERO_KEY), null, `an answer of ${answer} is kept`);
   }
-  // Inside Claude Code nothing is asked of a terminal: the consent is skipped, with the way to give it.
-  assert.equal(doneAsks(root, ['--yolo'], { ...INSIDE_CLAUDE_CODE, ...GPTZERO_KEY }), 'confirm the export');
+  // Inside Claude Code the consent is asked in the question dialog where a hook records it, else in a terminal; a typed --yolo answers neither.
+  const asked = (where: string): string => `whether to send the paper text to GPTZero (asked once per paper, ${where})`;
+  const typed = (dialog: boolean): Record<string, string> => ({ ...sessionWithHooks({ record: { dialog_capture: dialog, yolo: true } }).env, ...GPTZERO_KEY });
+  assert.equal(doneAsks(root, ['--yolo'], typed(false)), asked('in a terminal that Claude Code did not start'));
+  assert.equal(doneAsks(root, ['--yolo'], typed(true)), asked('in the question dialog'));
 });
 
 test('a bare `pensmith --dry-run --yolo` at the export step says what `pensmith --yolo` does', async () => {

@@ -7,9 +7,8 @@
 // would be a second path, with checks of its own.
 //
 // scripts/model-call-sites.mjs lists the places that may still call one: the
-// provider door, the one path, the wrapper that goes with the last of its
-// callers, and the call sites that have not moved onto the path (each names the
-// task that moves it). This test reads the shipped code (bin/ and hooks/) and
+// provider door, the one path, and the call sites that have not moved onto the
+// path (each says what moves it). This test reads the shipped code (bin/ and hooks/) and
 // holds the list to it both ways, counting each call. The lint rule in
 // eslint.config.js refuses a new call as it is typed, in any file the list does
 // not name, and refuses an import of the Anthropic SDK or of a generator
@@ -29,7 +28,7 @@ import { filesUnder } from './lib/files.js';
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const eslint = new ESLint({ cwd: REPO });
 
-interface Site { kind: 'door' | 'runner' | 'wrapper' | 'exception'; file: string; calls: string[]; in: string; why?: string; what?: string; until?: string }
+interface Site { kind: 'door' | 'runner' | 'exception'; file: string; calls: string[]; in: string; why?: string; what?: string; until?: string }
 const { MODEL_CALL_NAMES, MODEL_CALL_IMPORT_NAMES, MODEL_CALL_SITES, MODEL_CALL_FILES } = await import(new URL('../scripts/model-call-sites.mjs', import.meta.url).href) as {
   MODEL_CALL_NAMES: string[];
   MODEL_CALL_IMPORT_NAMES: string[];
@@ -42,11 +41,11 @@ const place = (file: string, call: string, fn: string | null): string => `${file
 
 /**
  * The model calls in `text`, as places, one for each time the code reaches for
- * one: a call of `complete`, `completeChecked` or `generate`; a member of
+ * one: a call of `complete` or `generate`; a member of
  * those names read off anything, `x.generate` and `x['generate']`, whether or
  * not it is called on the spot; a name taken out of an object,
- * `const { generate } = g`; and an import or an export of `complete` or
- * `completeChecked` under another name. Comments, strings and a key in an
+ * `const { generate } = g`; and an import or an export of `complete` under
+ * another name. Comments, strings and a key in an
  * object literal hold none. A function that asks twice is two places.
  */
 function modelCalls(file: string, text: string): string[] {
@@ -103,12 +102,12 @@ function unmatched(found: readonly string[], allowed: readonly string[]): { unli
 test('the detector finds a call, a member call and an import under another name, and nothing in a comment or a string', () => {
   const probe = (code: string): string[] => modelCalls('probe.ts', code);
   assert.deepEqual(probe('async function f() { return await complete({}); }'), ['probe.ts: complete in f']);
-  assert.deepEqual(probe('const f = async () => completeChecked({});'), ['probe.ts: completeChecked in f']);
+  assert.deepEqual(probe('const f = async () => complete({});'), ['probe.ts: complete in f']);
   assert.deepEqual(probe('class A { async m() { return generator.generate(req); } }'), ['probe.ts: generate in m']);
   assert.deepEqual(probe('function f() { return llm.complete({}); }'), ['probe.ts: complete in f']);
   assert.deepEqual(probe("import { complete as ask } from './anthropic.js';\nfunction f() { return ask({}); }"), ['probe.ts: complete as ask in the top of the file']);
   assert.deepEqual(probe("import { complete } from './anthropic.js';"), [], 'the call is what is seen, not the import');
-  assert.deepEqual(probe("// complete({}) is the door\nconst s = 'completeChecked({})';\nconst d = { complete: 1 };"), []);
+  assert.deepEqual(probe("// complete({}) is the door\nconst s = 'generate({})';\nconst d = { complete: 1 };"), []);
 });
 
 test('the detector finds a member read by name or by string, a name taken out of an object and an export under another name', () => {
@@ -140,7 +139,7 @@ test('a second call in a listed function is not covered by the entry for the fir
   assert.deepEqual(unmatched(calls(2), [...entries, ...entries]), { unlisted: [], stale: [] });
 });
 
-test('complete, completeChecked and generate are called only from runAgentAction, the provider door and the listed call sites', () => {
+test('complete and generate are called only from runAgentAction, the provider door and the listed call sites', () => {
   const found = [...shipped('bin'), ...shipped('hooks')].flatMap((f) => modelCalls(f, readFileSync(join(REPO, f), 'utf8')));
   const { unlisted, stale } = unmatched(found, listed());
   assert.deepEqual(unlisted, [], 'a model call outside the one path: move it onto an agent action, or list it in scripts/model-call-sites.mjs with the task that moves it');
@@ -151,6 +150,15 @@ test('intake asks its clarifier through the one path: its verb and the modules i
   const files = ['bin/cli/intake.ts', 'bin/lib/intake-request.ts', 'bin/lib/intake-pending.ts', 'bin/lib/intake-save.ts', 'bin/lib/intake-stage.ts', 'bin/lib/actions/converse.ts'];
   assert.deepEqual(MODEL_CALL_SITES.filter((s) => files.includes(s.file)), [], 'no listed call site');
   for (const file of files) assert.deepEqual(modelCalls(file, readFileSync(join(REPO, file), 'utf8')), [], `${file} calls no model`);
+});
+
+test('beside the provider door and the one path, only the two verification judges may ask a model', () => {
+  const rest = MODEL_CALL_SITES.filter((s) => s.kind !== 'door' && s.kind !== 'runner');
+  assert.deepEqual(rest.map((s) => `${s.kind} ${place(s.file, s.calls.join(', '), s.in)}`), [
+    'exception bin/lib/verify/pass2.ts: complete in runPass2',
+    'exception bin/lib/verify/pass4.ts: complete in runPass4',
+  ]);
+  assert.deepEqual([...shipped('bin'), ...shipped('hooks')].filter((f) => f.endsWith('/structured-call.ts')), [], 'the wrapper with its own repair round is gone');
 });
 
 test('the list names what each call site is and what moves it', () => {
@@ -178,7 +186,6 @@ test('the lint rule refuses a new call, a member call and an import of a model c
   assert.ok(!MODEL_CALL_FILES.includes(where));
   for (const code of [
     "import { complete } from './anthropic.js';\nexport const f = () => complete({} as never);\n",
-    "import { completeChecked } from './structured-call.js';\nexport const f = () => completeChecked({} as never);\n",
     'export const f = (g: { generate(r: unknown): unknown }) => g.generate({});\n',
     "import { complete as ask } from './anthropic.js';\nexport const f = ask;\n",
     'export const f = (llm: { complete(r: unknown): unknown }) => llm.complete({});\n',

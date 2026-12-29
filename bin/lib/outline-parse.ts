@@ -5,7 +5,7 @@
 // reads OUTLINE.json, or this table for a hand-written outline.
 //
 // =========================================================================
-// LOCKED .paper/OUTLINE.md FORMAT (derived from workflows/outline.md §4/§5)
+// LOCKED .paper/OUTLINE.md FORMAT
 // =========================================================================
 // `pensmith outline` renders the outline as human-readable GFM:
 //   1. An H1 title line:  `# <Paper Title>`

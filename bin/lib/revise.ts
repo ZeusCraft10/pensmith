@@ -10,8 +10,12 @@
 //      hint, which go into the prompt with the works LIBRARY.json holds for
 //      those sources (title, authors, year, venue, abstract), as fenced data.
 //   3. Ask the model (the hash-pinned revise-swap prompt) for a swap or a
-//      remove, as structured JSON. The answer is parsed with a strict zod
-//      schema and rejected unless the action is swap or remove and any
+//      remove, as structured JSON. The proposal is an agent action, as a plan
+//      and a draft are (actions/roles.ts, `revise-swap`): `next --json` hands
+//      it to the worker inside Claude Code, and a terminal runs it here; both
+//      are taken in by `submit`, which checks it with the functions below and
+//      keeps it for the user's approval. The answer is parsed with a strict
+//      zod schema and rejected unless the action is swap or remove and any
 //      replacement key is in assigned_sources, so no new citekey ever enters
 //      DRAFT.md.
 //   4. Approval gate (default-on, PRD §19): show the change, with the
@@ -43,8 +47,10 @@
 //      model's own excerpt. DRAFT.md is written through atomicWriteFile,
 //      and PLAN.md's verified_against_draft_hash is reset to null under a
 //      lock, so verify must run again.
-//   6. --yolo retries the same path up to 2 more times; when every proposal
-//      is invalid it writes a RETRY_EXHAUSTED verdict to VERIFICATION.md.
+//   6. --yolo applies the proposal unasked, a kept one the user has not
+//      answered too. It also asks again up to 2 more times when a proposal
+//      cannot be used; when every one is invalid the verb (not `submit`)
+//      writes a RETRY_EXHAUSTED note to VERIFICATION.md.
 //
 // --research merges the query's findings into the library (.paper/LIBRARY.json,
 // which writes CITATIONS.bib; each records the section as its provenance),
@@ -57,37 +63,47 @@
 
 import { z } from 'zod/v4';
 import { existsSync } from 'node:fs';
-import { atomicWriteFile, readFileGuardedSync } from './atomic-write.js';
+import { atomicWriteFile, readFileGuardedSync, refuseFolderAt } from './atomic-write.js';
 import { updateFrontmatter, parseFrontmatter } from './frontmatter.js';
 import { withLock } from './lock.js';
 import {
   citationsOf,
   clusterWithoutKey,
   findCitations,
+  afterSourceDash,
   findQuotes,
+  noteBodies,
   paragraphBreaks,
   renameCitedKey,
   sentenceSpan,
+  afterItemMarker,
+  stopClosingQuotation,
   type Citation,
+  type NoteBody,
   type Quote,
 } from './citation-grammar.js';
 import { oneLine, parseVerdictRowDetails, REPAIRABLE_VERDICTS, type VerdictRow } from './verify/verdict-rows.js';
 import { addToLibrary, loadLibrary, type Library } from './library.js';
 import { renderSourceContext, sourceContext, type SourceContextEntry } from './source-context.js';
 import { stripFenceMarkers } from './untrusted-fence.js';
-import { sectionDraft, sectionPlan, sectionVerification, sectionResearch, paperDir } from './paths.js';
+import { sectionAcknowledgements, sectionDraft, sectionPlan, sectionVerification, sectionVerificationRecord, sectionResearch, paperDir } from './paths.js';
+import { fileSha256, readVerificationRecord } from './verify/verification-record.js';
 import { assignedSourcesFrom } from './plan-status.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 import { reconcileWithRegistry } from './sources/reconcile.js';
-import { canAskForApproval, closeGate, gateStillApplies, openGate, readGate, type CapturedBy, type GateRecord } from './gates.js';
+import { canAskForApproval, closeGate, gateStillApplies, openGate, readGate, yoloSettles, type CapturedBy, type GateRecord } from './gates.js';
 import { capturedByOf, recordApproval } from './approvals.js';
 import { reviseBinding } from './gate-binding.js';
 import { InsideClaudeCodeError } from './generator.js';
 import { insideClaudeCode } from './host.js';
+import { isNoLlmMode } from './placeholder.js';
 import { clearReviseOutcome, recordReviseOutcome } from './revise-outcome.js';
 
 // --yolo retry cap: 2 retries → 3 total attempts, then RETRY_EXHAUSTED.
 const YOLO_RETRY_CAP = 2;
+
+/** How many proposals one repair may be asked for: --yolo asks again when one cannot be used. */
+export const reviseAttempts = (yolo: boolean): number => (yolo ? YOLO_RETRY_CAP + 1 : 1);
 
 /** The verifier verdicts that --revise repairs (the router routes on the same set). */
 const FAILING_VERDICTS = REPAIRABLE_VERDICTS;
@@ -144,6 +160,8 @@ export interface ResearchHit {
 }
 
 export interface ReviseOptions {
+  /** Keep an accepted proposal for the user's answer, and ask nothing (a terminal's loop asks in its next step). */
+  keepOnly?: boolean;
   paperRoot: string;
   n: number;
   slug: string;
@@ -151,9 +169,10 @@ export interface ReviseOptions {
   /** Section-scoped additional research query; refused unless `researchAdapter` is given. */
   research?: string;
   /**
-   * LLM call seam. Returns the raw strict-JSON string the revise-swap prompt
-   * asks for. Default (production) loads the hash-pinned prompt + invokes the
-   * model; tests/CI inject a cassette-backed function (no live LLM).
+   * Proposal seam: returns the raw strict-JSON text the revise-swap prompt
+   * asks for, checked here as `submit` checks an answer. Tests inject it.
+   * Without one the proposal is asked for as an agent action (askForRepair),
+   * or is the placeholder under PENSMITH_NO_LLM.
    */
   proposeSwap?: (vars: ReviseSwapVars, paperRoot?: string) => Promise<string>;
   /**
@@ -186,7 +205,10 @@ export interface ReviseResult {
   pendingChange?: string;
   /** True when the user rejected the change at the approval gate. */
   rejected?: boolean;
-  /** True when the answer was for a change proposed for an earlier DRAFT.md or VERIFICATION.md. */
+  /**
+   * True when no outcome of a repair is to be recorded: the answer was for a change proposed for an earlier
+   * DRAFT.md or VERIFICATION.md, or the proposal was not taken in.
+   */
   answerStale?: boolean;
 }
 
@@ -195,7 +217,7 @@ export interface ReviseResult {
 // VERIFICATION.md parsing — first failing citation, in appearance order.
 // ---------------------------------------------------------------------------
 
-interface FailingCitation {
+export interface FailingCitation {
   citekey: string;
   reason: string;
   /**
@@ -308,8 +330,10 @@ function quotationASwapWouldMove(draftMd: string, failing: FailingCitation, cite
   const span = shownSentence(draftMd, failing, cites);
   if (!span) return undefined;
   // Every quotation here is attributed to a citation of the key.
+  // A quotation credited through a note has a second citation, in the note.
   return quotationsOf(draftMd, failing.citekey, undefined, cites)
-    .find((q) => inside(span)(q.citation!) || (q.start < span[1] && q.end > span[0]));
+    .find((q) => inside(span)(q.citation!) || (q.noteCitation !== undefined && inside(span)(q.noteCitation))
+      || (q.start < span[1] && q.end > span[0]));
 }
 
 /**
@@ -367,7 +391,7 @@ function sentenceChanges(
 ): Array<PassageChange & { at: number }> {
   const spans: Array<{ s: number; e: number; edits: Edit[] }> = [];
   for (const ed of [...edits].sort((a, b) => a.s - b.s)) {
-    const [s, e] = sentenceSpan(md, ed.s, ed.e, cites, breaks);
+    const [s, e] = sentenceSpan(md, ed.s, ed.e, cites, breaks, [], true);
     const last = spans[spans.length - 1];
     if (last && s < last.e) {
       last.e = Math.max(last.e, e);
@@ -416,6 +440,94 @@ function cut(md: string, s: number, e: number): string {
   return before + after;
 }
 
+/** Where `md` is without the spaces and tabs before `at`. */
+const spaceBefore = (md: string, at: number): number => md.slice(0, at).replace(/[ \t]+$/, '').length;
+
+/** Where the definition of a footnote opens. */
+const definitionStart = (md: string, note: NoteBody): number => md.lastIndexOf('[^', note.start - 1);
+
+// What may stand between a quotation and a note's mark or citation set after
+// it: space on one line or a wrapped one, punctuation and a page note.
+const TRAILER_GAP = /(?:[ \t.,;:!?…]|\r?\n(?![ \t]*\r?\n)|\([^()\n]{0,40}\))*/y;
+const TRAILER_MARK = /\[\^[^\]\s]+\]/y;
+const CLOSING_STOP = /[ \t]*[.!?…]+/y;
+// The quoted words end in a stop of their own, inside the closing mark.
+const STOP_INSIDE = /[.!?…][*_~)\]"'”’»]+$/;
+const OPENING_BRACKET = /^\s*\[/;
+// Words that follow in the same item: on the line, or on one that opens none.
+const ITEM_GOES_ON = /^[ \t]*(?:\r?\n(?![ \t]*(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*)?\S/;
+// What follows ends the paragraph or opens a sentence.
+const SENTENCE_FOLLOWS = /^(?:\s*$|[ \t]*\r?\n[ \t]*\r?\n|\s+[*_~]*["“‘'\p{Lu}\p{N}[@])/u;
+
+/**
+ * Where the sentence of the inline quotation `q` ends when note marks or
+ * citations in brackets follow it: after the last of them, where a full stop
+ * stands before one, after it or inside the closing mark, and a new sentence
+ * follows. Null otherwise. The shared sentence reader runs on past a stop
+ * inside the marks, and a span that reached a mark set after the full stop
+ * took the next sentence with it.
+ */
+function endOfTrailer(md: string, q: Quote, cites: readonly Citation[], notes: readonly NoteBody[]): number | null {
+  let stop = STOP_INSIDE.test(md.slice(q.start, q.end));
+  let end = -1;
+  for (let at = q.end; ;) {
+    TRAILER_GAP.lastIndex = at;
+    const gap = TRAILER_GAP.exec(md)![0];
+    const next = at + gap.length;
+    TRAILER_MARK.lastIndex = next;
+    const mark = TRAILER_MARK.exec(md);
+    const inline = notes.find((n) => n.label === null && n.at === next);
+    const cite = cites.find((c) => c.start === next && !c.narrative);
+    const past = mark ? next + mark[0].length : inline ? inline.end + 1 : cite?.end;
+    if (past === undefined) break;
+    stop ||= /[.!?…]/.test(gap.replace(/\([^()]*\)/g, ''));
+    end = at = past;
+  }
+  if (end < 0) return null;
+  CLOSING_STOP.lastIndex = end;
+  const closing = CLOSING_STOP.exec(md);
+  if (closing) {
+    stop = true;
+    end += closing[0].length;
+  }
+  return stop && SENTENCE_FOLLOWS.test(md.slice(end, end + 80)) ? end : null;
+}
+
+/** The sentence of `md` that ends where the text before the quotation at `start` does: its introduction. */
+function introductionSpan(md: string, start: number, cites: readonly Citation[], breaks: readonly number[]): [number, number] {
+  const end = md.slice(0, start).trimEnd().length;
+  return sentenceSpan(md, end - 1, end, cites, breaks, [], true);
+}
+
+// Words a source line may hold in lower case; every other word of one starts
+// with a capital, unless it stands in a title set off by emphasis or marks.
+const SOURCE_WORDS: ReadonlySet<string> = new Set([
+  'a', 'al', 'an', 'and', 'as', 'at', 'bin', 'by', 'cf', 'ch', 'cited', 'da', 'de', 'del', 'den', 'der', 'di', 'du',
+  'ed', 'eds', 'et', 'for', 'from', 'ibid', 'ibn', 'in', 'la', 'le', 'no', 'of', 'on', 'p', 'pp', 'quoted', 'see', 'the',
+  'to', 'trans', 'translated', 'van', 'vol', 'von', 'y',
+]);
+const SET_OFF_TITLE = /\*[^*\n]+\*|_[^_\n]+_|“[^”\n]*”|"[^"\n]*"/g;
+
+/**
+ * The source line under the block quotation `q` that holds its citation `c`,
+ * from its dash to the end of the citation's line, or null when `c` stands on
+ * no such line or the line holds more than a source: a sentence of the
+ * author's that only opens with a dash keeps its words.
+ */
+function sourceLineSpan(md: string, q: Quote, c: Citation, cites: readonly Citation[]): [number, number] | null {
+  const from = q.end + (/^\s*/.exec(md.slice(q.end))?.[0].length ?? 0);
+  const words = afterSourceDash(md, from);
+  if (words === null || c.start < words || /\n[ \t\r]*\n/.test(md.slice(from, c.start))) return null;
+  const newline = md.indexOf('\n', c.end);
+  const to = newline === -1 ? md.length : newline;
+  const own = [c, ...cites].filter((x) => x.start >= words && x.end <= to)
+    .map((x): Edit => ({ s: x.start - words, e: x.end - words, text: ' ' }));
+  const rest = applyEdits(md.slice(words, to), own.filter((x, i) => own.findIndex((y) => y.s === x.s) === i))
+    .replace(/\[\^[^\]\s]+\]/g, ' ').replace(SET_OFF_TITLE, ' ');
+  const named = (rest.match(/\p{L}[\p{L}\p{M}'’-]*/gu) ?? []).every((w) => /^\p{Lu}/u.test(w) || SOURCE_WORDS.has(w.toLowerCase()));
+  return named ? [from, to] : null;
+}
+
 /**
  * `md` with quotations attributed to `key` taken out, and the text taken out.
  *
@@ -427,10 +539,16 @@ function cut(md: string, s: number, e: number): string {
  * itself failed), every quotation attributed to `key` alone; one that cites
  * other works too stays with them, to be checked against them.
  *
- * An inline quotation goes with its sentence. A block quotation goes with its
- * block, the sentence that introduces it with a colon, and its citation.
+ * An inline quotation goes with its sentence, and with the note marks and
+ * citations set after that sentence's stop (endOfTrailer); where it takes the
+ * introduction of the paragraph before, with that sentence. A block quotation
+ * goes with its block, its citation or note mark, the source line that holds
+ * it (sourceLineSpan) or names another work, and the sentence that introduces it: one that ends in a
+ * colon, or one the quotation is credited through. A note or a bracket in a
+ * sentence before the introduction stays, but for a bracket before a colon. A
+ * footnote left with no mark goes too.
  */
-function withoutQuotations(
+export function withoutQuotations(
   md: string,
   key: string,
   misquoted: { start: string; foundIn: readonly string[] } | undefined,
@@ -439,22 +557,76 @@ function withoutQuotations(
   const breaks = paragraphBreaks(md);
   const spans: Array<[number, number]> = [];
   const rewrites: Array<{ s: number; e: number; text: string }> = [];
+  const notes = noteBodies(md);
+  const quotes = findQuotes(md, cites);
   for (const q of quotationsOf(md, key, misquoted?.start, cites)) {
     const c = q.citation!;
     if (!misquoted && c.items.some((i) => i.key !== key)) continue;
     if (misquoted && c.items.some((i) => i.key !== key && misquoted.foundIn.includes(i.key))) {
-      if (!c.narrative) rewrites.push({ s: c.start, e: c.end, text: clusterWithoutKey(c, key) });
+      // In a note, the note's own citation is the one that changes.
+      const typed = q.noteCitation ?? c;
+      if (!typed.narrative) rewrites.push({ s: typed.start, e: typed.end, text: clusterWithoutKey(typed, key) });
       continue;
     }
+    const introEnd = md.slice(0, q.start).trimEnd().length;
+    const colon = md[introEnd - 1] === ':';
+    // A citation typed in brackets before a colon goes with the quotation
+    // wherever it stands; a note's mark, or any citation before a comma,
+    // belongs to the sentence it is in.
+    const earlier = (intro: readonly [number, number]): void => {
+      if (colon && !q.noteCitation && c.end <= intro[0]) spans.push([c.start, c.end]);
+    };
     if (q.kind === 'inline') {
-      spans.push(sentenceSpan(md, Math.min(q.start, c.start), Math.max(q.end, c.end), cites, breaks));
-    } else {
-      spans.push([q.start, q.end]);
-      const intro = md.slice(0, q.start).replace(/\s+$/, '');
-      if (intro.endsWith(':')) spans.push(sentenceSpan(md, intro.length - 1, intro.length, cites, breaks));
-      if (c.start >= q.end || c.end <= q.start) spans.push([c.start, c.end]);
+      const own = sentenceSpan(md, q.start, q.end, cites, breaks, quotes, true);
+      // With no mark or citation to take along, a stop inside the closing mark
+      // ends the sentence; a bracket after it is not left behind on its own.
+      const closed = stopClosingQuotation(md, q.start, q.end, breaks, quotes);
+      own[1] = endOfTrailer(md, q, cites, notes)
+        ?? (closed !== null && !OPENING_BRACKET.test(md.slice(closed, closed + 80)) ? closed : own[1]);
+      // A list item's marker stays for what is left of the item.
+      const line = md.lastIndexOf('\n', own[0]) + 1;
+      const words = afterItemMarker(md, line, breaks);
+      if (words > line && words >= own[0] && md[own[1] - 1] !== '\n' && ITEM_GOES_ON.test(md.slice(own[1]))) {
+        own[0] = words;
+        own[1] += /^\s*/.exec(md.slice(own[1]))![0].length;
+      }
+      if (c.start >= own[0] && c.end <= own[1]) {
+        spans.push(own);
+      } else if (c.end <= own[0] && /\n[ \t\r]*\n/.test(md.slice(introEnd, q.start))) {
+        const intro = introductionSpan(md, q.start, cites, breaks);
+        spans.push(intro, own);
+        earlier(intro);
+      } else {
+        spans.push(sentenceSpan(md, Math.min(q.start, c.start), Math.max(q.end, c.end), cites, breaks, [], true));
+      }
+      continue;
     }
+    spans.push([q.start, q.end]);
+    // Before the block, the citation is one the introduction credits it
+    // through, whether that ends in a colon or a comma.
+    if (colon || c.end <= q.start) {
+      const intro = introductionSpan(md, q.start, cites, breaks);
+      spans.push(intro);
+      earlier(intro);
+    }
+    if (c.start >= q.end) {
+      const after = /^(?:[.,;:!?]|[ \t]*\r?(?:\n|$))/.test(md.slice(c.end, c.end + 80));
+      spans.push(sourceLineSpan(md, q, c, cites) ?? [after ? spaceBefore(md, c.start) : c.start, c.end]);
+    }
+    // A source line that names another work than the introduction goes with
+    // the block it stood under, where it holds nothing but a source.
+    const under = q.rivalFromLine ? sourceLineSpan(md, q, q.rival!, cites) : null;
+    if (under) spans.push(under);
   }
+  // A footnote with no mark left goes too: Pandoc prints none, and its
+  // citation of the key would stand in no sentence.
+  const opened = new Set(notes.filter((n) => n.label !== null).map((n) => definitionStart(md, n)));
+  const gone = (at: number): boolean => spans.some(([s, e]) => at >= s && at < e);
+  const marks = [...md.matchAll(/\[\^([^\]\s]+)\]/g)].filter((m) => !opened.has(m.index));
+  const left = new Set(marks.filter((m) => !gone(m.index)).map((m) => m[1]!));
+  const orphaned = new Set(marks.map((m) => m[1]!).filter((label) => !left.has(label)));
+  spans.push(...notes.filter((n) => n.label !== null && orphaned.has(n.label))
+    .map((n): [number, number] => [definitionStart(md, n), n.end]));
   // Overlapping deletions become one; a rewrite inside a deletion goes with it.
   const deletions: Array<[number, number]> = [];
   for (const [s, e] of spans.sort((a, b) => a[0] - b[0])) {
@@ -485,11 +657,11 @@ function withoutQuotations(
  * The paper's library, or null when LIBRARY.json cannot be read: the sources
  * are then named without records, and the author is told why.
  */
-async function libraryOrNull(root: string): Promise<Library | null> {
+async function libraryOrNull(root: string, quiet: boolean): Promise<Library | null> {
   try {
     return await loadLibrary(root);
   } catch (e) {
-    process.stderr.write(
+    if (!quiet) process.stderr.write(
       `pensmith revise: WARN — .paper/LIBRARY.json cannot be read (${(e as Error).message.split('\n')[0]}), so the ` +
         'replacement is proposed, and shown to you, without the works\' titles and abstracts.\n',
     );
@@ -505,24 +677,6 @@ async function libraryOrNull(root: string): Promise<Library | null> {
 function voiceHint(planMd: string): string {
   const m = /(^|\n)\s*Voice:\s*([^\n]+)/i.exec(planMd);
   return m && m[2] ? `Voice: ${m[2].trim()}` : 'Voice: formal academic tone.';
-}
-
-// ---------------------------------------------------------------------------
-// Default LLM proposeSwap — loads the hash-pinned prompt + (would) call the
-// model. Production callers inject a real transport; this default throws so a
-// caller that forgot to wire the transport fails loudly instead of silently.
-// ---------------------------------------------------------------------------
-
-async function defaultProposeSwap(vars: ReviseSwapVars): Promise<string> {
-  // The prompt body is loaded + interpolated by the CLI caller, which owns
-  // the actual model transport (no model client exists in bin/lib yet). When a
-  // caller does not inject proposeSwap, there is nothing to call.
-  void vars;
-  await Promise.resolve();
-  throw new Error(
-    'runRevise: no proposeSwap transport injected. The CLI caller must ' +
-    'supply an LLM seam (loadPrompt(\'revise-swap\') + interpolate + model call).',
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -573,7 +727,7 @@ async function defaultApprove(proposal: ReviseSwapProposal, context: ReviseGateC
 type CheckedProposal = { ok: true; proposal: ReviseSwapProposal } | { ok: false; reason: string };
 
 /** What a proposal is checked against: the flagged key, why no swap can repair it (swapRefusal), the section's sources, and the works the record fails. */
-interface ProposalRules {
+export interface ProposalRules {
   flagged: string;
   noSwap: string | undefined;
   assignedSources: readonly string[];
@@ -690,10 +844,45 @@ function patchFor(
     if (kept !== '') return { s: c.start, e: c.end, text: kept };
     return { s: text.slice(0, c.start).trimEnd().length, e: c.end, text: '' };
   });
-  const patched = applyEdits(text, edits);
+  const { all: whole, patched } = withoutEmptiedNotes(text, edits);
   return patched === draftMd
     ? { refused: 'the remove changed nothing in DRAFT.md' }
-    : { patched, removed, changes: [...changes, ...sentenceChanges(text, edits, left)], unchanged: 0 };
+    : { patched, removed, changes: [...changes, ...sentenceChanges(text, whole, left)], unchanged: 0 };
+}
+
+/**
+ * `md` with `edits`, which take a key's citations out, applied, and every note
+ * they leave with no word in it taken out whole, with its marks: a note that
+ * held only the key's citation would print as an empty one. `all` is the edits
+ * as made.
+ */
+function withoutEmptiedNotes(md: string, edits: readonly Edit[]): { all: Edit[]; patched: string } {
+  const notes = noteBodies(md);
+  const whole: Edit[] = [];
+  const definitions = new Set<Edit>();
+  for (const note of notes) {
+    const inside = edits.filter((ed) => ed.s >= note.start && ed.e <= note.end);
+    const body = applyEdits(md.slice(note.start, note.end), inside.map((ed) => ({ ...ed, s: ed.s - note.start, e: ed.e - note.start })));
+    if (inside.length === 0 || /[\p{L}\p{N}]/u.test(body)) continue;
+    if (note.label === null) {
+      whole.push({ s: spaceBefore(md, note.start - 2), e: note.end + 1, text: '' });
+      continue;
+    }
+    const definition = { s: definitionStart(md, note), e: note.end, text: '' };
+    whole.push(definition);
+    definitions.add(definition);
+    // Pandoc prints the last definition of a label; with that one gone, so go the marks.
+    if (notes.filter((n) => n.label === note.label).at(-1) !== note) continue;
+    const mark = `[^${note.label}]`;
+    for (let at = md.indexOf(mark); at !== -1; at = md.indexOf(mark, at + 1)) {
+      if (!notes.some((n) => n.label === note.label && definitionStart(md, n) === at)) whole.push({ s: spaceBefore(md, at), e: at + mark.length, text: '' });
+    }
+  }
+  const all = [...edits.filter((ed) => !whole.some((w) => ed.s < w.e && ed.e > w.s)), ...whole].sort((a, b) => b.s - a.s);
+  let patched = md;
+  // A definition goes as a paragraph does, leaving no blank lines behind.
+  for (const ed of all) patched = definitions.has(ed) ? cut(patched, ed.s, ed.e) : patched.slice(0, ed.s) + ed.text + patched.slice(ed.e);
+  return { all, patched };
 }
 
 /** How much deleted text the message shows. */
@@ -821,6 +1010,207 @@ async function writeRetryExhausted(verifPath: string, flagged: string): Promise<
 }
 
 // ===========================================================================
+// The repair as the paper stands: what is flagged, and what a proposal may do.
+// ===========================================================================
+
+/** A section's repair, read from its files: the flagged citation, the rules a proposal is held to, and the prompt's variables. */
+export interface Repair {
+  failing: FailingCitation;
+  rules: ProposalRules;
+  vars: ReviseSwapVars;
+  /** The hashes of the DRAFT.md, VERIFICATION.md and kept retracted works the proposal is made for. */
+  binding: ReturnType<typeof reviseBinding>;
+  draftMd: string;
+  draftCites: readonly Citation[];
+  /** The assigned works LIBRARY.json holds, as the prompt is given them. */
+  sources: readonly SourceContextEntry[];
+}
+
+/** Why a section has no repair to propose. */
+export type NoRepairCode = 'not_verified' | 'kept_since_verified' | 'unrepairable' | 'nothing_flagged' | 'section_incomplete';
+
+export type ReadRepair =
+  | { ok: true; repair: Repair }
+  /** `message` is written for a terminal and may name a command; `flagged` is the citation it is about, when one was found. */
+  | { ok: false; code: NoRepairCode; flagged: string | null; message: string };
+
+/**
+ * The repair of section `n` as its files stand, or why there is none. Writes
+ * nothing. `quiet` keeps a library that cannot be read off stderr, for a
+ * caller whose stderr is no terminal's.
+ */
+export async function readRepair(paperRoot: string, n: number, slug: string, quiet = false): Promise<ReadRepair> {
+  const draftPath = sectionDraft(n, slug, paperRoot);
+  const planPath = sectionPlan(n, slug, paperRoot);
+  const verifPath = sectionVerification(n, slug, paperRoot);
+  const none = (code: NoRepairCode, message: string, flagged: string | null = null): ReadRepair => ({ ok: false, code, flagged, message });
+
+  refuseFolderAt(verifPath, 'report');
+  refuseFolderAt(planPath, 'plan');
+  refuseFolderAt(draftPath, 'draft');
+  if (!existsSync(verifPath)) return none('not_verified', `No VERIFICATION.md at section ${n} — nothing to revise.`);
+  const verificationMd = readFileGuardedSync(verifPath, 'utf8');
+  const rows = parseVerdictRowDetails(verificationMd);
+  const failing = firstFailingFrom(rows);
+  if (!failing) {
+    const other = unrepairableRows(rows);
+    if (other.length > 0) {
+      const named = other.map((r) => `${r.citekey} (${r.verdict})`).join('; ');
+      return none(
+        'unrepairable',
+        `Section ${n} has blocking verdict(s) revise cannot repair by swapping or removing a citekey: ${named}. ` +
+          'Rewrite a raw or broken citation as [@key]; for UNRESOLVED, re-run verify once the registry ' +
+          'answers, or give the entry a DOI, arXiv ID, PMID or ISBN if it has none; then verify again.',
+      );
+    }
+    return none('nothing_flagged', `No ${FAILING_VERDICT_LIST} citation in section ${n}.`);
+  }
+
+  // The flagged source may be the one the user has kept since: the report does not say so until the section is
+  // verified again, which is what the router asks for too.
+  const recorded = readVerificationRecord(sectionVerificationRecord(n, slug, paperRoot));
+  if (recorded.ok && recorded.record.checked && recorded.record.acknowledgements_sha256 !== fileSha256(sectionAcknowledgements(n, slug, paperRoot))) {
+    return none('kept_since_verified', `Section ${n}'s ACKNOWLEDGEMENTS.json changed since it was verified, so no repair is made from its report. Run \`pensmith verify ${n}\` first.`, failing.citekey);
+  }
+  if (!existsSync(planPath) || !existsSync(draftPath)) {
+    return none('section_incomplete', `Section ${n} is missing PLAN.md or DRAFT.md.`, failing.citekey);
+  }
+  const planMd = readFileGuardedSync(planPath, 'utf8');
+  const assignedSources = assignedSourcesFrom(parseFrontmatter(planMd).frontmatter);
+  const draftMd = readFileGuardedSync(draftPath, 'utf8');
+  const draftCites = findCitations(draftMd);
+
+  const failed = failedWorks(rows);
+  const rules: ProposalRules = { flagged: failing.citekey, noSwap: swapRefusal(draftMd, failing, draftCites), assignedSources, failed };
+  const failedOthers = [...failed].filter(([key]) => key !== failing.citekey && assignedSources.includes(key));
+  const { sources, missing } = sourceContext(await libraryOrNull(paperRoot, quiet), assignedSources);
+  const vars: ReviseSwapVars = {
+    flagged_citekey: failing.citekey,
+    verifier_reason: forTheModel(failing.reason),
+    claim_context: claimContext(draftMd, failing, draftCites),
+    available_sources: renderSourceContext(sources) + (missing.length > 0
+      ? `\n\nAssigned, but with no record in the library to judge them by: ${stripFenceMarkers(missing.join(', '))}.`
+      : '') + (failedOthers.length > 0
+      ? `\n\nAssigned, but failed verification in this section, so never a replacement: ${stripFenceMarkers(failedOthers.map(([key, verdict]) => `${key} (${verdict})`).join(', '))}.`
+      : ''),
+    voice_hint: voiceHint(planMd),
+  };
+  return { ok: true, repair: { failing, rules, vars, binding: reviseBinding(paperRoot, n, slug, draftMd, verificationMd), draftMd, draftCites, sources } };
+}
+
+/** A proposal that can be applied: the patch, and what the approval gate shows for it. */
+type Prepared = Patch & { shown: ReviseSwapProposal; context: ReviseGateContext };
+
+/** The patch for `proposal` and what the gate shows for it, or why it cannot be applied. */
+function prepareRepair(repair: Repair, proposal: ReviseSwapProposal): Prepared | { refused: string } {
+  const patch = patchFor(proposal, repair.draftMd, repair.failing, repair.draftCites);
+  if ('refused' in patch) return patch;
+  // The gate shows every passage the patch changes, from the draft, never
+  // the model's own excerpt.
+  const shown: ReviseSwapProposal = {
+    ...proposal,
+    patch: { before_excerpt: patch.changes.map((c) => c.before).join('\n'), after_excerpt: patch.changes.map((c) => c.after).join('\n') },
+  };
+  const replacement = repair.sources.find((src) => src.citekey === proposal.replacement_citekey);
+  return {
+    ...patch,
+    shown,
+    // The approver sees each passage as before and after only, and a count
+    // of untouched citations only when there is one.
+    context: {
+      ...(replacement ? { replacement } : {}),
+      changes: patch.changes.map(({ before, after }) => ({ before, after })),
+      ...(patch.unchanged > 0 ? { unchanged: patch.unchanged } : {}),
+    },
+  };
+}
+
+/**
+ * `json` checked as a proposal for `repair`, the patch included: an answer
+ * whose patch would be refused is a refused answer, and nothing is asked
+ * about it.
+ */
+export function checkRepair(repair: Repair, json: unknown): { ok: true; proposal: ReviseSwapProposal; prepared: Prepared } | { ok: false; reason: string } {
+  const checked = checkProposal(json, repair.rules);
+  if (!checked.ok) return checked;
+  const prepared = prepareRepair(repair, checked.proposal);
+  return 'refused' in prepared ? { ok: false, reason: prepared.refused } : { ok: true, proposal: checked.proposal, prepared };
+}
+
+/** The proposal `record` keeps (keepRepair's payload), checked again for `repair`. */
+function checkKept(repair: Repair, record: GateRecord): ReturnType<typeof checkRepair> {
+  return checkRepair(repair, (record.payload as { proposal?: unknown } | null)?.proposal);
+}
+
+/** Keep a checked proposal for the user's approval. It writes nothing of the section. */
+export function keepRepair(
+  paperRoot: string,
+  section: { n: number; slug: string },
+  repair: Repair,
+  proposal: ReviseSwapProposal,
+  prepared: Prepared,
+): Promise<GateRecord> {
+  const { n, slug } = section;
+  const flagged = repair.failing.citekey;
+  return openGate(paperRoot, {
+    gate: 'revise',
+    n,
+    args: { n, slug, revise: true },
+    summary: `Apply this ${proposal.action} of [@${flagged}] in section ${n}?`,
+    options: ['approve', 'reject'],
+    default: ['reject'],
+    binding: repair.binding,
+    // The verdict and what the verifier found, which holds a registry's own
+    // words: the question shows it, and no line of JSON a command prints does.
+    payload: { proposal, reason: repair.vars.verifier_reason },
+    shown: {
+      pending: 'revise-approval',
+      extra: {
+        section: n,
+        flagged_citekey: flagged,
+        change: gateNote(prepared.shown, prepared.context),
+      },
+    },
+  });
+}
+
+/**
+ * Ask a model for section `n`'s repair by the one path a model's text takes
+ * (an agent action, run here and taken in by submit). A proposal that passes
+ * is kept for approval; `refused` holds why the last one did not.
+ */
+async function askForRepair(opts: ReviseOptions): Promise<
+  | { kind: 'kept'; record: GateRecord }
+  | { kind: 'unusable'; reason: string }
+  | { kind: 'not_asked'; message: string }
+> {
+  // Inside Claude Code the session's worker proposes (next --json), never this process.
+  if (insideClaudeCode()) throw new InsideClaudeCodeError();
+  // Loaded here: the roles this runs through are built from this file.
+  const { runToEnd } = await import('./actions/run-agent.js');
+  const { n, slug } = opts;
+  const run = await runToEnd(opts.paperRoot, { role: 'revise-swap', section: { n, slug }, yolo: opts.yolo });
+  if (!run.ok) return { kind: 'not_asked', message: run.reason };
+  const { outcome } = run;
+  if (outcome.kind === 'failed') return { kind: 'unusable', reason: outcome.problems.join('; ') };
+  const record = outcome.kind === 'accepted' ? readGate(opts.paperRoot, 'revise', n) : null;
+  return record !== null
+    ? { kind: 'kept', record }
+    : { kind: 'not_asked', message: `The proposal for section ${n} was not taken in: the section changed while it was made. Run the step again.` };
+}
+
+/** What PENSMITH_NO_LLM answers in a model's place: the mechanical removal of the flagged citation. */
+function placeholderProposal(vars: ReviseSwapVars): Promise<string> {
+  return Promise.resolve(JSON.stringify({
+    action: 'remove',
+    flagged_citekey: vars.flagged_citekey,
+    replacement_citekey: null,
+    rationale: 'Offline mode (PENSMITH_NO_LLM=1): deterministic mechanical removal of the flagged citation.',
+    patch: { before_excerpt: `[@${vars.flagged_citekey}]`, after_excerpt: '' },
+  }));
+}
+
+// ===========================================================================
 // runRevise — the single Tier-1/Tier-2 chokepoint.
 // ===========================================================================
 
@@ -844,7 +1234,6 @@ export async function runRevise(opts: ReviseOptions): Promise<ReviseResult> {
 async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   const draftPath = sectionDraft(opts.n, opts.slug, opts.paperRoot);
   const planPath = sectionPlan(opts.n, opts.slug, opts.paperRoot);
-  const verifPath = sectionVerification(opts.n, opts.slug, opts.paperRoot);
 
   const base: ReviseResult = {
     action: null,
@@ -873,89 +1262,22 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     base.message = `--research applied: ${hits.length} hit(s) for "${opts.research}"` + (notAdded.length > 0 ? `; ${notAdded.join('; ')}.` : '.');
   }
 
-  // --research is orthogonal to the swap loop: a `revise --research <query>`
-  // invocation with no proposeSwap transport injected is a valid "research
-  // only" call. When research ran and no swap transport is wired, return the
-  // research result without attempting (and throwing on) the swap loop.
+  // --research is orthogonal to the swap loop: a call with a search and no
+  // proposal seam is a "research only" one, and asks for no repair.
   if (base.researchApplied && !opts.proposeSwap) {
     return base;
   }
 
-  if (!existsSync(verifPath)) {
-    return { ...base, message: `${base.message} No VERIFICATION.md at section ${opts.n} — nothing to revise.`.trim() };
-  }
-  const verificationMd = readFileGuardedSync(verifPath, 'utf8');
-  const rows = parseVerdictRowDetails(verificationMd);
-  const failing = firstFailingFrom(rows);
-  if (!failing) {
-    const other = unrepairableRows(rows);
-    if (other.length > 0) {
-      const named = other.map((r) => `${r.citekey} (${r.verdict})`).join('; ');
-      const why =
-        `Section ${opts.n} has blocking verdict(s) revise cannot repair by swapping or removing a citekey: ${named}. ` +
-        'Rewrite a raw or broken citation as [@key]; for UNRESOLVED, re-run verify once the registry ' +
-        'answers, or give the entry a DOI, arXiv ID, PMID or ISBN if it has none; then verify again.';
-      return { ...base, message: `${base.message} ${why}`.trim() };
-    }
-    return { ...base, message: `${base.message} No ${FAILING_VERDICT_LIST} citation in section ${opts.n}.`.trim() };
-  }
+  const read = await readRepair(opts.paperRoot, opts.n, opts.slug);
+  if (!read.ok) return { ...base, flagged_citekey: read.flagged, message: `${base.message} ${read.message}`.trim() };
+  const { repair } = read;
+  const { failing, rules, vars, binding } = repair;
   base.flagged_citekey = failing.citekey;
-
-  if (!existsSync(planPath) || !existsSync(draftPath)) {
-    return { ...base, message: `${base.message} Section ${opts.n} is missing PLAN.md or DRAFT.md.`.trim() };
-  }
-  const planMd = readFileGuardedSync(planPath, 'utf8');
-  const assignedSources = assignedSourcesFrom(parseFrontmatter(planMd).frontmatter);
-
-  const proposeSwap = opts.proposeSwap ?? defaultProposeSwap;
-  const approve = opts.approve ?? defaultApprove;
-  const draftMd = readFileGuardedSync(draftPath, 'utf8');
-  const draftCites = findCitations(draftMd);
-
-  const failed = failedWorks(rows);
-  const rules: ProposalRules = { flagged: failing.citekey, noSwap: swapRefusal(draftMd, failing, draftCites), assignedSources, failed };
-  const failedOthers = [...failed].filter(([key]) => key !== failing.citekey && assignedSources.includes(key));
-  const { sources, missing } = sourceContext(await libraryOrNull(opts.paperRoot), assignedSources);
-  const vars: ReviseSwapVars = {
-    flagged_citekey: failing.citekey,
-    verifier_reason: forTheModel(failing.reason),
-    claim_context: claimContext(draftMd, failing, draftCites),
-    available_sources: renderSourceContext(sources) + (missing.length > 0
-      ? `\n\nAssigned, but with no record in the library to judge them by: ${stripFenceMarkers(missing.join(', '))}.`
-      : '') + (failedOthers.length > 0
-      ? `\n\nAssigned, but failed verification in this section, so never a replacement: ${stripFenceMarkers(failedOthers.map(([key, verdict]) => `${key} (${verdict})`).join(', '))}.`
-      : ''),
-    voice_hint: voiceHint(planMd),
-  };
 
   // The change waits for the person's approval: an injected approver (tests)
   // or a terminal asks now; otherwise it is kept for `pensmith gate answer`.
+  const approve = opts.approve ?? defaultApprove;
   const interactive = opts.approve !== undefined || canAskForApproval(process.stdout);
-  const binding = reviseBinding(draftMd, verificationMd);
-
-  /** The patch for `proposal`, and what the approval gate shows for it. */
-  const prepare = (proposal: ReviseSwapProposal): Patch & { shown: ReviseSwapProposal; context: ReviseGateContext } | { refused: string } => {
-    const patch = patchFor(proposal, draftMd, failing, draftCites);
-    if ('refused' in patch) return patch;
-    // The gate shows every passage the patch changes, from the draft, never
-    // the model's own excerpt.
-    const shown: ReviseSwapProposal = {
-      ...proposal,
-      patch: { before_excerpt: patch.changes.map((c) => c.before).join('\n'), after_excerpt: patch.changes.map((c) => c.after).join('\n') },
-    };
-    const replacement = sources.find((src) => src.citekey === proposal.replacement_citekey);
-    return {
-      ...patch,
-      shown,
-      // The approver sees each passage as before and after only, and a count
-      // of untouched citations only when there is one.
-      context: {
-        ...(replacement ? { replacement } : {}),
-        changes: patch.changes.map(({ before, after }) => ({ before, after })),
-        ...(patch.unchanged > 0 ? { unchanged: patch.unchanged } : {}),
-      },
-    };
-  };
 
   /**
    * Apply `proposal` once approved; a rejection leaves DRAFT.md as it is. An
@@ -980,44 +1302,81 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     };
   };
 
-  // A change kept for approval: apply the person's answer, ask at a terminal,
-  // or show it again, with no new model call. One proposed for another
-  // DRAFT.md or VERIFICATION.md is never applied. The person's answer stands
-  // whatever this run's flags: --yolo skips only a question not yet answered.
+  const waits = (action: ReviseSwapProposal['action'], record: GateRecord, prepared: Prepared): ReviseResult => ({
+    ...base,
+    pending: record,
+    pendingChange: gateNote(prepared.shown, prepared.context),
+    message: `${base.message} The proposed ${action} for [@${failing.citekey}] waits for the user's approval.`.trim(),
+  });
+  const unusable = (reason: string): ReviseResult =>
+    ({ ...base, accepted: false, rejectedReason: reason, message: `${base.message} Proposal rejected (${reason}); DRAFT.md unchanged.`.trim() });
+
+  /**
+   * Settle the decision `kept` keeps, whose checked change is `prepared`: with
+   * the person's answer, with --yolo (only a question not yet answered), or by
+   * asking at a terminal; with no one to ask it stays.
+   */
+  const settleKept = async (kept: GateRecord, proposal: ReviseSwapProposal, prepared: Prepared): Promise<ReviseResult> => {
+    base.action = proposal.action;
+    base.replacement_citekey = proposal.replacement_citekey;
+    const skip = yoloSettles(kept, opts.yolo);
+    if (!kept.answer && !skip && !interactive) return waits(proposal.action, kept, prepared);
+    const accepted = kept.answer ? kept.answer.options[0] === 'approve' : skip || await approve(prepared.shown, prepared.context);
+    const capturedBy = kept.answer ? capturedByOf(kept) : skip ? 'yolo' : 'terminal';
+    const result = await settle(proposal, prepared, accepted, { ref: kept.ref, capturedBy });
+    await closeGate(opts.paperRoot, 'revise', opts.n);
+    return result;
+  };
+
+  // A change kept for approval: apply the person's answer (which stands
+  // whatever this run's flags), apply it under --yolo, ask at a terminal, or
+  // show it again, with no new model call. One proposed for another DRAFT.md
+  // or VERIFICATION.md is never applied.
   const kept = readGate(opts.paperRoot, 'revise', opts.n);
-  if (kept && (!opts.yolo || kept.answer)) {
+  if (kept) {
     // The binding first: a change proposed for another draft is not prepared at all.
-    const checked = gateStillApplies(kept, binding)
-      ? checkProposal((kept.payload as { proposal?: unknown } | null)?.proposal, rules)
-      : null;
-    const prepared = checked?.ok ? prepare(checked.proposal) : null;
-    if (checked?.ok && prepared && !('refused' in prepared)) {
-      base.action = checked.proposal.action;
-      base.replacement_citekey = checked.proposal.replacement_citekey;
-      if (!kept.answer && !interactive) return { ...base, pending: kept, pendingChange: gateNote(prepared.shown, prepared.context), message: `${base.message} The proposed ${checked.proposal.action} for [@${failing.citekey}] waits for the user's approval.`.trim() };
-      const accepted = kept.answer ? kept.answer.options[0] === 'approve' : await approve(prepared.shown, prepared.context);
-      const result = await settle(checked.proposal, prepared, accepted, { ref: kept.ref, capturedBy: capturedByOf(kept) });
-      await closeGate(opts.paperRoot, 'revise', opts.n);
-      return result;
-    }
+    const checked = gateStillApplies(kept, binding) ? checkKept(repair, kept) : null;
+    if (checked?.ok) return settleKept(kept, checked.proposal, checked.prepared);
     // An unanswered change that no longer applies is dropped for a new
     // proposal. Inside Claude Code none is made here, so it is left as it is.
     if (!kept.answer && insideClaudeCode()) throw new InsideClaudeCodeError();
     await closeGate(opts.paperRoot, 'revise', opts.n);
     if (kept.answer) {
+      // With the draft and the report as they were, it is the check of the change itself that fails now: a
+      // source taken out of the plan since it was proposed, say.
+      const why = checked === null
+        ? `The change answered was proposed before DRAFT.md, VERIFICATION.md or ACKNOWLEDGEMENTS.json of section ${opts.n} changed`
+        : `The change answered can no longer be used in section ${opts.n} (${checked.reason})`;
       return {
         ...base, accepted: false, rejected: true, answerStale: true,
-        message: `${base.message} The change answered was proposed for an earlier DRAFT.md or VERIFICATION.md of section ${opts.n}, so it was not applied; DRAFT.md unchanged. Run \`pensmith verify ${opts.n}\`, then revise again.`.trim(),
+        message: `${base.message} ${why}, so it was not applied; DRAFT.md unchanged. Run \`pensmith verify ${opts.n}\`, then revise again.`.trim(),
       };
     }
-  } else if (kept) {
-    if (insideClaudeCode()) throw new InsideClaudeCodeError();
-    await closeGate(opts.paperRoot, 'revise', opts.n);
   }
 
-  const maxAttempts = opts.yolo ? YOLO_RETRY_CAP + 1 : 1;
+  // Exhausted (every proposal invalid): RETRY_EXHAUSTED is written only under --yolo.
+  const exhausted = async (reason: string): Promise<ReviseResult> => {
+    if (!opts.yolo) return unusable(reason);
+    await writeRetryExhausted(sectionVerification(opts.n, opts.slug, opts.paperRoot), failing.citekey);
+    return { ...base, retryExhausted: true, rejectedReason: reason, message: `${base.message} --yolo retries exhausted (${reason}); RETRY_EXHAUSTED written.`.trim() };
+  };
+
+  const proposeSwap = opts.proposeSwap ?? (isNoLlmMode() && !insideClaudeCode() ? placeholderProposal : undefined);
+  if (proposeSwap === undefined) {
+    const asked = await askForRepair(opts);
+    if (asked.kind === 'unusable') return exhausted(asked.reason);
+    // A step that could not be asked is no outcome of a repair, so none is recorded.
+    if (asked.kind === 'not_asked') {
+      return { ...base, rejectedReason: asked.message, answerStale: true, message: `${base.message} ${asked.message}`.trim() };
+    }
+    const checked = checkKept(repair, asked.record);
+    if (!checked.ok) return unusable(checked.reason);
+    // A caller that takes the proposal and the question about it as two steps gets the change back, waiting.
+    return opts.keepOnly ? waits(checked.proposal.action, asked.record, checked.prepared) : settleKept(asked.record, checked.proposal, checked.prepared);
+  }
+
   let lastRejection = '';
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+  for (let attempt = 0; attempt < reviseAttempts(opts.yolo); attempt++) {
     const raw = await proposeSwap(vars, opts.paperRoot);
     const validated = validateProposal(raw, rules);
     if (!validated.ok) {
@@ -1028,7 +1387,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     base.action = proposal.action;
     base.replacement_citekey = proposal.replacement_citekey;
 
-    const prepared = prepare(proposal);
+    const prepared = prepareRepair(repair, proposal);
     if ('refused' in prepared) {
       return { ...base, accepted: false, rejectedReason: prepared.refused, message: `${base.message} Not applied: ${prepared.refused}; DRAFT.md unchanged.`.trim() };
     }
@@ -1036,27 +1395,9 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     // Approval gate (default-on, PRD §19). --yolo skips.
     if (opts.yolo) return settle(proposal, prepared, true, { ref: null, capturedBy: 'yolo' });
     if (interactive) return settle(proposal, prepared, await approve(prepared.shown, prepared.context), { ref: null, capturedBy: 'terminal' });
-    const record = await openGate(opts.paperRoot, {
-      gate: 'revise',
-      n: opts.n,
-      args: { n: opts.n, slug: opts.slug, revise: true },
-      summary: `Apply this ${proposal.action} of [@${failing.citekey}] in section ${opts.n}?`,
-      options: ['approve', 'reject'],
-      default: ['reject'],
-      binding,
-      payload: { proposal },
-      shown: { pending: 'revise-approval', extra: { section: opts.n, flagged_citekey: failing.citekey, change: gateNote(prepared.shown, prepared.context) } },
-    });
-    return { ...base, pending: record, pendingChange: gateNote(prepared.shown, prepared.context), message: `${base.message} The proposed ${proposal.action} for [@${failing.citekey}] waits for the user's approval.`.trim() };
+    return waits(proposal.action, await keepRepair(opts.paperRoot, opts, repair, proposal, prepared), prepared);
   }
-
-  // Exhausted (only reachable under --yolo with all proposals invalid, or a
-  // single-attempt invalid proposal). Write RETRY_EXHAUSTED only under --yolo.
-  if (opts.yolo) {
-    await writeRetryExhausted(verifPath, failing.citekey);
-    return { ...base, retryExhausted: true, rejectedReason: lastRejection, message: `${base.message} --yolo retries exhausted (${lastRejection}); RETRY_EXHAUSTED written.`.trim() };
-  }
-  return { ...base, accepted: false, rejectedReason: lastRejection, message: `${base.message} Proposal rejected (${lastRejection}); DRAFT.md unchanged.`.trim() };
+  return exhausted(lastRejection);
 }
 
 export default runRevise;

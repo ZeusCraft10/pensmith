@@ -46,7 +46,7 @@ import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, re
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { EXIT_ERROR, EXIT_REFUSED } from './exit-codes.js';
-import { isInPaperFolder, isPaperFolderName } from './paths.js';
+import { isFolder, isInPaperFolder, isPaperFolderName } from './paths.js';
 
 export interface AtomicWriteOptions {
   encoding?: BufferEncoding;
@@ -103,6 +103,16 @@ export class PaperLinkError extends Error {
     super(message ?? linkRefusal(targetPath, link, op));
     this.name = 'PaperLinkError';
   }
+}
+
+/**
+ * Refuses a folder where pensmith keeps the file `file`, as a link is refused:
+ * nothing can be read from it, and what belongs there could not be saved.
+ * `kept` is what that is, in the words of the refusal ("draft").
+ */
+export function refuseFolderAt(file: string, kept: string): void {
+  if (!isFolder(file)) return;
+  throw new PaperLinkError(file, file, 'read', `refused to read ${file}: it is a folder, not a file, so no ${kept} can be kept there. Move or remove it.`);
 }
 
 /**

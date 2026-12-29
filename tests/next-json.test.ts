@@ -37,7 +37,9 @@ import { recordReviseOutcome } from '../bin/lib/revise-outcome.js';
 import { UX02_VERBS } from '../bin/lib/verbs.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
 import { actionLines, fileHashes, gitIgnored } from './lib/files.js';
-import { asGate } from './lib/next-action.js';
+import { asGate, wordsFor } from './lib/next-action.js';
+import { issuedEverywhere } from './lib/issuing-states.js';
+import { shellSplit } from './lib/skill.js';
 import { keptGateFile, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
 import { sessionWithHooks } from './lib/hooks-session.js';
 import { pandocNotices, quotePaper, UNCHECKED_QUOTE_WARNING } from './lib/quote-paper.js';
@@ -134,6 +136,7 @@ function issue(root: string, extra: readonly string[] = [], env: Env = {}): Enve
   const envelope = EnvelopeSchema.parse(printed);
   assert.deepEqual(envelope, printed, 'the schema describes every field printed');
   assert.deepEqual([envelope.protocol, envelope.parallel], [1, []]);
+  assert.equal('then' in envelope.action ? envelope.action.then : null, wordsFor(envelope.action), 'then says what the action\'s other fields say');
   assert.equal(realpathSync(envelope.paper), realpathSync(root), 'the paper is this folder');
   for (const s of stringsIn(envelope)) assert.doesNotMatch(s, /pensmith |node /, `no string holds a command: ${JSON.stringify(s)}`);
   const afterFirst = paperFiles(root);
@@ -178,8 +181,8 @@ test('a drafted section gives run verify with the section as its argument, in a 
   assert.equal(inTerminal.tier, 2);
   assert.equal(inTerminal.yolo, false);
   assert.equal(inTerminal.action.type, 'run');
-  const { why, ...step } = inTerminal.action as Extract<Action, { type: 'run' }>;
-  assert.deepEqual(step, { type: 'run', verb: 'verify', args: ['1'] });
+  const { why, ...step } = inTerminal.action as Extract<Envelope['action'], { type: 'run' }>;
+  assert.deepEqual(step, { type: 'run', then: 'verify 1', verb: 'verify', args: ['1'] });
   assert.match(why, /section 1 \(intro\)/i, 'the reason names the section');
 
   // Inside Claude Code `next` without --json is refused; with it the session gets the same step.
@@ -223,46 +226,19 @@ test('a stop after research is worded from the router\'s decision alone, never a
   assert.doesNotMatch(stop.message, /export/, 'nothing was exported');
 });
 
-// ---- the steps that need a model: not issued yet ----
+// ---- the steps that need a model ----
 
-test('a step that needs a model gives a stop with code role_not_migrated that names the step for a terminal', async () => {
-  // The stages of a paper's journey whose next step needs a model; each says which step a terminal runs.
+test('no stage of the journey is sent to a terminal for want of a way to hand out its model work', async () => {
   let asked = 0;
   for (const stage of JOURNEY) {
-    const step = 'stop' in stage.expects && stage.expects.stop === 'role_not_migrated' ? stage.expects.terminal : undefined;
-    if (step === undefined) continue;
-    const [verb, ...args] = step;
-    assert.ok(verb, stage.name);
+    if (!('agent' in (stage.insideClaudeCode ?? stage.expects))) continue;
     const root = await stage.build();
-    const isPaper = existsSync(join(root, '.paper'));
-    const stop = asStop(issue(root, stage.flags, stage.env).action);
-    assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'role_not_migrated'], stage.name);
-    assert.ok(offers(stop, verb, args, 'terminal'), `${stage.name}: ${JSON.stringify(stop.user_can)}`);
-    // Asking does not start a paper: a .paper/ folder here would make this folder one for every later command.
-    if (!isPaper) assert.ok(!existsSync(join(root, '.paper')), `${stage.name}: no .paper/ folder is made where there is no paper`);
+    const r = cli(root, ['next', '--json', ...(stage.flags ?? [])], { ...stage.env, CLAUDECODE: '1' });
+    assert.equal(r.status, 0, `${stage.name}\n${r.stdout}${r.stderr}`);
+    assert.equal(EnvelopeSchema.parse(JSON.parse(r.stdout)).action.type, 'agent', `${stage.name}: ${r.stdout}`);
     asked++;
   }
   assert.ok(asked > 0, 'the journey has a stage whose step needs a model');
-});
-
-test('the stop for a step the stream does not hand out says so of that step, not of every step that needs a model', async () => {
-  // A planned section's drafting needs a model, and the stream hands it out as an agent action
-  // (tests/write-action.test.ts), so a stop must not say the stream hands out no step that needs one.
-  assert.ok(JOURNEY.some((s) => 'agent' in s.expects), 'the stream hands out a step that needs a model');
-  const words = /cannot hand out (this|that) step yet/;
-  let stops = 0;
-  for (const stage of JOURNEY) {
-    // Inside Claude Code, where research's decision about its scope is such a stop too.
-    const expected = stage.insideClaudeCode ?? stage.expects;
-    if (!('stop' in expected) || expected.stop !== 'role_not_migrated') continue;
-    // `issue` holds every stop to the shared checks inside Claude Code too: printed alone, the same when asked again, nothing written.
-    const stop = asStop(issue(await stage.build(), stage.flags, { ...stage.env, CLAUDECODE: '1' }).action);
-    assert.equal(stop.code, 'role_not_migrated', stage.name);
-    assert.match(stop.message, words, stage.name);
-    assert.doesNotMatch(stop.message, /a step that needs one/, stage.name);
-    stops++;
-  }
-  assert.ok(stops > 0, 'the journey has stages whose step is not handed out');
 });
 
 test('in a folder with no .paper/ it prints an action and creates nothing outside .paper/', () => {
@@ -274,22 +250,45 @@ test('in a folder with no .paper/ it prints an action and creates nothing outsid
   assert.deepEqual(readdirSync(root), ['notes.txt']);
 });
 
+// ---- the words that end a step ----
+
+test('every action but a stop carries `then`, the words after pensmith that end its step: made from its own fields, and read by a shell as they are written', async () => {
+  const types = new Set<string>();
+  const verbs = new Set<string>();
+  let beside = 0;
+  let relayed = 0;
+  for await (const { name, envelope } of issuedEverywhere()) {
+    beside += envelope.parallel.length;
+    for (const action of [envelope.action, ...envelope.parallel]) {
+      const then = 'then' in action ? action.then : null;
+      assert.equal(then, wordsFor(action), `${name}: ${JSON.stringify(action)}`);
+      if (then === null) continue;
+      types.add(action.type);
+      if (action.type === 'run') verbs.add(action.verb);
+      assert.doesNotMatch(then, /pensmith|node/, `${name}: the words name no program`);
+      // The one `then` with quotes in it: the place for the user's answer, which a shell reads as one argument.
+      const placed = then.endsWith(" 'THEIR ANSWER'");
+      if (placed) relayed += 1;
+      const words = placed ? [...then.slice(0, -" 'THEIR ANSWER'".length).split(' '), 'THEIR ANSWER'] : then.split(' ');
+      if (process.platform !== 'win32') assert.deepEqual(shellSplit(then), words, `${name}: a shell reads other arguments than ${then}`);
+    }
+  }
+  assert.deepEqual([...types].sort(), ['ack', 'agent', 'converse', 'gate', 'run'], 'each kind of action that ends in a command was seen');
+  assert.ok(['gate', 'submit', 'verify'].every((v) => verbs.has(v)), `the run actions seen: ${[...verbs].join(', ')}`);
+  assert.equal(beside, 2, 'and the actions that run beside the first');
+  assert.ok(relayed > 0, 'a question whose answer no hook records was seen');
+});
+
 // ---- the targeted requests ----
 
-test('the four targeted flags are parsed: --ack gives the temporary stop, and --replan, --redo and --retry do not', () => {
+test('the four targeted flags are parsed: --ack of a citation that is not retracted is a stop, and none of the four sends a step to a terminal for want of a role', () => {
   const root = paper();
-  const cases: Array<{ flags: string[]; verb: string; args: string[]; where: 'here' | 'terminal' }> = [
-    { flags: ['--ack', '1', 'a2020'], verb: 'ack', args: ['1', 'a2020'], where: 'terminal' },
-  ];
-  for (const c of cases) {
-    const stop = asStop(issue(root, c.flags, { CLAUDECODE: '1' }).action);
-    assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'role_not_migrated'], c.flags.join(' '));
-    assert.ok(offers(stop, c.verb, c.args, c.where), `${c.flags.join(' ')}: ${JSON.stringify(stop.user_can)}`);
-  }
+  const stop = asStop(issue(root, ['--ack', '1', 'a2020'], { CLAUDECODE: '1' }).action);
+  assert.deepEqual([stop.reason, stop.code], ['blocked', 'nothing_to_acknowledge']);
   // The stream answers these itself (tests/write-action.test.ts says how).
   for (const flags of [['--redo', '2'], ['--retry']]) {
     const { action } = issue(root, flags, { CLAUDECODE: '1' });
-    assert.ok(!(action.type === 'stop' && action.code === 'role_not_migrated'), `${flags.join(' ')}: ${JSON.stringify(action)}`);
+    assert.ok(!(action.type === 'stop' && action.reason === 'needs_terminal'), `${flags.join(' ')}: ${JSON.stringify(action)}`);
   }
   // And so does --replan, which hands out the planner (tests/plan-action.test.ts): that writes a work folder and a record, which `issue` does not allow.
   const replan = cli(root, ['next', '--json', '--replan', '2'], { CLAUDECODE: '1' });
@@ -317,9 +316,9 @@ test('a targeted flag that cannot be read is bad usage: exit 2, no action, nothi
     ['next', '--json', '--replan=1', '--replan=2'],
     ['next', '--json', '--ack', '1', '--ack', '2', 'a2020'],
     ['next', '--json', '--retry', '--no-retry'],
-    // The targeted requests belong to the action stream only.
+    // The targeted requests belong to the action stream only. A retry is one a terminal can ask for too, and with no
+    // failed work there is nothing for it to try again.
     ['next', '--redo', '1'],
-    ['next', '--retry'],
   ];
   for (const args of bad) {
     const r = cli(root, args);
@@ -543,10 +542,9 @@ test('a slug longer than any the engine makes is not repeated in a stop, and the
     for (const s of stringsIn(action)) assert.ok(!s.includes('zebra-quagga') && !s.includes('ignore-previous'), s);
   };
 
-  // A step the stream cannot hand out yet.
+  // A question about a citation that is not retracted is not asked.
   const keep = asStop(issue(outlined(), ['--ack', '1', 'a2020'], { CLAUDECODE: '1' }).action);
-  assert.equal(keep.code, 'role_not_migrated');
-  assert.match(keep.message, /^Keeping a retracted source is recorded with your own reason/);
+  assert.equal(keep.code, 'nothing_to_acknowledge');
   silent(keep);
 
   // Inside Claude Code a table with a slug this long is not an outline the paper can use: the stop says so and repeats none of it.
@@ -927,7 +925,7 @@ test('the schema takes a question with two or three options, and refuses one and
   const envelope = (type: 'gate' | 'ack', count: number): unknown => ({
     protocol: 1, tier: 1, paper: '/abs/project', yolo: false, parallel: [],
     action: {
-      type, id: 'outline', ref: 'outline-0123456789ab', capture: 'hook', show: [], yolo: type === 'ack' ? 'never' : 'may_approve',
+      type, then: 'gate answer outline-0123456789ab', id: 'outline', ref: 'outline-0123456789ab', capture: 'hook', show: [], yolo: type === 'ack' ? 'never' : 'may_approve',
       ask: { question: 'Approve this outline? [ref: outline-0123456789ab]', header: 'Outline', options: Array.from({ length: count }, (_, i) => option(i + 1)), multiSelect: false },
       ...(type === 'ack' ? { kind: 'retracted', subject: { section: 1, key: 'a2020' } } : {}),
     },
@@ -939,16 +937,17 @@ test('the schema takes a question with two or three options, and refuses one and
   }
 });
 
-test('with --yolo in a terminal a waiting outline gate is a step to run, not a question; inside Claude Code the flag settles nothing', async () => {
+test('with --yolo in a terminal a waiting outline gate is a step to run, not a question; inside Claude Code a flag no one typed is refused', async () => {
   const { root, record } = await outlineWaiting();
   const envelope = issue(root, ['--yolo']);
   assert.deepEqual([envelope.tier, envelope.yolo], [2, true]);
-  const { why, ...step } = envelope.action as Extract<Action, { type: 'run' }>;
-  assert.deepEqual(step, { type: 'run', verb: 'gate', args: ['answer', record.ref] });
+  const { why, ...step } = envelope.action as Extract<Envelope['action'], { type: 'run' }>;
+  assert.deepEqual(step, { type: 'run', then: `gate answer ${record.ref}`, verb: 'gate', args: ['answer', record.ref] });
   assert.match(why, /--yolo/);
   assert.equal(gateRecord(root, 'outline').answer, undefined, 'handing the step out answers nothing');
-  // Inside Claude Code a flag on this command says nothing about what the user typed: the question is asked.
-  const inside = issue(root, ['--yolo'], { CLAUDECODE: '1' });
+  // Inside Claude Code a flag on this command says nothing about what the user typed: it is refused, and the question is asked.
+  assert.throws(() => issue(root, ['--yolo'], { CLAUDECODE: '1' }), /could not confirm that you typed --yolo/);
+  const inside = issue(root, [], { CLAUDECODE: '1' });
   assert.deepEqual([inside.yolo, inside.action.type], [false, 'gate']);
 });
 
@@ -1178,8 +1177,8 @@ test('an answer that was recorded and not applied is finished by a step, not ask
   const answered = { ...record, answer: { options: ['approve'], answered_at: new Date().toISOString(), captured_by: 'terminal' } };
   writeFileSync(join(root, '.paper', 'gates', 'outline.json'), `${JSON.stringify(GateRecordSchema.parse(answered), null, 2)}\n`);
   for (const env of [{}, { CLAUDECODE: '1' }]) {
-    const { why, ...step } = issue(root, [], env).action as Extract<Action, { type: 'run' }>;
-    assert.deepEqual(step, { type: 'run', verb: 'gate', args: ['answer', record.ref] });
+    const { why, ...step } = issue(root, [], env).action as Extract<Envelope['action'], { type: 'run' }>;
+    assert.deepEqual(step, { type: 'run', then: `gate answer ${record.ref}`, verb: 'gate', args: ['answer', record.ref] });
     assert.match(why, /answer/);
   }
 });
@@ -1196,8 +1195,8 @@ test('inside Claude Code a choice of scope is asked as a question, and an answer
   const answered = { ...record, args: { queries: '2' }, answer: { options: ['Tidal flows'], answered_at: new Date().toISOString(), captured_by: 'model_attested' } };
   writeFileSync(join(root, '.paper', 'gates', 'research-scope.json'), `${JSON.stringify(GateRecordSchema.parse(answered), null, 2)}\n`);
   for (const env of [{}, { CLAUDECODE: '1' }]) {
-    const { why, ...step } = issue(root, [], env).action as Extract<Action, { type: 'run' }>;
-    assert.deepEqual(step, { type: 'run', verb: 'gate', args: ['answer', record.ref] });
+    const { why, ...step } = issue(root, [], env).action as Extract<Envelope['action'], { type: 'run' }>;
+    assert.deepEqual(step, { type: 'run', then: `gate answer ${record.ref}`, verb: 'gate', args: ['answer', record.ref] });
     assert.match(why, /answer/);
   }
 });
@@ -1208,7 +1207,7 @@ test('a replacement outline kept under --force is asked at the prompt of plain `
   const status = cli(root, ['status']);
   assert.ok(status.stdout.includes('answer at the prompt of `pensmith outline`, or with'), status.stdout);
   const dry = cli(root, ['--dry-run']);
-  assert.match(dry.stdout, /^pensmith --dry-run: the next step is `pensmith outline`, because a decision is waiting for your answer \(outline\)\.$/m, dry.stdout);
+  assert.match(dry.stdout, /^pensmith --dry-run: the next step is `pensmith outline`, because a decision is waiting for your answer \(outline\)\. It is the first step: /m, dry.stdout);
   assert.match(dry.stdout, /^ {2}Model: {3}.*none to show, take in or apply an outline already there or a proposal already kept/m, dry.stdout);
   assert.doesNotMatch(status.stdout + dry.stdout, /--force/);
   // That command, with no model it could ask (no key, no stand-in): it shows the kept proposal again, and keeps it.
@@ -1226,19 +1225,22 @@ test('the exported schema takes each action type of the stream and refuses a com
     ({ protocol: 1, tier: 1, paper: '/abs/project', yolo: false, action, parallel: [], ...extra });
   const ask = { question: 'Approve the outline? [ref: 1a2b]', header: 'Outline', options: [{ label: 'Approve', description: 'Use it.' }, { label: 'Change', description: 'Say what.' }], multiSelect: false };
   const agent = {
-    type: 'agent', id: 'section-drafter-03-methods-1f9c2ab4', role: 'section-drafter', agent: 'pensmith:worker', section: { n: 3, folder: '03-methods' },
+    type: 'agent', then: 'submit section-drafter-03-methods-1f9c2ab4', id: 'section-drafter-03-methods-1f9c2ab4', role: 'section-drafter', agent: 'pensmith:worker', section: { n: 3, folder: '03-methods' },
     brief: '/abs/project/.paper/work/sections/03-methods/t/BRIEF.md', output: '/abs/project/.paper/work/sections/03-methods/t/OUTPUT.json',
     inputs: ['sections/03-methods/PLAN.md'], attempt: 1, max_attempts: 2, task: 'Read the brief and write the output.',
   };
-  const gate = { type: 'gate', id: 'outline', ref: '1a2b', capture: 'hook', ask, show: ['/abs/project/.paper/work/paper/t/SHOW.md'], yolo: 'may_approve' };
+  const gate = { type: 'gate', then: 'gate answer 1a2b', id: 'outline', ref: '1a2b', capture: 'hook', ask, show: ['/abs/project/.paper/work/paper/t/SHOW.md'], yolo: 'may_approve' };
   const good: unknown[] = [
-    { type: 'run', verb: 'verify', args: ['3'], why: 'Section 3 is drafted.' },
+    { type: 'run', then: 'verify 3', verb: 'verify', args: ['3'], why: 'Section 3 is drafted.' },
     agent,
     gate,
     { ...gate, type: 'ack', id: 'ack-1', yolo: 'never', kind: 'retracted', subject: { section: 1, key: 'a2020' } },
-    { type: 'converse', id: 'intake-1', topic: 'intake', questions: [{ id: 'assignment', text: 'What is the assignment?', kind: 'text' }], answers_file: '/abs/project/.paper/work/paper/t/ANSWERS.json' },
+    { type: 'converse', then: 'submit intake-1', id: 'intake-1', topic: 'intake', questions: [{ id: 'assignment', text: 'What is the assignment?', kind: 'text' }], answers_file: '/abs/project/.paper/work/paper/t/ANSWERS.json' },
     { type: 'stop', reason: 'failed', code: 'attempts_used', message: 'The step failed twice.', report: null, user_can: [{ say: 'try again', verb: 'next', args: ['--json', '--retry'], where: 'here' }] },
   ];
+  // The one ending with quotes: a question whose answer no hook records keeps a place for the option the user chose.
+  const relayed = { ...gate, capture: 'model_attested', then: "gate answer 1a2b 'THEIR ANSWER'" };
+  good.push(relayed, { ...gate, capture: 'command_line' });
   for (const action of good) assert.ok(EnvelopeSchema.safeParse(envelope(action)).success, JSON.stringify(action));
   assert.ok(EnvelopeSchema.safeParse(envelope(good[0], { parallel: [agent] })).success, 'further agent actions may run beside the first');
 
@@ -1251,13 +1253,37 @@ test('the exported schema takes each action type of the stream and refuses a com
     envelope(good[0], { parallel: [good[0]] }),
     envelope(good[0], { protocol: 2 }),
     envelope(good[0], { cwd: '/abs' }),
+    // The words a session copies into a shell: each is one plain word, and nothing a shell would read otherwise or take for a flag.
+    envelope({ type: 'run', verb: 'verify', args: ['3'], why: 'x' }),
+    ...['', 'verify 3 ', ' verify 3', 'verify  3', 'verify "3"', "verify '3'", 'verify 3;ls', 'verify $(id)', 'verify 3 && ls', 'verify *', 'verify ~', 'verify 3\nls', 'verify --yolo', 'gate answer x approve now"'].map((words) =>
+      envelope({ type: 'run', then: words, verb: 'verify', args: ['3'], why: 'x' })),
+    // An argument or an id a shell would read as two words, and words that are not what the action's own fields say.
+    envelope({ type: 'run', then: 'write a b', verb: 'write', args: ['a b'], why: 'x' }),
+    envelope({ ...agent, id: 'x y', then: 'submit x y' }),
+    envelope(good[0], { parallel: [{ ...agent, id: 'x y', then: 'submit x y' }] }),
+    envelope({ ...gate, ref: '1a2b approve', then: 'gate answer 1a2b approve' }),
+    envelope({ type: 'run', then: 'verify 4', verb: 'verify', args: ['3'], why: 'x' }),
+    envelope(good[0], { parallel: [{ ...agent, then: 'submit another-1f9c2ab4' }] }),
+    envelope({ type: 'stop', then: 'status', reason: 'done', code: 'x', message: 'x', report: null, user_can: [] }),
+    envelope(good[0], { parallel: [{ ...agent, then: undefined }] }),
+    // The place for the answer stands where the answer is relayed and nowhere else, and there it is not left out.
+    envelope({ ...relayed, then: 'gate answer 1a2b' }),
+    envelope({ ...relayed, capture: 'hook' }),
+    envelope({ ...relayed, capture: 'command_line' }),
+    ...[
+      "gate answer 1a2b 'their answer'", "gate answer 1a2b THEIR ANSWER'", "gate answer 1a2b 'THEIR ANSWER' ",
+      "gate answer 1a2b  'THEIR ANSWER'", "gate answer 1a2b 'THEIR ANSWER' 'THEIR ANSWER'", "gate answer 1a2b 'approve'",
+      "gate answer 'THEIR ANSWER' 1a2b",
+    ].map((words) => envelope({ ...relayed, then: words })),
+    ...(good.filter((a) => (a as { type: string }).type !== 'stop' && a !== relayed) as { then: string }[])
+      .map((action) => envelope({ ...action, then: `${action.then} 'THEIR ANSWER'` })),
   ];
   for (const e of bad) assert.ok(!EnvelopeSchema.safeParse(e).success, JSON.stringify(e));
 });
 
 test('to the schema a verb is one bare word, whichever verb it is: the list of verbs handed out is the resolver\'s, not the schema\'s', () => {
   const envelope = (action: unknown): unknown => ({ protocol: 1, tier: 1, paper: '/abs/project', yolo: false, action, parallel: [] });
-  const run = (verb: string): unknown => envelope({ type: 'run', verb, args: ['x'], why: 'It is next.' });
+  const run = (verb: string): unknown => envelope({ type: 'run', then: `${verb} x`, verb, args: ['x'], why: 'It is next.' });
   const stop = (verb: string): unknown =>
     envelope({ type: 'stop', reason: 'blocked', code: 'x', message: 'It stopped.', report: null, user_can: [{ say: 'do it', verb, args: [], where: 'here' }] });
   // `submit` is the verb the plan keeps out of the user verbs: an action that carries it needs no change to the schema.
@@ -1281,5 +1307,29 @@ test('`next` without --json is the terminal\'s: it still runs the step with the 
   const inClaudeCode = cli(root, ['next'], { CLAUDECODE: '1' });
   assert.equal(inClaudeCode.status, 2);
   assert.match(inClaudeCode.stderr, /inside Claude Code pensmith does not call a model/);
-  assert.deepEqual(actionLines(root), [], 'only the action stream writes the trace');
+  assert.deepEqual(actionLines(root).map((l) => [l['tier'], l['type'], l['code']]), [[2, 'stop', 'compiled_draft_edited']], 'the terminal leaves the line of the action it was given');
+});
+
+test('with nothing recommended, the choice of sources offers no label that keeps the recommended ones, on both tiers', async () => {
+  for (const env of [{}, { CLAUDECODE: '1' }]) {
+    const { root, record } = await candidatesWaiting(['a2020', 'b2021'], 'Tides', []);
+    const gate = asGate(issue(root, [], env).action);
+    assert.deepEqual(gate.ask.options.map((o) => o.label), ['Keep all', 'Keep none']);
+    assert.match(gate.ask.options[0]!.description, /To keep some, type their ids/, 'there are no "others" beside an empty recommendation');
+    assertWithinCaps(gate.ask, 'research-candidates with nothing recommended');
+    assert.equal(gate.yolo, 'never');
+
+    // A question kept from before, with the label that is gone, is asked again in the words of today.
+    const file = join(root, '.paper', 'gates', 'research-candidates.json');
+    const kept = gateRecord(root, record.id);
+    const old = { ...kept.issued!, options: [{ label: 'Keep recommended', description: 'Keeping the recommended ones keeps none.' }, ...kept.issued!.options] };
+    writeFileSync(file, JSON.stringify({ ...kept, issued: old }));
+    assert.deepEqual(asGate(issue(root, [], env).action).ask.options.map((o) => o.label), ['Keep all', 'Keep none']);
+    assert.deepEqual(gateRecord(root, record.id).issued?.options.map((o) => o.label), ['Keep all', 'Keep none']);
+
+    // The label that is not offered is refused by name.
+    const refused = cli(root, ['gate', 'answer', record.ref, 'Keep recommended'], env);
+    assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+    assert.match(refused.stderr, /not an option here: Keep recommended/);
+  }
 });

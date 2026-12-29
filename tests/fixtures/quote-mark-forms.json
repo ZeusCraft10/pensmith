@@ -1715,5 +1715,30 @@
   "form": "a leading apostrophe and a possessive before a dash",
   "want": "cost",
   "text": "The ’burbs were the commuters’ — and the planners’ — dream."
+ },
+ {
+  "form": "a right single mark before a capitalised clipped word",
+  "want": "limit",
+  "text": "They report ’Round numbers win on every benchmark’ [@islands]."
+ },
+ {
+  "form": "a right single mark before a capitalised clipped word",
+  "want": "limit",
+  "text": "They report ’Cause and effect are clear on every benchmark’ [@islands]."
+ },
+ {
+  "form": "a right single mark before one letter in lower case",
+  "want": "limit",
+  "text": "They report ’n-gram models win on every benchmark’ [@islands]."
+ },
+ {
+  "form": "single primes and modifier letters",
+  "want": "limit",
+  "text": "They report ′the model wins on every benchmark′ [@islands]."
+ },
+ {
+  "form": "single primes and modifier letters",
+  "want": "limit",
+  "text": "They report ʼthe model wins on every benchmarkʼ [@islands]."
  }
 ]

@@ -36,7 +36,7 @@ import { QUESTION_OPTIONS, QuestionSchema } from './actions/types.js';
 import { readdirOrNullSync, removePath } from './atomic-write.js';
 import { deepEqual } from './deep-equal.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from './exit-codes.js';
-import { claudeSessionId, dialogCaptureRunning, insideClaudeCode } from './host.js';
+import { claudeSessionId, dialogCaptureRunning, insideClaudeCode, readSessionRecord } from './host.js';
 import { readJsonRecord, writeJsonRecord } from './json-record.js';
 import { paperDir, paperGatesDir, workFolderFile } from './paths.js';
 import { canAskInTerminal } from './prompts.js';
@@ -51,15 +51,25 @@ export const GATE_VERBS = {
   'research-candidates': 'research',
   revise: 'plan',
   export: 'done',
+  'gptzero-consent': 'done',
+  ack: 'ack',
 } as const;
 export type GateName = keyof typeof GATE_VERBS;
+
+/**
+ * The gates only the user's own answer settles: sending the paper's text to
+ * GPTZero, and keeping a retracted source. --yolo approves neither, no answer
+ * Claude relays is taken, and inside Claude Code only what the dialog's hook
+ * recorded counts.
+ */
+type UserOnlyGate = 'gptzero-consent' | 'ack';
 
 /**
  * What `--yolo` approves unasked at each gate, in the words `--help` prints.
  * Keyed by the gate table: a gate added there does not compile until it is
  * named here, so the help cannot name fewer gates than there are.
  */
-const YOLO_APPROVES: Readonly<Record<GateName, string>> = {
+const YOLO_APPROVES: Readonly<Record<Exclude<GateName, UserOnlyGate>, string>> = {
   outline: 'the outline',
   'research-scope': "research's scope",
   'research-candidates': "research's sources",
@@ -67,7 +77,7 @@ const YOLO_APPROVES: Readonly<Record<GateName, string>> = {
   export: 'the export',
 };
 
-const YOLO_NEVER = 'Never waives a citation verdict.';
+const YOLO_NEVER = 'Never waives a citation verdict, consents to GPTZero or keeps a retracted source.';
 
 /** `--yolo` in the help of `next` and `resume`, which run whatever step is next. */
 export const YOLO_HELP = `Skip approval of ${andList(Object.values(YOLO_APPROVES))}. ${YOLO_NEVER}`;
@@ -87,7 +97,8 @@ export const GATE_NAMES = Object.keys(GATE_VERBS) as [GateName, ...GateName[]];
  * The labels each gate's question offers, in order. They are fixed here, so
  * that a label is never a model's text and never holds a comma (the dialog
  * joins several answers with one). A scope question offers as many of its
- * three as there are scopes.
+ * three as there are scopes, and a choice of sources with nothing recommended
+ * does not offer to keep the recommended ones.
  */
 export const GATE_LABELS = {
   outline: ['Approve', 'Revise'],
@@ -95,6 +106,9 @@ export const GATE_LABELS = {
   'research-candidates': ['Keep recommended', 'Keep all', 'Keep none'],
   revise: ['Apply', 'Reject'],
   export: ['Export', 'Not yet'],
+  // "Do not send" comes first: the option a user takes by pressing Enter sends nothing.
+  'gptzero-consent': ['Do not send', 'Send'],
+  ack: ['Do not keep it', 'Ask me later'],
 } as const satisfies Record<GateName, readonly [string, string, ...string[]]>;
 
 /**
@@ -108,6 +122,8 @@ const RELAYED_ANSWER_TAKEN: Readonly<Record<GateName, boolean>> = {
   'research-candidates': true,
   revise: true,
   export: false,
+  'gptzero-consent': false,
+  ack: false,
 };
 
 /** How an answer reached the engine. */
@@ -198,14 +214,12 @@ export function gateId(gate: GateName, n?: number): string {
   return n === undefined ? gate : `${gate}-${n}`;
 }
 
-/** Keep a decision for a person to make, replacing any earlier one of the same id. */
-export async function openGate(paperRoot: string, spec: OpenGate): Promise<GateRecord> {
+/** The record of a decision for a person to make, as it is kept (openGate keeps it; nothing is written here). */
+export function newGateRecord(spec: OpenGate): GateRecord {
   const id = gateId(spec.gate, spec.n);
   const created_at = new Date().toISOString();
   const ref = `${id}-${sha256(JSON.stringify({ id, created_at, binding: spec.binding, payload: spec.payload })).slice(0, 12)}`;
-  // The decision this one replaces takes the text shown for it with it.
-  await removeShown(paperRoot, gateFile(paperRoot, id));
-  return writeJsonRecord(gateFile(paperRoot, id), GateRecordSchema, {
+  return {
     $schemaVersion: 1,
     gate: spec.gate,
     id,
@@ -222,7 +236,15 @@ export async function openGate(paperRoot: string, spec: OpenGate): Promise<GateR
     // Kept in a session that records the dialog's answers, it is held for the dialog from the start: a record of the
     // session lost before the question is handed out does not let Claude's word answer it.
     ...(dialogCaptureRunning() ? { issued_to: { session_id: claudeSessionId(), hooks: true } } : {}),
-  });
+  };
+}
+
+/** Keep a decision for a person to make, replacing any earlier one of the same id. */
+export async function openGate(paperRoot: string, spec: OpenGate): Promise<GateRecord> {
+  const record = newGateRecord(spec);
+  // The decision this one replaces takes the text shown for it with it.
+  await removeShown(paperRoot, gateFile(paperRoot, record.id));
+  return writeJsonRecord(gateFile(paperRoot, record.id), GateRecordSchema, record);
 }
 
 /** The record at `file`, or null when there is none or it cannot be trusted. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
@@ -243,13 +265,23 @@ export function readGateByRef(paperRoot: string, ref: string): GateRecord | null
   return record?.ref === ref ? record : null;
 }
 
-/** Every decision kept for the paper, oldest first. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
+/**
+ * Every decision kept for the paper, oldest first, except that the GPTZero
+ * consent comes before the export confirmation: the confirmation can be older
+ * (a key set since it was kept) and cannot be finished while the consent is
+ * open, so asking it first would hand out the same step for ever. Never throws,
+ * except to refuse a link out of .paper/ (PaperLinkError).
+ */
 export function listGates(paperRoot: string): GateRecord[] {
-  return (readdirOrNullSync(paperGatesDir(paperRoot)) ?? [])
+  const gates = (readdirOrNullSync(paperGatesDir(paperRoot)) ?? [])
     .filter((f) => f.endsWith('.json'))
     .map((f) => readGateFile(join(paperGatesDir(paperRoot), f)))
     .filter((r): r is GateRecord => r !== null)
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const confirmation = gates.findIndex((g) => g.gate === 'export');
+  const consent = gates.findIndex((g) => g.gate === 'gptzero-consent');
+  if (confirmation !== -1 && consent > confirmation) gates.splice(confirmation, 0, ...gates.splice(consent, 1));
+  return gates;
 }
 
 /** Remove the files at `shown` (paths below `.paper/`), each with the work folder it is in. */
@@ -285,7 +317,10 @@ export async function recordIssuedQuestion(paperRoot: string, record: GateRecord
   if (shown !== undefined && shownText !== null) await writeWorkFile(paperRoot, join(paperDir(paperRoot), ...shown.split('/')), shownText);
   const issuedTo: IssuedTo = { session_id: to.session_id, hooks: to.hooks || record.issued_to?.hooks === true };
   if (deepEqual([record.issued, record.issued_to], [issued, issuedTo])) return record;
-  await removeShownFiles(paperRoot, (record.issued?.show ?? []).filter((f) => !issued.show.includes(f)));
+  // A record made as it is asked (newGateRecord) replaces what was kept under its id, and takes its shown text with it.
+  const kept = readGateFile(gateFile(paperRoot, record.id));
+  const replaced = kept !== null && kept.ref !== record.ref ? (kept.issued?.show ?? []) : [];
+  await removeShownFiles(paperRoot, [...replaced, ...(record.issued?.show ?? [])].filter((f) => !issued.show.includes(f)));
   return writeJsonRecord(gateFile(paperRoot, record.id), GateRecordSchema, { ...record, issued, issued_to: issuedTo });
 }
 
@@ -323,19 +358,79 @@ export function refIn(text: string): string | null {
   return new RegExp(`\\[ref: ((?:${GATE_NAMES.join('|')})${SECTION_TAIL}${HASH_TAIL})\\]`).exec(text)?.[1] ?? null;
 }
 
+/** How long an answer typed in the dialog may be; the hook keeps none that is longer. */
+export const DIALOG_ANSWER_CHARS = 4000;
+
+/**
+ * Why `reason` is not one that acknowledges a retracted source, or null when it
+ * is: the user's words, visible, on one line. `ack` at a terminal and the answer
+ * typed in the dialog are held to the same. The two joiners stay: some scripts
+ * cannot be written without them.
+ */
+export function reasonProblem(reason: string): string | null {
+  if (reason.replace(/[\s\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '') === '') return 'the reason is empty';
+  if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(reason)) return 'the reason holds a line break or another control character';
+  if (/\p{Cf}/u.test(reason.replace(/[\u200c\u200d]/g, ''))) return 'the reason holds an invisible or direction-changing character';
+  return null;
+}
+
+/** How an answer typed in the dialog opens when it keeps a retracted source. */
+const KEEP_BECAUSE = /^[\t\p{Zs}]*keep[\t\p{Zs}]+(?:it[\t\p{Zs}]+)?because(?=[\t\p{Zs}:,])[\t\p{Zs}]*[:,]?/iu;
+
+/**
+ * The reason in `typed`, the free text of the dialog, or null when it keeps no
+ * source. That box is also how a user talks back to the session, and no command
+ * undoes an acknowledgement, so only words that say "keep because" are taken:
+ * there is no end to the ways of saying no. The reason is what follows them.
+ */
+export function dialogReason(typed: string): string | null {
+  const opening = KEEP_BECAUSE.exec(typed);
+  if (opening === null) return null;
+  const rest = typed.slice(opening[0].length);
+  return reasonProblem(rest) === null && /[\p{L}\p{N}]/u.test(rest) ? rest.trim() : null;
+}
+
 /**
  * The options that `answer`, as the question dialog gave it back, stands for
  * as the user's decision on `record`; null when it is not one. A label the
  * question offers always is. Words the user typed are one only for research's
- * two choices, where they name a scope or candidates: typed text approves no
- * outline, repair or export.
+ * two choices, where they name a scope or candidates, and for a retracted
+ * source, where those after "keep because" are the reason (`['reason', <them>]`):
+ * typed text approves no outline, repair, export or consent.
  */
 export function dialogAnswer(record: GateRecord, answer: string): string[] | null {
   const byLabel = optionsForLabel(record, answer);
   if (byLabel !== null) return byLabel;
+  if (record.gate === 'ack') {
+    const reason = dialogReason(answer);
+    return reason === null ? null : ['reason', reason];
+  }
   if (record.gate !== 'research-scope' && record.gate !== 'research-candidates') return null;
   const typed = parseAnswer(record, answer);
   return 'error' in typed ? null : typed.options;
+}
+
+/** Whether `record`'s question was handed to the Claude Code session `id`: the one this runs in, unless a hook names its own. */
+export function askedHere(record: GateRecord, id: string | null = claudeSessionId()): record is GateRecord & { issued: IssuedQuestion } {
+  return id !== null && record.issued !== undefined && record.issued_to?.session_id === id;
+}
+
+/** The options the user chose for `record`'s question in this session's dialog, as pensmith's hook kept them; null when it kept none. */
+export function chosenInDialog(record: GateRecord): string[] | null {
+  const id = claudeSessionId();
+  if (id === null || !askedHere(record)) return null;
+  // The later of two answers to one question is the one that stands.
+  const kept = readSessionRecord(id)?.answers.filter((a) => a.ref === record.ref).at(-1);
+  return kept === undefined || kept.question_sha256 !== questionSha256(record.issued) ? null : dialogAnswer(record, kept.answer);
+}
+
+/**
+ * Whether a `--yolo` in force (`yolo`) settles the waiting `record`: not one
+ * the user has answered, whether the answer is taken in or still in this
+ * session's record of the dialog. What they chose says more than the flag.
+ */
+export function yoloSettles(record: GateRecord, yolo: boolean): boolean {
+  return yolo && record.answer === undefined && chosenInDialog(record) === null;
 }
 
 /**
@@ -348,9 +443,15 @@ export function settledInsideClaudeCode(gate: GateName): boolean {
   return RELAYED_ANSWER_TAKEN[gate];
 }
 
-/** The labels the question for `record` offers: its gate's, and for a choice of scope as many as there are scopes. */
+/**
+ * The labels the question for `record` offers: its gate's, for a choice of
+ * scope as many as there are scopes, and for a choice of sources with nothing
+ * recommended all but the label that keeps the recommended ones, which would
+ * only keep none.
+ */
 export function gateLabels(record: GateRecord): string[] {
   const labels: readonly string[] = GATE_LABELS[record.gate];
+  if (record.gate === 'research-candidates' && record.default.length === 0) return labels.slice(1);
   return record.gate === 'research-scope' ? labels.slice(0, Math.max(QUESTION_OPTIONS.min, record.options.length)) : [...labels];
 }
 
@@ -358,16 +459,19 @@ export function gateLabels(record: GateRecord): string[] {
 function optionsForLabel(record: GateRecord, label: string): string[] | null {
   const at = gateLabels(record).indexOf(label);
   if (at === -1) return null;
+  const [keepRecommended, keepAll] = GATE_LABELS['research-candidates'];
   switch (record.gate) {
     case 'outline':
     case 'revise':
     case 'export':
     case 'research-scope':
-      // The first label says yes, the second no: the two options each of the first three keeps, in that
-      // order. A scope's label stands for the scope of its number.
+    case 'gptzero-consent':
+    case 'ack':
+      // The labels stand for the options the record keeps, in that order: of an outline, a repair or an export
+      // the first says yes, and a scope's label stands for the scope of its number.
       return record.options[at] === undefined ? null : [record.options[at]];
     case 'research-candidates':
-      return at === 0 ? [...record.default] : at === 1 ? [...record.options] : [];
+      return label === keepRecommended ? [...record.default] : label === keepAll ? [...record.options] : [];
   }
 }
 
@@ -376,7 +480,7 @@ function optionsForLabel(record: GateRecord, label: string): string[] | null {
  * outline, the repair and the export, takes the first scope and keeps the
  * sources the evaluator recommends. Null when there is nothing for it to
  * approve: the evaluator recommended no source, so the choice stays the
- * user's.
+ * user's; and nothing at all for the consent or a retracted source.
  */
 export function yoloAnswer(record: GateRecord): string[] | null {
   switch (record.gate) {
@@ -387,6 +491,9 @@ export function yoloAnswer(record: GateRecord): string[] | null {
       return record.options[0] === undefined ? null : [record.options[0]];
     case 'research-candidates':
       return record.default.length > 0 ? [...record.default] : null;
+    case 'gptzero-consent':
+    case 'ack':
+      return null;
   }
 }
 
@@ -409,9 +516,24 @@ export function gateStep(record: GateRecord): { verb: (typeof GATE_VERBS)[GateNa
       return { verb, args: typeof args['queries'] === 'string' && /^[1-9]\d*$/.test(args['queries']) ? ['--queries', args['queries']] : [] };
     case 'revise':
       return { verb, args: [String(args['n']), '--revise'] };
+    case 'ack':
+      // Typed in a terminal, the step also takes the reason, which only the user writes.
+      return { verb, args: [String(args['n']), String(args['citekey'])] };
+    case 'gptzero-consent':
     case 'export':
       return { verb, args: [...(typeof args['format'] === 'string' && /^[a-z]+$/.test(args['format']) ? ['--format', args['format']] : []), ...(args['raw'] === true ? ['--raw'] : [])] };
   }
+}
+
+/**
+ * Whether `record` is put to the user by whoever asks for the next step. A
+ * retracted source is asked about only when the user asked for it: a question
+ * left unanswered there is a no, and is not put again unasked. The consent is
+ * not asked once there is no GPTZero key, since nothing could be sent.
+ */
+export function askedUnasked(record: GateRecord): boolean {
+  if (record.answer !== undefined) return true;
+  return record.gate !== 'ack' && (record.gate !== 'gptzero-consent' || Boolean(process.env['GPTZERO_API_KEY']));
 }
 
 /** Whether `record` is still about files whose hashes are `now`. */

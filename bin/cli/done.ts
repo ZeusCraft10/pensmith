@@ -1,8 +1,8 @@
 // bin/cli/done.ts — `pensmith done` verb entrypoint (DONE-01 / DONE-03 / DONE-09).
 //
 // THIN ORCHESTRATOR — delegates to bin/lib/* (runPass4, runPlagiarism,
-// scoreHonesty, exportDraft). The workflows/done.md body (Tier 1) delegates to
-// this SAME bin/lib path.
+// scoreHonesty, exportDraft). Both tiers run this same path: the skill runs
+// the `done` step the engine issues.
 //
 // stdout-only (no console.*, so stdout carries only what the verb prints, as
 // in compile.ts and the other verbs).
@@ -30,10 +30,10 @@ import { join } from 'node:path';
 import { runPass4, renderPass4Section, type Pass4Result } from '../lib/verify/pass4.js';
 import { runPass3 } from '../lib/verify/pass3.js';
 import { parseBibForPass1, readBibText, type Bib } from '../lib/verify/pass1.js';
-import { extractQuotes } from '../lib/quote-extractor.js';
+import { extractQuotes, uncreditedQuotes } from '../lib/quote-extractor.js';
 import { unjudgedClaimRows, type Pass2Result, type Pass2Verdict } from '../lib/verify/pass2.js';
 import { PLAGIARISM_SKIPS, QUOTATIONS_ONLY_NOTE, runPlagiarism, renderPlagiarismSection, searchedNothingForQuotations, type PlagiarismResult } from '../lib/plagiarism.js';
-import { decideGptzeroConsent, HONESTY_SKIPS, scoreHonesty, renderHonestyReport, renderHonestySkipped, type HonestySkip } from '../lib/honesty.js';
+import { decideGptzeroConsent, gptzeroConsentStage, keepGptzeroConsent, HONESTY_SKIPS, scoreHonesty, renderHonestyReport, renderHonestySkipped, type HonestySkip } from '../lib/honesty.js';
 import {
   EXPORT_FORMATS,
   exportDraft,
@@ -48,30 +48,45 @@ import {
   type ExportOptions,
 } from '../lib/exporter.js';
 import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, projectRoot } from '../lib/paths.js';
-import { canAskForApproval, closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
-import { exportBinding } from '../lib/gate-binding.js';
+import { recordIssuedGate } from '../lib/actions/trace.js';
+import { gateWords } from '../lib/actions/types.js';
+import { takesOneStep } from '../lib/actions/one-step.js';
+import { canAskForApproval, chosenInDialog, closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
+import { consentBinding, exportBinding } from '../lib/gate-binding.js';
+import { isOfflineMode } from '../lib/network-mode.js';
 import { currentCompileSha256, readCompileManifest } from '../lib/compile-manifest.js';
 import { capturedByOf, recordApproval } from '../lib/approvals.js';
 import { resolveCitationStyle } from '../lib/citation-style.js';
 import { isPandocPresent } from '../lib/ecosystem-presence.js';
 import { atomicWriteFile, PaperLinkError, readdirOrNullSync, readFileGuardedSync, readFileOrNullSync, removePath } from '../lib/atomic-write.js';
-import { canAskInTerminal, confirmOrNo, type PromptQuestion } from '../lib/prompts.js';
-import { typedByUser } from '../lib/host.js';
+import { confirmOrNo, type PromptQuestion } from '../lib/prompts.js';
+import { printRefusal, type ArgumentChecks } from '../lib/section-slug.js';
+import { insideClaudeCode, yoloEstablished } from '../lib/host.js';
 import {
   citedKeys,
   findCitations,
   findRawCitations,
   findUnparseableCitations,
+  headingsOf,
   type Citation,
 } from '../lib/citation-grammar.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { readOutline } from '../lib/outline-read.js';
 import { isPlaceholderText } from '../lib/placeholder.js';
-import { recheckExportText, runExportBlockingGate } from '../lib/export-gate.js';
+import { recheckExportText, runExportBlockingGate, type ExportBlock } from '../lib/export-gate.js';
 import { NO_PANDOC_WARNING } from '../lib/verify/pandoc-reading.js';
 import { canonicalJson, readVerificationRecord, sha256 } from '../lib/verify/verification-record.js';
 import { readExportRecord, writeExportRecord } from '../lib/export-record.js';
 import { printableLine, quotations } from '../lib/verify/verdict-rows.js';
+import { field, QUESTION_CAPS } from '../lib/actions/show.js';
+import { gapsOnRecord, relativeToPaper } from '../lib/actions/roles.js';
+import { isEngineSlug } from '../lib/actions/attention.js';
+import { NOT_JUDGED } from '../lib/host.js';
+import { sectionGaps } from '../lib/paths.js';
+import {
+  findingLines, findingWords, gapWords, uncitedWords, unjudgedWords, unsearchedWords, unsupportedWords, webWords,
+  type FindingEntries, type NotJudgedWhy, type SectionGaps,
+} from '../lib/export-findings.js';
 
 // ---------------------------------------------------------------------------
 // DONE-09 gate-issue collection
@@ -86,6 +101,12 @@ export interface GateIssues {
   orphanClaims: Pass4Result[];
   /** The orphan claims in those paragraphs, added up. */
   orphanClaimCount: number;
+  /** Those claims' sentences, each with its section's title when the draft shows it. */
+  uncited: Array<{ section?: string; sentence: string }>;
+  /** Why the claims nobody judged were not. */
+  claimsUnjudgedWhy: NotJudgedWhy;
+  /** What the drafts left out for want of a source: information, never an issue. */
+  gaps: SectionGaps[];
   /** Plagiarism results that returned at least one match URL. */
   plagiarismHits: PlagiarismResult[];
   /** Phrases the plagiarism check could not search: it is incomplete, not clean. */
@@ -118,6 +139,38 @@ export interface GateInputs {
   plagiarismQuotationsOnly?: boolean;
   warnings?: readonly string[];
   quotationsNotChecked?: number;
+  /** The draft Pass 4 read, whose headings name each sentence's section. */
+  draftMd?: string;
+  gaps?: readonly SectionGaps[];
+}
+
+/**
+ * The title of the section each paragraph of `draftMd` stands in, the
+ * paragraphs split as Pass 4 splits them and the headings read as compile and
+ * the exporter read them.
+ */
+function paragraphSections(draftMd: string): Array<string | undefined> {
+  const titles = headingsOf(draftMd).filter((h) => h.level === 2 && h.text !== '');
+  const ends = [...Array.from(draftMd.matchAll(/\n{2,}/g), (gap) => gap.index), draftMd.length];
+  return ends.map((end) => titles.filter((h) => h.start < end).at(-1)?.text.replace(/[ \t]*\{[^{}]*\}$/, ''));
+}
+
+/** The sentences Pass 4 counts as orphan claims (R8: HIGH and uncited). */
+function uncitedSentences(results: readonly Pass4Result[], draftMd: string): GateIssues['uncited'] {
+  const sections = paragraphSections(draftMd);
+  return results.flatMap((r) => r.claims
+    .filter((c) => c.confidence === 'HIGH' && c.isOrphan && typeof c.sentence === 'string')
+    .map((c) => {
+      const section = sections[r.paragraphIndex];
+      return { ...(section === undefined ? {} : { section }), sentence: c.sentence };
+    }));
+}
+
+/** Why the claims nobody judged were not, when one reason covers them all. */
+function notJudgedWhy(rows: readonly Pass2Result[]): NotJudgedWhy {
+  if (rows.length === 0) return null;
+  if (rows.every((r) => r.rationale.startsWith(NOT_JUDGED))) return 'no-model-here';
+  return rows.every((r) => r.rationale === CHANGED_AFTER_VERIFY) ? 'changed' : null;
 }
 
 /**
@@ -135,7 +188,8 @@ export interface GateInputs {
  */
 export function collectGateIssues(input: GateInputs): GateIssues {
   const unsupported = (input.pass2Results ?? []).filter((r) => r.verdict === 'UNSUPPORTED');
-  const claimsUnjudged = (input.pass2Results ?? []).filter((r) => r.verdict === 'UNCLEAR').length;
+  const unjudged = (input.pass2Results ?? []).filter((r) => r.verdict === 'UNCLEAR');
+  const claimsUnjudged = unjudged.length;
   const orphanClaims = (input.pass4Results ?? []).filter((r) => r.orphanCount > 0);
   const plagiarismHits = (input.plagiarismResults ?? []).filter(
     (r) => Array.isArray(r.matches) && r.matches.length > 0,
@@ -148,6 +202,9 @@ export function collectGateIssues(input: GateInputs): GateIssues {
   const found = {
     unsupported, claimsUnjudged, orphanClaims, orphanClaimCount, plagiarismHits, plagiarismUnchecked, plagiarismQuotationsOnly,
     warnings, quotationsNotChecked,
+    uncited: uncitedSentences(orphanClaims, input.draftMd ?? ''),
+    claimsUnjudgedWhy: notJudgedWhy(unjudged),
+    gaps: [...(input.gaps ?? [])],
   };
   return { ...found, hasIssues: hasAdvisoryIssues(found) || warnings.length > 0 || quotationsNotChecked > 0 };
 }
@@ -161,51 +218,58 @@ export interface DoneGateResult {
   gateSkipped?: boolean;
 }
 
+/** How many entries of each list the terminal prints before its prompt. */
+const LISTED_AT_TERMINAL = 3;
+
+/** The entries behind the counts of `issues`, as findingLines lists them. */
+function findingEntries(issues: GateIssues): FindingEntries {
+  return {
+    unsupported: issues.unsupported.map((r) => ({ citekey: r.citekey, sentence: r.claimSentence })),
+    uncited: issues.uncited,
+    web: issues.plagiarismHits.map((r) => ({ phrase: r.phrase, pages: r.matches })),
+  };
+}
+
+/** One kind of finding at the terminal: its count in words, the lines listed, and how many of its `entries` are not. */
+function writeFindings(words: string, lines: readonly string[], entries: number): void {
+  process.stdout.write(`  - ${words}:\n`);
+  for (const line of lines) process.stdout.write(`      ${line}\n`);
+  if (entries > lines.length) process.stdout.write(`      (and ${entries - lines.length} more)\n`);
+}
+
 /**
- * Render the per-issue summary to stdout (table-cell-safe — counts plus a few
- * example citekeys / phrases). Called BEFORE approve() when hasIssues is true.
+ * Print what the confirmation asks the user to look at, BEFORE approve().
  * What passed with a warning comes first, under a heading of its own: those
  * are not advisory findings, and "advisory only" is said of the findings alone.
+ * The claims the drafts left out are information, under a heading of their own.
  */
 function writeGateSummary(issues: GateIssues): void {
   if (issues.warnings.length > 0) {
     process.stdout.write('pensmith done: passed, but not checked or with a warning:\n');
     for (const w of issues.warnings) process.stdout.write(`  - ${printableLine(w)}\n`);
   }
+  if (issues.gaps.length > 0) {
+    process.stdout.write(`pensmith done: ${gapWords(issues.gaps)}:\n`);
+    for (const g of issues.gaps) process.stdout.write(`  - section ${g.section}: ${g.file}\n`);
+  }
   if (!hasAdvisoryIssues(issues)) return;
-  process.stdout.write('pensmith done: advisory issues found before export:\n');
+  process.stdout.write('pensmith done: to review before you export:\n');
+  const entries = findingEntries(issues);
+  const lines = findingLines(entries, { entries: LISTED_AT_TERMINAL, pages: 1 }, field);
   if (issues.unsupported.length > 0) {
-    const sample = issues.unsupported
-      .slice(0, 3)
-      .map((r) => r.citekey)
-      .join(', ');
-    process.stdout.write(
-      `  - ${issues.unsupported.length} UNSUPPORTED claim(s) (Pass 2): ${sample}\n`,
-    );
+    writeFindings(unsupportedWords(issues.unsupported.length), lines.unsupported, entries.unsupported.length);
   }
   if (issues.claimsUnjudged > 0) {
-    process.stdout.write(
-      `  - ${unjudgedClaims(issues.claimsUnjudged)} (no model answered, or the section, its sources or pensmith changed after verify), so they do not show the claims are supported\n`,
-    );
+    process.stdout.write(`  - ${unjudgedWords(issues.claimsUnjudged, issues.claimsUnjudgedWhy)}, so they are not shown to be supported\n`);
   }
-  if (issues.orphanClaims.length > 0) {
-    process.stdout.write(
-      `  - ${issues.orphanClaimCount} orphan claim(s) across ${issues.orphanClaims.length} paragraph(s) (Pass 4)\n`,
-    );
+  if (issues.orphanClaimCount > 0) {
+    writeFindings(uncitedWords(issues.orphanClaimCount), lines.uncited, entries.uncited.length);
   }
   if (issues.plagiarismHits.length > 0) {
-    const sample = issues.plagiarismHits
-      .slice(0, 3)
-      .map((r) => r.phrase.replace(/[\r\n]+/g, ' ').slice(0, 60))
-      .join(' | ');
-    process.stdout.write(
-      `  - ${issues.plagiarismHits.length} distinctive phrase(s) with web matches (plagiarism): ${sample}\n`,
-    );
+    writeFindings(webWords(issues.plagiarismHits.length), lines.web, entries.web.length);
   }
   if (issues.plagiarismUnchecked > 0) {
-    process.stdout.write(
-      `  - the plagiarism check is incomplete: ${issues.plagiarismUnchecked} phrase(s) could not be searched, so it does not show the paper is clean\n`,
-    );
+    process.stdout.write(`  - ${unsearchedWords(issues.plagiarismUnchecked)}, so the plagiarism check does not show the paper is clean\n`);
   }
   if (issues.plagiarismQuotationsOnly) {
     process.stdout.write(`  - the ${QUOTATIONS_ONLY_NOTE}, so it does not show the paper is clean\n`);
@@ -236,7 +300,7 @@ export async function runDoneGate(input: GateInputs & {
     return { gateSkipped: true };
   }
   const issues = collectGateIssues(input);
-  if (issues.hasIssues) {
+  if (issues.hasIssues || issues.gaps.length > 0) {
     writeGateSummary(issues);
   }
   // ALWAYS call approve() in the non-yolo path — generic confirm even when the
@@ -483,7 +547,8 @@ export function readSectionPass2Issues(paperRoot: string): Pass2Result[] {
 
 /** The citations of `md` that are not Pandoc citations: raw identifiers and broken brackets. */
 function nonPandocCitations(md: string, cites: readonly Citation[]): string[] {
-  return [...findRawCitations(md, cites), ...findUnparseableCitations(md, cites)].map((c) => c.raw);
+  return [...findRawCitations(md, cites), ...findUnparseableCitations(md, cites)].map((c) => c.raw)
+    .concat(uncreditedQuotes(md, cites).map((q) => q.text));
 }
 
 /** The entries of `after` left once each entry of `before` has matched one of them: what `after` adds. */
@@ -656,36 +721,42 @@ export const EXPORT_CONFIRM_QUESTION = {
   default: false,
 } as const satisfies PromptQuestion;
 
-/** How many claims Pass 2 could not judge, as both of the confirmation's lines about them begin. */
-function unjudgedClaims(n: number): string {
-  return `${n} claim(s) Pass 2 could not judge`;
-}
-
 /**
- * The one-line question the export confirmation asks. A check that did not
- * run (claims no model judged, phrases not searched, a text that is only
- * quotations) is named, and so is what passed with a warning (a quotation no
- * source text could check, the notice that Pandoc is missing): the line then
- * never says that no issues were found.
+ * The one-line question the export confirmation asks. What the checks found
+ * is named kind by kind; a check that did not run (claims no model judged,
+ * phrases not searched, a text that is only quotations) is named, and so is
+ * what passed with a warning (a quotation no source text could check, the
+ * notice that Pandoc is missing): the line then never says that nothing was
+ * found.
  */
 function pendingExportSummary(issues: GateIssues, format: string, source: string): string {
-  const count = issues.unsupported.length + issues.orphanClaimCount + issues.plagiarismHits.length;
+  const findings = findingWords({ unsupported: issues.unsupported.length, uncited: issues.orphanClaimCount, web: issues.plagiarismHits.length });
   const unchecked: string[] = [];
-  if (issues.claimsUnjudged > 0) unchecked.push(` The claim check is incomplete: ${unjudgedClaims(issues.claimsUnjudged)}, so their support is not checked.`);
-  if (issues.plagiarismUnchecked > 0) {
-    unchecked.push(` The plagiarism check is incomplete (${issues.plagiarismUnchecked} phrase(s) not searched).`);
-  }
-  if (issues.plagiarismQuotationsOnly) {
-    unchecked.push(` The ${QUOTATIONS_ONLY_NOTE}.`);
-  }
+  if (issues.claimsUnjudged > 0) unchecked.push(` ${unjudgedWords(issues.claimsUnjudged, issues.claimsUnjudgedWhy)}.`);
+  if (issues.plagiarismUnchecked > 0) unchecked.push(` ${unsearchedWords(issues.plagiarismUnchecked)}.`);
+  if (issues.plagiarismQuotationsOnly) unchecked.push(` The ${QUOTATIONS_ONLY_NOTE}.`);
   const warned = issues.warnings.length > 0 || issues.quotationsNotChecked > 0;
-  const head = count > 0
-    ? `${count} advisory issue(s) to review first.`
-    : unchecked.length > 0 ? 'The advisory checks did not all run.' : warned ? 'The advisory checks raised no issues.' : 'No advisory issues were found.';
+  const head = findings.length > 0
+    ? ` To review first: ${findings.join('; ')}.`
+    : unchecked.length > 0 ? '' : warned ? ' The checks of claims and copied text found nothing else to review.' : ' The checks found nothing to review.';
   // Said first among the rest, so that no cut of a long line takes it.
   const n = issues.quotationsNotChecked;
   const read = n > 0 ? `${quotations(n)} could not be checked against ${n === 1 ? 'its' : 'their'} source text; read` : 'Read';
-  return `Export ${source} as ${format}? ${head}${warned ? ` ${read} the warnings before you answer.` : ''}${unchecked.join('')}`;
+  const left = gapWords(issues.gaps);
+  return `Export ${source} as ${format}?${head}${warned ? ` ${read} the warnings before you answer.` : ''}${unchecked.join('')}${left === null ? '' : ` ${left}.`}`;
+}
+
+/** The claims the drafts of the outline's sections left out, as their GAPS.md files record them. */
+function exportGaps(paperRoot: string): SectionGaps[] {
+  const outline = readOutline(paperRoot);
+  if (!outline.ok) return [];
+  return outline.outline.sections.flatMap(({ n, slug }) => {
+    const gaps = gapsOnRecord(paperRoot, n, slug);
+    if (gaps === null) return [];
+    // A folder name pensmith could not have made is text someone typed, and is not repeated.
+    const file = isEngineSlug(slug) ? relativeToPaper(paperRoot, sectionGaps(n, slug, paperRoot)) : `GAPS.md in the folder of section ${n}`;
+    return [{ section: n, claims: gaps.count, file }];
+  });
 }
 
 const EXPORT_PENDING = 'export-confirmation';
@@ -704,6 +775,37 @@ function shownFacts(extra: Record<string, unknown> | undefined): string {
   });
 }
 
+/** How many result pages of one phrase the question keeps. */
+const KEPT_PAGES = 3;
+
+/**
+ * What each count of the advisory issues stands for, kept with the question
+ * so that it can be shown: at most as many entries as the question lists,
+ * each cut to the length it shows. A kind with nothing has no key.
+ */
+function exportFound(issues: GateIssues): Record<string, unknown> {
+  const { unsupported, uncited, web } = findingEntries(issues);
+  const kept = <T, U>(entries: readonly T[], render: (entry: T) => U): U[] => entries.slice(0, QUESTION_CAPS.shownEntries).map(render);
+  return {
+    ...(unsupported.length > 0
+      ? { unsupported_claims: kept(unsupported, (c) => ({ citekey: field(c.citekey), sentence: field(c.sentence) })) }
+      : {}),
+    ...(uncited.length > 0
+      ? { uncited_sentences: kept(uncited, (s) => ({ ...(s.section === undefined ? {} : { section: field(s.section) }), sentence: field(s.sentence) })) }
+      : {}),
+    ...(web.length > 0
+      ? {
+        web_pages: kept(web, (w) => ({
+          phrase: field(w.phrase),
+          pages: w.pages.slice(0, KEPT_PAGES).map(field),
+          more: Math.max(0, w.pages.length - KEPT_PAGES),
+        })),
+      }
+      : {}),
+    ...(issues.claimsUnjudged > 0 ? { claims_not_judged_why: issues.claimsUnjudgedWhy } : {}),
+  };
+}
+
 /**
  * What the export decision shows: the advisory issues to review, and the
  * warnings of what passed but must not look clean. Printed as part of one JSON
@@ -711,6 +813,7 @@ function shownFacts(extra: Record<string, unknown> | undefined): string {
  * user's answer comes back through `pensmith gate answer <ref> export|cancel`.
  */
 function exportShown(issues: GateIssues): Record<string, unknown> {
+  const found = exportFound(issues);
   return {
     needs_confirmation: true,
     issues: {
@@ -724,6 +827,8 @@ function exportShown(issues: GateIssues): Record<string, unknown> {
     },
     // What passed but must not look clean, in the words done prints it in.
     warnings: issues.warnings,
+    ...(Object.keys(found).length > 0 ? { found } : {}),
+    ...(issues.gaps.length > 0 ? { gaps: issues.gaps } : {}),
   };
 }
 
@@ -765,6 +870,60 @@ interface ExportAudit extends Omit<z.infer<typeof ExportAuditSchema>, 'pass4Resu
   plagiarismResults: PlagiarismResult[];
 }
 
+const CONSENT_PENDING = 'gptzero-consent';
+
+/**
+ * The GPTZero consent as a kept question. An answer given to it (from the
+ * dialog inside Claude Code, or with `gate answer` in a terminal) is kept for
+ * the paper, and only "send" is recorded as an approval. Inside Claude Code an
+ * unanswered consent stops the run: the question is kept and `waits` names it.
+ * In a terminal nothing is kept here, since done asks at its own prompt.
+ */
+async function settleConsentQuestion(
+  paperRoot: string,
+  run: { score: boolean | undefined; compile: string; draftMd: string; args: GateRecord['args'] },
+): Promise<{ waits?: string; given?: boolean }> {
+  let held = readGate(paperRoot, 'gptzero-consent');
+  // With no key, a kept answer, --no-score or no network, there is nothing to ask.
+  if (gptzeroConsentStage(paperRoot, { score: run.score, offline: isOfflineMode() }) !== 'ask') {
+    if (held) await closeGate(paperRoot, 'gptzero-consent');
+    return {};
+  }
+  const binding = consentBinding(run.compile);
+  if (held && !gateStillApplies(held, binding)) held = null;
+  const inside = insideClaudeCode();
+  // Inside Claude Code only what the dialog's hook recorded is the user's word.
+  // Another answer is dropped with its record, or it would be passed on for ever.
+  if (inside && held?.answer && capturedByOf(held) !== 'hook') held = null;
+  if (held?.answer) {
+    const send = held.answer.options[0] === 'send';
+    if (send) await recordApproval(paperRoot, { gate: 'gptzero-consent', ref: held.ref, options: ['send'], capturedBy: capturedByOf(held) });
+    await keepGptzeroConsent(paperRoot, send);
+    await closeGate(paperRoot, 'gptzero-consent');
+    if (!send) process.stdout.write('pensmith done: nothing is sent to GPTZero, and you will not be asked again for this paper.\n');
+    return { given: send };
+  }
+  if (!inside) return {};
+  const words = run.draftMd.split(/\s+/).filter((w) => w !== '').length;
+  const record = held ?? await openGate(paperRoot, {
+    gate: 'gptzero-consent',
+    args: run.args,
+    summary: 'Send the paper text to GPTZero for an AI-likelihood score?',
+    options: ['do-not-send', 'send'],
+    default: ['do-not-send'],
+    binding,
+    payload: { words },
+    shown: { pending: CONSENT_PENDING, extra: {} },
+  });
+  stopForAnswer(
+    'pensmith done: sending the paper text to GPTZero needs your consent. Nothing was sent or exported.',
+    record,
+    CONSENT_PENDING,
+    {},
+  );
+  return { waits: record.ref };
+}
+
 /** Skip reasons `--score` overturns: the user had not consented, or had said no. */
 const CONSENT_SKIPS: ReadonlySet<HonestySkip | null> = new Set<HonestySkip | null>(['no-consent', 'declined']);
 
@@ -802,6 +961,40 @@ function reportExportFailure(err: ExportError, lead: string): { ok: false; expor
   return { ok: false, exportFailed: err.kind };
 }
 
+/** The words `done` refuses before it reads anything (a dry run asks the same). */
+export const argumentChecks: ArgumentChecks = {
+  refusals: (args) =>
+    args['score'] === true && insideClaudeCode()
+      ? 'pensmith done: inside Claude Code, consent to send the text to GPTZero is taken only from your own answer in the question dialog, ' +
+        'so --score is refused here and nothing was read, sent or written. Without it, done asks for your consent first.'
+      : null,
+};
+
+/**
+ * A question `done` asks at its own prompt while the loop runs it is one the
+ * stream hands out inside Claude Code, so its line goes into ACTIONS.log as
+ * the loop's own lines do.
+ */
+async function traceAsked(paperRoot: string, args: Record<string, unknown>, gate: 'export' | 'gptzero-consent'): Promise<void> {
+  if (takesOneStep(args)) await recordIssuedGate(paperRoot, gate);
+}
+
+/**
+ * The closing line of a refused export: what the reader does next. Null when
+ * the reasons already say it (offline, where the way on is network access).
+ */
+function refusalWayOn(why: Pick<ExportBlock, 'retryOnly' | 'sections'> | undefined): string | null {
+  if (why?.retryOnly === true) {
+    if (isOfflineMode()) return null;
+    return insideClaudeCode()
+      ? "Nothing in the paper has to change: a registry did not answer. In a few minutes, type /pensmith again or ask Claude for the next step, and 'pensmith done' runs again."
+      : "Nothing in the paper has to change: a registry did not answer. Run 'pensmith done' again in a few minutes.";
+  }
+  const sections = why?.sections ?? [];
+  const verify = (sections.length > 0 ? sections.map(String) : ['<N>']).map((n) => `'pensmith verify ${n}'`).join(', ');
+  return `Fix the cited section(s) — re-run ${verify} then 'pensmith compile' — and try again.`;
+}
+
 export const doneCommand = defineCommand({
   meta: {
     name: 'done',
@@ -830,8 +1023,17 @@ export const doneCommand = defineCommand({
   async run({ args }) {
     const paperRoot = projectRoot();
     const draftPath = join(paperDir(paperRoot), 'DRAFT.md');
-    // --yolo counts only when the user typed it (typedByUser): the export confirmation stays for a terminal.
-    const yolo = typedByUser(args.yolo === true);
+    // --yolo counts only when the user typed it: on this command line in a
+    // terminal, to /pensmith inside Claude Code.
+    const yolo = yoloEstablished(args.yolo === true);
+    // Inside Claude Code the flag holds for every run of the session, so an
+    // answer already given to the export question (the user's "cancel", or the
+    // one `gate answer` has just recorded) is applied to it, not passed over.
+    const yoloSkips = (gate: GateRecord): boolean => yolo && !(insideClaudeCode() && gate.answer !== undefined);
+    // Consent to send the text to GPTZero is the user's own. Inside Claude Code
+    // the session holds the command line, so a --score there is not their word:
+    // the run is refused before anything is read, and the dialog asks instead.
+    if (printRefusal(argumentChecks.refusals(args, paperRoot))) return { ok: false };
 
     const draftBytes = readFileOrNullSync(draftPath);
     if (draftBytes === null) {
@@ -847,12 +1049,11 @@ export const doneCommand = defineCommand({
     // gated compile wrote, from sections, verdicts and bibliography entries
     // that have not changed since; then every citation and quotation in it is
     // checked again.
-    const refuseExport = (heading: string, reasons: readonly string[]): { ok: false; blocked: true } => {
+    const refuseExport = (heading: string, reasons: readonly string[], why?: Pick<ExportBlock, 'retryOnly' | 'sections'>): { ok: false; blocked: true } => {
       process.stdout.write(`pensmith done: BLOCKED — ${heading}:\n`);
       for (const r of reasons) process.stdout.write(`  - ${r}\n`);
-      process.stdout.write(
-        "Fix the cited section(s) — re-run 'pensmith verify <N>' then 'pensmith compile' — and try again.\n",
-      );
+      const wayOn = refusalWayOn(why);
+      if (wayOn !== null) process.stdout.write(`${wayOn}\n`);
       process.exitCode = EXIT_REFUSED;
       return { ok: false, blocked: true };
     };
@@ -869,12 +1070,12 @@ export const doneCommand = defineCommand({
     }
     const blocking = await runExportBlockingGate(paperRoot, draftBytes, bibText);
     if (blocking.blocked) {
-      return refuseExport('export refused (the compiled draft is not what a gated compile produced, a section is unverified, or text is placeholder)', blocking.reasons);
+      return refuseExport('export refused (the compiled draft is not what a gated compile produced, a section is unverified, or text is placeholder)', blocking.reasons, blocking);
     }
     for (const w of blocking.warnings) process.stderr.write(`pensmith done: WARN — ${w}.\n`);
     const recheck = await recheckExportText(paperRoot, draftMd, { label: '.paper/DRAFT.md', bibText });
     if (recheck.blocked) {
-      return refuseExport('export refused (a citation or quotation in the text being exported does not pass when checked again)', recheck.reasons);
+      return refuseExport('export refused (a citation or quotation in the text being exported does not pass when checked again)', recheck.reasons, recheck);
     }
     // Without Pandoc, what the export prints was not compared with what the
     // verifier read; that must not look like the full check.
@@ -966,10 +1167,17 @@ export const doneCommand = defineCommand({
     // for another export, a "yes" and a question not yet answered are left to
     // the run below, which refuses an export that cannot be made before it
     // asks or uses anything kept.
-    const keptBefore = yolo ? null : readGate(paperRoot, 'export');
-    if (keptBefore?.answer !== undefined && keptBefore.answer.options[0] !== 'export') {
+    const keptBefore = readGate(paperRoot, 'export');
+    if (keptBefore?.answer !== undefined && !yoloSkips(keptBefore) && keptBefore.answer.options[0] !== 'export') {
       const about = keptAbout(keptBefore, currentCompileSha256(paperRoot));
       if (about.about === 'this') return cancel(about.audit.humanized ? stagedPath : null);
+    }
+    // What the user chose for this very export in the dialog, not taken in yet, says more than the flag.
+    if (yolo && keptBefore !== null && keptBefore.answer === undefined && chosenInDialog(keptBefore) !== null
+      && keptAbout(keptBefore, currentCompileSha256(paperRoot)).about === 'this') {
+      process.stderr.write(`pensmith done: the user has answered the export question in the dialog, and that answer counts over --yolo. Nothing was exported. Run \`pensmith ${gateWords(keptBefore.ref)}\`, which takes it in.\n`);
+      process.exitCode = EXIT_REFUSED;
+      return { ok: false };
     }
 
     // The export is made once here, before the audit and the question, and
@@ -988,18 +1196,35 @@ export const doneCommand = defineCommand({
     // bytes read at the start: a draft or bibliography changed while the
     // checks ran leaves no current compile, and the kept answer is not reused.
     const compile = currentCompileSha256(paperRoot);
+
+    // GPTZero consent that waits for the user (inside Claude Code), or that they
+    // have given to the kept question, is settled before the audit: nothing is
+    // searched or scored under a question still open.
+    const consentNow = await settleConsentQuestion(paperRoot, {
+      score: typeof args.score === 'boolean' ? args.score : undefined,
+      compile: compile ?? '',
+      draftMd,
+      args: { format, raw: args.raw === true },
+    });
+    if (consentNow.waits !== undefined) return { ok: false, pending: true, ref: consentNow.waits };
+
     const keptGate = readGate(paperRoot, 'export');
     let audit: ExportAudit | null = null;
     let answer: boolean | null = null;
-    if (keptGate && !yolo) {
+    if (keptGate && !yoloSkips(keptGate)) {
       const kept = keptAbout(keptGate, compile);
       if (kept.about === 'unreadable') {
         process.stderr.write('pensmith done: the export confirmation kept earlier cannot be read by this version of pensmith; the audit runs again.\n');
       } else if (kept.about === 'this') {
         // With no reason kept, the audit may have had no score for want of consent.
         const skip = kept.audit.honestySkip;
-        if (args.score === true && !keptGate.answer && (skip === undefined || CONSENT_SKIPS.has(skip))) {
-          process.stderr.write('pensmith done: --score gives the consent the kept audit had no score for; the audit runs again with it.\n');
+        // Consent just given to the kept question is later than any answer to the
+        // export question, so that one is asked again with the score.
+        const consented = consentNow.given === true;
+        // An audit made with no key lacks the score for that reason alone.
+        const unscored = skip === undefined || CONSENT_SKIPS.has(skip) || (consented && skip === 'no-key');
+        if ((consented || (args.score === true && !keptGate.answer)) && unscored) {
+          process.stderr.write(`pensmith done: ${args.score === true ? '--score' : 'your answer'} gives the consent the kept audit had no score for; the audit runs again with it.\n`);
         } else {
           audit = {
             ...kept.audit,
@@ -1025,9 +1250,12 @@ export const doneCommand = defineCommand({
       // alike): only with a key, and only with the user's consent, which
       // defaults to no and which --yolo never gives.
       const consent = await decideGptzeroConsent(paperRoot, {
+        asking: () => traceAsked(paperRoot, args, 'gptzero-consent'),
         ...(typeof args.score === 'boolean' ? { score: args.score } : {}),
-        terminal: canAskInTerminal(process.stderr),
+        terminal: canAskForApproval(process.stderr),
       });
+      // A question kept from a session is settled by what this run decided at its own prompt.
+      if (consent.skip !== 'no-consent') await closeGate(paperRoot, 'gptzero-consent');
       // One disclosure per run: the consent question, or the first score, shows it.
       const scoring = { consentGranted: consent.consent, disclosed: consent.disclosed === true, paperRoot };
       const before = consent.consent ? await scoreHonesty(draftMd, undefined, scoring) : null;
@@ -1106,7 +1334,7 @@ export const doneCommand = defineCommand({
       // sections are read again: one edited since the gate is checked as it is now.
       const finalCheck = await recheckExportText(paperRoot, finalMd, { pass3: false, label: '.paper/FINAL.md', bibText });
       if (finalCheck.blocked) {
-        return refuseHumanized(refuseExport('export refused (a citation in the humanized FINAL.md does not pass when checked again)', finalCheck.reasons));
+        return refuseHumanized(refuseExport('export refused (a citation in the humanized FINAL.md does not pass when checked again)', finalCheck.reasons, finalCheck));
       }
     }
 
@@ -1120,7 +1348,7 @@ export const doneCommand = defineCommand({
     // is kept) and the warnings of the checks that passed.
     const gateInputs: GateInputs = {
       pass2Results, pass4Results, plagiarismResults, plagiarismQuotationsOnly,
-      warnings: exportWarnings, quotationsNotChecked,
+      warnings: exportWarnings, quotationsNotChecked, draftMd, gaps: exportGaps(paperRoot),
     };
     const issues = collectGateIssues(gateInputs);
     const summary = pendingExportSummary(issues, format, finalPath !== null ? '.paper/FINAL.md' : '.paper/DRAFT.md');
@@ -1167,6 +1395,7 @@ export const doneCommand = defineCommand({
         );
         return { ok: false, pending: true, ref: record.ref };
       }
+      await traceAsked(paperRoot, args, 'export');
       const gateResult = await runDoneGate({
         ...gateInputs,
         yolo: false,
@@ -1212,6 +1441,8 @@ export const doneCommand = defineCommand({
       return reportExportFailure(err, 'export failed — ');
     }
     await closeGate(paperRoot, 'export');
+    // A consent still unanswered has nothing left to decide: the paper is out.
+    await closeGate(paperRoot, 'gptzero-consent');
     if (result.kept) {
       process.stdout.write(
         `pensmith done: kept ${result.kept.names.join(', ')} from the earlier export in ${result.kept.dir} ` +

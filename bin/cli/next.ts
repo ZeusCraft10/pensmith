@@ -1,14 +1,9 @@
 // bin/cli/next.ts — `pensmith next` verb entrypoint (UX-01, UX-02).
 //
-// THIN ORCHESTRATOR: resolves the next WORK action via resolveNextAction()
-// (which IGNORES HANDOFF per H4 and NEVER throws per C4/C5-HIGH) and dispatches
-// to that verb through the SHARED dispatchVerb helper exported by bin/pensmith.ts
-// — so the resolved verb receives the forwarded global flags (≥ yolo) exactly as
-// if invoked explicitly (C3-HIGH-2). No business logic lives here.
-//
-// stdout-only rule: the resolved-verb diagnostic goes to STDERR (not stdout) so
-// `next`'s stdout stays byte-equivalent to the underlying verb's stdout
-// (tier/scripting parity).
+// In a terminal `next` is the loop that bare `pensmith` runs (bin/cli/loop.ts):
+// it takes the steps of the action stream one after the other until the paper
+// needs the user. Each step's line goes to STDERR, so the stdout of a run is
+// that of the verbs it ran.
 //
 // `next --json` is the other reader of the same decision: it runs nothing and
 // prints the next step as one JSON action (bin/lib/actions/), for whoever runs
@@ -31,20 +26,19 @@
 // dispatcher refuses the pair before either runs.
 
 import { defineCommand } from 'citty';
-import { decisionArgs } from '../lib/router.js';
-import { dispatchVerb, nextStepLine } from '../pensmith.js';
-import { renderLearningEndState, resolveNext, routeNext } from './goal.js';
+import { resolveNext } from './goal.js';
+import { runLoop } from './loop.js';
 import { projectRoot } from '../lib/paths.js';
 import { recordIssuedQuestion, YOLO_HELP } from '../lib/gates.js';
 import { errnoOf, PaperLinkError } from '../lib/atomic-write.js';
-import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from '../lib/host.js';
+import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP, yoloEstablished } from '../lib/host.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { parseSectionNumber } from '../lib/section-slug.js';
 import { TARGETED_FLAGS, typedTargetFlags } from '../lib/verbs.js';
 import { isPlainKey } from '../lib/verify/verdict-rows.js';
 import { issueResolved, parallelWork, type TargetedRequest } from '../lib/actions/resolve.js';
 import { ActionLogError, recordIssued } from '../lib/actions/trace.js';
-import { EnvelopeSchema, PROTOCOL, type AgentAction, type Envelope } from '../lib/actions/types.js';
+import { EnvelopeSchema, printedAction, PROTOCOL, type AgentAction, type Envelope } from '../lib/actions/types.js';
 
 type NextArgs = Record<string, unknown> & { _?: unknown };
 
@@ -92,6 +86,19 @@ function targetedRequest(args: NextArgs): TargetedRequest | null | { problem: st
   return { kind: flag, n };
 }
 
+/**
+ * The step a terminal's `next` starts at, as its flags name it: null for the
+ * paper's own next step, or why it is refused. A terminal can ask by name only
+ * for failed work to be tried again; the other steps have verbs of their own.
+ * The dry run asks this too.
+ */
+export function terminalRequest(args: Record<string, unknown>): { kind: 'retry' } | null | { problem: string } {
+  const targets = typedTargetFlags(args);
+  const [other] = targets.filter((t) => t !== 'retry');
+  if (other !== undefined) return { problem: `--${other} asks the action stream for a step, so it goes with --json` };
+  return targets.length > 0 ? { kind: 'retry' } : null;
+}
+
 /** Bad usage: one line on stderr, exit 2, and nothing printed or written. */
 function refuseUsage(problem: string): { ok: false; mode: 'usage' } {
   process.stderr.write(`pensmith next: ${problem}.\n`);
@@ -108,12 +115,12 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
 
   const paperRoot = projectRoot();
   const tier = insideClaudeCode() ? 1 : 2;
-  // Inside Claude Code a flag on this command says nothing about what the user typed.
-  const yolo = tier === 2 && args['yolo'] === true;
+  // Inside Claude Code it is what the user typed, whatever this command line says.
+  const yolo = yoloEstablished(args['yolo'] === true);
   // The paper's stop after research is this tier's to apply, as it is for `next` itself (resolveNext).
   const resolved = await resolveNext(paperRoot, { ...(request ? { request } : {}), yolo });
   // A model's work is issued here, and only here: its brief is on disk before the action is printed.
-  const action = await issueResolved(paperRoot, resolved);
+  const action = await issueResolved(paperRoot, resolved, yolo);
   const { question, section } = resolved;
   // The rest of the wave is issued beside it, in the order it is listed. A step
   // the user asked for by name is that one step.
@@ -126,7 +133,9 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
       if (issued?.type === 'agent') parallel.push(issued);
     }
   }
-  const envelope: Envelope = { protocol: PROTOCOL, tier, paper: paperRoot, yolo, action, parallel };
+  const envelope: Envelope = {
+    protocol: PROTOCOL, tier, paper: paperRoot, yolo, action: printedAction(action), parallel: parallel.map((a) => printedAction(a)),
+  };
 
   const notIssued = (why: string): { ok: false; mode: 'json' } => {
     process.stderr.write(`pensmith next: the next step was worked out but not handed out: ${why}.\n`);
@@ -161,7 +170,7 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
 export const nextCommand = defineCommand({
   meta: {
     name: 'next',
-    description: 'Resolve and execute the next pending action for the paper in the current folder.',
+    description: 'Take the next steps of the nearest paper at or above the current folder, one after the other, until it needs you.',
   },
   // Declare the four global flags so `pensmith next --yolo` parses; they are
   // forwarded into the dispatched verb's args via dispatchVerb (C3-HIGH-2).
@@ -172,46 +181,29 @@ export const nextCommand = defineCommand({
     'show-prompts': { type: 'boolean', description: 'Echo every LLM prompt to stderr.', default: false },
     json: {
       type: 'boolean',
-      description: 'Run nothing: print the next step as one JSON action (a verb and its arguments, a question, or a stop), for whatever runs the loop.',
+      description: 'Run nothing: print the next step as one JSON action (run, agent, converse, gate, ack or stop), for whatever runs the loop.',
       default: false,
     },
     redo: { type: 'string', description: 'With --json: ask for a new draft of section <n>.', valueHint: 'n' },
     replan: { type: 'string', description: 'With --json: ask for a new plan of section <n>.', valueHint: 'n' },
     ack: { type: 'string', description: 'With --json: ask to keep a retracted source, as --ack <n> <key>.', valueHint: 'n' },
-    retry: { type: 'boolean', description: 'With --json: ask for a failed step again.', default: false },
+    retry: { type: 'boolean', description: 'Ask for a failed step again.', default: false },
   },
   async run({ args, rawArgs }) {
     if (args.json === true) return printNextAction(args, rawArgs);
-    const targets = typedTargetFlags(args);
-    if (targets.length > 0) return refuseUsage(`--${targets[0]} asks the action stream for a step, so it goes with --json`);
+    const request = terminalRequest(args);
+    if (request !== null && 'problem' in request) return refuseUsage(request.problem);
 
-    // `next` runs whatever step comes next, as a terminal's loop does. Inside
-    // Claude Code the session runs the loop, so it is refused whatever that
-    // step would be.
+    // `next` takes the paper's steps one after the other, as a terminal's loop
+    // does. Inside Claude Code the session runs the loop, so it is refused
+    // whatever the step would be.
     if (insideClaudeCode()) return refuseInsideClaudeCode('pensmith next', TAKES_NEXT_STEP);
-    const paperRoot = projectRoot();
-    // Goal-aware tier: the goal's stop after research is applied in goal.ts,
-    // not the router (H1).
-    const decision = await routeNext(paperRoot);
-
-    // Learning hard-stop: when the paper stopped after research, render the
-    // per-claim learning end-state to TUTORIAL.md INSTEAD OF dispatching the
-    // status verb's generic "ready to export" message.
-    if (decision.verb === 'status' && decision.code === 'stopped_after_research') {
-      await renderLearningEndState(paperRoot);
-      return { ok: true, mode: 'learning-end-state' };
-    }
-
-    process.stderr.write(`${nextStepLine('pensmith next', decision)}\n`);
-
-    return dispatchVerb(decision.verb, {
-      args: decisionArgs(decision),
-      globalFlags: {
-        yolo: args.yolo === true,
-        estimate: args.estimate === true,
-        showPrompts: args['show-prompts'] === true,
-      },
+    await runLoop({
+      prefix: 'pensmith next',
+      flags: { yolo: args.yolo === true, estimate: args.estimate === true, showPrompts: args['show-prompts'] === true },
+      ...(request === null ? {} : { request }),
     });
+    return { ok: process.exitCode === 0 || process.exitCode === undefined, mode: 'loop' };
   },
 });
 

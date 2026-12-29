@@ -41,7 +41,7 @@
 //             capitals only, and a title with one name.
 //   - DATE    also a day, a month name and a year, in either order.
 // PII_KIND_LABELS names every kind in words: the --pii-redact help, PRIVACY.md
-// and the README list exactly those, and say that anything else is stored and
+// and docs/guide/configuration.md list exactly those, and say that anything else is stored and
 // sent as written.
 
 import nameSuppression from './name-suppression.json' with { type: 'json' };

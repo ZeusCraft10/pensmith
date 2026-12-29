@@ -41,8 +41,9 @@
 // Backoff:                full-jitter via bin/lib/retry.ts (NOT p-retry's
 //                         bounded multiplicative jitter — see retry.ts header)
 // 4xx OTHER than 429 are NOT retried (they are application errors).
-// The retry's `fn` includes the bucket acquire, so a 429 retry re-acquires
-// politely — per ARCH-13.
+// The retry's `fn` includes the pacing, so a retry is paced too — per ARCH-13.
+// A refusal pacing pauses for (a 429, or a registry's 503 with Retry-After) has
+// no backoff of its own: the pause does the waiting.
 //
 // =================================================================
 //   Size limit
@@ -53,17 +54,15 @@
 // the Anthropic SDK is given, streams its bodies under the same kind of limit.
 //
 // =================================================================
-//   Per-source TokenBucket (ARCH-13)
+//   Pacing (ARCH-13)
 // =================================================================
-// Polite-pool RPS table (RESEARCH §RQ-1):
-//   crossref: 50  (polite pool)
-//   openalex: 10  (anonymous; up to 100 with key — defensive default)
-//   unpaywall: 10 (per-key budget)
-//   arxiv:    1   (relaxed from 1/3s — single bucket sufficient)
-//   pubmed:   3   (E-utilities anonymous)
-//   generic:  5   (untyped fallback)
-// Bucket acquire happens AFTER the cache short-circuit and INSIDE the
-// retry's `fn` so 429-retry re-pays the rate cost.
+// A GET or HEAD to a registry is paced by bin/lib/pacing.ts: the published
+// limit of the host it goes to, for its kind (lookup or search), and after a
+// refusal a pause that every request of that registry and kind waits out.
+// Everything else (a model's POST, a PDF on a publisher's host, a web search)
+// takes a token from a bucket for its source, five a second (BUCKET_RPS).
+// Either is taken AFTER the cache short-circuit and INSIDE the retry's `fn`,
+// so a retry pays again.
 //
 // =================================================================
 //   Egress log
@@ -85,7 +84,8 @@ import path from 'node:path';
 import { packageRoot, pensmithHttpCacheDir } from './paths.js';
 import { VERSION } from './version.generated.js';
 import { atomicWriteFile, readdirGuarded, readFileGuarded, readFileGuardedSync } from './atomic-write.js';
-import { retry, parseRetryAfter } from './retry.js';
+import { retry, parseRetryAfter, sleep } from './retry.js';
+import { _resetPacingForTest, pacingFor, RegistryPausedError, type Refusal, type Slot } from './pacing.js';
 import { isOfflineMode, isCassetteMode, OfflineEgressError } from './network-mode.js';
 import { EgressLogError, recordEgress, type EgressPurpose } from './egress-log.js';
 
@@ -799,10 +799,15 @@ function asksForContact(url: string): boolean {
   }
 }
 
+/** The contact address a request to `url` carries: undefined for a host that asks for none, '' when none is set. */
+function contactFor(url: string): string | undefined {
+  return asksForContact(url) ? (process.env.PENSMITH_CONTACT_EMAIL?.trim() ?? '') : undefined;
+}
+
 /** The User-Agent for a request to `url`: with the contact address only for a host that asks for one. */
 function userAgent(url: string): string {
-  if (!asksForContact(url)) return `pensmith/${VERSION}`;
-  const email = process.env.PENSMITH_CONTACT_EMAIL?.trim();
+  const email = contactFor(url);
+  if (email === undefined) return `pensmith/${VERSION}`;
   if (!email) {
     warnNoEmailOnce();
     return `pensmith/${VERSION} (no-contact)`;
@@ -966,26 +971,11 @@ export async function earlierRunAnswer(url: string, opts: FetchOptions): Promise
 const NEGATIVE_RESPONSE_TTL_MS = ONE_HOUR_MS;
 
 // ============================================================
-//   Per-source TokenBucket (ARCH-13)
+//   Per-source TokenBucket (ARCH-13): requests no registry limit covers
 // ============================================================
-const RPS_BY_SOURCE: Record<HttpSource, number> = {
-  crossref: 50,
-  // DataCite allows 3000 requests per 5 minutes from one address.
-  datacite: 10,
-  // doi.org and the agency metadata hosts it redirects to; no published limit.
-  doi: 5,
-  openalex: 10,
-  unpaywall: 10,
-  // arXiv's API terms: no more than one request every three seconds.
-  arxiv: 1 / 3,
-  // E-utilities without an API key: three requests a second.
-  pubmed: 3,
-  openlibrary: 1,
-  // S2 anonymous rate-limit is 100 RPM (~1.7 RPS); keep conservative at 1 RPS.
-  // With an API key it bumps to 1 RPS per partner (same effective limit here).
-  semanticscholar: 1,
-  generic: 5,
-};
+// Left to these buckets: POSTs, and GETs to hosts pacing.ts does not list (the
+// agencies doi.org redirects to, publishers, web pages). One bucket per source.
+const BUCKET_RPS = 5;
 
 // HARD-06 (T-15-06): FIFO-fair TokenBucket.
 //
@@ -1066,20 +1056,18 @@ const BUCKETS: Partial<Record<HttpSource, TokenBucket>> = {};
 function bucketFor(src: HttpSource): TokenBucket {
   let b = BUCKETS[src];
   if (!b) {
-    const rps = RPS_BY_SOURCE[src];
-    // At least one token of capacity: a source slower than one request a
-    // second (arXiv) would otherwise never hold a whole token.
-    b = new TokenBucket(Math.max(1, rps), rps);
+    b = new TokenBucket(BUCKET_RPS, BUCKET_RPS);
     BUCKETS[src] = b;
   }
   return b;
 }
 
 /**
- * Test-only — reset every per-source bucket so test ordering doesn't
- * leak rate-limit state across files. NEVER call from production code.
+ * Test-only — reset every per-source bucket and everything pacing has learned,
+ * so test ordering doesn't leak rate-limit state. NEVER call from production code.
  */
 export function _resetBucketsForTest(): void {
+  _resetPacingForTest();
   for (const k of Object.keys(BUCKETS) as HttpSource[]) {
     delete BUCKETS[k];
   }
@@ -1554,10 +1542,32 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
     return { status: statusCode, headers: flatHeaders, body: text, bodyBytes, cached: false };
   };
 
-  // --- 3. Bucket-acquired single attempt ---
-  const dispatch = async (): Promise<HttpResponse> => {
-    await bucketFor(source).acquire();
-    return callOnce();
+  // --- 3. One paced attempt ---
+  // A registry is paced by its published limits (pacing.ts), keyed by the host
+  // this URL names, so a redirect a caller follows counts against its target.
+  // A POST keeps its own rules.
+  const pacing = IDEMPOTENT_METHODS.has(method)
+    ? pacingFor(url, Boolean(contactFor(url)), headers['x-api-key'] !== undefined)
+    : null;
+  // The answer, and what pacing made of it: a refusal it paused for, one that stands, or neither.
+  const dispatch = async (): Promise<{ r: HttpResponse; refusal: Refusal | null }> => {
+    if (!pacing) {
+      await bucketFor(source).acquire();
+      return { r: await callOnce(), refusal: null };
+    }
+    let slot: Slot;
+    try {
+      slot = await pacing.acquire();
+    } catch (e) {
+      if (e instanceof RegistryPausedError) await recordEgress(asked, 'refused');
+      throw e;
+    }
+    try {
+      const r = await callOnce();
+      return { r, refusal: slot.answered(r.status, r.headers, r.body) };
+    } finally {
+      slot.release();
+    }
   };
 
   // --- 4. Optional retry wrap ---
@@ -1572,16 +1582,19 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
       // next attempt.
       const delay = serverRetryDelay;
       serverRetryDelay = 0;
-      await new Promise<void>((r) => setTimeout(r, delay));
+      await sleep(delay);
     }
-    const r = await dispatch();
+    const { r, refusal } = await dispatch();
     if (RETRYABLE_STATUSES.has(r.status)) {
+      // The wait after a registry's refusal is its pause, which the next attempt sits out.
       const ra = r.headers['retry-after'];
-      serverRetryDelay = cappedRetryAfterMs(typeof ra === 'string' ? ra : undefined, Date.now());
+      serverRetryDelay = refusal ? 0 : cappedRetryAfterMs(typeof ra === 'string' ? ra : undefined, Date.now());
       const err = new Error(`HTTP ${r.status}`) as Error & {
         status?: number;
         response?: HttpResponse;
+        refusal?: Refusal | null;
       };
+      err.refusal = refusal;
       err.status = r.status;
       err.response = r;
       throw err;
@@ -1589,12 +1602,13 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
     return r;
   };
   const response: HttpResponse = opts.noRetry
-    ? await dispatch()
+    ? (await dispatch()).r
     : await retry(wrapped, {
         maxAttempts: 5,
         baseMs: 200,
         capMs: 30_000,
-        retryOn: (err) => isRetryable(err, method),
+        retryOn: (err) => (err as { refusal?: Refusal | null }).refusal !== 'stands' && isRetryable(err, method),
+        delayFor: (err) => ((err as { refusal?: Refusal | null }).refusal ? 0 : undefined),
       });
 
   // --- 5. Cache write (GET, success or definite 404, text only) ---

@@ -47,9 +47,15 @@ export interface LockOptions {
   retryDelayMs?: number;
   /** Exponential factor between retries. Default 1.5. */
   retryFactor?: number;
+  /**
+   * Called when a held lock is no longer this process's (it was taken as stale
+   * after a suspension, or removed). With none, proper-lockfile throws, which
+   * ends the process with a stack trace.
+   */
+  onCompromised?: () => void;
 }
 
-const DEFAULT_OPTS: Required<LockOptions> = {
+const DEFAULT_OPTS: Required<Omit<LockOptions, 'onCompromised'>> = {
   timeoutMs: 60_000,
   staleMs: 45_000,
   retryDelayMs: 100,
@@ -102,7 +108,7 @@ export async function stubFor(resource: string): Promise<string> {
  * drive both the per-attempt delay and the total wait window.
  */
 export function buildPlfOpts(opts: LockOptions): import('proper-lockfile').LockOptions {
-  const o: Required<LockOptions> = { ...DEFAULT_OPTS, ...opts };
+  const o = { ...DEFAULT_OPTS, ...opts };
   // Pick a retry count large enough to span timeoutMs given the exponential
   // schedule. Audit #26: node-retry's `maxTimeout` caps EACH delay, NOT the
   // total — without `maxRetryTime` the actual wait is the SUM of the geometric
@@ -122,6 +128,7 @@ export function buildPlfOpts(opts: LockOptions): import('proper-lockfile').LockO
   const sumBound = 1 + (o.timeoutMs * (factor - 1)) / Math.max(1, o.retryDelayMs);
   const retries = Math.max(1, Math.floor(Math.log(sumBound) / Math.log(factor)));
   return {
+    ...(o.onCompromised ? { onCompromised: o.onCompromised } : {}),
     stale: o.staleMs,
     retries: {
       retries,
@@ -156,8 +163,7 @@ export async function tryAcquire(
  */
 export async function isLocked(resource: string): Promise<boolean> {
   const stub = await stubFor(resource);
-  const o: Required<LockOptions> = { ...DEFAULT_OPTS };
-  return lockfile.check(stub, { stale: o.staleMs });
+  return lockfile.check(stub, { stale: DEFAULT_OPTS.staleMs });
 }
 
 /**

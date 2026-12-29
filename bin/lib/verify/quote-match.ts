@@ -44,17 +44,34 @@
 //     "[0, 1]", nor "m³" "m²"; a kept superscript may be a plain digit there,
 //     as pdf.js extracts a raised one;
 //   - an ellipsis, which leaves words out: the parts around it must appear in
-//     order and close together, within one sentence unless both are long, and
-//     it may not leave out a negation in the same clause as a quoted word
-//     ("was ... safe" for "was not found to be safe"), only a whole clause set
-//     off by punctuation that holds one, or a whole "not only ... but";
+//     order and close together, within one sentence unless both are long. A
+//     listed word (a negation, or a word that turns a claim: REVERSERS, "a
+//     few", "a little", "not only") may be left out only with its whole
+//     sentence: a sentence end stands between it and the quoted words on both
+//     sides. A semicolon, a comma, a dash or a parenthesis is no sentence end,
+//     nor is a full stop that may be an abbreviation's or a blank line with
+//     no mark before it, which a page break may be (`sureEnds`), nor the mark
+//     of a quoted question, whose answer the word may be. One
+//     exception: a "not only ... but" left out whole, with no other listed
+//     word left out beside it;
 //   - a bracketed insertion or replacement ("[the authors]", "[T]he", "[sic]"),
-//     which may stand for a few source words, never a number, and holds a
-//     negation only where those source words do. A bracket at the start or end
-//     of the quotation, or next to an ellipsis, stands for the source words
-//     beside the quoted ones, so "[Not] all ..." needs a negation in the source
-//     words before "all", and a bracket with none may not stand where those
-//     words hold one.
+//     which may stand for a few source words, never a number. It holds the
+//     listed words of the source words it stands for, the same in kind
+//     (`Listed`) and number, "much" or "many" only where they hold one of the
+//     two, and no un-, in-, non- or dis- form of a word it replaces, nor the
+//     word such a form replaces, nor "un", "non" or "dis" alone where the
+//     source has none. A bracket at the start or end of the quotation stands
+//     for the source words of its clause beside the quoted ones; one next to
+//     an ellipsis, for the listed words the ellipsis takes out of a sentence.
+//     Whichever it is, a bracket puts a listed word back only where the source
+//     has it beside the quoted words, not across a clause mark, and a bracket
+//     that ends on the word closes up no source word there (`movedByBracket`);
+//   - "n't" is read with whichever apostrophe the text prints, spaced or not;
+//   - no quotation starts, or goes on after an ellipsis, right after the
+//     hyphen or en dash of "non-", "un-", "dis-" or a negation
+//     ("non-significant"), nor after "non", "un" or "dis" where the PDF text
+//     spaces the hyphen ("non - significant"). A listed word a PDF breaks over two lines
+//     ("fai-\nled") is read whole.
 //
 // Both texts are folded to a key (the words' letters run together, a
 // separator between anything else), so finding a quotation is an exact
@@ -102,6 +119,39 @@ const NEGATIONS: ReadonlySet<string> = new Set([
   'dont', 'doesnt', 'didnt', 'isnt', 'arent', 'wasnt', 'werent', 'cant', 'couldnt', 'wont', 'wouldnt',
   'shouldnt', 'hasnt', 'havent', 'hadnt', 'neednt', 'mustnt',
 ]);
+
+/** The kinds of listed word: a bracket may put back a word only as one of the same kind. */
+type Kind = 'negation' | 'fail' | 'lack' | 'rarely' | 'few' | 'little' | 'unable' | 'unlikely' | 'a few' | 'a little' | 'not only';
+
+/**
+ * Words that turn or empty a claim without being a plain negation, each with
+ * its kind. With the negations they are the listed words: an ellipsis may not
+ * take one out of a sentence it quotes, and a bracket holds the same ones as
+ * the source words it stands for.
+ */
+const REVERSERS: ReadonlyMap<string, Kind> = new Map<string, Kind>([
+  ['fail', 'fail'], ['fails', 'fail'], ['failed', 'fail'], ['failing', 'fail'],
+  ['lack', 'lack'], ['lacks', 'lack'], ['lacked', 'lack'], ['lacking', 'lack'],
+  ['rarely', 'rarely'], ['seldom', 'rarely'], ['hardly', 'rarely'], ['barely', 'rarely'], ['scarcely', 'rarely'],
+  ['few', 'few'], ['little', 'little'], ['unable', 'unable'], ['unlikely', 'unlikely'],
+]);
+/** Degree words, watched in brackets only: "[much]" for "little", or for nothing. */
+const DEGREES: ReadonlySet<string> = new Set(['much', 'many']);
+/** The prefixes that turn a word round ("un"/"intuitive"), "in" in each spelling it takes. */
+const OPPOSING_PREFIXES: readonly string[] = ['un', 'in', 'im', 'il', 'ir', 'non', 'dis'];
+/** The prefixes that are no word of their own: "[un] successful" turns the next word round. "in" is a word. */
+const LOOSE_PREFIXES: ReadonlySet<string> = new Set(OPPOSING_PREFIXES.filter((p) => p !== 'in'));
+/** A shorter word after a prefix is another word: "to" and "into", "on" and "non". */
+const MIN_PREFIXED_STEM = 3;
+/** The hyphen or en dash that joins a prefix to the word it turns round ("non-significant"). */
+const PREFIX_HYPHEN = /^[-\u2010\u2011\u2013]$/;
+/** That hyphen with the spaces a PDF's text puts beside it ("non - significant"). */
+const SPACED_HYPHEN = /^\s*[-\u2010\u2011\u2013]\s*$/;
+/**
+ * The prefixes cut off by a spaced hyphen too. A negation is left out: a
+ * spaced dash after "none" or "not" is punctuation between two words.
+ */
+const SPACED_PREFIXES: ReadonlySet<string> = new Set(['non', 'un', 'dis']);
 
 /**
  * Words that make another word with the word after them ("a typical" /
@@ -166,9 +216,26 @@ function markToken(numbers: string): string {
 const markKey = (token: string): string =>
   [...token.slice(1, -1)].map((c) => MARK_ALPHABET[c.charCodeAt(0) - MARK_BASE]).join('');
 
-// The cleaning done before superscripts are read, and counted.
+// What a PDF's text or a source's typing may print for the apostrophe of
+// "n't": the curly and straight ones, a modifier letter, an accent or a prime.
+const APOSTROPHE_MARKS = String.raw`'\u2019\u2018\u02BC\u00B4\u0060\u2032`;
+// The "n't" of a contraction, spelled with any of them, a space beside it or
+// not. Spaced, it is read only after a word that is a contraction's stem, so
+// that "van 't Hoff" stays two words.
+const CONTRACTION_STEMS = [...NEGATIONS].filter((w) => w.endsWith('nt')).map((w) => w.slice(0, -1));
+const NEGATION_APOSTROPHE = new RegExp(
+  String.raw`(?<=n)[${APOSTROPHE_MARKS}](?=t(?![\p{L}\p{M}\p{N}]))` +
+  String.raw`|(?<=(?<![\p{L}\p{M}])(?:${[...CONTRACTION_STEMS, 'ain', 'mightn', 'shan'].join('|')}))` +
+  String.raw`(?:\s[${APOSTROPHE_MARKS}]\s?|[${APOSTROPHE_MARKS}]\s)(?=t(?![\p{L}\p{M}\p{N}${APOSTROPHE_MARKS}]))`,
+  'giu',
+);
+
+// The cleaning done before superscripts are read, and counted. It comes before
+// NFKC, which would take an acute accent apart. A straight apostrophe stays
+// one, so that a reason prints the word as the text does.
 const unbreak = (text: string): string =>
-  text.replace(PRIVATE_MARK_CHARS, ' ').replace(SOFT_HYPHEN, '').replace(INVISIBLE, '').replace(SPACED_MARK, '');
+  text.replace(PRIVATE_MARK_CHARS, ' ').replace(SOFT_HYPHEN, '').replace(INVISIBLE, '').replace(SPACED_MARK, '')
+    .replace(NEGATION_APOSTROPHE, (m) => (m.trim() === "'" ? "'" : '\u2019'));
 
 /** Whether a UTF-16 unit is a dash that sets a clause off (an em dash or a horizontal bar). */
 const isSetOffDash = (unit: number): boolean => unit === 0x2014 || unit === 0x2015;
@@ -279,18 +346,218 @@ function tokenize(text: string): { tokens: Token[]; marks: Mark[] } {
 
 const APOSTROPHE = /^['’]$/;
 
-/** Whether `tokens[i]` of `text` is a negation: "not", "never" ..., or the "t" of "didn't". */
-function isNegation(tokens: readonly Token[], i: number, text: string): boolean {
-  const t = tokens[i]!;
-  if (NEGATIONS.has(t.key)) return true;
-  const prev = tokens[i - 1];
-  return t.key === 't' && prev !== undefined && prev.key.endsWith('n') && APOSTROPHE.test(text.slice(prev.end, t.start));
+/** What a bracket holds, or the source words it may stand for, that must not differ. */
+interface Watched {
+  /** The listed words, each as its kind (`listedAt`). */
+  listed: Listed[];
+  /** Degree words, as printed. */
+  degrees: string[];
+  /** Every word, folded, a hyphenated pair also as one ("un-biased" as "unbiased"). */
+  forms: Array<{ key: string; shown: string }>;
+  /** Whether a listed word is the first word, or the last. */
+  starts: boolean;
+  ends: boolean;
 }
 
-/** Whether any of `tokens[from..to)` of `text` is a negation. */
-function hasNegation(tokens: readonly Token[], from: number, to: number, text: string): boolean {
-  for (let i = from; i < to; i += 1) if (isNegation(tokens, i, text)) return true;
-  return false;
+const noWatched = (): Watched => ({ listed: [], degrees: [], forms: [], starts: false, ends: false });
+
+const addWatched = (a: Watched, b: Watched): Watched => ({
+  listed: [...a.listed, ...b.listed],
+  degrees: [...a.degrees, ...b.degrees],
+  forms: [...a.forms, ...b.forms],
+  starts: a.starts || b.starts,
+  ends: a.ends || b.ends,
+});
+
+const isWatchedKey = (key: string): boolean => NEGATIONS.has(key) || REVERSERS.has(key) || DEGREES.has(key);
+
+/**
+ * The key of the word at `tokens[i]`: a watched word that a line-break hyphen
+ * cut in two ("fai-\nled") is its first half's word, and its second half is
+ * no word ('').
+ */
+function wordKey(tokens: readonly Token[], i: number): string {
+  const t = tokens[i]!;
+  const prev = tokens[i - 1];
+  const next = tokens[i + 1];
+  if (t.soft && prev && isWatchedKey(prev.key + t.key)) return '';
+  return next?.soft && isWatchedKey(t.key + next.key) ? t.key + next.key : t.key;
+}
+
+// The words that make a "not" one half of "not only A but (also) B".
+const NOT_ONLY = new Set(['only', 'just', 'merely', 'simply', 'solely']);
+
+/** A listed word of a text. */
+interface Listed {
+  kind: Kind;
+  /** As printed, with the words that make its kind. */
+  shown: string;
+  /** Its first and last tokens, the words that make its kind among them. */
+  from: number;
+  to: number;
+}
+
+/**
+ * The listed word at `tokens[i]` of `text`, or null: a negation ("not",
+ * "never", or the "t" of "didn't") or a reversing word. Three phrases are
+ * kinds of their own: "not only" (and "didn't just"), which is half of a pair
+ * and no plain negation, and "a few" (and "a very few"; the "a" of "in a study
+ * few patients" is another word's) and "a little", which say there is some and
+ * so the opposite of the word alone.
+ */
+function listedAt(tokens: readonly Token[], i: number, text: string): Listed | null {
+  const key = wordKey(tokens, i);
+  if (key === '') return null;
+  const t = tokens[i]!;
+  const prev = tokens[i - 1];
+  const contraction = t.key === 't' && prev !== undefined && prev.key.endsWith('n') && APOSTROPHE.test(text.slice(prev.end, t.start));
+  const plain = REVERSERS.has(key) || NEGATIONS.has(key);
+  if (!plain && !NEGATIONS.has(t.key) && !contraction) return null;
+  if ((key === 'not' || key === 't') && NOT_ONLY.has(tokens[i + 1]?.key ?? '')) {
+    const from = key === 't' ? i - 1 : i;
+    return { kind: 'not only', shown: text.slice(tokens[from]!.start, tokens[i + 1]!.end), from, to: i + 1 };
+  }
+  // Whether only space parts `tokens[j]` from the word before it.
+  const spaced = (j: number): boolean => j > 0 && /^\s+$/.test(text.slice(tokens[j - 1]!.end, tokens[j]!.start));
+  if ((key === 'few' || key === 'little') && spaced(i)) {
+    const very = key === 'few' && tokens[i - 1]!.key === 'very' && spaced(i - 1);
+    const a = very ? i - 2 : i - 1;
+    if (tokens[a]?.key === 'a') return { kind: `a ${key}`, shown: text.slice(tokens[a]!.start, t.end), from: a, to: i };
+  }
+  // A word a line break cut in two is shown as both halves, a contraction with the word before its "t".
+  const word = key !== t.key
+    ? text.slice(t.start, t.end) + text.slice(tokens[i + 1]!.start, tokens[i + 1]!.end)
+    : text.slice(plain ? t.start : prev!.start, t.end);
+  return { kind: REVERSERS.get(key) ?? 'negation', shown: word, from: plain ? i : i - 1, to: key !== t.key ? i + 1 : i };
+}
+
+/** The watched words of `tokens[from..to)` of `text`. */
+function watched(tokens: readonly Token[], from: number, to: number, text: string): Watched {
+  const out = noWatched();
+  for (let i = from; i < to; i += 1) {
+    const t = tokens[i]!;
+    const word = listedAt(tokens, i, text);
+    if (word) {
+      out.listed.push(word);
+      out.starts ||= word.from === from;
+      out.ends ||= word.to === to - 1;
+    }
+    if (DEGREES.has(wordKey(tokens, i))) out.degrees.push(text.slice(t.start, t.end));
+    if (!t.word) continue;
+    out.forms.push({ key: t.key, shown: text.slice(t.start, t.end) });
+    const next = tokens[i + 1];
+    if (i + 1 < to && next!.word && (next!.soft || PREFIX_HYPHEN.test(text.slice(t.end, next!.start)))) {
+      out.forms.push({ key: t.key + next!.key, shown: text.slice(t.start, next!.end) });
+    }
+  }
+  return out;
+}
+
+const notAmong = (word: string, beside: string): string => `the bracket holds "${word}", which ${beside} do not`;
+
+/** Why a degree word the bracket holds is not one of the source words `beside` names, or null. */
+const degreeAdded = (held: Watched, source: Watched, beside: string): string | null =>
+  held.degrees.length > 0 && source.degrees.length === 0 ? notAmong(held.degrees[0]!, beside) : null;
+
+/**
+ * Why the listed words a bracket holds are not those of the source words it
+ * stands for, the same in kind and number, or null. `beside` names those
+ * source words.
+ */
+function unlike(held: readonly Listed[], source: readonly Listed[], beside: string): string | null {
+  const missing = [...source];
+  const added: Listed[] = [];
+  for (const h of held) {
+    const i = missing.findIndex((w) => w.kind === h.kind);
+    if (i < 0) added.push(h);
+    else missing.splice(i, 1);
+  }
+  const [out, in_] = [missing[0]?.shown, added[0]?.shown];
+  if (out !== undefined && in_ !== undefined) return `the bracket's "${in_}" does not say what the source's "${out}" does`;
+  if (out !== undefined) return `the bracket would stand in for "${out}"`;
+  return in_ === undefined ? null : notAmong(in_, beside);
+}
+
+// Punctuation that sets a clause off: a comma, a semicolon, a colon, a dash, a
+// parenthesis or a sentence end.
+const CLAUSE_MARK = /[,;:()–—.!?]/;
+// The marks that open an aside, each with the one that closes it. A semicolon,
+// a colon or a sentence end closes none.
+const ASIDES: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [[/,/, /,/], [/\(/, /\)/], [/[–—]/, /[–—]/]];
+
+/**
+ * Why a bracket that holds `held` may not put the source's listed words `words`
+ * back, or null. `before` and `after` are the last quoted token before the
+ * bracket and the first after it (null at the quotation's start or end).
+ *
+ * The count of the words says nothing of where they stood, and without this
+ * "which was not approved, reduced" is quoted as "[never] reduced". So a
+ * bracket puts a listed word back only where the source has it beside the
+ * quoted words it lands on: at most MAX_BRACKET_WORDS words before the next of
+ * them, with no clause mark between, and, when the bracket ends on the word,
+ * with no word between them that the bracket does not hold ("never approved
+ * reduced" is not "[never] reduced"; "Few of them had" may be "[Few
+ * apprentices] had"). At the quotation's end the same is asked of the words
+ * since the last quoted one. A word that follows that one directly and ends its
+ * clause there is beside the next one too when one aside, and nothing more,
+ * parts them ("did not, in most trials, reduce"). With more between, what the
+ * word denies may be left out: "did not, however, raise costs and reduced
+ * pain" is not "[did not reduce] pain".
+ */
+function movedByBracket(
+  src: QuoteSource,
+  words: readonly Listed[],
+  held: Watched,
+  before: number | null,
+  after: number | null,
+): string | null {
+  const tokens = src.keyed.tokens;
+  const has = new Set(held.forms.map((f) => f.key));
+  const gap = (t: number): string => src.text.slice(tokens[t]!.end, tokens[t + 1]!.start);
+  const marked = (t: number): boolean => CLAUSE_MARK.test(gap(t));
+  // Whether the words between token `from` and token `to` are one aside: marks
+  // that pair open and close it, and none stands inside.
+  const oneAside = (from: number, to: number): boolean => {
+    if (to - from < 2 || !ASIDES.some(([open, close]) => open.test(gap(from)) && close.test(gap(to - 1)))) return false;
+    for (let t = from + 1; t < to - 1; t += 1) if (marked(t)) return false;
+    return true;
+  };
+  // Whether token `from` runs on to token `to`, a few words later, with no
+  // clause mark; `closed`: with none but the bracket's words between.
+  const runsOn = (from: number, to: number, closed: boolean): boolean => {
+    if (to - from - 1 > MAX_BRACKET_WORDS) return false;
+    for (let t = from; t < to; t += 1) {
+      if (marked(t) || (closed && t > from && !has.has(tokens[t]!.key))) return false;
+    }
+    return true;
+  };
+  const moved = words.find((w) => !(after !== null
+    ? runsOn(w.to, after, held.ends) || (before !== null && runsOn(before, w.from, true) && oneAside(w.to, after))
+    : before !== null && runsOn(before, w.from, held.starts)));
+  return moved === undefined
+    ? null
+    : `the source's "${moved.shown}" stands apart from the quoted words, so a bracket may not put it beside them`;
+}
+
+/**
+ * Why a bracket may turn the source round: a word of it is a source word with
+ * a prefix that does, or what such a form was made of, or it holds a prefix on
+ * its own that the source does not print there.
+ */
+function turnedRound(bracket: Watched, source: Watched): string | null {
+  const prefixed = (long: string, stem: string): boolean =>
+    stem.length >= MIN_PREFIXED_STEM && long.endsWith(stem) && OPPOSING_PREFIXES.includes(long.slice(0, -stem.length));
+  for (const b of bracket.forms) {
+    if (LOOSE_PREFIXES.has(b.key) && !source.forms.some((s) => s.key === b.key)) {
+      return `the bracket's "${b.shown}" may turn the word after it round`;
+    }
+    for (const s of source.forms) {
+      if (prefixed(b.key, s.key) || prefixed(s.key, b.key)) {
+        return `the bracket's "${b.shown}" may say the opposite of the source's "${s.shown}"`;
+      }
+    }
+  }
+  return null;
 }
 
 const SEP = '\u0001';
@@ -359,6 +626,8 @@ export interface QuoteSource {
   /** Whether the text prints nearly all its words run together (`runsTogether`). */
   readonly runsTogether: boolean;
   sentenceEnds?: number[];
+  sureEnds?: Int32Array;
+  listed?: { words: Listed[]; at: Int32Array };
 }
 
 // Chinese, Japanese, Thai, Tibetan and the like are written without spaces: a
@@ -446,11 +715,16 @@ export function prepareSource(rawText: string): QuoteSource {
   return { text, keyed: k, tokenStart, startAt, endAt, marks, runsTogether: runsTogether(rawText) };
 }
 
-function sentenceEndBetween(src: QuoteSource, from: number, to: number): boolean {
+/** Every sentence end of `src`, ascending. */
+function sentenceEndsOf(src: QuoteSource): number[] {
   // A marker token is read as the spaces it replaced: "water.² It" ends a sentence.
-  src.sentenceEnds ??= sentenceEnds(src.text.replace(PRIVATE_MARK_CHARS, ' '));
-  const i = upperBound(src.sentenceEnds, from - 1);
-  return i < src.sentenceEnds.length && src.sentenceEnds[i]! < to;
+  return (src.sentenceEnds ??= sentenceEnds(src.text.replace(PRIVATE_MARK_CHARS, ' ')));
+}
+
+function sentenceEndBetween(src: QuoteSource, from: number, to: number): boolean {
+  const ends = sentenceEndsOf(src);
+  const i = upperBound(ends, from - 1);
+  return i < ends.length && ends[i]! < to;
 }
 
 // ---------------------------------------------------------------------------
@@ -472,29 +746,26 @@ interface Piece extends Keyed {
 }
 
 /**
- * `negation`: a bracket holds one, so the source words it stands for must
- * too. An ellipsis has one when a bracket next to it holds one.
+ * `held`: the watched words of the bracket, so the source words it stands for
+ * must answer to them. For an ellipsis, those of the brackets next to it.
  */
-type Gap = { kind: 'bracket'; negation: boolean } | { kind: 'ellipsis'; passage: boolean; negation: boolean };
-
-/** Brackets before the first quoted word or after the last: whether any holds a negation. */
-interface Edge {
-  negation: boolean;
-}
+type Gap = { kind: 'bracket'; held: Watched } | { kind: 'ellipsis'; passage: boolean; held: Watched };
 
 interface Plan {
   pieces: Piece[];
   /** gaps[i] lies between pieces[i] and pieces[i + 1]. */
   gaps: Gap[];
   /** Brackets before the first piece and after the last. */
-  lead?: Edge | undefined;
-  trail?: Edge | undefined;
+  lead?: Watched | undefined;
+  trail?: Watched | undefined;
   ellipsis: boolean;
   bracket: boolean;
 }
 
 const ELLIPSIS = /\[\s*(?:\.\s*){3,}\]|(?:\.\s*){3,}/;
 const BRACKET = /\[([^[\]]*)\]/g;
+/** A bracket that holds words, not a reference marker's numbers. */
+const LETTERED_BRACKET = /\[[^[\]\p{L}]*\p{L}[^[\]]*\]/u;
 const EDITORIAL_NOTE = /^\s*(?:sic!?|original emphasis|(?:emphasis|italics)(?: (?:added|mine|in original|original))?)\s*$/i;
 const WORDLIKE = /[\p{L}\p{N}]/u;
 
@@ -505,14 +776,14 @@ interface Part {
   /** gaps[j] is the bracket between pieces[j] and pieces[j + 1]. */
   gaps: Gap[];
   /** Brackets before its first piece and after its last. */
-  lead?: Edge | undefined;
-  trail?: Edge | undefined;
+  lead?: Watched | undefined;
+  trail?: Watched | undefined;
   words: number;
 }
 
 /** Brackets `a` and `b` side by side, as one. */
-const joinEdges = (a: Edge | undefined, b: Edge | undefined): Edge | undefined =>
-  a && b ? { negation: a.negation || b.negation } : a ?? b;
+const joinEdges = (a: Watched | undefined, b: Watched | undefined): Watched | undefined =>
+  a && b ? addWatched(a, b) : a ?? b;
 
 /**
  * A quotation's parts between ellipses, each split into pieces at its
@@ -528,15 +799,15 @@ function quoteParts(cleaned: string): { parts: Part[]; bracket: boolean; words: 
   let bracket = false;
   let words = 0;
   // Brackets of parts with no quoted words since the last part kept.
-  let carried: Edge | undefined;
+  let carried: Watched | undefined;
   for (const text of cleaned.split(ELLIPSIS)) {
     const part: Part = { pieces: [], gaps: [], words: 0 };
     // What the brackets since the last piece hold.
     let held: string | undefined;
-    const heldEdge = (): Edge | undefined => {
+    const heldEdge = (): Watched | undefined => {
       if (held === undefined) return undefined;
       const { tokens: t } = tokenize(held);
-      return { negation: hasNegation(t, 0, t.length, held) };
+      return watched(t, 0, t.length, held);
     };
     const addPiece = (segment: string): void => {
       const { tokens, marks } = tokenize(segment);
@@ -545,7 +816,7 @@ function quoteParts(cleaned: string): { parts: Part[]; bracket: boolean; words: 
       if (tokens.length === 0 && (marks.length === 0 || part.pieces.length === 0)) return;
       const pieceWords = countWords(tokens);
       const edge = heldEdge();
-      if (part.pieces.length > 0) part.gaps.push({ kind: 'bracket', negation: edge?.negation ?? false });
+      if (part.pieces.length > 0) part.gaps.push({ kind: 'bracket', held: edge ?? noWatched() });
       else if (edge) part.lead = edge;
       held = undefined;
       part.pieces.push({ ...keyed(tokens), text: segment, words: pieceWords, slips: Math.ceil(pieceWords / WORDS_PER_SPACING_SLIP), marks });
@@ -607,7 +878,7 @@ function planQuote(cleaned: string): Plan | string {
     if (i > 0) {
       const before = parts[i - 1]!;
       const passage = before.words >= PASSAGE_PART_WORDS && part.words >= PASSAGE_PART_WORDS;
-      plan.gaps.push({ kind: 'ellipsis', passage, negation: !!(before.trail?.negation || part.lead?.negation) });
+      plan.gaps.push({ kind: 'ellipsis', passage, held: joinEdges(before.trail, part.lead) ?? noWatched() });
     }
     part.pieces.forEach((p, j) => {
       if (j > 0) plan.gaps.push(part.gaps[j - 1]!);
@@ -747,80 +1018,177 @@ function placeAt(
 
 /**
  * Whether the source words between two pieces may be what a bracket stands
- * for: a few words, no number, and a negation exactly when the bracket holds
- * one ("did [not] reduce" for "did reduce" reverses the source).
+ * for: a few words, no number, the same listed words as the bracket holds
+ * ("did [not] reduce" for "did reduce" reverses the source), a degree word
+ * exactly when it holds one, and no word it turns round with a
+ * prefix. `refuse` is told why, when the words are what stops it.
  */
-function bracketFits(src: QuoteSource, prevLast: number, first: number, gap: { negation: boolean }): boolean {
+function bracketFits(src: QuoteSource, prevLast: number, first: number, held: Watched, refuse: (why: string) => void): boolean {
   if (first - prevLast - 1 > MAX_BRACKET_WORDS) return false;
   const tokens = src.keyed.tokens;
   for (let t = prevLast + 1; t < first; t += 1) if (/\p{N}/u.test(tokens[t]!.key)) return false;
-  return hasNegation(tokens, prevLast + 1, first, src.text) === gap.negation;
+  const source = watched(tokens, prevLast + 1, first, src.text);
+  const beside = 'the source words it stands for';
+  const why = turnedRound(held, source) ?? unlike(held.listed, source.listed, beside) ?? degreeAdded(held, source, beside) ??
+    movedByBracket(src, source.listed, held, prevLast, first) ?? (
+      held.degrees.length === 0 && source.degrees.length > 0 ? `the bracket would stand in for "${source.degrees[0]}"` : null
+    );
+  if (why !== null) refuse(why);
+  return why === null;
 }
-
-// Punctuation that sets a clause off: a comma, a semicolon, a colon, a dash, a
-// parenthesis or a sentence end.
-const CLAUSE_MARK = /[,;:()–—.!?]/;
 
 /**
  * Whether a bracket before the first quoted word (`dir` -1, the piece
  * starting at source token `at`) or after the last (`dir` 1, the piece ending
  * at `at`) may stand for the source words there: at most MAX_BRACKET_WORDS of
- * them, in the same clause. One that holds a negation needs one among those
- * words, with no number between it and the quoted words; one that holds none
- * may not stand where they hold one ("[All] lattice points" for "Not all
- * lattice points").
+ * them, in the same clause. It holds the listed words they hold, so "[All]
+ * lattice points" is not "Not all lattice points", with no number between the
+ * quoted words and the nearest of them. A degree word it holds needs one
+ * there too.
  */
-function edgeFits(src: QuoteSource, at: number, dir: -1 | 1, edge: Edge): boolean {
+function edgeFits(src: QuoteSource, at: number, dir: -1 | 1, held: Watched, refuse: (why: string) => void): boolean {
   const tokens = src.keyed.tokens;
   let t = at;
+  // Whether a number lies between the quoted words and the token reached.
+  let numberBetween = false;
+  // Whether a number lies before the nearest listed word there, once one is found.
+  let pastNumber: boolean | undefined;
   for (let k = 0; k < MAX_BRACKET_WORDS; k += 1) {
     const next = t + dir;
     if (next < 0 || next >= tokens.length) break;
     const [a, b] = dir < 0 ? [tokens[next]!, tokens[t]!] : [tokens[t]!, tokens[next]!];
     if (CLAUSE_MARK.test(src.text.slice(a.end, b.start))) break;
     t = next;
-    if (isNegation(tokens, t, src.text)) return edge.negation;
-    if (edge.negation && /\p{N}/u.test(tokens[t]!.key)) return false;
+    if (listedAt(tokens, t, src.text)) pastNumber ??= numberBetween;
+    if (/\p{N}/u.test(tokens[t]!.key)) numberBetween = true;
   }
-  return !edge.negation;
+  const [from, to] = dir < 0 ? [t, at] : [at + 1, t + 1];
+  const near = watched(tokens, from, to, src.text);
+  // The word a comma parts from them counts for its opposite alone ("[Fortunately]," for "Unfortunately,").
+  const beyond = t + dir;
+  let parted = false;
+  if (beyond >= 0 && beyond < tokens.length) {
+    const [a, b] = dir < 0 ? [tokens[beyond]!, tokens[t]!] : [tokens[t]!, tokens[beyond]!];
+    parted = src.text.slice(a.end, b.start).includes(',');
+  }
+  const turned = turnedRound(held, parted ? addWatched(near, watched(tokens, beyond, beyond + 1, src.text)) : near);
+  const beside = 'the source words beside the quotation';
+  const why = turned ?? unlike(held.listed, near.listed, beside) ??
+    (held.listed.length > 0 && pastNumber === true ? notAmong(held.listed[0]!.shown, beside) : null) ??
+    movedByBracket(src, near.listed, held, dir < 0 ? null : at, dir < 0 ? at : null) ??
+    degreeAdded(held, near, beside);
+  if (why !== null) refuse(why);
+  return why === null;
 }
 
-// The words that make a "not" one half of "not only A but (also) B".
-const NOT_ONLY = new Set(['only', 'just', 'merely', 'simply']);
+// A full stop that may be an abbreviation's: after a word with a stop inside
+// it ("U.S.", "Ph.D."), or before a number ("Tab. 2", "Ref. 3"). The shared
+// reader has passed over the abbreviations it lists.
+const DOTTED_BEFORE = /\p{L}\.\p{L}+$/u;
+const NUMBER_AFTER = /^\.["”’')\]]*\s+\p{N}/u;
 
-/** Whether `tokens[t]` is the "not" of a "not only ... but" whose "but" lies before `first`. */
-function notOnlyBut(tokens: readonly Token[], t: number, first: number): boolean {
-  if (tokens[t]!.key !== 'not' || t + 1 >= first || !NOT_ONLY.has(tokens[t + 1]!.key)) return false;
-  for (let u = t + 2; u < first; u += 1) if (tokens[u]!.key === 'but') return true;
-  return false;
+/**
+ * The sentence ends of `src` that no abbreviation and no page break may have
+ * made: those a mark makes. A blank line before a capital or a number may be a
+ * page's furniture in mid-sentence ("did not", "12", "Journal of Trials",
+ * "reduce"). A listed word is left out with its whole sentence only between
+ * two of these; where an ellipsis stops, any sentence end still counts
+ * (`sentenceEndBetween`).
+ */
+function sureEnds(src: QuoteSource): Int32Array {
+  return (src.sureEnds ??= Int32Array.from(sentenceEndsOf(src).filter((at) =>
+    /\S/.test(src.text[at]!) && (src.text[at] !== '.' ||
+    !(DOTTED_BEFORE.test(src.text.slice(Math.max(0, at - 32), at)) || NUMBER_AFTER.test(src.text.slice(at, at + 40)))))));
 }
 
 /**
- * The negation an ellipsis between two pieces would leave out wrongly, as a
- * token index, or -1 when it may stand for those words. A negation it leaves
- * out must be in a clause of its own, set off by punctuation from both quoted
- * parts: "The vaccine, which was not tested in children, proved safe" may lose
- * its middle clause, but "was ... safe" for "was not found to be safe"
- * reverses the source. A "not only" left out with its "but" negates nothing
- * the quotation keeps: "The intervention ... improved quality of life" for
- * "The intervention not only reduced pain but also improved quality of life".
+ * The listed words of `src`, in order, and the token each was read at. Read
+ * once: an ellipsis asks for those of its gap at every place it is tried.
  */
-function elidedNegation(src: QuoteSource, prevLast: number, first: number): number {
-  const tokens = src.keyed.tokens;
-  for (let t = prevLast + 1; t < first; t += 1) {
-    if (!isNegation(tokens, t, src.text) || notOnlyBut(tokens, t, first)) continue;
-    const before = src.text.slice(tokens[prevLast]!.end, tokens[t]!.start);
-    const after = src.text.slice(tokens[t]!.end, tokens[first]!.start);
-    if (!CLAUSE_MARK.test(before) || !CLAUSE_MARK.test(after)) return t;
+function listedOf(src: QuoteSource): { words: Listed[]; at: Int32Array } {
+  if (src.listed === undefined) {
+    const words: Listed[] = [];
+    const at: number[] = [];
+    for (let t = 0; t < src.keyed.tokens.length; t += 1) {
+      const word = listedAt(src.keyed.tokens, t, src.text);
+      if (word) {
+        words.push(word);
+        at.push(t);
+      }
+    }
+    src.listed = { words, at: Int32Array.from(at) };
   }
-  return -1;
+  return src.listed;
 }
 
-/** How the negation `tokens[t]` reads in the source: "not", or "didn't" for the "t" of a contraction. */
-function negationText(src: QuoteSource, t: number): string {
+/**
+ * The listed words an ellipsis between two pieces would take out of a sentence
+ * it quotes: those with no sentence end between them and the quoted words, on
+ * one side or the other. A "not only" left out with its "but" negates nothing
+ * the quotation keeps ("The intervention ... improved quality of life" for
+ * "The intervention not only reduced pain but also improved quality of life"),
+ * unless another listed word goes with it.
+ */
+function elidedListed(src: QuoteSource, prevLast: number, first: number): Listed[] {
   const tokens = src.keyed.tokens;
-  const tok = tokens[t]!;
-  return src.text.slice(NEGATIONS.has(tok.key) ? tok.start : tokens[t - 1]!.start, tok.end);
+  const { words, at } = listedOf(src);
+  const lo = upperBound(at, prevLast);
+  const hi = upperBound(at, first - 1);
+  if (lo === hi) return [];
+  // Only a spelled-out "not": a "didn't just ... but" is no such exception.
+  if (hi - lo === 1 && words[lo]!.kind === 'not only' && tokens[at[lo]!]!.key === 'not' &&
+    tokens.slice(at[lo]! + 2, first).some((tok) => tok.key === 'but')) return [];
+  const ends = sureEnds(src);
+  // The first sentence end after the quoted words before, and the last one
+  // before those after. A quoted question's mark does not part it from its
+  // answer: "Is it recovering? Hardly. Cover has changed".
+  let i = upperBound(ends, tokens[prevLast]!.end - 1);
+  while (i < ends.length && src.text[ends[i]!] === '?') i += 1;
+  const opens = i < ends.length ? ends[i]! : Infinity;
+  const closes = ends[upperBound(ends, tokens[first]!.start - 1) - 1] ?? -1;
+  return words.slice(lo, hi).filter((_, k) => {
+    const t = tokens[at[lo + k]!]!;
+    return !(opens < t.start && closes >= t.end);
+  });
+}
+
+/**
+ * Why an ellipsis between two pieces may not stand for the source words there,
+ * or null. The brackets beside it put back the listed words it takes out of a
+ * quoted sentence, and they and the words it leaves out answer to each other
+ * as a bracket's do.
+ */
+function ellipsisRefused(src: QuoteSource, prevLast: number, first: number, held: Watched): string | null {
+  const taken = elidedListed(src, prevLast, first);
+  if (held.listed.length === 0 && taken.length > 0) {
+    return `here the ellipsis would leave out "${taken[0]!.shown}", in a sentence it quotes`;
+  }
+  // Without a bracket, there is nothing more to compare.
+  if (held.forms.length === 0) return null;
+  const left = watched(src.keyed.tokens, prevLast + 1, first, src.text);
+  const beside = 'the words the ellipsis leaves out';
+  const why = turnedRound(held, left) ?? unlike(held.listed, taken, beside) ?? degreeAdded(held, left, beside);
+  if (why !== null) return why;
+  // A bracket that puts a taken word back answers for where it stood.
+  return movedByBracket(src, taken, held, prevLast, first) === null
+    ? null
+    : `here the ellipsis would leave out "${taken[0]!.shown}", in a sentence it quotes`;
+}
+
+/**
+ * The word a placement at source token `first` would cut from its prefix
+ * ("significant" of "non-significant"), or null. The hyphen ends a source
+ * word, so without this a quotation could start there and say the opposite. A
+ * bracket before it that holds the prefix ("[Non]-significant") cuts nothing.
+ */
+function cutFromPrefix(src: QuoteSource, first: number, before: Watched | undefined): string | null {
+  const prev = src.keyed.tokens[first - 1];
+  const t = src.keyed.tokens[first]!;
+  if (!prev || !(NEGATIONS.has(prev.key) || SPACED_PREFIXES.has(prev.key))) return null;
+  if (before?.forms.some((f) => f.key === prev.key)) return null;
+  const joint = src.text.slice(prev.end, t.start);
+  if (!(SPACED_PREFIXES.has(prev.key) ? SPACED_HYPHEN : PREFIX_HYPHEN).test(joint)) return null;
+  return shown(src.text, prev, t);
 }
 
 /**
@@ -851,8 +1219,8 @@ interface PlanMatch {
   found: boolean;
   /** Whether the match took a word spacing difference. */
   spaced: boolean;
-  /** The first negation an ellipsis was refused for leaving out. */
-  leftOut?: string;
+  /** The first refusal of an ellipsis, a bracket or a start for a watched word. */
+  reversal?: string;
   /** The first spacing difference refused because it could change a word. */
   spacing?: SpacingChange;
 }
@@ -862,8 +1230,11 @@ function matchPlan(src: QuoteSource, plan: Plan): PlanMatch {
   const s = src.keyed;
   const n = s.tokens.length;
   let budget = MAX_CANDIDATES;
-  let leftOut: string | undefined;
+  let reversal: string | undefined;
   let spacing: SpacingChange | undefined;
+  const refuse = (why: string): void => {
+    reversal ??= why;
+  };
   const noteSpacing = (c: SpacingChange): void => {
     spacing ??= c;
   };
@@ -872,7 +1243,7 @@ function matchPlan(src: QuoteSource, plan: Plan): PlanMatch {
   // `spaced`: a piece placed before `i` took a word spacing difference.
   const place = (i: number, prevLast: number, spaced: boolean): boolean => {
     if (i === plan.pieces.length) {
-      if (plan.trail && !edgeFits(src, prevLast, 1, plan.trail)) return false;
+      if (plan.trail && !edgeFits(src, prevLast, 1, plan.trail, refuse)) return false;
       matched = spaced;
       return true;
     }
@@ -883,7 +1254,7 @@ function matchPlan(src: QuoteSource, plan: Plan): PlanMatch {
       // words the bracket stands for.
       if (gap?.kind !== 'bracket') return false;
       for (let b = prevLast + 1; b <= Math.min(n, prevLast + 1 + MAX_BRACKET_WORDS); b += 1) {
-        if (bracketFits(src, prevLast, b, gap) && marksFit(src, piece, 0, b - 1) && place(i + 1, b - 1, spaced)) return true;
+        if (bracketFits(src, prevLast, b, gap.held, refuse) && marksFit(src, piece, 0, b - 1) && place(i + 1, b - 1, spaced)) return true;
       }
       return false;
     }
@@ -914,20 +1285,23 @@ function matchPlan(src: QuoteSource, plan: Plan): PlanMatch {
       const at = placeAt(src, piece, h, noteSpacing);
       if (!at) continue;
       const [first, last, slips] = at;
-      if (!gap && plan.lead && !edgeFits(src, first, -1, plan.lead)) continue;
-      if (gap?.kind === 'bracket' && !bracketFits(src, prevLast, first, gap)) continue;
+      if (!gap && plan.lead && !edgeFits(src, first, -1, plan.lead, refuse)) continue;
+      if (gap?.kind === 'bracket' && !bracketFits(src, prevLast, first, gap.held, refuse)) continue;
+      const cut = cutFromPrefix(src, first, gap ? (gap.kind === 'bracket' ? gap.held : undefined) : plan.lead);
+      if (cut !== null) {
+        refuse(
+          `the source reads "${cut}" where the quotation has only "${shown(src.text, s.tokens[first]!, s.tokens[first]!)}": ` +
+          `type "${cut}" whole, or paraphrase`,
+        );
+        continue;
+      }
       if (gap?.kind === 'ellipsis') {
         // A later placement lies further on, past the same sentence end.
         if (!gap.passage && sentenceEndBetween(src, s.tokens[prevLast]!.end, s.tokens[first]!.start)) break;
-        if (gap.negation) {
-          // A bracket by the ellipsis holds a negation: the words left out must hold one.
-          if (!hasNegation(s.tokens, prevLast + 1, first, src.text)) continue;
-        } else {
-          const negation = elidedNegation(src, prevLast, first);
-          if (negation >= 0) {
-            leftOut ??= negationText(src, negation);
-            continue;
-          }
+        const why = ellipsisRefused(src, prevLast, first, gap.held);
+        if (why !== null) {
+          refuse(why);
+          continue;
         }
       }
       if (!marksFit(src, piece, h, last)) continue;
@@ -939,7 +1313,7 @@ function matchPlan(src: QuoteSource, plan: Plan): PlanMatch {
   return {
     found,
     spaced: matched,
-    ...(leftOut !== undefined ? { leftOut } : {}),
+    ...(reversal !== undefined ? { reversal } : {}),
     ...(spacing ? { spacing } : {}),
   };
 }
@@ -979,32 +1353,35 @@ export function matchQuote(quote: string, source: QuoteSource | string): QuoteMa
         'space or punctuation mark of the source to another)',
     };
   }
-  let leftOut: string | undefined;
+  let reversal: string | undefined;
   let spacing: SpacingChange | undefined;
   for (const p of plans) {
     if (typeof p === 'string') continue;
     const r = matchPlan(src, p);
     if (r.found) {
-      if (!r.spaced) return { found: true, reason: 'found word for word' };
+      // "word for word" would claim more than a quotation with a gap was held to.
+      const bridged = [p.ellipsis ? 'an elided passage' : '', p.bracket ? 'a bracketed insertion' : ''].filter(Boolean).join(' and ');
+      const how = bridged === '' ? 'found word for word' : `found, with ${bridged}`;
+      if (!r.spaced) return { found: true, reason: how };
       return {
         found: true,
         reason: src.runsTogether
-          ? 'found word for word, word spacing aside (the source text runs its words together; matched letter for letter)'
-          : 'found word for word, word spacing aside',
+          ? `${how}, word spacing aside (the source text runs its words together; matched letter for letter)`
+          : `${how}, word spacing aside`,
       };
     }
-    leftOut ??= r.leftOut;
+    reversal ??= r.reversal;
     spacing ??= r.spacing;
   }
   const rules: string[] = [];
   if (plan.ellipsis) {
     rules.push(
       `an ellipsis may leave out at most ${MAX_ELIDED_CHARS} characters of one sentence, or ${MAX_ELIDED_PASSAGE_CHARS} ` +
-      `across sentences between parts of ${PASSAGE_PART_WORDS} or more words, and a negation only in a clause ` +
-      'set off by punctuation',
+      `across sentences between parts of ${PASSAGE_PART_WORDS} or more words, and a negation or a word such as ` +
+      '"failed", "rarely" or "few" only with its whole sentence, or with a whole "not only ... but"',
     );
   }
-  if (leftOut !== undefined) rules.push(`here the ellipsis would leave out "${leftOut}", in a clause it quotes`);
+  if (reversal !== undefined) rules.push(reversal);
   if (spacing) {
     rules.push(
       `the source reads "${spacing.source}" where the quotation has "${spacing.quote}": a difference in word spacing ` +
@@ -1013,8 +1390,9 @@ export function matchQuote(quote: string, source: QuoteSource | string): QuoteMa
   }
   if (plan.bracket) {
     rules.push(
-      `a bracket may stand for at most ${MAX_BRACKET_WORDS} source words, never a number, and holds a negation only where ` +
-      'they do; at the start or end of a quotation, or by an ellipsis, it stands for the source words of its clause next to the quoted ones',
+      `a bracket may stand for at most ${MAX_BRACKET_WORDS} source words, never a number, and may not add, drop or turn ` +
+      'round a negation, a word such as "rarely" or "few", or "much" or "many"; at the start or end of a quotation it ' +
+      'stands for the source words of its clause next to the quoted ones, and by an ellipsis for those left out',
     );
   }
   if (plan.pieces.some((p) => p.marks.length > 0)) {
@@ -1025,6 +1403,10 @@ export function matchQuote(quote: string, source: QuoteSource | string): QuoteMa
       'the source text runs its words together, so a quotation is found only from one space or punctuation mark of the ' +
       'source to another, and may not set a negation, or a word such as "a" or "in", apart from the word it runs into',
     );
+  }
+  // A bracket inside a word ("recommend[ed]") keeps its letters, so it is not in the plan.
+  if (plan.ellipsis || LETTERED_BRACKET.test(quote)) {
+    rules.push('to quote it, type the passage whole, without the ellipsis or the bracket, or paraphrase it');
   }
   return { found: false, reason: `not found word for word${rules.length > 0 ? ` (${rules.join('; ')})` : ''}` };
 }

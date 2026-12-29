@@ -205,6 +205,49 @@ test('the same characters hide nothing in the text Pandoc prints', needsTool('pa
   }
 });
 
+test('the same characters hide no raised marker and no quotation in the text Pandoc prints', needsTool('pandoc'), async () => {
+  for (const c of STAND_INS) {
+    for (const typed of [c, `&#${c.charCodeAt(0)};`]) {
+      for (const [text, raw] of [[`Rare islands are warm.^${typed}3^`, '3'], [`Rare islands are warm.<sup>${typed}4</sup>.`, '4']] as const) {
+        const reading = await readWithPandoc(text);
+        assert.equal(reading.status, 'read');
+        if (reading.status !== 'read') continue;
+        assert.deepEqual(rawCitationsInProse(reading.prose, undefined, undefined, { style: 'vancouver' }).map((r) => r.raw), [raw], JSON.stringify(text));
+      }
+      const quoted = await readWithPandoc(`${typed}\n\nHe said "${WORDS}" ${typed} today.`);
+      assert.equal(quoted.status, 'read');
+      if (quoted.status === 'read') assert.deepEqual(quoted.quotes.map((q) => q.text), [WORDS], JSON.stringify(typed));
+    }
+  }
+});
+
+// A heading typed as a bold or italic label ends at the end of its own line, so
+// the line right under it stays in its list in the text Pandoc prints, where a
+// name in small capitals or a year typed as a character reference is read only.
+const UNDER_A_LABEL = [
+  { text: '**Sources**\n[Okafor, Jane.]{.smallcaps} Ghost Title. Phantom Press, 2021.', entry: 'Okafor, Jane. Ghost Title. Phantom Press, 2021.' },
+  { text: '*Sources*\\\n[Okafor]{.smallcaps}, Jane. Ghost Title. Phantom Press, 2021.', entry: 'Okafor, Jane. Ghost Title. Phantom Press, 2021.' },
+  { text: '__Citations__\n~~Okafor, Jane.~~ Ghost Title. Phantom Press, 2021.', entry: 'Okafor, Jane. Ghost Title. Phantom Press, 2021.' },
+  { text: '*Literatur*\nOkafor, Jane. Ghost Title. Phantom Press, &#50;021.', entry: 'Okafor, Jane. Ghost Title. Phantom Press, 2021.' },
+  { text: '**Sources**\nOkafor, Jane. Ghost Title. Phantom Press, 2021.', entry: 'Okafor, Jane. Ghost Title. Phantom Press, 2021.' },
+];
+
+test('the line right under a bold or italic heading label is read in the text Pandoc prints', needsTool('pandoc'), async () => {
+  for (const r of UNDER_A_LABEL) {
+    const reading = await readWithPandoc(r.text);
+    assert.equal(reading.status, 'read');
+    if (reading.status !== 'read') continue;
+    const rows = rawCitationsInProse(reading.prose, undefined, undefined, { style: 'apa' });
+    assert.ok(rows.some((row) => row.raw === r.entry), `${JSON.stringify(r.text)} ${JSON.stringify(rows.map((row) => row.raw))}`);
+    assert.ok(rows.every((row) => !row.raw.includes('\n')), JSON.stringify(rows.map((row) => row.raw)));
+  }
+});
+
+test('verify with Pandoc blocks an entry only Pandoc reads under a bold label', needsTool('pandoc'), () => {
+  const v = verifyRows([UNDER_A_LABEL[0]!.text], 'apa', {});
+  assert.equal(v.status, 2, v.out);
+});
+
 // ---- write and submit read the paper's style ----
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));

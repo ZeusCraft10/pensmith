@@ -14,15 +14,12 @@
 // Whether a Zotero MCP server is configured on disk is the doctor's question,
 // not this adapter's: without a client there is nothing to pull from either way.
 //
-// Transport reality (RESEARCH §Anti-Patterns; Assumption A4): a real MCP tool
-// call is issued from the Tier-1 workflow body (Claude Code Task tool), not from
-// inside this Tier-2 adapter process. To make the normalization path EXECUTABLE
+// Transport reality (RESEARCH §Anti-Patterns; Assumption A4): this process
+// cannot issue an MCP tool call. To make the normalization path EXECUTABLE
 // AND TESTED without a live MCP server on CI, the adapter accepts an INJECTABLE
-// client (the ZoteroClient interface). In production Tier-1 the workflow body
-// (workflows/research.md) wires the real MCP-backed client through
-// setZoteroClientForTest; in tests a fake client returns canned raw items. The
-// live end-to-end against a real Zotero MCP server is a MANUAL-only item — there
-// is NO CI coverage of the transport itself.
+// client (the ZoteroClient interface). Nothing in this version wires a real
+// one, so outside the tests Zotero is never asked; in tests a fake client
+// returns canned raw items.
 //
 // CONSTRAINTS:
 //   - NO http.ts import — Zotero MCP uses the MCP protocol, not HTTP. Any future
@@ -68,23 +65,17 @@ export interface ZoteroItem {
 }
 
 /**
- * The injectable transport seam. In production Tier-1 the research workflow body
- * wires an MCP-backed implementation; in tests a fake returns canned items.
+ * The injectable transport seam. No production code implements it; in tests a
+ * fake returns canned items.
  */
 export interface ZoteroClient {
   search(query: string, limit: number): Promise<ZoteroItem[]>;
 }
 
-// Module-level injected client. null = no client wired (Tier-2 default, or the
-// real Tier-1 path before the workflow body injects).
+// Module-level injected client. null = no client wired, which is every run outside the tests.
 let _client: ZoteroClient | null = null;
 
-/**
- * Wire the Zotero client. Named *ForTest for parity with _reset*ForTest
- * conventions, but it is ALSO the production injection point: the Tier-1
- * research workflow body (workflows/research.md) calls this to wire the real
- * MCP-backed client. Pass null to clear.
- */
+/** Wire a Zotero client, or pass null to clear it. */
 export function setZoteroClientForTest(client: ZoteroClient | null): void {
   _client = client;
 }
@@ -165,9 +156,8 @@ function toCandidate(item: ZoteroItem): SourceCandidate | null {
  * The client + auth gate: the one definition of when Zotero is asked
  * (tests/sources/zotero-mcp.test.ts restates it). The client Zotero is asked
  * through, or null when it cannot be asked:
- *   (1) NO-CLIENT GATE — nothing is wired to pull from (Tier-2 default, or
- *       Tier-1 before the workflow body injects one), whatever MCP config is
- *       on disk;
+ *   (1) NO-CLIENT GATE — nothing is wired to pull from, which is every run
+ *       outside the tests, whatever MCP config is on disk;
  *   (2) AUTH GATE — the key alone authorizes the pull (H3), so the
  *       injected-client CI path is authorizable with just ZOTERO_API_KEY.
  */

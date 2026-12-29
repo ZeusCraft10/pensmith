@@ -81,10 +81,9 @@ async function docxText(file: string): Promise<string> {
     .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
 }
 
-/** The router's choice, from the line bare `pensmith` prints on stderr: `pensmith: → <step> — <why>`. */
-function decision(stderr: string): { step: string; why: string } | null {
-  const m = /^pensmith: → (?:pensmith )?(.+?) — (.+)$/m.exec(stderr);
-  return m ? { step: m[1]!.trim(), why: m[2]!.trim() } : null;
+/** The steps the loop took, from the lines bare `pensmith` prints on stderr: `pensmith: → <step> — <why>`. */
+function decisions(stderr: string): Array<{ step: string; why: string }> {
+  return [...stderr.matchAll(/^pensmith: → (?:pensmith )?(.+?) — (.+)$/gm)].map((m) => ({ step: m[1]!.trim(), why: m[2]!.trim() }));
 }
 
 /** The pending decision a step stopped for (exit 3): the last JSON line on stdout. */
@@ -139,10 +138,14 @@ test(`journey: bare pensmith takes an assignment to an exported ${FORMAT}, and a
     assert.equal(modelCalls(j.log).length, callsBefore, '--dry-run made a model call');
 
     const r = j.run([]);
-    const d = decision(r.stderr);
+    const taken = decisions(r.stderr);
+    const d = taken.at(-1);
     assert.ok(d, `bare pensmith names its step\n${r.stderr}`);
-    assert.ok(d.why.length > 0, `every decision says why: ${d.step}`);
-    steps.push(d.step);
+    // One run takes several steps, and a step can be several actions (research's, a question asked after its step).
+    for (const one of taken) {
+      assert.ok(one.why.length > 0, `every decision says why: ${one.step}`);
+      if (one.step !== steps.at(-1)) steps.push(one.step);
+    }
     if (d.step === 'status (done)') {
       assert.equal(r.status, 0, r.stdout + r.stderr);
       break;

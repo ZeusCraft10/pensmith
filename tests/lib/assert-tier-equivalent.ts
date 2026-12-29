@@ -86,6 +86,8 @@ export function traceOf(lines: readonly TraceLine[]): TraceLine[] {
     const kept: TraceLine = {};
     for (const k of KEPT) if (k in line) kept[k] = line[k];
     if (line['type'] === 'gate' || line['type'] === 'ack' || line['type'] === 'converse') kept['id'] = line['id'];
+    // A decision's reference is a hash of when it was kept, so two runs never give it the same one.
+    if (line['verb'] === 'gate' && Array.isArray(kept['args'])) kept['args'] = (kept['args'] as string[]).map((w) => w.replace(/-[0-9a-f]{12}$/, '-<ref>'));
     return kept;
   });
 }
@@ -121,6 +123,49 @@ export interface LeftOut {
   /** Why eight hex digits at the end of a .json file's name, which a random id puts there, are not compared: such files are paired by what comes before. */
   ids: string;
 }
+
+// What the two papers of a pensmith run in each tier differ in, shared by the
+// tests that compare a journey (tests/tier-trace.test.ts, tests/tier-contract.test.ts).
+
+/** An action's record holds its own ids, times and hashes of random text. */
+export const ACTION_FIELDS: LeftOutName[] = [
+  { name: 'verified_at', topLevel: true, in: 'sections/', why: 'when the section was verified' },
+  { name: 'issued_at', topLevel: true, in: 'actions/', why: 'when the action was issued' },
+  { name: 'closed_at', topLevel: true, in: 'actions/', why: 'when the action was closed' },
+  { name: 'id', topLevel: true, in: 'actions/', why: 'the action\'s own random id' },
+  { name: 'token', topLevel: true, in: 'actions/', why: 'the random name of the action\'s work folder' },
+  { name: 'nonce_sha256', topLevel: true, in: 'actions/', why: 'the hash of a random nonce' },
+  { name: 'brief_sha256', topLevel: true, in: 'actions/', why: 'the hash of a brief that holds the action\'s id, its nonce and its output path' },
+  { name: 'output_sha256', topLevel: true, in: 'actions/', why: 'the hash of an answer that holds the action\'s id and its nonce' },
+];
+
+/**
+ * What a journey that goes on to the export differs in besides: its approvals, given by the dialog's hook in Claude Code and
+ * typed in the terminal, and what is made from the time a section was verified or from claim support.
+ */
+export const EXPORTED_FIELDS: LeftOutName[] = [
+  { name: 'time', topLevel: true, in: 'APPROVALS.log', why: 'when the approval was given' },
+  { name: 'ref', topLevel: true, in: 'APPROVALS.log', why: 'the decision\'s own reference, a hash of when it was kept' },
+  { name: 'captured_by', topLevel: true, in: 'APPROVALS.log', why: 'who gave the answer: the dialog\'s hook in Claude Code, and the user\'s own command in the terminal' },
+  { name: 'compiled_at', topLevel: true, in: 'COMPILE-MANIFEST.json', why: 'when the paper was compiled' },
+  { name: 'exported_at', topLevel: true, in: 'EXPORT.json', why: 'when the paper was exported' },
+  { name: 'verification_sha256', in: 'COMPILE-MANIFEST.json', why: 'the hash of a verification that holds its own time and the claim support only one tier judges' },
+];
+
+/** What a section's verification says of the two passes a model judges, which only a terminal asks one for. */
+export const SECTION_PASSES: LeftOutName[] = [
+  { name: 'Pass-2', in: 'sections/', why: 'claim support: a terminal asks a model, Claude Code\'s pensmith says "not judged"' },
+  { name: 'Pass-4', in: 'sections/', why: 'orphan labels: the same' },
+];
+
+/** The same in the whole paper's report, once it is exported. */
+export const PAPER_PASSES: LeftOutName[] = [{ name: 'Pass-4', in: 'VERIFICATION.md', why: 'orphan labels again, in the whole paper\'s report' }];
+
+/** Why the ids in the names of actions' records are not compared. */
+export const ACTION_IDS = 'an action\'s record is named by its random id';
+
+/** The compile report of the paper at `root` without its time, which it writes into its text: it is compared apart. */
+export const compileReport = (root: string): string => readFileSync(path.join(root, '.paper', 'COMPILE-REPORT.md'), 'utf8').replace(/^compiled_at: .*$/m, '');
 
 const hexIdSuffix = /-[0-9a-f]{8}(\.json)$/;
 

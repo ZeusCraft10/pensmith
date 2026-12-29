@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { findCitations, findQuotes, findRawCitations } from '../bin/lib/citation-grammar.js';
 import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
-import { FAITHFUL_SENTENCE as FAITHFUL, INVENTED_SENTENCE as INVENTED, VISIBLE_ISLANDS_BIB, verifySection } from './lib/verify-cli.js';
+import { FAITHFUL_SENTENCE as FAITHFUL, INVENTED_SENTENCE as INVENTED, JSLIS_BIB, VISIBLE_ISLANDS_BIB, verifySection } from './lib/verify-cli.js';
 import { compiledPaper, inBothReadings, needsTool, nothingExported, refusedDone } from './lib/export-fixture.js';
 import { cpuMs } from './lib/cpu-ms.js';
 import { mapPool } from './lib/map-pool.js';
@@ -257,5 +257,27 @@ bothReadings('verify with Pandoc blocks words between double primes and halfwidt
     const md = `# Introduction\n\nIts authors concluded that ${open}${INVENTED}${close} [@${KEY}, p. 2].\n`;
     const v = verifySection(md, BIB, env);
     assert.equal(v.status, env.PATH === undefined ? 2 : 0, v.out);
+  }
+});
+
+bothReadings('a numbered marker inside a quotation is left to the work it cites, though that work has no readable text', (env) => {
+  const found = [['“', '”'], ['”', '”'], ['’', '’']].map(([open, close]) => {
+    const v = verifySection(`# Introduction\n\nIt is known that ${open}deep nets generalize well [7] and scale linearly in practice${close} [@jslis].\n`, JSLIS_BIB, env);
+    return [v.status, v.record.quotes.map((q) => q.verdict), v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey)];
+  });
+  assert.deepEqual(found, found.map(() => [0, ['PDF_UNAVAILABLE'], []]));
+});
+
+test('with Pandoc, an apostrophe pairs with the lone double mark of a quotation that runs over paragraphs', needsTool('pandoc'), async () => {
+  const blockedIn = async (text: string): Promise<number> => {
+    const md = amid(text);
+    return compareReadings(md, await readWithPandoc(md)).rows.length;
+  };
+  for (const [typed, whole] of [
+    ['’Twould be wrong to stop here,” she went on.', '“’Twould be wrong to stop here,” she went on.'],
+    ['“It was the workers’. It was not ours.', '“It was the workers’. It was not ours.”'],
+  ] as const) {
+    assert.equal(await blockedIn(typed), 1, typed);
+    assert.equal(await blockedIn(whole), 0, whole);
   }
 });

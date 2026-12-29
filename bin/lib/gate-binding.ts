@@ -15,8 +15,10 @@ import { join } from 'node:path';
 import { PaperLinkError, readFileOrNullSync } from './atomic-write.js';
 import { currentCompileSha256 } from './compile-manifest.js';
 import { gateStillApplies, type GateRecord } from './gates.js';
-import { paperDir, paperFinalStagedFile, paperIntakeFile, paperOutlineFile, sectionDraft, sectionVerification, SLUG_RE } from './paths.js';
+import { paperDir, paperFinalStagedFile, paperIntakeFile, paperOutlineFile, sectionAcknowledgements, sectionDraft, sectionVerification, sectionVerificationRecord, SLUG_RE } from './paths.js';
+import { resolveSectionSlug } from './section-slug.js';
 import { fileSha256, sha256 } from './verify/verification-record.js';
+import type { ActionRecord } from './actions/records.js';
 
 type Binding = GateRecord['binding'];
 
@@ -37,9 +39,18 @@ export function researchBinding(root: string): { intake_sha256: string | null } 
   return { intake_sha256: fileSha256(paperIntakeFile(root)) ?? fileSha256(join(paperDir(root), 'INTAKE.md')) };
 }
 
-/** What a proposed citation repair is about: the section's draft and verification report as the proposal was made for them. */
-export function reviseBinding(draftMd: string, verificationMd: string): { draft_sha256: string; verification_sha256: string } {
-  return { draft_sha256: sha256(draftMd), verification_sha256: sha256(verificationMd) };
+/**
+ * What a proposed citation repair of section `n` is about: its draft and
+ * verification report as the proposal was made for them, and the retracted
+ * works the user has said they cite knowingly. One they keep after the
+ * proposal is not to be repaired away: the section is verified again first.
+ * No such record leaves its hash out.
+ */
+export function reviseBinding(
+  root: string, n: number, slug: string, draftMd: string, verificationMd: string,
+): { draft_sha256: string; verification_sha256: string; acknowledgements_sha256?: string } {
+  const kept = fileSha256(sectionAcknowledgements(n, slug, root));
+  return { draft_sha256: sha256(draftMd), verification_sha256: sha256(verificationMd), ...(kept === null ? {} : { acknowledgements_sha256: kept }) };
 }
 
 /**
@@ -62,6 +73,37 @@ export function exportBinding(
   return { draft_sha256: sha256(draft), bib_sha256: sha256(bibText), format, raw: String(raw), staged_sha256: stagedSha256, compile_sha256: compileSha256 };
 }
 
+/** What a question about a retracted source is about: the section's recorded verdicts and the bibliography they judged. */
+export function ackBinding(root: string, n: number, slug: string): { verification_sha256: string | null; bib_sha256: string | null } {
+  return { verification_sha256: fileSha256(sectionVerificationRecord(n, slug, root)), bib_sha256: fileSha256(join(paperDir(root), 'CITATIONS.bib')) };
+}
+
+/** What the question about sending the text to GPTZero is about: the compile whose text it would send. */
+export function consentBinding(compileSha256: string): { compile_sha256: string } {
+  return { compile_sha256: compileSha256 };
+}
+
+/** What a repair of section `n` is about as its files are now; null when its draft or its report is not there to read. */
+function repairNow(paperRoot: string, n: number, slug: string): ReturnType<typeof reviseBinding> | null {
+  const draft = readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8');
+  const verification = readFileOrNullSync(sectionVerification(n, slug, paperRoot), 'utf8');
+  return draft === null || verification === null ? null : reviseBinding(paperRoot, n, slug, draft, verification);
+}
+
+/**
+ * Whether the open agent action `record` is still wanted as the paper is now.
+ * A plan or a draft is, when a file it was made from changes: it is asked for
+ * again. A repair of a flagged citation is not, once the user has mended the
+ * draft, kept the source or verified the section: what comes next is then the
+ * router's to say.
+ */
+export function workAppliesNow(paperRoot: string, record: Pick<ActionRecord, 'role' | 'section' | 'binding'>): boolean {
+  if (record.role !== 'revise-swap' || record.section === null) return true;
+  const now = repairNow(paperRoot, record.section.n, record.section.slug);
+  return now !== null
+    && (['draft_sha256', 'verification_sha256', 'acknowledgements_sha256'] as const).every((key) => record.binding[key] === now[key]);
+}
+
 /** The binding of `record` as the paper's files are now; null when a file it is about is not there to read. */
 function bindingNow(paperRoot: string, record: GateRecord): Binding | null {
   switch (record.gate) {
@@ -70,12 +112,18 @@ function bindingNow(paperRoot: string, record: GateRecord): Binding | null {
     case 'research-scope':
     case 'research-candidates':
       return researchBinding(paperRoot);
-    case 'revise': {
+    case 'revise':
+    case 'ack': {
       const { n, slug } = record.args;
       if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || typeof slug !== 'string' || !SLUG_RE.test(slug)) return null;
-      const draft = readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8');
-      const verification = readFileOrNullSync(sectionVerification(n, slug, paperRoot), 'utf8');
-      return draft === null || verification === null ? null : reviseBinding(draft, verification);
+      // An acknowledgement goes in the folder of the section the outline has at that number now.
+      if (record.gate === 'ack') return resolveSectionSlug(paperRoot, n) === slug ? ackBinding(paperRoot, n, slug) : null;
+      return repairNow(paperRoot, n, slug);
+    }
+    case 'gptzero-consent': {
+      const draft = readFileOrNullSync(join(paperDir(paperRoot), 'DRAFT.md'));
+      const compiled = draft === null ? null : currentCompileSha256(paperRoot, { draft });
+      return compiled === null ? null : consentBinding(compiled);
     }
     case 'export': {
       const { format, raw } = record.args;

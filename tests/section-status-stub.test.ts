@@ -84,17 +84,3 @@ test('planning a stub marks it planned, so the router goes on to write it', asyn
     if (saved === undefined) delete process.env['PENSMITH_NO_LLM']; else process.env['PENSMITH_NO_LLM'] = saved;
   }
 });
-
-test('the workflow bodies name only statuses the schema has, with their meaning', async () => {
-  const { SectionStateSchema } = await import('../bin/lib/schemas/state.js');
-  const statuses = new Set<string>(SectionStateSchema.options);
-  for (const name of ['plan', 'outline', 'write', 'verify', 'next', 'status']) {
-    const body = readFileSync(fileURLToPath(new URL(`../workflows/${name}.md`, import.meta.url)), 'utf8');
-    for (const m of body.matchAll(/\bstatus:?\s*[`'"]([a-z-]+)[`'"]/g)) {
-      assert.ok(statuses.has(m[1]!), `workflows/${name}.md names status '${m[1]}', which is not one of ${[...statuses].join(', ')}`);
-    }
-  }
-  const plan = readFileSync(fileURLToPath(new URL('../workflows/plan.md', import.meta.url)), 'utf8');
-  assert.match(plan, /`stub`/);
-  assert.match(plan, /`planned`/);
-});

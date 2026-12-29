@@ -32,7 +32,7 @@ import path from 'node:path';
 import { decide, guardPlace, resolveToolPath } from '../../../hooks/guard-rules.js';
 import { removePath } from '../atomic-write.js';
 import { deepEqual } from '../deep-equal.js';
-import { insideClaudeCode } from '../host.js';
+import { insideClaudeCode, yoloEstablished } from '../host.js';
 import { writeJsonRecord } from '../json-record.js';
 import { withLock } from '../lock.js';
 import {
@@ -140,6 +140,9 @@ export async function writeAttempt(
   const brief = renderBrief(prompt, { id: place.id, nonce, output: outputFile(paperRoot, { ...place, attempt }) });
   // The brief it replaces is read first, as every work file is, so a link out of .paper/ there is refused as a read.
   await writeWorkFile(paperRoot, briefFile(paperRoot, place), brief);
+  // An attempt can take over an earlier one's answer name, where a late worker may have written since. Left
+  // there it would be handed in as this attempt's answer, refused for its nonce, and the attempt would be gone.
+  await removePath(outputFile(paperRoot, { ...place, attempt }));
   return {
     attempt,
     nonce_sha256: sha256(nonce),
@@ -194,6 +197,14 @@ export async function endAction(
   await recordResult(paperRoot, { event: status, ...traced(record), ...trace });
 }
 
+/** End the open action `id` as superseded, unless another process has ended it by now. */
+export async function supersede(paperRoot: string, record: Pick<ActionRecord, 'id' | 'section'>, role: Role): Promise<void> {
+  await withActionLock(paperRoot, record, async () => {
+    const now = readActionRecord(paperRoot, record.id);
+    if (now?.status === 'open') await endAction(paperRoot, now, role, 'superseded');
+  });
+}
+
 // ---- where the worker may write ----
 
 /**
@@ -230,6 +241,12 @@ export interface IssueRequest {
   force?: boolean;
   /** The outline author's: waive the counterargument section the intake asks for. */
   noCounter?: boolean;
+  /**
+   * A --yolo typed in a terminal (inside Claude Code the session's record says,
+   * whatever this holds). It decides only how many attempts a role that reads
+   * it gives a new action.
+   */
+  yolo?: boolean;
 }
 
 export type Issued =
@@ -309,7 +326,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
         section,
         token: randomHex(16),
         status: 'open',
-        max_attempts: role.maxAttempts,
+        max_attempts: role.attempts?.(yoloEstablished(request.yolo === true)) ?? role.maxAttempts,
         binding: bindingOf(after.prepared, firstPrompt),
         inputs: after.prepared.inputs,
         force: asked.force,

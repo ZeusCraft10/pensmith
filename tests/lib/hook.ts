@@ -52,8 +52,8 @@ export function hookInput(cwd: string, source = 'startup'): string {
   });
 }
 
-/** Where a tool hook runs from: the bundle the plugin ships (`dist/guard.mjs`), or a source entry in hooks/ (`guard.ts`). */
-export type HookScript = { built: string } | { source: string };
+/** Where a tool hook runs from: the bundle the plugin ships (`dist/guard.mjs`), a source entry in hooks/ (`guard.ts`), or a built hook at a path of the test's. */
+export type HookScript = { built: string } | { source: string } | { file: string };
 
 /**
  * Run a tool hook with `stdin`, the hook input as Claude Code gives it. The
@@ -63,9 +63,12 @@ export type HookScript = { built: string } | { source: string };
  * the shell this test runs from holds. `env` adds further variables.
  */
 export function runToolHook(script: HookScript, stdin: string, opts: { cwd?: string; pluginRoot?: string; env?: Record<string, string> } = {}): HookRun {
+  // `file` is a built hook elsewhere, such as in a copy of the plugin.
   const args = 'built' in script
     ? [builtPluginFile(PLUGIN_DIR, script.built)]
-    : ['--import', TSX_LOADER, join(HOOKS_DIR, script.source)];
+    : 'file' in script
+      ? [script.file]
+      : ['--import', TSX_LOADER, join(HOOKS_DIR, script.source)];
   const env: NodeJS.ProcessEnv = { ...process.env, ...opts.env };
   delete env['CLAUDE_PLUGIN_ROOT'];
   if (opts.pluginRoot !== undefined) env['CLAUDE_PLUGIN_ROOT'] = opts.pluginRoot;

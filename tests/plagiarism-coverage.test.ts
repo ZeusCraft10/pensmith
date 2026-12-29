@@ -264,7 +264,7 @@ test('a draft that is one quotation is not confirmed as clean: the check searche
   const summary = String(kept.pending['summary']);
   assert.match(summary, /^Export \.paper\/DRAFT\.md as md\? /);
   assert.match(summary, /plagiarism check searched nothing: the text is quotations/);
-  assert.doesNotMatch(summary, /No advisory issues were found/);
+  assert.doesNotMatch(summary, /The checks found nothing to review/);
   // The old number keeps its meaning: phrases that were searched for and not answered.
   assert.equal(issuesOf(kept)['plagiarism_not_checked'], 0);
   assert.equal(issuesOf(kept)['plagiarism_quotations_only'], true);
@@ -281,7 +281,7 @@ test('what the report says of a draft that is one quotation, and what the questi
   const action = (JSON.parse(next.stdout) as { action: { type: string; ask?: { options: Array<{ label: string; description: string }> } } }).action;
   assert.equal(action.type, 'gate', next.stdout);
   const facts = action.ask!.options[0]!.description;
-  assert.match(facts, /Checks that did not finish: .*plagiarism check searched nothing/);
+  assert.match(facts, /plagiarism check searched nothing/);
   // Answering yes exports it, and the report the export writes is not one of a clean check.
   const answered = runCli(['gate', 'answer', String(kept.pending['ref']), 'export'], kept.root);
   assert.equal(answered.status, 0, `${answered.stdout}\n${answered.stderr}`);
@@ -316,8 +316,8 @@ test('a draft of paragraphs too short to search, with no quotation, reads as it 
   assert.equal(
     kept.pending['summary'],
     pandocNotices().length === 0
-      ? 'Export .paper/DRAFT.md as md? No advisory issues were found.'
-      : 'Export .paper/DRAFT.md as md? The advisory checks raised no issues. Read the warnings before you answer.',
+      ? 'Export .paper/DRAFT.md as md? The checks found nothing to review.'
+      : 'Export .paper/DRAFT.md as md? The checks of claims and copied text found nothing else to review. Read the warnings before you answer.',
   );
   assert.equal(issuesOf(kept)['plagiarism_quotations_only'], false);
   assert.equal(issuesOf(kept)['plagiarism_not_checked'], 0);
