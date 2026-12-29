@@ -39,9 +39,10 @@ Run `npm run smoke:plugin` locally if you have `claude` on your `PATH`.
 build or `npm install` for it. So:
 
 - `plugin/dist/pensmith.mjs` and `plugin/dist/hook.mjs` are minified esbuild
-  bundles with every dependency inlined, `plugin/dist/guard.mjs` is built the
-  same way but not minified (it decides what Claude's file tools may write,
-  so it ships readable, and it inlines no package), `plugin/THIRD-PARTY-NOTICES` holds
+  bundles with every dependency inlined, `plugin/dist/guard.mjs` and
+  `plugin/dist/capture.mjs` are built the same way but not minified (they
+  decide what Claude's tools may do and which answer counts as yours, so they
+  ship readable), `plugin/THIRD-PARTY-NOTICES` holds
   the licence and notices of each package inlined into them
   (`scripts/third-party-notices.mjs`), and `plugin/templates/`,
   `plugin/references/` and `plugin/LICENSE` are copies. `npm run bundle`
@@ -52,7 +53,8 @@ build or `npm install` for it. So:
   dependency that ships no licence file stops the bundle until its declared
   licence's text is in `scripts/licenses/`.
 - The rest is written by hand: `.claude-plugin/plugin.json`, the one skill
-  (`skills/pensmith/SKILL.md`), the one agent (`agents/worker.md`),
+  (`skills/pensmith/SKILL.md`) with its reference files
+  (`skills/pensmith/reference/`), the one agent (`agents/worker.md`),
   `hooks/hooks.json`, the `scripts/` shims, and `README.md`. On the release branch `plugin/` is the whole repository, so its
   README is the one people (and the plugin directory) see there.
 - Keep `plugin/` free of `package.json` and lockfiles.
@@ -76,8 +78,9 @@ build or `npm install` for it. So:
   `package.json` (tests/plugin-package.test.ts checks this).
 
 The SessionStart hook (`hooks/session-start.ts`) runs in every project where
-the plugin is enabled. It must stay silent and write nothing unless the
-session's directory has a `.paper/` folder.
+the plugin is enabled. It must stay silent unless the session's directory has
+a paper, and outside one it writes nothing but its small record of the session
+in pensmith's data folder.
 
 ## Releasing
 
@@ -141,9 +144,13 @@ the regression gate.
 
 ## Docs that are checked
 
-- The README command table is generated from each command's own CLI
-  definition. After changing a command's description or arguments, run
-  `npm run docs:verbs`; `tests/docs.test.ts` fails when the table is stale.
+- The README is kept short; the detail is in the pages under `docs/guide/`.
+  `tests/docs.test.ts` holds the README's length, every relative link and
+  anchor, and the sentences that must match the code.
+- The command table in [docs/guide/commands.md](docs/guide/commands.md) is
+  generated from each command's own CLI definition. After changing a command's
+  description or arguments, run `npm run docs:verbs`; `tests/docs.test.ts`
+  fails when the table is stale.
 - `PRIVACY.md` must name every host the shipped code sends requests to.
   Adding a source adapter or endpoint means adding a row to its table.
 
@@ -187,8 +194,10 @@ implementation of every step.
   CLI built from the same sources (`npm run bundle`, before the tests).
 - Each command produces its declared artifacts when run through the built CLI
   in a temporary paper folder (`tests/tier-contract.test.ts`).
-- Comparing what Tier 1 does step by step against Tier 2 (action-trace
-  equivalence) arrives with the planned action stream.
+- The two tiers take the same steps: a simulator of the skill and the
+  terminal's loop run one paper over one scripted model, and their action
+  traces, approvals, registry requests and paper are compared
+  (`tests/tier-contract.test.ts`, `tests/tier-trace.test.ts`).
 
 ### The merge gates
 

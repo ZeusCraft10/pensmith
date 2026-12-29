@@ -8,9 +8,17 @@ session-start hook also writes one small file per session there, in `sessions/`
 (the session's id and what pensmith's hooks know about the session), in every
 project, and removes it a week after it was last written.
 
-What does leave your machine is listed below: requests to scholarly
-registries, to the model provider you configure, and to the optional checks
-you turn on. All of them go through one HTTP module (`bin/lib/http.ts`). It
+Inside Claude Code pensmith calls no model. There a step that needs one (the
+outline, a section's plan or draft and the like) is done by your own Claude
+session through the plugin's worker agent, so what that step reads (your
+assignment and answers, the outline, the sources' metadata, a draft) goes to
+Anthropic as part of that session, under the terms of your Claude account.
+Pensmith does not see or control that traffic, and its `EGRESS.log` does not
+list it.
+
+What pensmith itself sends off your machine is listed below: requests to
+scholarly registries, in a terminal to the model provider you configure, and
+to the optional checks you turn on. All of them go through one HTTP module (`bin/lib/http.ts`). It
 refuses a link that comes from a registry or a page when the link names a
 local host (`localhost`, a `.local` or `.internal` name, a name with no dot)
 or a private, loopback, link-local or other reserved address, or when the
@@ -26,7 +34,7 @@ on your own machine works.
 
 | Host | When | What is sent |
 | --- | --- | --- |
-| `api.anthropic.com` | Intake clarifying questions, outline, section plans and drafts, the advisory verifier passes, and citation repair | The prompt for that step: your assignment and intake answers, the outline, the metadata of the sources assigned to the section, and the section draft. Needs `ANTHROPIC_API_KEY`. A `baseUrl` set for the provider in `runtime.json` replaces this host; without one, `ANTHROPIC_BASE_URL` does if it is set. Anthropic's SDK also sends headers naming its version, your operating system, CPU architecture and Node.js version. |
+| `api.anthropic.com` | In a terminal only: intake clarifying questions, outline, section plans and drafts, the advisory verifier passes, and citation repair | The prompt for that step: your assignment and intake answers, the outline, the metadata of the sources assigned to the section, and the section draft. Needs `ANTHROPIC_API_KEY`. A `baseUrl` set for the provider in `runtime.json` replaces this host; without one, `ANTHROPIC_BASE_URL` does if it is set. Anthropic's SDK also sends headers naming its version, your operating system, CPU architecture and Node.js version. |
 | `api.openai.com` | The same steps, only if you configure the OpenAI-compatible provider instead | The same prompts. A `baseUrl` set for the provider (a server such as Ollama on your own machine) replaces this host. |
 | `api.openalex.org` | Research, checking citations, Pass 1's retraction cross-check for a cited DOI whose registry record does not show a retraction, Pass 1's lookup of who wrote a cited DOI whose Crossref, DataCite or doi.org record lists no author or editor, and Pass 3, to find the open-access PDF of a quoted source | Search terms from your topic, titles and DOIs. |
 | `api.crossref.org` | Research (its search, and the DOI of every work another source found, so the library keeps the registry's own record of it), adding a source, and Pass 1 of the verifier (every cited DOI) | DOIs and title searches. For a PDF you add that prints no DOI or arXiv ID of its own, or whose printed one does not lead to the PDF's own work (the registry has no record of it, cannot be reached, or holds another work), the PDF's title line (a title that wraps is one line; the first line that can be a title, which is the authors' line when the PDF prints that above its title, but not a line made only of an institution's name such as `Department of Physics, University of Somewhere`, though an address with words of its own such as `Institute of Physics, 12 Main street, Somewhere` can be sent; when no work answers to it, a later line that can be a title and is no byline or affiliation, three searches at most; never a line that holds an e-mail address or starts a sidebar's field such as `Keywords:`, and nothing after the title's byline, affiliation or keywords; a byline that prints more than names, such as `Jane Roe on behalf of the ATLAS Collaboration`, is not read as one and can be sent as a line of its own). Lines are chosen by their shape, so when the title is not among the first lines of the page, a line of the abstract can be sent in its place; never the PDF's whole text. A DOI such a PDF prints that no registry holds is also looked up in up to two shorter forms, cut where the extraction ran a web address, a date or a word into it, at this host and the two below. |
@@ -109,7 +117,8 @@ config to see whether a Zotero MCP server is set up there.
 ## Personal information
 
 - Text you give pensmith (the assignment, your answers, your notes and drafts)
-  is sent to the model provider as part of the prompts above.
+  reaches a model: in a terminal it is sent to the model provider as part of
+  the prompts above, and inside Claude Code your own session reads it.
 - Intake has an opt-in `--pii-redact` flag. With it, pensmith redacts these
   kinds of personal detail in the assignment and in the saved intake answers:
   email addresses, phone numbers, US social security numbers, labelled ID
