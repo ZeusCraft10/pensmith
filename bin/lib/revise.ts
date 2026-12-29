@@ -63,7 +63,7 @@
 
 import { z } from 'zod/v4';
 import { existsSync } from 'node:fs';
-import { atomicWriteFile, readFileGuardedSync } from './atomic-write.js';
+import { atomicWriteFile, readFileGuardedSync, refuseFolderAt } from './atomic-write.js';
 import { updateFrontmatter, parseFrontmatter } from './frontmatter.js';
 import { withLock } from './lock.js';
 import {
@@ -852,6 +852,9 @@ export async function readRepair(paperRoot: string, n: number, slug: string, qui
   const verifPath = sectionVerification(n, slug, paperRoot);
   const none = (code: NoRepairCode, message: string, flagged: string | null = null): ReadRepair => ({ ok: false, code, flagged, message });
 
+  refuseFolderAt(verifPath, 'report');
+  refuseFolderAt(planPath, 'plan');
+  refuseFolderAt(draftPath, 'draft');
   if (!existsSync(verifPath)) return none('not_verified', `No VERIFICATION.md at section ${n} — nothing to revise.`);
   const verificationMd = readFileGuardedSync(verifPath, 'utf8');
   const rows = parseVerdictRowDetails(verificationMd);

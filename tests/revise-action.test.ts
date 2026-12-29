@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promptSha256, readBrief } from '../bin/lib/actions/brief.js';
@@ -256,4 +256,24 @@ test('an approved change that can no longer be used says why, and does not blame
   assert.doesNotMatch(r.stdout, /earlier DRAFT\.md or VERIFICATION\.md/);
   assert.equal(draftOf(root), before);
   assert.equal(readGate(root, 'revise', 1), null);
+});
+
+test('a folder where the section keeps its report or its plan is refused by name, and no repair is handed out', () => {
+  // The stream reads the plan before it thinks of a repair, and has a stop of its own for one it cannot read.
+  for (const [file, kept, args] of [
+    ['VERIFICATION.md', 'report', ['next', '--json']],
+    ['VERIFICATION.md', 'report', ['plan', '1', '--revise']],
+    ['PLAN.md', 'plan', ['plan', '1', '--revise']],
+  ] as const) {
+    const root = flagged();
+    const at = join(sectionFolder(root, 1), file);
+    rmSync(at);
+    mkdirSync(at);
+    const r = args[0] === 'next' ? claude(root)(...args) : scriptedCli(GENERATOR)(root, [...args]);
+    const what = `${args.join(' ')}, a folder at ${file}`;
+    assert.deepEqual([r.status, r.stdout], [2, ''], `${what}: ${r.stderr}`);
+    assert.match(r.stderr, new RegExp(`refused to read .*${file.replace('.', '\\.')}: it is a folder, not a file, so no ${kept} can be kept there\\. Move or remove it\\.`), what);
+    assert.doesNotMatch(r.stderr, /EISDIR|\n\s+at /, `${what}: one line, no stack trace`);
+    assert.ok(!existsSync(join(root, '.paper', 'actions')), `${what}: nothing was issued`);
+  }
 });

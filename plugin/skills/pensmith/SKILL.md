@@ -175,8 +175,9 @@ refuse, the step did not run: tell them so and end the turn.
 ### For an `agent` action
 
 The action is a model's work: the outline, research's search scopes or its
-screening of the sources found, intake's suggestions for the user's answers,
-or a section's plan or draft. The worker does it, not you.
+screening of the sources found, intake's suggestions for the user's answers, a
+section's plan or draft, or the repair of a flagged citation. The worker does
+it, not you.
 
 1. Tell the user in one sentence what is starting (the action's `role`, its
    `section` and its `attempt` of `max_attempts`). Start the agent with the
