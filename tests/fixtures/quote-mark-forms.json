@@ -1630,5 +1630,90 @@
   "form": "a right single mark after a word, a comma and words",
   "want": "limit",
   "text": "They report ’the model wins on every benchmark’, and stop there [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "The authors call the method ’robust’ and the baseline ’fragile’ [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "Han kallade metoden ’robust’ och baslinjen ’skör’ [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "The ’I’ of the poem and the ’you’ [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "The method is ’robust’, the baseline ’fragile’ and the rest ’unknown’ [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "A ’yes’ or a ’no’?"
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "The so-called ’expert’ view differs from the ’lay’. We return to it [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "Both ’bias’ and ’variance’ matter here [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "Both ’deep learning’ and the ’rest’ matter here [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "A ’*robust*’ result and a ’fragile’ one [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "A &rsquo;robust&rsquo; result and a &rsquo;fragile&rsquo; one [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "One ’robust’ method helped the students’."
+ },
+ {
+  "form": "a quotation that opens with one whole word before a right single mark and more words",
+  "want": "limit",
+  "text": "They report ’Smith’ work beat every other benchmark’ [@islands]."
+ },
+ {
+  "form": "a closing mark right before an opening one",
+  "want": "limit",
+  "text": "He wrote ”»Ja» the model wins on every benchmark” [@islands]."
+ },
+ {
+  "form": "an opening mark against the word before it",
+  "want": "limit",
+  "text": "He said”the model wins on every benchmark” [@islands]."
+ },
+ {
+  "form": "doubled right double marks",
+  "want": "limit",
+  "text": "He wrote ””the model wins on every benchmark”” [@islands]."
+ },
+ {
+  "form": "a scare-quoted word ending in s and a later possessive",
+  "want": "cost",
+  "text": "The ’bias’ of the students’."
+ },
+ {
+  "form": "a leading apostrophe and a possessive before a dash",
+  "want": "cost",
+  "text": "The ’burbs were the commuters’ — and the planners’ — dream."
  }
 ]

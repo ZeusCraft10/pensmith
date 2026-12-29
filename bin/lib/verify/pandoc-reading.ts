@@ -36,7 +36,7 @@
 import { tmpdir } from 'node:os';
 import { lastLines, PANDOC_READER, PandocError, runPandoc } from '../pandoc.js';
 import {
-  citedKeys, findCitations, findQuotes, inSorted, lineAt, markShape, mergeRanges, nonProseRanges, OBJECT_MARK, quotationHolds, quotationsInPlainMarks, upperBound, withoutStandIns,
+  apostropheTerm, citedKeys, findCitations, findQuotes, inSorted, lineAt, markShape, mergeRanges, nonProseRanges, OBJECT_MARK, quotationHolds, quotationsInPlainMarks, upperBound, withoutStandIns,
   type Citation, type PlainQuotation, type PrintedProse, type Quote,
 } from '../citation-grammar.js';
 import { decodeEntities } from '../csl-html.js';
@@ -306,7 +306,7 @@ function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]
 // The typographic marks, double and single, whatever language pairs them.
 // Straight ones are not here: Pandoc curls them, and one it leaves straight
 // was escaped to be printed as an apostrophe or an inch.
-const MARK_FAMILIES = [/[“”„‟«»‹›「」『』〝〞〟＂❝❞]/gu, /[‘’‚‛❛❜]/gu] as const;
+const MARK_FAMILIES = [/[“”„‟«»‹›「」『』｢｣〝〞〟＂″❝❞]/gu, /[‘’‚‛❛❜]/gu] as const;
 
 /** The first of the ascending `list` past `at`, or Infinity. */
 const nextPast = (list: readonly number[], at: number): number => list[upperBound(list, at)] ?? Infinity;
@@ -347,10 +347,24 @@ function betweenOtherMarks(
   // Each opener with the next of `closers` past it, in the marks `held` leaves.
   const pair = (openers: readonly number[], closers: readonly number[], held: ReturnType<typeof mergeRanges>): void => {
     let from = 0;
+    // Where a `’` closed a term, between an opener that is one and `close`.
+    const pastTerm = (i: number, close: number): number => {
+      const term = apostropheTerm(text, i + 1, false);
+      for (let k = upperBound(apostrophes, i); k < apostrophes.length && apostrophes[k]! < close; k += 1) {
+        const past = term(apostrophes[k]!);
+        if (past >= 0) return past;
+      }
+      return -1;
+    };
     for (const i of openers) {
       if (i < from || inSorted(held, i)) continue;
       const close = nextPast(closers, i);
       if (close >= nextPast(edges, i) || inSorted(held, close)) continue;
+      const past = text[i] === '’' ? pastTerm(i, close) : -1;
+      if (past >= 0) {
+        from = past + 1;
+        continue;
+      }
       // Its words are read around each note that opens inside it.
       const parts: Array<[number, number]> = [];
       let start = i;
@@ -364,6 +378,7 @@ function betweenOtherMarks(
       from = close + 1;
     }
   };
+  const apostrophes = families[1]!.filter((m) => m.mark === '’').map((m) => m.i);
   for (const marks of families) {
     pair(marks.filter((m) => m.opens).map((m) => m.i), marks.filter((m) => m.closes).map((m) => m.i), []);
   }
@@ -371,7 +386,7 @@ function betweenOtherMarks(
   const [doubles, singles] = families as [typeof families[number], typeof families[number]];
   for (const [opening, closing] of [[doubles, singles], [singles, doubles]] as const) {
     // A `”` after a digit is an inch or a second of arc (`a 12” disc`).
-    const closers = closing.filter((m) => m.closes && !(m.mark === '”' && /\p{N}/u.test(text[m.i - 1] ?? ''))).map((m) => m.i);
+    const closers = closing.filter((m) => m.closes && !((m.mark === '”' || m.mark === '″') && /\p{N}/u.test(text[m.i - 1] ?? ''))).map((m) => m.i);
     pair(opening.filter((m) => m.opens).map((m) => m.i), closers, held);
   }
   return out;

@@ -6530,7 +6530,13 @@ export function findRawCitations(
   // in its block: a quotation that opens in one is followed to the block's end
   // only, and one that closes in a block it did not open in is none.
   const block = rawFormats?.code ?? [];
+  // A second reading hides a marker only where its words are checked against
+  // a cited work: in one that nothing checks, the marker is all that names
+  // a source.
+  const checked = (q: Quote): boolean =>
+    q.citation !== null && wordCount(q.text.replace(/\[[^\]]*\]|\.{3}|…/g, ' ')) >= CHECKED_WORDS;
   const quotations = (): Range[] => findQuotes(md, cites)
+    .filter((q) => !SECOND_READINGS.has(q) || checked(q))
     .filter((q) => q.kind === 'inline' || mayOpenBlockQuote(md, q.start, code))
     .flatMap(({ start, end }): Range[] => {
       const opens = sortedIndex(block, start);
@@ -6675,6 +6681,9 @@ function secondKeyAround(md: string, pair: BracketPair, keys: ReturnType<typeof 
  * quotation is read as another quotation, not a term set off in marks.
  */
 export const MIN_WORDS = 10;
+// The fewest quoted words Pass 3 checks against a cited work, as
+// verify/quote-match.ts has it (which imports this module).
+const CHECKED_WORDS = 3;
 
 // An ellipsis marking words left out: `...`, `…` or `[...]`.
 const WORD_BREAK = /\s+|\[?(?:\.{3,}|…)\]?/;
@@ -6953,6 +6962,40 @@ function mayBeApostrophe(md: string, j: number, width: number, before: string): 
   return isWordChar(last) && WORDS_GO_ON.test(md.slice(j + width, j + width + 24));
 }
 
+// A word that ends this way may be a plural possessive or a clipped word
+// (`students’`, `goin’`), so a `’` after it does not show that a term closed.
+const MAY_DROP_A_LETTER = /(?:s|in)[^\p{L}\p{N}]*$/iu;
+
+/**
+ * Reads the `’`s of a `’…’` reading whose words start at `from`, given each
+ * offset in turn, and tells where one closed a term set off on its own, so
+ * that the opening mark is no quotation's: the offset to go on from, else -1.
+ * A `’` that may be an apostrophe (mayBeApostrophe) closed a term where the
+ * one word before it cannot have dropped a letter (`’robust’ and`), and
+ * where another opening mark follows it within two words held (`’bias’ and
+ * ’variance’`, `’deep learning’ and the ’rest’`). A quotation is not checked
+ * below three words, so two terms read apart lose no check; read as one they
+ * block ordinary prose.
+ */
+export function apostropheTerm(md: string, from: number, references: boolean): (j: number) => number {
+  let ended = -1;
+  let words = 0;
+  return (j) => {
+    if (md[j] !== '’' && !(references && md[j] === '&')) return -1;
+    const { char, width } = references ? printedAt(md, j) : { char: md[j], width: 1 };
+    if (char !== '’') return -1;
+    const before = references ? printedBefore(md, j) : md[j - 1] ?? '';
+    if (ended >= 0) {
+      return words <= 2 && tightBefore(before) && tightAfter(md.slice(j + width, j + width + 12), true) ? ended : -1;
+    }
+    if (isWordChar(md[j + width]) || !mayBeApostrophe(md, j, width, before)) return -1;
+    const held = printedBetween(md, from, j);
+    words = wordCount(held);
+    ended = j + width - 1;
+    return words === 1 && !MAY_DROP_A_LETTER.test(held) ? ended : -1;
+  };
+}
+
 /**
  * How many characters spell a mark that closes a quotation `mark` opened, at
  * `j` in `md`, or -1 where none does: one of its closers (typed as a
@@ -7109,6 +7152,8 @@ export function quotationsInPlainMarks(
       let start = i;
       let close = -1;
       let j = i + width;
+      const term = mark.apostrophe ? apostropheTerm(text, j, false) : undefined;
+      let past = -1;
       for (; j < limit; j += 1) {
         const end = notes.get(j);
         if (end !== undefined) {
@@ -7119,12 +7164,18 @@ export function quotationsInPlainMarks(
           continue;
         }
         if (stops.has(j)) break;
+        past = term === undefined ? -1 : term(j);
+        if (past >= 0) break;
         // No mark here is typed as a reference, so its closer is as wide as it is.
         if (markClosesAt(text, j, mark, false) < 0 || (!within && inRanges(citationTexts, j))) continue;
         // A second reading takes no mark that closes a quotation of its own.
         if (later && (first.closers.has(j) || heldByPandoc(j))) continue;
         close = j;
         break;
+      }
+      if (past >= 0) {
+        i = past;
+        continue;
       }
       if (close === -1) {
         if (!within) unclosed.set(key, { from: i, to: j });
@@ -7945,8 +7996,11 @@ function quotesIn(
     let close = -1;
     let closeWidth = 0;
     let j = i + width;
+    const term = mark.apostrophe ? apostropheTerm(md, j, true) : undefined;
     for (; j < limit; j += 1) {
       if (md[j] === '\n' && blankLineAt(md, j)) break;
+      const past = term === undefined || notProse(j) ? -1 : term(j);
+      if (past >= 0) return past;
       const w = markClosesAt(md, j, mark, true);
       if (w < 0 || notProse(j) || (!within && citeAt(j)) || (later && closedAt.has(j))) continue;
       close = j;

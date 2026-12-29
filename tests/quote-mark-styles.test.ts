@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { findQuotes, findRawCitations } from '../bin/lib/citation-grammar.js';
+import { findCitations, findQuotes, findRawCitations } from '../bin/lib/citation-grammar.js';
 import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { FAITHFUL_SENTENCE as FAITHFUL, INVENTED_SENTENCE as INVENTED, VISIBLE_ISLANDS_BIB, verifySection } from './lib/verify-cli.js';
 import { compiledPaper, inBothReadings, needsTool, nothingExported, refusedDone } from './lib/export-fixture.js';
@@ -222,4 +222,40 @@ bothReadings('verify passes ordinary prose with a leading apostrophe and a later
   const prose = rows('pass').filter((r) => r.form.startsWith('right single, ')).map((r) => r.text);
   const v = verifySection(`# Introduction\n\nIslands exist [@${KEY}].\n\n${prose.map((t) => t.replace(/\.$/, ` [@${KEY}].`)).join('\n\n')}\n`, BIB, env);
   assert.equal(v.status, 0, v.out);
+});
+
+bothReadings('verify passes two words each set off in right single marks', (env) => {
+  const prose = rows('pass').filter((r) => r.form === 'right single, two scare-quoted words').map((r) => r.text);
+  const v = verifySection(`# Introduction\n\nIslands exist [@${KEY}].\n\n${prose.join('\n\n')}\n`, BIB, env);
+  assert.equal(v.status, 0, v.out);
+  assert.deepEqual(v.record.quotes, [], v.out);
+});
+
+// A marker inside a quotation is the source's own only while the quotation is
+// checked against a source. These marks were read by nothing before, so in a
+// quotation that nothing checks the marker still has to be reported.
+bothReadings('a numbered marker in an unchecked quotation in these marks is a citation typed as text', (env) => {
+  const unchecked = MARKS.flatMap(([open, close], k) => [
+    `It is known that ${open}deep nets generalize well [${2 * k + 2}] and scale${close} in practice.`,
+    `It is known that ${open}see [${2 * k + 3}]${close} [@${KEY}] holds.`,
+  ]);
+  const v = verifySection(`# Introduction\n\nIslands exist [@${KEY}].\n\n${unchecked.join('\n\n')}\n`, BIB, env);
+  const found = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  assert.deepEqual(unchecked.map((_, k) => `[${k + 2}]`).filter((n) => !found.includes(n)), [], v.out);
+  assert.equal(v.status, 2, v.out);
+});
+
+test('a numbered marker in a checked quotation in these marks is the source’s own', () => {
+  for (const [open, close] of MARKS) {
+    const md = `They wrote ${open}deep nets generalize well [2] in practice${close} [@k].\n`;
+    assert.deepEqual(findRawCitations(md, findCitations(md), { style: 'ieee' }).map((r) => r.raw), [], md);
+  }
+});
+
+bothReadings('verify with Pandoc blocks words between double primes and halfwidth corner brackets', (env) => {
+  for (const [open, close] of [['″', '″'], ['｢', '｣']] as const) {
+    const md = `# Introduction\n\nIts authors concluded that ${open}${INVENTED}${close} [@${KEY}, p. 2].\n`;
+    const v = verifySection(md, BIB, env);
+    assert.equal(v.status, env.PATH === undefined ? 2 : 0, v.out);
+  }
 });
