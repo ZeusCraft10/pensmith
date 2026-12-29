@@ -3964,12 +3964,15 @@ const titleForm = (most: string): string => String.raw`\[?(?:\*{1,2}[^*\n]{2,${m
   + String.raw`(?:\]\([^()\n]{0,300}\)|\]\{[^{}\n]{0,80}\})?`;
 const NOTE_TITLE = titleForm('300');
 const NOTE_REFERENCE = new RegExp(String.raw`^${NOTE_NAMES},[ \t]+${NOTE_TITLE}`, 'u');
-// A surname alone before a title is a reference only with a whole imprint:
-// `Ghost, *Title* (Place: Press, 2021)`.
-const SHORT_REFERENCE = new RegExp(
-  String.raw`^${SURNAME_ANY},[ \t]+${NOTE_TITLE}[ \t]*\([^():\n]{2,80}:[^()\n]{2,80},[ \t]*(?:1[5-9]|20)\d\d\)`,
-  'u',
-);
+// A whole imprint, `(Place: Press, 2021)`, is as strong a sign as the marks
+// around a title.
+const IMPRINT = String.raw`[ \t]*\([^():\n]{2,80}:[^()\n]{2,80},[ \t]*(?:1[5-9]|20)\d\d\)`;
+// With one, a surname before a title is a reference wherever it stands in the
+// note (`Ghost, *Title* (Place: Press, 2021)`, `On this point Gary Ghost, ...`).
+const IMPRINTED = new RegExp(String.raw`(?<![\p{L}\p{N}])${SURNAME_ANY},[ \t]+${NOTE_TITLE}${IMPRINT}`, 'gu');
+// And where a work starts, the title needs no mark: a plain one, one in a tag
+// or in other quotation marks. Pandoc prints a tag as its object mark.
+const PLAIN_TITLE_REFERENCE = new RegExp(String.raw`^${NOTE_NAMES},[ \t]+[\p{Lu}\p{N}<«\[\uFFFC][^;()\n]{1,200}?${IMPRINT}`, 'u');
 const NOTE_YEAR = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])/u;
 // The words in small letters that the imprint between a title and its year holds.
 const IMPRINT_WORDS: ReadonlySet<string> = new Set([
@@ -3988,6 +3991,9 @@ const JOURNAL_TAIL = /(?<![\p{L}\p{N}.])\d{1,4},[ \t]+no\.[ \t]*\d{1,4}(?:[ \t]*
 // Where a note's next work may start: after a semicolon, or a word that
 // sends the reader to one.
 const NEXT_WORK = /;[ \t]+|(?<![\p{L}])(?:see(?:[ \t]+also)?|cf\.|compare|quoted[ \t]+in|cited[ \t]+in)[ \t]+/giu;
+// And after a sentence's end: a remark and then the reference is an ordinary
+// note, as is a cited key and then a typed work.
+const NEXT_SENTENCE = /[.!?]["”’')\]]*[ \t]+(?=["“‘'*_<«[]{0,3}\p{Lu})/gu;
 // What may lead a work where it starts.
 const WORK_LEAD = /^(?:(?:see(?:[ \t]+also)?|cf\.|compare|also|and|but|especially|generally|for[ \t]+(?:example|instance)|e\.g\.),?[ \t]+){0,3}/iu;
 // The marks of a tag or of a span that a work may stand in.
@@ -4015,8 +4021,8 @@ function imprintWithYear(tail: string): number {
 
 /** Where the reference that `work` opens with ends, or -1 where it opens with none. */
 function referenceEnd(work: string, authorUnit: RegExp): number {
-  const short = SHORT_REFERENCE.exec(work);
-  if (short) return short[0].length;
+  const plain = PLAIN_TITLE_REFERENCE.exec(work);
+  if (plain) return plain[0].length;
   const note = NOTE_REFERENCE.exec(work);
   if (note) {
     const year = imprintWithYear(work.slice(note[0].length));
@@ -4033,13 +4039,19 @@ function referenceEnd(work: string, authorUnit: RegExp): number {
 /**
  * The references typed in `note`, one paragraph of a note or of an entry under
  * a heading that holds notes, as spans of it: at its start and after each
- * place a next work may start, and each journal's tail.
+ * place a next work may start, each title with a whole imprint, and each
+ * journal's tail.
  */
 function noteEntries(note: string, authorUnit: RegExp): Range[] {
   const starts = [0];
-  for (const m of note.matchAll(NEXT_WORK)) {
-    if (starts.push(m.index + m[0].length) >= WORKS_PER_NOTE) break;
+  for (const next of [NEXT_WORK, NEXT_SENTENCE]) {
+    let found = 0;
+    for (const m of note.matchAll(next)) {
+      starts.push(m.index + m[0].length);
+      if ((found += 1) >= WORKS_PER_NOTE) break;
+    }
   }
+  starts.sort((a, b) => a - b);
   const out: Range[] = [];
   let read = 0;
   for (let from of starts) {
@@ -4054,6 +4066,11 @@ function noteEntries(note: string, authorUnit: RegExp): Range[] {
     const rest = /^[^;]{0,80}?(?:\.(?=\s|$)|(?=;)|$)/u.exec(work.slice(end))?.[0].length ?? 0;
     read = from + end + rest;
     if (!ESCAPED_BRACKET.test(note.slice(from, read))) out.push([from, read]);
+  }
+  for (const m of note.matchAll(IMPRINTED)) {
+    const to = m.index + m[0].length;
+    if (!out.some(([a, b]) => m.index < b && to > a) && !ESCAPED_BRACKET.test(m[0])) out.push([m.index, to]);
+    if (out.length >= WORKS_PER_NOTE) break;
   }
   const tail = JOURNAL_TAIL.exec(note);
   // `chapter 3, no. 2 (2019)` is no journal: a tail gives its pages or follows a title.
