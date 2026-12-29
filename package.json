@@ -4,6 +4,10 @@
   "description": "Structured research-and-drafting assistant for academic papers — verifies every citation against the live source. Two-tier: Claude Code plugin + portable Node CLI.",
   "license": "AGPL-3.0-or-later",
   "author": "Akhil Achanta <akhilachanta8@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZeusCraft10/pensmith.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.12.0"
@@ -30,6 +34,7 @@
   "files": [
     "plugin/",
     "README.md",
+    "docs/guide/",
     "PRIVACY.md",
     "LICENSE"
   ],
