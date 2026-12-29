@@ -85,7 +85,7 @@ import { packageRoot, pensmithHttpCacheDir } from './paths.js';
 import { VERSION } from './version.generated.js';
 import { atomicWriteFile, readdirGuarded, readFileGuarded, readFileGuardedSync } from './atomic-write.js';
 import { retry, parseRetryAfter, sleep } from './retry.js';
-import { _resetPacingForTest, pacingFor, RegistryPausedError, type Slot } from './pacing.js';
+import { _resetPacingForTest, pacingFor, RegistryPausedError, type Refusal, type Slot } from './pacing.js';
 import { isOfflineMode, isCassetteMode, OfflineEgressError } from './network-mode.js';
 import { EgressLogError, recordEgress, type EgressPurpose } from './egress-log.js';
 
@@ -1549,12 +1549,11 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
   const pacing = IDEMPOTENT_METHODS.has(method)
     ? pacingFor(url, Boolean(contactFor(url)), headers['x-api-key'] !== undefined)
     : null;
-  // What pacing made of the last answer: a refusal it paused for, or one that stands.
-  let refusal: ReturnType<Slot['answered']> = null;
-  const dispatch = async (): Promise<HttpResponse> => {
+  // The answer, and what pacing made of it: a refusal it paused for, one that stands, or neither.
+  const dispatch = async (): Promise<{ r: HttpResponse; refusal: Refusal | null }> => {
     if (!pacing) {
       await bucketFor(source).acquire();
-      return callOnce();
+      return { r: await callOnce(), refusal: null };
     }
     let slot: Slot;
     try {
@@ -1565,8 +1564,7 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
     }
     try {
       const r = await callOnce();
-      refusal = slot.answered(r.status, r.headers, r.body);
-      return r;
+      return { r, refusal: slot.answered(r.status, r.headers, r.body) };
     } finally {
       slot.release();
     }
@@ -1586,18 +1584,17 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
       serverRetryDelay = 0;
       await sleep(delay);
     }
-    const r = await dispatch();
+    const { r, refusal } = await dispatch();
     if (RETRYABLE_STATUSES.has(r.status)) {
       // The wait after a registry's refusal is its pause, which the next attempt sits out.
-      const paced = refusal !== null;
       const ra = r.headers['retry-after'];
-      serverRetryDelay = paced ? 0 : cappedRetryAfterMs(typeof ra === 'string' ? ra : undefined, Date.now());
+      serverRetryDelay = refusal ? 0 : cappedRetryAfterMs(typeof ra === 'string' ? ra : undefined, Date.now());
       const err = new Error(`HTTP ${r.status}`) as Error & {
         status?: number;
         response?: HttpResponse;
-        delayMs?: number;
+        refusal?: Refusal | null;
       };
-      if (paced) err.delayMs = 0;
+      err.refusal = refusal;
       err.status = r.status;
       err.response = r;
       throw err;
@@ -1605,13 +1602,13 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
     return r;
   };
   const response: HttpResponse = opts.noRetry
-    ? await dispatch()
+    ? (await dispatch()).r
     : await retry(wrapped, {
         maxAttempts: 5,
         baseMs: 200,
         capMs: 30_000,
-        retryOn: (err) => refusal !== 'stands' && isRetryable(err, method),
-        delayFor: (err) => (err as { delayMs?: number }).delayMs,
+        retryOn: (err) => (err as { refusal?: Refusal | null }).refusal !== 'stands' && isRetryable(err, method),
+        delayFor: (err) => ((err as { refusal?: Refusal | null }).refusal ? 0 : undefined),
       });
 
   // --- 5. Cache write (GET, success or definite 404, text only) ---

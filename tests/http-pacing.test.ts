@@ -43,6 +43,18 @@ const breathe = async (): Promise<void> => {
   for (let i = 0; i < 4; i++) await new Promise<void>((r) => setImmediate(r));
 };
 
+/** Everything written to stderr while `fn` runs. */
+async function stderrOf(fn: () => Promise<unknown>): Promise<string[]> {
+  const printed: string[] = [];
+  const stderr = mock.method(process.stderr, 'write', (chunk: unknown) => { printed.push(String(chunk)); return true; });
+  try {
+    await fn();
+  } finally {
+    stderr.mock.restore();
+  }
+  return printed;
+}
+
 /** Move the mocked clock on, 10 ms at a time, until `p` settles. */
 async function onTheClock<T>(p: Promise<T>): Promise<T> {
   let settled = false;
@@ -158,15 +170,15 @@ clocked('after a 429 every lookup of that registry waits, one second then two, f
 clocked('one 429 with Retry-After pauses the queued lookups too, says so once, and no other registry waits', async () => {
   const sent = serve(CROSSREF, (n) => (n === 1 ? { status: 429, headers: { 'retry-after': '5' } } : {}));
   const other = serve('https://api.datacite.org');
-  const printed: string[] = [];
-  const stderr = mock.method(process.stderr, 'write', (chunk: unknown) => { printed.push(String(chunk)); return true; });
   const stdout = mock.method(process.stdout, 'write');
+  let printed: string[] = [];
   try {
-    const all = await onTheClock(Promise.all([...lookups(4), httpFetch('https://api.datacite.org/dois/x', { source: 'datacite', noCache: true })]));
-    assert.deepEqual(all.map((r) => r.status), [200, 200, 200, 200, 200]);
-    assert.equal(stdout.mock.calls.filter((c) => String(c.arguments[0]).startsWith('pensmith')).length, 0, 'stdout is for JSON');
+    printed = await stderrOf(async () => {
+      const all = await onTheClock(Promise.all([...lookups(4), httpFetch('https://api.datacite.org/dois/x', { source: 'datacite', noCache: true })]));
+      assert.deepEqual(all.map((r) => r.status), [200, 200, 200, 200, 200]);
+      assert.equal(stdout.mock.calls.filter((c) => String(c.arguments[0]).startsWith('pensmith')).length, 0, 'stdout is for JSON');
+    });
   } finally {
-    stderr.mock.restore();
     stdout.mock.restore();
   }
   assert.ok(sent[1]!.at - sent[0]!.at >= 5000, `the next lookup went ${sent[1]!.at - sent[0]!.at} ms after the 429`);
@@ -245,27 +257,19 @@ clocked('a Retry-After of 75 seconds is waited for, by a lookup too', async () =
   assert.ok(sent[1]!.at - sent[0]!.at >= 75_000);
 });
 
-const s2Searches = (n: number): Array<Promise<HttpResponse>> => Array.from({ length: n }, (_, i) =>
+const s2Searches = (n: number, key: string | undefined): Array<Promise<HttpResponse>> => Array.from({ length: n }, (_, i) =>
   httpFetch(`https://api.semanticscholar.org/graph/v1/paper/search?query=q${i}`, {
     source: 'semanticscholar', noCache: true,
-    ...(process.env['PENSMITH_S2_API_KEY'] ? { headers: { 'x-api-key': process.env['PENSMITH_S2_API_KEY'] } } : {}),
+    ...(key ? { headers: { 'x-api-key': key } } : {}),
   }));
 
 /** How long six Semantic Scholar searches that are all refused take, with `key` or none. */
 async function refusedS2(key: string | undefined): Promise<number> {
-  const saved = process.env['PENSMITH_S2_API_KEY'];
-  if (key === undefined) delete process.env['PENSMITH_S2_API_KEY'];
-  else process.env['PENSMITH_S2_API_KEY'] = key;
-  try {
-    serve('https://api.semanticscholar.org', () => ({ status: 429 }));
-    const started = Date.now();
-    const all = await onTheClock(Promise.allSettled(s2Searches(6)));
-    assert.deepEqual(all.map(statusOf), Array(6).fill(429));
-    return Date.now() - started;
-  } finally {
-    if (saved === undefined) delete process.env['PENSMITH_S2_API_KEY'];
-    else process.env['PENSMITH_S2_API_KEY'] = saved;
-  }
+  serve('https://api.semanticscholar.org', () => ({ status: 429 }));
+  const started = Date.now();
+  const all = await onTheClock(Promise.allSettled(s2Searches(6, key)));
+  assert.deepEqual(all.map(statusOf), Array(6).fill(429));
+  return Date.now() - started;
 }
 
 clocked("Semantic Scholar's shared pool gets fifteen seconds of pauses from a search without a key", async () => {
@@ -279,18 +283,6 @@ clocked('with a key, Semantic Scholar searches get the pauses every registry get
 });
 
 // ---- the notices ----
-
-/** Everything written to stderr while `fn` runs. */
-async function stderrOf(fn: () => Promise<unknown>): Promise<string[]> {
-  const printed: string[] = [];
-  const stderr = mock.method(process.stderr, 'write', (chunk: unknown) => { printed.push(String(chunk)); return true; });
-  try {
-    await fn();
-  } finally {
-    stderr.mock.restore();
-  }
-  return printed;
-}
 
 clocked("a registry's pause is said once, and again only when one is over fifteen seconds", async () => {
   const waits = ['5', '5', '15', '20', '5'];

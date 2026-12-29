@@ -193,20 +193,24 @@ interface Gate {
 const lanes = new Map<string, Lane>();
 const gates = new Map<string, Gate>();
 interface Budget { ms: number; readonly max: number; over: boolean }
-/** Pause time each registry has had in this command, and whether it is used up. */
-const spent = new Map<string, Budget>();
-/** The registries whose pause has been said in this command. */
-const said = new Set<string>();
-/** The time this command's pauses cover so far, and when the latest of them ends. */
-let waited = { ms: 0, until: 0 };
+
+// ---- what this command has waited ----
+
+const nothingWaited = () => ({
+  /** Pause time each registry has had, and whether it is used up. */
+  budgets: new Map<string, Budget>(),
+  /** The registries whose pause has been said. */
+  said: new Set<string>(),
+  /** The time the pauses cover so far, all registries together, and when the latest of them ends. */
+  covered: { ms: 0, until: 0 },
+});
+let command = nothingWaited();
 
 /** Test-only: forget everything this process has learned and counted. */
 export function _resetPacingForTest(): void {
   lanes.clear();
   gates.clear();
-  spent.clear();
-  said.clear();
-  waited = { ms: 0, until: 0 };
+  command = nothingWaited();
 }
 
 /** "about 3 hours", for a wait a Retry-After gave. */
@@ -252,7 +256,7 @@ export interface Slot {
   answered(status: number, headers: Readonly<Record<string, string>>, body: string): Refusal | null;
 }
 
-type Refusal = 'paused' | 'stands';
+export type Refusal = 'paused' | 'stands';
 
 /**
  * The pacing of a GET or HEAD to `url`, or null when the host is no registry
@@ -280,8 +284,8 @@ export function pacingFor(url: string, polite: boolean, keyed = false): { acquir
   if (!gate) gates.set(gateKey, (gate = { pausedUntil: 0, step: 0, pauses: 0, blockedUntil: 0, why: '' }));
   const own = kind === 'search' && !keyed ? registry.searchBudgetMs : undefined;
   const budgetKey = own === undefined ? registry.name : gateKey;
-  let budget = spent.get(budgetKey);
-  if (!budget) spent.set(budgetKey, (budget = { ms: 0, max: own ?? PAUSE_BUDGET_MS, over: false }));
+  let budget = command.budgets.get(budgetKey);
+  if (!budget) command.budgets.set(budgetKey, (budget = { ms: 0, max: own ?? PAUSE_BUDGET_MS, over: false }));
   return { acquire: () => turn(registry.name, lane!, limit, gate!, budget!) };
 }
 
@@ -357,9 +361,12 @@ function refused(
   const pause = asked ?? Math.min(MAX_PAUSE_MS, Math.round(base * (1 + Math.random() * 0.2)));
   // What this pause adds to the time already covered: every pause starts now,
   // so only what reaches past the latest end is new.
-  const added = Math.max(0, now + pause - Math.max(now, waited.until));
-  if (waited.ms + added > COMMAND_PAUSE_MS) return 'stands';
-  waited = { ms: waited.ms + added, until: Math.max(waited.until, now + pause) };
+  const { covered, said } = command;
+  const until = Math.max(covered.until, now + pause);
+  const added = until - Math.max(now, covered.until);
+  if (covered.ms + added > COMMAND_PAUSE_MS) return 'stands';
+  covered.ms += added;
+  covered.until = until;
   budget.ms += base;
   gate.pausedUntil = now + pause;
   gate.step += 1;

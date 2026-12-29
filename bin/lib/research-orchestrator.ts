@@ -219,14 +219,10 @@ export async function runResearchOrchestrator(
   // never read as "found none".
   const asked = await Promise.all(
     searchableEntries.map(async ([adapterName, adapter]) => {
-      const answers: Array<{ results: SourceCandidate[] } | { failure: ReturnType<typeof searchFailure> }> = [];
-      for (const query of queries) {
-        try {
-          answers.push({ results: await adapter.search(query, { limit: 10 }) });
-        } catch (err) {
-          answers.push({ failure: searchFailure(adapterName, err) });
-        }
-      }
+      // Async, so that a search that throws instead of rejecting is noted too.
+      const search = async (query: string): Promise<SourceCandidate[]> => adapter.search(query, { limit: 10 });
+      const answers: PromiseSettledResult<SourceCandidate[]>[] = [];
+      for (const query of queries) answers.push(...await Promise.allSettled([search(query)]));
       return { adapterName, answers };
     }),
   );
@@ -241,8 +237,8 @@ export async function runResearchOrchestrator(
   for (let q = 0; q < queries.length; q++) {
     for (const { adapterName, answers } of asked) {
       const answer = answers[q]!;
-      if ('failure' in answer) {
-        const f = answer.failure;
+      if (answer.status === 'rejected') {
+        const f = searchFailure(adapterName, answer.reason);
         const seen = failed.get(adapterName) ?? { registry: f.registry, details: [], searches: 0 };
         seen.searches += 1;
         if (!seen.details.includes(f.detail)) seen.details.push(f.detail);
@@ -251,7 +247,7 @@ export async function runResearchOrchestrator(
       }
       anyAnswered = true;
       // Validate each result through SourceCandidateSchema.safeParse (T-11-10).
-      for (const item of answer.results) {
+      for (const item of answer.value) {
         const parsed = SourceCandidateSchema.safeParse(item);
         if (parsed.success) {
           allRaw.push(parsed.data);
