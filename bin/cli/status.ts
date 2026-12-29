@@ -248,7 +248,7 @@ export const statusCommand = defineCommand({
           const at = intakeStep((await resolveNext(paperRoot, { quiet: true })).action);
           process.stdout.write(inside
             ? `pensmith status: the paper in ${paperRoot} ${started}: ${at}. Type /pensmith there to go on.\n`
-            : `pensmith status: the paper in ${paperRoot} ${started}: ${at} — run \`pensmith\` in ${paperRoot} to go on.\n`);
+            : `pensmith status: the paper in ${paperRoot} ${started}: ${at} — run \`pensmith new\` in ${paperRoot} to answer its questions.\n`);
           process.exitCode = EXIT_REFUSED;
           return { ok: false, reason: 'intake-pending' };
         }
@@ -317,7 +317,8 @@ export const statusCommand = defineCommand({
     const step = stepOfResolved(resolved);
     // The router's own decision, in its words, while it is what comes next; a question, failed work or a
     // step of the stream's own is said as the stream says it.
-    const routed = decision !== null && (action.type === 'stop' ? action.reason !== 'failed' : step?.verb === decision.verb);
+    // A written answer waiting to be handed in is taken by the router's own step too (`write 1` takes it), so it is named by that.
+    const routed = decision !== null && (action.type === 'stop' ? action.reason !== 'failed' : step?.verb === decision.verb || step?.verb === 'submit');
     let next: string;
     let why: string | undefined;
     if (routed) {

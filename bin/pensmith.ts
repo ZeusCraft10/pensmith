@@ -590,7 +590,7 @@ function refuseSectionVerb(verb: Ux02Verb, resolved: Resolved): number {
   const { decision, action } = resolved;
   const step = stepOfResolved(resolved);
   // The router's own decision, while it is what comes next; a question, failed work or a step of the stream's own is said in the stream's words.
-  const routed = decision !== null && (step === null ? action.type === 'stop' && action.reason !== 'failed' : decision.verb === step.verb);
+  const routed = decision !== null && (step === null ? action.type === 'stop' && action.reason !== 'failed' : decision.verb === step.verb || step.verb === 'submit');
   let next: string;
   if (routed) {
     const at = 'n' in decision && 'slug' in decision ? ` (section ${decision.n} ${decision.slug})` : '';

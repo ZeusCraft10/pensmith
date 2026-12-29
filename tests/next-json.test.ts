@@ -310,9 +310,9 @@ test('a targeted flag that cannot be read is bad usage: exit 2, no action, nothi
     ['next', '--json', '--replan=1', '--replan=2'],
     ['next', '--json', '--ack', '1', '--ack', '2', 'a2020'],
     ['next', '--json', '--retry', '--no-retry'],
-    // The targeted requests belong to the action stream only.
+    // The targeted requests belong to the action stream only. A retry is one a terminal can ask for too, and with no
+    // failed work there is nothing for it to try again.
     ['next', '--redo', '1'],
-    ['next', '--retry'],
   ];
   for (const args of bad) {
     const r = cli(root, args);
@@ -1201,7 +1201,7 @@ test('a replacement outline kept under --force is asked at the prompt of plain `
   const status = cli(root, ['status']);
   assert.ok(status.stdout.includes('answer at the prompt of `pensmith outline`, or with'), status.stdout);
   const dry = cli(root, ['--dry-run']);
-  assert.match(dry.stdout, /^pensmith --dry-run: the next step is `pensmith outline`, because a decision is waiting for your answer \(outline\)\.$/m, dry.stdout);
+  assert.match(dry.stdout, /^pensmith --dry-run: the next step is `pensmith outline`, because a decision is waiting for your answer \(outline\)\. It is the first step: /m, dry.stdout);
   assert.match(dry.stdout, /^ {2}Model: {3}.*none to show, take in or apply an outline already there or a proposal already kept/m, dry.stdout);
   assert.doesNotMatch(status.stdout + dry.stdout, /--force/);
   // That command, with no model it could ask (no key, no stand-in): it shows the kept proposal again, and keeps it.
@@ -1280,7 +1280,7 @@ test('`next` without --json is the terminal\'s: it still runs the step with the 
   const inClaudeCode = cli(root, ['next'], { CLAUDECODE: '1' });
   assert.equal(inClaudeCode.status, 2);
   assert.match(inClaudeCode.stderr, /inside Claude Code pensmith does not call a model/);
-  assert.deepEqual(actionLines(root), [], 'only the action stream writes the trace');
+  assert.deepEqual(actionLines(root).map((l) => [l['tier'], l['type'], l['code']]), [[2, 'stop', 'compiled_draft_edited']], 'the terminal leaves the line of the action it was given');
 });
 
 test('with nothing recommended, the choice of sources offers no label that keeps the recommended ones, on both tiers', async () => {

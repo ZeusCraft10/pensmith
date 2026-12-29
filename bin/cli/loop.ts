@@ -31,6 +31,7 @@ import { dispatchVerb, nextStepLine } from '../pensmith.js';
 import { renderLearningEndState, resolveNext } from './goal.js';
 import { canonicalVerb, type Ux02Verb } from '../lib/verbs.js';
 import { actionWords, issueResolved, stepOf, stepOfResolved, type EngineStep, type Resolved, type TargetedRequest } from '../lib/actions/resolve.js';
+import { roleNamed } from '../lib/actions/roles.js';
 import { recordIssued } from '../lib/actions/trace.js';
 import { ONE_STEP } from '../lib/actions/one-step.js';
 import { gateStep } from '../lib/gates.js';
@@ -175,9 +176,10 @@ async function stopped(root: string, resolved: Resolved, action: Extract<Action,
   const { decision } = resolved;
   process.stderr.write(`${decision === null ? `${opts.prefix}: → status (${action.reason}) — ${action.message}` : nextStepLine(opts.prefix, decision)}\n`);
   if (action.reason === 'failed') process.stderr.write(`${waysOn(action)}`);
-  await runStep({ verb: 'status', args: [] }, opts.flags, false);
+  const { code } = await runStep({ verb: 'status', args: [] }, opts.flags, false);
+  if (last !== 0) return last;
   // Failed work stays failed until the user asks again, and a script must not read that as done.
-  return action.reason === 'failed' && last === 0 ? EXIT_REFUSED : last;
+  return action.reason === 'failed' && code === 0 ? EXIT_REFUSED : code;
 }
 
 /**
@@ -186,7 +188,12 @@ async function stopped(root: string, resolved: Resolved, action: Extract<Action,
  * goes. A stop is said.
  */
 export async function takeNext(root: string, prefix: string, flags: LoopFlags): Promise<unknown> {
-  const resolved = await resolveNext(root, { yolo: flags.yolo });
+  let resolved = await resolveNext(root, { yolo: flags.yolo });
+  if (resolved.action.type === 'stop' && resolved.refused !== undefined) {
+    process.stderr.write(`${prefix}: ${resolved.action.message}\n`);
+    await issueResolved(root, resolved);
+    resolved = await resolveNext(root, { yolo: flags.yolo });
+  }
   const { action, decision } = resolved;
   if (action.type === 'stop') {
     process.exitCode = await stopped(root, resolved, action, 0, { prefix, flags }, false);
@@ -217,7 +224,20 @@ async function takeSteps(root: string, opts: LoopOptions): Promise<number> {
     request = undefined;
     const { action, decision, section } = resolved;
     if (asking && action.type !== 'gate') return last;
-    if (action.type === 'stop') return stopped(root, resolved, action, last, opts, endStateSaid);
+    // A stop that only closes work the role now refuses (a draft the author wrote since it was asked for) is
+    // said, and the paper is looked at again, as the next `next --json` call looks at it.
+    if (action.type === 'stop' && resolved.refused !== undefined && !seen.has(actionKey(action, resolved))) {
+      seen.add(actionKey(action, resolved));
+      process.stderr.write(`${opts.prefix}: ${action.message}\n`);
+      await issueResolved(root, resolved);
+      await recordIssued(root, { tier: 2, action }, resolved.section);
+      continue;
+    }
+    if (action.type === 'stop') {
+      const code = await stopped(root, resolved, action, last, opts, endStateSaid);
+      // A step asked for by name that cannot be taken is refused.
+      return opts.request !== undefined && count === 0 && action.reason === 'blocked' ? EXIT_REFUSED : code;
+    }
 
     const step = action.type === 'gate' ? gateStep(resolved.question!.record) : stepOf(action);
     const key = actionKey(action, resolved);
@@ -246,7 +266,8 @@ async function takeSteps(root: string, opts: LoopOptions): Promise<number> {
     }
     // A verdict that blocks does not end the run: the stream says what comes next. Anything else that did not go through ends it.
     if (code !== 0 && !(step.verb === 'verify' && code === EXIT_REFUSED)) return code;
-    if (code === 0 && (didNotWork(result) || (action.type === 'pending_agent' && isNoLlmMode()))) return code;
+    // With no model, work that has nothing to fall back on writes a placeholder at most: the run ends there.
+    if (code === 0 && (didNotWork(result) || (action.type === 'pending_agent' && isNoLlmMode() && roleNamed(action.role)?.exhausted === undefined))) return code;
   }
   process.stderr.write(`${opts.prefix}: stopped after ${MAX_STEPS} steps.\n`);
   return EXIT_REFUSED;

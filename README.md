@@ -221,7 +221,7 @@ The first run starts intake, and each later run advances one step (`pensmith nex
 | --- | --- |
 | `pensmith doctor` | Ecosystem self-check. |
 | `pensmith new` | Start a new paper: keep the assignment and answer the clarifying questions. |
-| `pensmith next` | Resolve and execute the next pending action for the paper in the current folder. |
+| `pensmith next` | Take the next steps of the paper in the current folder, one after the other, until it needs you. |
 | `pensmith status` | Show the state of the paper in the current folder: phase, per-section status, and the next action. |
 | `pensmith research` | Discover sources and build the working library. |
 | `pensmith outline` | Propose a section outline (approval-gated unless --yolo). |
