@@ -312,13 +312,16 @@ const MARK_FAMILIES = [/[“”„‟«»‹›「」『』〝〞〟＂❝❞]/g
 const nextPast = (list: readonly number[], at: number): number => list[upperBound(list, at)] ?? Infinity;
 
 /**
- * The spans of the printed prose between two typographic marks of a kind, one
- * standing where a quotation opens and the next where one closes, that neither
- * Pandoc nor the grammar's readers take for a quotation: a mismatched pair
- * (`”…“`, `❝…❞`), which a reader of the page takes for one all the same.
- * Each is compared with the grammar's quotations like any other, so it blocks
- * only where none covers its words. An apostrophe, an inch mark and a lone
- * mark stand nowhere both ways.
+ * The spans of the printed prose between two typographic marks, one standing
+ * where a quotation opens and the next where one closes, that neither Pandoc
+ * nor the grammar's readers take for a quotation: a mismatched pair (`”…“`,
+ * `❝…❞`, and a single mark closed by a double one, `“…’`, as when a nested
+ * quotation's closing mark is taken for the outer one), which a reader of the
+ * page takes for one all the same. Marks of one kind are paired first, so a
+ * mixed pair is read only from marks those leave. Each span is compared with
+ * the grammar's quotations like any other, so it blocks only where none covers
+ * its words. An apostrophe, an inch mark (a `”` right after a digit, in a
+ * mixed pair) and a lone mark stand nowhere both ways.
  */
 function betweenOtherMarks(
   prose: PrintedProse,
@@ -337,17 +340,17 @@ function betweenOtherMarks(
   // Most spans stand in no citation's own text, and then none is searched for.
   const citationHull = mergeRanges(prose.citationTexts);
   const out: PlainQuotation[] = [];
-  for (const family of MARK_FAMILIES) {
-    const marks = [...text.matchAll(family)].flatMap((m) => {
-      const i = m.index;
-      return taken(i) ? [] : [{ i, ...markShape(text, i, m[0] === '’') }];
-    });
-    const closers = marks.filter((m) => m.closes).map((m) => m.i);
+  const families = MARK_FAMILIES.map((family) => [...text.matchAll(family)].flatMap((m) => {
+    const i = m.index;
+    return taken(i) ? [] : [{ i, mark: m[0], ...markShape(text, i, m[0] === '’') }];
+  }));
+  // Each opener with the next of `closers` past it, in the marks `held` leaves.
+  const pair = (openers: readonly number[], closers: readonly number[], held: ReturnType<typeof mergeRanges>): void => {
     let from = 0;
-    for (const { i, opens } of marks) {
-      if (!opens || i < from) continue;
+    for (const i of openers) {
+      if (i < from || inSorted(held, i)) continue;
       const close = nextPast(closers, i);
-      if (close >= nextPast(edges, i)) continue;
+      if (close >= nextPast(edges, i) || inSorted(held, close)) continue;
       // Its words are read around each note that opens inside it.
       const parts: Array<[number, number]> = [];
       let start = i;
@@ -360,6 +363,16 @@ function betweenOtherMarks(
       out.push({ parts, words: [i + 1, close], within: inSorted(citationHull, i) ? prose.citationTexts.find(([a, b]) => i >= a && i < b) : undefined });
       from = close + 1;
     }
+  };
+  for (const marks of families) {
+    pair(marks.filter((m) => m.opens).map((m) => m.i), marks.filter((m) => m.closes).map((m) => m.i), []);
+  }
+  const held = mergeRanges(out.flatMap((q) => q.parts));
+  const [doubles, singles] = families as [typeof families[number], typeof families[number]];
+  for (const [opening, closing] of [[doubles, singles], [singles, doubles]] as const) {
+    // A `”` after a digit is an inch or a second of arc (`a 12” disc`).
+    const closers = closing.filter((m) => m.closes && !(m.mark === '”' && /\p{N}/u.test(text[m.i - 1] ?? ''))).map((m) => m.i);
+    pair(opening.filter((m) => m.opens).map((m) => m.i), closers, held);
   }
   return out;
 }
