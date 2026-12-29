@@ -139,7 +139,7 @@ test('a step that needs no model is named by its verb, a model\'s work by what i
     [{ verb: 'outline', why }, /draft the outline, work the pensmith skill hands to its worker agent/],
     [{ verb: 'plan', n: 2, slug: 'methods', why }, /plan section 2 \(methods\), work the pensmith skill hands/],
     [{ verb: 'plan', n: 2, slug: 'methods', why, force: true }, /plan section 2 \(methods\)/],
-    [{ verb: 'plan', n: 2, slug: 'methods', why, revise: true }, /repair the citation the verifier flagged in section 2 \(methods\), which the user does in a terminal/],
+    [{ verb: 'plan', n: 2, slug: 'methods', why, revise: true }, /repair the citation the verifier flagged in section 2 \(methods\) \(a model proposes the change/],
     [{ verb: 'write', n: 3, slug: 'results', why }, /draft section 3 \(results\), work the pensmith skill hands/],
     [{ verb: 'write', n: 3, slug: 'results', why, force: true }, /draft section 3 \(results\) again/],
     [{ verb: 'verify', n: 3, slug: 'results', why }, /the `verify 3` step/],

@@ -23,7 +23,7 @@
 // worker's, which no check would ever have judged, and paid for.
 
 import path from 'node:path';
-import { complete } from '../anthropic.js';
+import { complete, requireModel } from '../anthropic.js';
 import { readFileGuardedSync } from '../atomic-write.js';
 import { insideClaudeCode } from '../host.js';
 import { MAX_WORK_ATTEMPTS, sectionFolderName } from '../paths.js';
@@ -63,6 +63,8 @@ export async function runAgentAction(paperRoot: string, action: AgentAction): Pr
     throw new Error(`the brief of the action ${action.id} is not the one the engine wrote, so it is not sent to the model`);
   }
 
+  // A key removed since the work was issued, or between two attempts of it, stops here: nothing more is asked.
+  await requireModel();
   const answer = await complete({
     system: read.prompt.system ?? '',
     messages: [{ role: 'user', content: read.prompt.user }],

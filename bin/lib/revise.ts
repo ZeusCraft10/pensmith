@@ -950,14 +950,14 @@ export function keepRepair(
     options: ['approve', 'reject'],
     default: ['reject'],
     binding: repair.binding,
-    payload: { proposal },
+    // The verdict and what the verifier found, which holds a registry's own
+    // words: the question shows it, and no line of JSON a command prints does.
+    payload: { proposal, reason: repair.vars.verifier_reason },
     shown: {
       pending: 'revise-approval',
       extra: {
         section: n,
         flagged_citekey: flagged,
-        // The verdict and what the verifier found, which the question shows beside the change.
-        reason: repair.vars.verifier_reason,
         change: gateNote(prepared.shown, prepared.context),
       },
     },

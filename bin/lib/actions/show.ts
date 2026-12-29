@@ -295,6 +295,7 @@ const CandidatesKept = z.object({
 
 const RepairKept = z.object({
   proposal: z.object({ action: text.optional(), replacement_citekey: text.nullable().optional() }).passthrough(),
+  reason: text.optional(),
 }).passthrough();
 
 const ExportIssues = z.object({
@@ -448,7 +449,7 @@ function repairQuestion(record: GateRecord): BuiltQuestion | null {
       `Old key: ${field(flagged)}`,
       `New key: ${replacement ? field(replacement) : 'none (the citation is removed)'}`,
       // The verifier's verdict and what it found, which holds a registry's own words.
-      ...(typeof extra['reason'] === 'string' ? [`Why it was flagged: ${field(extra['reason'])}`] : []),
+      ...(kept.data.reason !== undefined ? [`Why it was flagged: ${field(kept.data.reason)}`] : []),
       '',
       'The change:',
       ...shownEntries(typeof extra['change'] === 'string' ? extra['change'].split('\n') : [], (line) => [`  ${field(line)}`]),
