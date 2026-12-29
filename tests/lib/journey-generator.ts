@@ -9,7 +9,7 @@
 
 import type { GenerateRequest } from '../../bin/lib/generator.js';
 import { fencedBlocks } from './fence.js';
-import { installScriptedModel, requestText, stepOf, worksShown, type Step } from './scripted-model.js';
+import { installScriptedModel, requestText, worksShown, type Step } from './scripted-model.js';
 
 /** The two works the journey's paper is about, as the source evaluator is shown them. */
 export const VISIBLE = { title: /visible islands/i, doi: '10.1556/012.2022.01524' };
@@ -19,9 +19,9 @@ export const COVERING = { title: /covering islands/i, doi: '10.1007/978-3-642-34
 export const QUOTE = 'In this paper, we study a relaxed version of this question by replacing holes with visible islands';
 
 /** The citekey of the shown work whose title matches `title`. */
-function keyOf(req: GenerateRequest, title: RegExp): string {
+function keyOf(req: Pick<GenerateRequest, 'system' | 'messages'>, title: RegExp): string {
   for (const [key, t] of worksShown(req)) if (title.test(t)) return key;
-  throw new Error(`journey: no work titled ${title} was shown to the ${stepOf(req)} step`);
+  throw new Error(`journey: no work titled ${title} was shown to the step that asked`);
 }
 
 /** The journey's sections, in order: each one's slug, title and the one work it draws on. */
@@ -45,14 +45,15 @@ export const DRAFTS: Record<(typeof SECTIONS)[number]['slug'], (key: string) => 
 };
 
 /** The journey section a plan or write request is for, by the title its user turn names. */
-function sectionNamed(req: GenerateRequest): (typeof SECTIONS)[number] {
+function sectionNamed(req: Pick<GenerateRequest, 'system' | 'messages'>): (typeof SECTIONS)[number] {
   const text = requestText(req, { system: false });
   const sec = SECTIONS.find((s) => text.includes(`"${s.title}"`));
   if (!sec) throw new Error(`journey: the request names no journey section: ${text.slice(0, 200)}`);
   return sec;
 }
 
-function answer(req: GenerateRequest, step: Step): unknown {
+/** The answer to the request `req` of `step`: a terminal's generator gives it, and so does a test's worker inside Claude Code. */
+export function answer(req: Pick<GenerateRequest, 'system' | 'messages'>, step: Step): unknown {
   switch (step) {
     case 'intake':
       return {

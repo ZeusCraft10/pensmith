@@ -4,9 +4,9 @@
 // paper root and must produce its declared artifact.
 //
 // The plugin no longer ships an MCP server, so the cases that compared an MCP
-// tier against the CLI are gone. Tier 1 now drives this same CLI; the
-// action-trace equivalence that replaces tier parity arrives with the action
-// stream.
+// tier against the CLI are gone. Parity between the tiers is the first test
+// below: the whole journey, run by a terminal's loop and by the simulator of
+// the skill, leaves the same trace of actions and the same paper.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,6 +24,165 @@ import { sources } from '../bin/lib/sources/index.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 import { outlineTable } from './lib/outline-fixture.js';
 import { skillVerbs } from './lib/skill.js';
+import { cpSync, rmSync, readdirSync } from 'node:fs';
+import { assertSamePaper, assertSameTrace, traceOf, type LeftOut, type TraceLine } from './lib/assert-tier-equivalent.js';
+import { approvalTuples } from './lib/approvals-log.js';
+import { scriptedCli, type CliStreams } from './lib/cli-env.js';
+import { capture } from './lib/dialog.js';
+import { egressLines, egressLogOf, untimed } from './lib/egress-log.js';
+import { pathWithoutPandoc } from './lib/export-fixture.js';
+import { actionLines } from './lib/files.js';
+import { hookPayload } from './lib/hook-payload.js';
+import { sessionWithHooks } from './lib/hooks-session.js';
+import { answer as journeyAnswer, SECTIONS } from './lib/journey-generator.js';
+import type { Step } from './lib/scripted-model.js';
+import { requestOf } from './lib/draft-script.js';
+import { playTier1 } from './lib/tier1-sim.js';
+
+// ============================================================================
+// The whole journey in both tiers
+// ============================================================================
+//
+// Two copies of a folder that holds an assignment. In one a terminal runs bare
+// `pensmith` until the paper is exported, answering each question it stops for;
+// in the other the simulator of the skill follows `next --json` inside Claude
+// Code. One scripted model answers both. With `--yolo` established, the
+// terminal types it and the Claude Code session has `/pensmith --yolo` in its
+// hooks' record.
+
+const JOURNEY_GENERATOR = fileURLToPath(new URL('./lib/journey-generator.ts', import.meta.url));
+
+const STEP_OF_ROLE: Record<string, Step> = {
+  'intake-clarifier': 'intake', 'topic-disambiguator': 'research', 'source-evaluator': 'evaluate',
+  'outline-author': 'outline', 'section-planner': 'plan', 'section-drafter': 'write',
+};
+
+/** What the two finished papers may differ in, and why. */
+const JOURNEY_LEFT_OUT: LeftOut = {
+  files: {
+    'ACTIONS.log': 'compared as a trace',
+    'SESSION.log': 'each process\'s own diary',
+    'COSTS.jsonl': 'the ledger of what a model was asked: only a terminal asks one',
+    'EGRESS.log': 'registries are asked together, in no fixed order; the registry requests are compared as a set',
+    'COMPILE-REPORT.md': 'holds the time it was compiled; compared without it',
+  },
+  fields: [
+    { name: 'verified_at', topLevel: true, in: 'sections/', why: 'when the section was verified' },
+    { name: 'issued_at', topLevel: true, in: 'actions/', why: 'when the action was issued' },
+    { name: 'closed_at', topLevel: true, in: 'actions/', why: 'when the action was closed' },
+    { name: 'id', topLevel: true, in: 'actions/', why: 'the action\'s own random id' },
+    { name: 'token', topLevel: true, in: 'actions/', why: 'the random name of the action\'s work folder' },
+    { name: 'nonce_sha256', topLevel: true, in: 'actions/', why: 'the hash of a random nonce' },
+    { name: 'brief_sha256', topLevel: true, in: 'actions/', why: 'the hash of a brief that holds the id, the nonce and the output path' },
+    { name: 'output_sha256', topLevel: true, in: 'actions/', why: 'the hash of an answer that holds the id and the nonce' },
+    { name: 'candidates', in: 'actions/', why: 'the hash of the candidates file, which holds when each registry was asked' },
+    { name: 'inputs', in: 'actions/paper/intake-clarifier', why: 'the same prompt read from two places: a terminal keeps the assignment in PROJECT.md before it asks' },
+    { name: 'time', topLevel: true, in: 'APPROVALS.log', why: 'when the approval was given' },
+    { name: 'ref', topLevel: true, in: 'APPROVALS.log', why: 'the decision\'s own reference, a hash of when it was kept' },
+    { name: 'captured_by', topLevel: true, in: 'APPROVALS.log', why: 'who gave the answer, compared apart' },
+    { name: 'researched_at', topLevel: true, in: 'LIBRARY.json', why: 'when research ran' },
+    { name: 'added_at', in: 'LIBRARY.json', why: 'when each work was added to the library' },
+    { name: 'at', in: 'LIBRARY.json', why: 'when each record of a work was made' },
+    { name: 'paperId', topLevel: true, in: 'STATE.json', why: 'the paper\'s own random id' },
+    { name: 'createdAt', topLevel: true, in: 'STATE.json', why: 'when the paper was started' },
+    { name: 'compiled_at', topLevel: true, in: 'COMPILE-MANIFEST.json', why: 'when the paper was compiled' },
+    { name: 'verification_sha256', in: 'COMPILE-MANIFEST.json', why: 'the hash of a verification that holds its time and the claim support only one tier judges' },
+    { name: 'exported_at', topLevel: true, in: 'EXPORT.json', why: 'when the paper was exported' },
+  ],
+  sections: [
+    { name: 'Pass-2', in: 'sections/', why: 'claim support: not judged inside Claude Code' },
+    { name: 'Pass-4', in: 'sections/', why: 'orphan labels: the same' },
+    { name: 'Pass-4', in: 'VERIFICATION.md', why: 'orphan labels again, in the whole paper\'s report' },
+  ],
+  ids: 'an action\'s record is named by its random id',
+};
+
+/** The last JSON line a command printed: the decision an exit 3 leaves. */
+function keptQuestion(r: CliStreams): Record<string, unknown> {
+  const line = r.stdout.trim().split('\n').reverse().find((l) => l.startsWith('{'));
+  assert.ok(line, `a pending decision is printed\n${r.stdout}${r.stderr}`);
+  return JSON.parse(line) as Record<string, unknown>;
+}
+
+for (const yolo of [false, true]) {
+  test(`tier-contract: the whole journey, intake to compile, gives the same action trace and the same paper in both tiers${yolo ? ', with --yolo' : ''}`, () => {
+    const start = mkdtempSync(join(tmpdir(), 'pensmith-journey-start-'));
+    writeFileSync(join(start, 'assignment.txt'), 'A 1,500-word review of visible islands in planar point sets, in APA style.\n');
+    // Both folders are named alike, because the paper's title is made from the folder's name.
+    const [tier1, tier2] = ['one', 'two'].map(() => {
+      const folder = join(mkdtempSync(join(tmpdir(), 'pensmith-journey-tier-')), 'islands');
+      cpSync(start, folder, { recursive: true });
+      return folder;
+    }) as [string, string];
+    const env = { PATH: pathWithoutPandoc() };
+    const flags = yolo ? ['--yolo'] : [];
+
+    // Tier 2: the terminal's loop.
+    const cli = scriptedCli(JOURNEY_GENERATOR, env);
+    let said: Record<string, string> = {};
+    let r: CliStreams | undefined;
+    for (let i = 0; i < 8; i++) {
+      r = cli(tier2, flags);
+      if (r.status !== 3) break;
+      const kept = keptQuestion(r);
+      let typed: string[];
+      if (kept['pending'] === 'intake-questions') {
+        said = Object.fromEntries((kept['questions'] as Array<{ id: string; suggested: string }>).map((q) => [q.id, q.suggested]));
+        typed = ['new', '--answers', JSON.stringify(said)];
+      } else {
+        const chosen = kept['pending'] === 'research-candidates' ? (kept['default'] as string[]).join(',') : (kept['options'] as string[])[0]!;
+        typed = ['gate', 'answer', String(kept['ref']), chosen];
+      }
+      const a = cli(tier2, typed);
+      assert.equal(a.status, 0, `${typed.join(' ')}\n${a.stdout}${a.stderr}`);
+    }
+    assert.equal(r?.status, 0, `${r?.stdout}${r?.stderr}`);
+
+    // Tier 1: the skill's loop; the user says the same answers and approves what is asked.
+    const session = sessionWithHooks();
+    if (yolo) {
+      const typed = { ...hookPayload('userpromptexpansion-slash-yolo-leading.json', { project: tier1, sessionId: session.session }), command_args: '--yolo' };
+      assert.equal(capture(typed, { session }).status, 0);
+    }
+    const played = playTier1(tier1, {
+      session,
+      env,
+      maxSteps: 60,
+      say: () => said,
+      model: (prompt, action) => journeyAnswer(requestOf(prompt), STEP_OF_ROLE[action.role]!),
+    });
+    assert.equal(played.end, 'stop', JSON.stringify(played.steps.at(-1)?.action));
+    assert.equal(played.steps.filter((s) => s.action.type === 'gate').length, yolo ? 0 : 3, 'the sources, the outline and the export are asked unless --yolo answers them');
+
+    // The same trace. The order between the sections Claude Code works on side by side is not fixed, so the lines are
+    // compared as sets with repeats, and section by section in order. The one kind of line only Claude Code writes is the
+    // hand-in of the further answers of a hand-out of several.
+    const handIn = (l: TraceLine): boolean => l['type'] === 'run' && l['verb'] === 'submit';
+    const trace1 = actionLines(tier1).filter((l) => !handIn(l));
+    const trace2 = actionLines(tier2);
+    assert.ok(trace1.length > 20 && trace1.every((l) => l['tier'] === 1) && trace2.every((l) => l['tier'] === 2), 'each side ran in its own tier');
+    const asSet = (lines: TraceLine[]): string[] => traceOf(lines).map((l) => JSON.stringify(l)).sort();
+    assert.deepEqual(asSet(trace1), asSet(trace2));
+    for (const s of SECTIONS.map((sec, i) => `0${i + 1}-${sec.slug}`)) {
+      assertSameTrace(trace1.filter((l) => l['section'] === s), trace2.filter((l) => l['section'] === s), `the lines of ${s}`);
+    }
+    assertSameTrace(trace1.filter((l) => l['section'] === null), trace2.filter((l) => l['section'] === null), 'the lines of the paper');
+
+    // The same approvals, and the same paper.
+    const approved = (root: string): unknown[] => approvalTuples(root).map(([gate, options]) => [gate, options]);
+    assert.deepEqual(approved(tier1), approved(tier2));
+    assert.deepEqual([...new Set(approvalTuples(tier1).map((t) => t[2]))], [yolo ? 'yolo' : 'hook']);
+    const report = (root: string): string => readFileSync(join(root, '.paper', 'COMPILE-REPORT.md'), 'utf8').replace(/^compiled_at: .*$/m, '');
+    assert.equal(report(tier1), report(tier2));
+    const registries = (root: string): string[] => [...new Set(untimed(egressLines(egressLogOf(root))).filter((l) => l.purpose === 'registry').map((l) => `${l.verb} ${l.host} ${l.outcome}`))].sort();
+    assert.deepEqual(registries(tier1), registries(tier2), 'the same registries were asked by the same steps');
+    // Work a model answered leaves no work folder behind in either; a folder left behind is a difference.
+    for (const root of [tier1, tier2]) rmSync(join(root, '.paper', 'work'), { recursive: true, force: true });
+    assertSamePaper(tier1, tier2, JOURNEY_LEFT_OUT, 'the whole journey');
+    assert.ok(readdirSync(join(tier1, '.paper', 'export')).includes('DRAFT.md'));
+    assert.ok(!existsSync(join(tier1, '.paper', 'COSTS.jsonl')), 'Tier 1 called no model');
+  });
+}
 
 const CLI_BIN = 'dist/bin/pensmith.js';
 

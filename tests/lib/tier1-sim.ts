@@ -137,6 +137,8 @@ export interface Tier1Options {
   until?: (root: string) => boolean;
   /** The Claude Code session the steps run in, with hooks that record the dialog; none by default. */
   session?: HooksSession;
+  /** Further variables of the CLI's environment. */
+  env?: Record<string, string>;
   /** More than this many steps is a loop that does not end, and an error. */
   maxSteps?: number;
 }
@@ -178,8 +180,8 @@ function work(root: string, action: AgentAction, model: WorkerModel): void {
  * Follow the stream of the paper in `root` as the skill does, until `until`
  * holds, a `stop` comes, or `maxSteps` steps were taken (an error).
  */
-export function playTier1(root: string, { model, answer: pick, say, until, session, maxSteps = 12 }: Tier1Options): Tier1Run {
-  const clis = claudeCodeClis(session?.env);
+export function playTier1(root: string, { model, answer: pick, say, until, session, env, maxSteps = 12 }: Tier1Options): Tier1Run {
+  const clis = claudeCodeClis({ ...session?.env, ...env });
   const steps: Tier1Step[] = [];
   const calls: Tier1Call[] = [];
   const run = (entry: Tier1Call['entry'], args: string[]): CliStreams => {
