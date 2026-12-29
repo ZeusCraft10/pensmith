@@ -53,7 +53,7 @@ import path from 'node:path';
 import { readLibrarySync } from '../lib/library.js';
 import { isEngineSlug, workWhere } from '../lib/actions/attention.js';
 import { allActionRecords } from '../lib/actions/store.js';
-import { actionStep, actionWords, stepOfResolved, type NextAction } from '../lib/actions/resolve.js';
+import { actionStep, actionWords, stepOfResolved, wordsWithRetry, type NextAction } from '../lib/actions/resolve.js';
 import { typedStep } from '../lib/dry-run.js';
 
 /** How an answer was given, as status says it. */
@@ -355,7 +355,7 @@ export const statusCommand = defineCommand({
       why = decision.why;
     } else {
       next = step === null ? actionStep(action) : [step.verb, ...step.args].join(' ').replace(/^(plan|write|verify) (\d+)/, '$1 §$2');
-      why = action.type === 'stop' && action.reason === 'failed' ? `${action.message} Run \`pensmith next --retry\` to try again.` : actionWords(action);
+      why = wordsWithRetry(action);
     }
     lines.push(`  next: ${next}`);
     if (why) lines.push(`  why: ${why}`);

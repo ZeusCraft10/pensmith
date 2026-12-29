@@ -23,14 +23,14 @@
 // the session runs the loop.
 
 import path from 'node:path';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import type { RouterDecision } from '../lib/router.js';
 import { readdirGuardedSync, readFileGuardedSync } from '../lib/atomic-write.js';
 import { dispatchVerb, nextStepLine } from '../pensmith.js';
 import { renderLearningEndState, resolveNext } from './goal.js';
 import { canonicalVerb, type Ux02Verb } from '../lib/verbs.js';
-import { actionWords, issueResolved, stepOf, stepOfResolved, type EngineStep, type Resolved, type TargetedRequest } from '../lib/actions/resolve.js';
+import { actionWords, issueResolved, stepOfResolved, type EngineStep, type Resolved, type TargetedRequest } from '../lib/actions/resolve.js';
 import { roleNamed } from '../lib/actions/roles.js';
 import { recordIssued } from '../lib/actions/trace.js';
 import { ONE_STEP } from '../lib/actions/one-step.js';
@@ -65,17 +65,37 @@ const NOT_THE_PAPER = /\.(?:log|jsonl)$|^(?:actions|work)$/;
 /** A time as the paper's files write one. It changes without anything having happened. */
 const TIMES = /\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?/g;
 
+/** A file over this size is read once in a run while it stays as it was; a smaller one is read every time. */
+const KEPT_OVER = 64 * 1024;
+
+/** The large files a run has read: each one's stat as it was then, and the digest of its text. */
+export type ReadFiles = Map<string, { was: string; digest: string }>;
+
+/** The digest of no text: what stands for a link, a pipe or a device, which is named and never opened. */
+const NO_TEXT = createHash('sha256').digest('hex');
+
+/** The digest of the text of `file`, times aside. */
+function fileDigest(file: string, read: ReadFiles): string {
+  // A write moves a file's change time, which an ordinary program cannot set back, and a file replaced is another file.
+  const s = lstatSync(file, { bigint: true });
+  const was = `${s.dev} ${s.ino} ${s.size} ${s.mtimeNs} ${s.ctimeNs}`;
+  const kept = read.get(file);
+  if (kept?.was === was) return kept.digest;
+  const digest = createHash('sha256').update(readFileGuardedSync(file).toString('latin1').replace(TIMES, ''), 'latin1').digest('hex');
+  if (s.size > KEPT_OVER) read.set(file, { was, digest });
+  return digest;
+}
+
 /** A digest of the paper's files as they are, times aside. */
-function paperDigest(root: string): string {
+export function paperDigest(root: string, read: ReadFiles): string {
   const hash = createHash('sha256');
   const walk = (dir: string): void => {
     if (!existsSync(dir)) return;
     for (const entry of readdirGuardedSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       if (NOT_THE_PAPER.test(entry.name)) continue;
       const file = path.join(dir, entry.name);
-      // A link, a pipe or a device is named and never opened.
       if (entry.isDirectory()) walk(file);
-      else hash.update(`${entry.name}\0${entry.isFile() ? readFileGuardedSync(file).toString('latin1').replace(TIMES, '') : ''}\0`);
+      else hash.update(`${entry.name}\0${entry.isFile() ? fileDigest(file, read) : NO_TEXT}\0`);
     }
   };
   walk(paperDir(root));
@@ -148,11 +168,14 @@ function didNotWork(result: unknown): boolean {
 }
 
 /** `decision` as a step line says it, or the step's own words and the stream's reason. */
-function stepLine(prefix: string, decision: RouterDecision | null, step: EngineStep | null, action: Resolved['action']): string {
+function stepLine(prefix: string, decision: RouterDecision | null, step: EngineStep, action: Resolved['action']): string {
   // A router decision names the step the way a terminal has always read it; a question is named by the step that asks it.
-  if (decision !== null && action.type !== 'gate' && !(action.type === 'run' && action.verb !== decision.verb)) return nextStepLine(prefix, decision);
+  if (decision !== null && action.type !== 'gate' && !(action.type === 'run' && action.verb !== decision.verb)) {
+    // Research is several steps under one reason of the router's, so each is said in the stream's words for it.
+    return nextStepLine(prefix, decision.verb === 'research' ? { ...decision, why: actionWords(action) } : decision);
+  }
   // The export question is named by its step alone: the format it was asked under is not what is being done.
-  const words = step === null ? action.type : action.type === 'gate' && step.verb === 'done' ? 'done' : [step.verb, ...step.args].join(' ');
+  const words = action.type === 'gate' && step.verb === 'done' ? 'done' : [step.verb, ...step.args].join(' ');
   return `${prefix}: → ${words} — ${actionWords(action)}`;
 }
 
@@ -209,6 +232,15 @@ export async function takeNext(root: string, prefix: string, flags: LoopFlags): 
   return (await runStep(step, flags, false)).result;
 }
 
+/** The question a step printed with no one to answer it, which waits for the user: its step line, and its line in ACTIONS.log. */
+async function noteAsked(root: string, opts: LoopOptions): Promise<void> {
+  const resolved = await resolveNext(root, { yolo: opts.flags.yolo });
+  const { action, decision, section } = resolved;
+  if (action.type !== 'gate') return;
+  process.stderr.write(`${stepLine(opts.prefix, decision, gateStep(resolved.question!.record), action)}\n`);
+  await recordIssued(root, { tier: 2, action }, section);
+}
+
 /** The steps of the paper at `root`, one after the other. Returns the exit status of the run: the last step's. */
 async function takeSteps(root: string, opts: LoopOptions): Promise<number> {
   const { flags } = opts;
@@ -217,13 +249,11 @@ async function takeSteps(root: string, opts: LoopOptions): Promise<number> {
   let previous: string | null = null;
   let last = 0;
   let endStateSaid = false;
-  // A step printed a question with no one to answer it: the run ends, after the question's own line.
-  let asking = false;
+  const read: ReadFiles = new Map();
   for (let count = 0; count < MAX_STEPS; count++) {
     const resolved = await resolveNext(root, { yolo: flags.yolo, ...(request ? { request } : {}) });
     request = undefined;
     const { action, decision, section } = resolved;
-    if (asking && action.type !== 'gate') return last;
     // A stop that only closes work the role now refuses (a draft the author wrote since it was asked for) is
     // said, and the paper is looked at again, as the next `next --json` call looks at it.
     if (action.type === 'stop' && resolved.refused !== undefined && !seen.has(actionKey(action, resolved))) {
@@ -239,10 +269,10 @@ async function takeSteps(root: string, opts: LoopOptions): Promise<number> {
       return opts.request !== undefined && count === 0 && action.reason === 'blocked' ? EXIT_REFUSED : code;
     }
 
-    const step = action.type === 'gate' ? gateStep(resolved.question!.record) : stepOf(action);
+    const step = stepOfResolved(resolved);
     const key = actionKey(action, resolved);
-    const state = `${key}\n${paperDigest(root)}`;
-    if (!asking && (key === previous || seen.has(state))) {
+    const state = `${key}\n${paperDigest(root, read)}`;
+    if (key === previous || seen.has(state)) {
       process.stderr.write(`${opts.prefix}: \`${step === null ? key : [step.verb, ...step.args].join(' ')}\` came round again with nothing changed, so it is not taken again.\n`);
       return last === 0 ? EXIT_REFUSED : last;
     }
@@ -253,16 +283,14 @@ async function takeSteps(root: string, opts: LoopOptions): Promise<number> {
     process.stderr.write(`${stepLine(opts.prefix, decision, step, action)}\n`);
     // An agent action's lines are written by the verb that runs it, as it is issued and handed in.
     if (action.type !== 'pending_agent' && action.type !== 'agent') await recordIssued(root, { tier: 2, action }, section);
-    // The question the step before this one printed is this one, and it waits for the user's answer.
-    if (asking) return last;
 
     const { code, result } = await runStep(step, flags, true);
     last = code;
     endStateSaid ||= step.verb === 'research';
     if (code === EXIT_NEEDS_ANSWER) {
-      if (action.type === 'gate' || action.type === 'converse') return code;
-      asking = true;
-      continue;
+      // A step that was no question itself printed one: the run ends after the question's own line.
+      if (action.type !== 'gate' && action.type !== 'converse') await noteAsked(root, opts);
+      return code;
     }
     // A verdict that blocks does not end the run: the stream says what comes next. Anything else that did not go through ends it.
     if (code !== 0 && !(step.verb === 'verify' && code === EXIT_REFUSED)) return code;

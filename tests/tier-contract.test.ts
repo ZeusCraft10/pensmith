@@ -25,9 +25,12 @@ import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 import { outlineTable } from './lib/outline-fixture.js';
 import { skillVerbs } from './lib/skill.js';
 import { cpSync, rmSync, readdirSync } from 'node:fs';
-import { assertSamePaper, assertSameTrace, traceOf, type LeftOut, type TraceLine } from './lib/assert-tier-equivalent.js';
+import {
+  ACTION_FIELDS, ACTION_IDS, assertSamePaper, assertSameTrace, compileReport, EXPORTED_FIELDS, PAPER_PASSES, SECTION_PASSES, traceOf,
+  type LeftOut, type TraceLine,
+} from './lib/assert-tier-equivalent.js';
 import { approvalTuples } from './lib/approvals-log.js';
-import { scriptedCli, type CliStreams } from './lib/cli-env.js';
+import { pendingDecision, scriptedCli, type CliStreams } from './lib/cli-env.js';
 import { capture } from './lib/dialog.js';
 import { egressLines, egressLogOf, untimed } from './lib/egress-log.js';
 import { pathWithoutPandoc } from './lib/export-fixture.js';
@@ -67,42 +70,19 @@ const JOURNEY_LEFT_OUT: LeftOut = {
     'COMPILE-REPORT.md': 'holds the time it was compiled; compared without it',
   },
   fields: [
-    { name: 'verified_at', topLevel: true, in: 'sections/', why: 'when the section was verified' },
-    { name: 'issued_at', topLevel: true, in: 'actions/', why: 'when the action was issued' },
-    { name: 'closed_at', topLevel: true, in: 'actions/', why: 'when the action was closed' },
-    { name: 'id', topLevel: true, in: 'actions/', why: 'the action\'s own random id' },
-    { name: 'token', topLevel: true, in: 'actions/', why: 'the random name of the action\'s work folder' },
-    { name: 'nonce_sha256', topLevel: true, in: 'actions/', why: 'the hash of a random nonce' },
-    { name: 'brief_sha256', topLevel: true, in: 'actions/', why: 'the hash of a brief that holds the id, the nonce and the output path' },
-    { name: 'output_sha256', topLevel: true, in: 'actions/', why: 'the hash of an answer that holds the id and the nonce' },
+    ...ACTION_FIELDS,
     { name: 'candidates', in: 'actions/', why: 'the hash of the candidates file, which holds when each registry was asked' },
     { name: 'inputs', in: 'actions/paper/intake-clarifier', why: 'the same prompt read from two places: a terminal keeps the assignment in PROJECT.md before it asks' },
-    { name: 'time', topLevel: true, in: 'APPROVALS.log', why: 'when the approval was given' },
-    { name: 'ref', topLevel: true, in: 'APPROVALS.log', why: 'the decision\'s own reference, a hash of when it was kept' },
-    { name: 'captured_by', topLevel: true, in: 'APPROVALS.log', why: 'who gave the answer, compared apart' },
+    ...EXPORTED_FIELDS,
     { name: 'researched_at', topLevel: true, in: 'LIBRARY.json', why: 'when research ran' },
     { name: 'added_at', in: 'LIBRARY.json', why: 'when each work was added to the library' },
     { name: 'at', in: 'LIBRARY.json', why: 'when each record of a work was made' },
     { name: 'paperId', topLevel: true, in: 'STATE.json', why: 'the paper\'s own random id' },
     { name: 'createdAt', topLevel: true, in: 'STATE.json', why: 'when the paper was started' },
-    { name: 'compiled_at', topLevel: true, in: 'COMPILE-MANIFEST.json', why: 'when the paper was compiled' },
-    { name: 'verification_sha256', in: 'COMPILE-MANIFEST.json', why: 'the hash of a verification that holds its time and the claim support only one tier judges' },
-    { name: 'exported_at', topLevel: true, in: 'EXPORT.json', why: 'when the paper was exported' },
   ],
-  sections: [
-    { name: 'Pass-2', in: 'sections/', why: 'claim support: not judged inside Claude Code' },
-    { name: 'Pass-4', in: 'sections/', why: 'orphan labels: the same' },
-    { name: 'Pass-4', in: 'VERIFICATION.md', why: 'orphan labels again, in the whole paper\'s report' },
-  ],
-  ids: 'an action\'s record is named by its random id',
+  sections: [...SECTION_PASSES, ...PAPER_PASSES],
+  ids: ACTION_IDS,
 };
-
-/** The last JSON line a command printed: the decision an exit 3 leaves. */
-function keptQuestion(r: CliStreams): Record<string, unknown> {
-  const line = r.stdout.trim().split('\n').reverse().find((l) => l.startsWith('{'));
-  assert.ok(line, `a pending decision is printed\n${r.stdout}${r.stderr}`);
-  return JSON.parse(line) as Record<string, unknown>;
-}
 
 for (const yolo of [false, true]) {
   test(`tier-contract: the whole journey, intake to compile, gives the same action trace and the same paper in both tiers${yolo ? ', with --yolo' : ''}`, () => {
@@ -124,7 +104,7 @@ for (const yolo of [false, true]) {
     for (let i = 0; i < 8; i++) {
       r = cli(tier2, flags);
       if (r.status !== 3) break;
-      const kept = keptQuestion(r);
+      const kept = pendingDecision(r);
       let typed: string[];
       if (kept['pending'] === 'intake-questions') {
         said = Object.fromEntries((kept['questions'] as Array<{ id: string; suggested: string }>).map((q) => [q.id, q.suggested]));
@@ -172,8 +152,7 @@ for (const yolo of [false, true]) {
     const approved = (root: string): unknown[] => approvalTuples(root).map(([gate, options]) => [gate, options]);
     assert.deepEqual(approved(tier1), approved(tier2));
     assert.deepEqual([...new Set(approvalTuples(tier1).map((t) => t[2]))], [yolo ? 'yolo' : 'hook']);
-    const report = (root: string): string => readFileSync(join(root, '.paper', 'COMPILE-REPORT.md'), 'utf8').replace(/^compiled_at: .*$/m, '');
-    assert.equal(report(tier1), report(tier2));
+    assert.equal(compileReport(tier1), compileReport(tier2));
     const registries = (root: string): string[] => [...new Set(untimed(egressLines(egressLogOf(root))).filter((l) => l.purpose === 'registry').map((l) => `${l.verb} ${l.host} ${l.outcome}`))].sort();
     assert.deepEqual(registries(tier1), registries(tier2), 'the same registries were asked by the same steps');
     // Work a model answered leaves no work folder behind in either; a folder left behind is a difference.
