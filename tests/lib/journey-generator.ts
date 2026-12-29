@@ -109,6 +109,8 @@ function answer(req: GenerateRequest, step: Step): unknown {
     case 'write': {
       const sec = sectionNamed(req);
       const key = keyOf(req, sec.work.title);
+      // A drafter that cites a work it was never shown, however often it is asked: no answer of it is taken.
+      if (process.env['PENSMITH_JOURNEY_BAD_DRAFT'] === '1') return { draft: 'A claim of nobody [@nobody2099].\n', gaps: [] };
       return { draft: DRAFTS[sec.slug](key), gaps: [] };
     }
     default:
