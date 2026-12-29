@@ -176,13 +176,134 @@ clocked('one 429 with Retry-After pauses the queued lookups too, says so once, a
   assert.match(notices[0]!, /^pensmith: Crossref .*5 s/);
 });
 
-clocked('a registry that goes on refusing costs about a minute of pauses, then each request is sent once', async () => {
-  const sent = serve(CROSSREF, () => ({ status: 429, headers: { 'retry-after': '25' } }));
+clocked('a registry that goes on refusing costs about two minutes of pauses, then each request is sent once', async () => {
+  const sent = serve(CROSSREF, () => ({ status: 429, headers: { 'retry-after': '60' } }));
   const started = Date.now();
   const all = await onTheClock(Promise.allSettled(lookups(10)));
   assert.deepEqual(all.map(statusOf), Array(10).fill(429));
-  assert.ok(Date.now() - started < 75_000, `the command was held ${Date.now() - started} ms`);
-  assert.ok(sent.length <= 13, `${sent.length} requests for ten lookups`);
+  const held = Date.now() - started;
+  assert.ok(held >= 120_000 && held < 130_000, `the command was held ${held} ms`);
+  assert.ok(sent.length <= 12, `${sent.length} requests for ten lookups`);
+});
+
+// ---- a search registry that asks for a minute ----
+
+clocked('a search registry that asks for a minute once loses no query', async () => {
+  const sent = serve('https://api.openalex.org', (n) => (n === 1
+    ? { status: 429, headers: { 'retry-after': '60' } }
+    : { body: JSON.stringify({ results: [] }) }));
+  const answers = await onTheClock(Promise.all([openalex.search('tides'), openalex.search('dunes'), openalex.search('kelp')]));
+  assert.deepEqual(answers, [[], [], []]);
+  assert.equal(sent.length, 4);
+  assert.ok(sent[1]!.at - sent[0]!.at >= 60_000);
+});
+
+clocked('a Retry-After of 75 seconds is waited for, by a lookup too', async () => {
+  const sent = serve(CROSSREF, (n) => (n === 1 ? { status: 429, headers: { 'retry-after': '75' } } : {}));
+  const answer = await onTheClock(get(`${CROSSREF}/works/10.5555%2Fa`));
+  assert.equal(answer.status, 200);
+  assert.ok(sent[1]!.at - sent[0]!.at >= 75_000);
+});
+
+const s2Searches = (n: number): Array<Promise<HttpResponse>> => Array.from({ length: n }, (_, i) =>
+  httpFetch(`https://api.semanticscholar.org/graph/v1/paper/search?query=q${i}`, {
+    source: 'semanticscholar', noCache: true,
+    ...(process.env['PENSMITH_S2_API_KEY'] ? { headers: { 'x-api-key': process.env['PENSMITH_S2_API_KEY'] } } : {}),
+  }));
+
+/** How long six Semantic Scholar searches that are all refused take, with `key` or none. */
+async function refusedS2(key: string | undefined): Promise<number> {
+  const saved = process.env['PENSMITH_S2_API_KEY'];
+  if (key === undefined) delete process.env['PENSMITH_S2_API_KEY'];
+  else process.env['PENSMITH_S2_API_KEY'] = key;
+  try {
+    serve('https://api.semanticscholar.org', () => ({ status: 429 }));
+    const started = Date.now();
+    const all = await onTheClock(Promise.allSettled(s2Searches(6)));
+    assert.deepEqual(all.map(statusOf), Array(6).fill(429));
+    return Date.now() - started;
+  } finally {
+    if (saved === undefined) delete process.env['PENSMITH_S2_API_KEY'];
+    else process.env['PENSMITH_S2_API_KEY'] = saved;
+  }
+}
+
+clocked("Semantic Scholar's shared pool gets fifteen seconds of pauses from a search without a key", async () => {
+  const held = await refusedS2(undefined);
+  assert.ok(held < 30_000, `the searches were held ${held} ms`);
+});
+
+clocked('with a key, Semantic Scholar searches get the pauses every registry gets', async () => {
+  const held = await refusedS2('not-a-real-key');
+  assert.ok(held > 60_000 && held < 135_000, `the searches were held ${held} ms`);
+});
+
+// ---- the notices ----
+
+/** Everything written to stderr while `fn` runs. */
+async function stderrOf(fn: () => Promise<unknown>): Promise<string[]> {
+  const printed: string[] = [];
+  const stderr = mock.method(process.stderr, 'write', (chunk: unknown) => { printed.push(String(chunk)); return true; });
+  try {
+    await fn();
+  } finally {
+    stderr.mock.restore();
+  }
+  return printed;
+}
+
+clocked("a registry's pause is said once, and again only when one is over fifteen seconds", async () => {
+  const waits = ['5', '5', '15', '20', '5'];
+  serve(CROSSREF, (n) => (waits[n - 1] ? { status: 429, headers: { 'retry-after': waits[n - 1]! } } : {}));
+  const other = serve('https://api.datacite.org', (n) => (n === 1 ? { status: 429, headers: { 'retry-after': '5' } } : {}));
+  const printed = await stderrOf(() => onTheClock(Promise.all([
+    ...lookups(3),
+    httpFetch('https://api.datacite.org/dois/x', { source: 'datacite', noCache: true }),
+  ])));
+  assert.equal(other.length, 2);
+  const crossref = printed.filter((l) => l.startsWith('pensmith: Crossref'));
+  assert.equal(crossref.length, 2, printed.join(''));
+  assert.match(crossref[0]!, / 5 s/);
+  assert.match(crossref[1]!, / 20 s/);
+  assert.equal(printed.filter((l) => l.startsWith('pensmith: DataCite')).length, 1);
+});
+
+// ---- a 503 that says when to come back ----
+
+clocked('a 503 with Retry-After pauses the registry as a 429 does, within the same budget', async () => {
+  const sent = serve(CROSSREF, () => ({ status: 503, headers: { 'retry-after': '30' } }));
+  const started = Date.now();
+  let all: Array<PromiseSettledResult<HttpResponse>> = [];
+  const printed = await stderrOf(async () => { all = await onTheClock(Promise.allSettled(lookups(50))); });
+  assert.deepEqual(all.map(statusOf), Array(50).fill(503));
+  const held = Date.now() - started;
+  assert.ok(held < 140_000, `fifty lookups were held ${held} ms`);
+  assert.equal(sent.length, 54, 'five tries of the first, then one each');
+  const notices = printed.filter((l) => l.startsWith('pensmith: Crossref'));
+  assert.equal(notices.length, 4, 'each of the four pauses of 30 s is over fifteen seconds');
+  assert.match(notices[0]!, /503.*30 s/);
+});
+
+clocked('after a 503 with Retry-After the queued lookups wait the same pause', async () => {
+  const sent = serve(CROSSREF, (n) => (n === 1 ? { status: 503, headers: { 'retry-after': '10' } } : {}));
+  const all = await onTheClock(Promise.all(lookups(3)));
+  assert.deepEqual(all.map((r) => r.status), [200, 200, 200]);
+  assert.ok(sent[1]!.at - sent[0]!.at >= 10_000);
+});
+
+clocked('a 503 without Retry-After holds no other request', async () => {
+  const sent = serve(CROSSREF, (n) => (n === 1 ? { status: 503 } : {}), 0);
+  const all = await onTheClock(Promise.all(lookups(3)));
+  assert.deepEqual(all.map((r) => r.status), [200, 200, 200]);
+  assert.ok(sent[2]!.at - sent[0]!.at < 1000, 'the others did not wait out a pause');
+});
+
+clocked('a 503 that asks for longer than any pause is not waited for', async () => {
+  const sent = serve(CROSSREF, () => ({ status: 503, headers: { 'retry-after': '600' } }));
+  const answer = await onTheClock(crossrefLookup('10.5555/a'));
+  assert.equal(answer.kind, 'unavailable');
+  assert.match((answer as { detail: string }).detail, /will answer again in about 10 minutes/);
+  assert.equal(sent.length, 1);
 });
 
 // ---- a Retry-After longer than any pause ----

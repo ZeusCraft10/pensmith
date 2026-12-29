@@ -42,7 +42,8 @@
 //                         bounded multiplicative jitter — see retry.ts header)
 // 4xx OTHER than 429 are NOT retried (they are application errors).
 // The retry's `fn` includes the pacing, so a retry is paced too — per ARCH-13.
-// A paced request's 429 has no backoff of its own: the pause does the waiting.
+// A refusal pacing pauses for (a 429, or a registry's 503 with Retry-After) has
+// no backoff of its own: the pause does the waiting.
 //
 // =================================================================
 //   Size limit
@@ -57,7 +58,7 @@
 // =================================================================
 // A GET or HEAD to a registry is paced by bin/lib/pacing.ts: the published
 // limit of the host it goes to, for its kind (lookup or search), and after a
-// 429 a pause that every request of that registry and kind waits out.
+// refusal a pause that every request of that registry and kind waits out.
 // Everything else (a model's POST, a PDF on a publisher's host, a web search)
 // takes a token from a bucket for its source, five a second (BUCKET_RPS).
 // Either is taken AFTER the cache short-circuit and INSIDE the retry's `fn`,
@@ -1545,9 +1546,11 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
   // A registry is paced by its published limits (pacing.ts), keyed by the host
   // this URL names, so a redirect a caller follows counts against its target.
   // A POST keeps its own rules.
-  const pacing = IDEMPOTENT_METHODS.has(method) ? pacingFor(url, Boolean(contactFor(url))) : null;
-  // True once a registry's pauses are used up and its 429 is this request's answer.
-  let stands = false;
+  const pacing = IDEMPOTENT_METHODS.has(method)
+    ? pacingFor(url, Boolean(contactFor(url)), headers['x-api-key'] !== undefined)
+    : null;
+  // What pacing made of the last answer: a refusal it paused for, or one that stands.
+  let refusal: ReturnType<Slot['answered']> = null;
   const dispatch = async (): Promise<HttpResponse> => {
     if (!pacing) {
       await bucketFor(source).acquire();
@@ -1562,7 +1565,7 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
     }
     try {
       const r = await callOnce();
-      stands = slot.answered(r.status, r.headers, r.body);
+      refusal = slot.answered(r.status, r.headers, r.body);
       return r;
     } finally {
       slot.release();
@@ -1585,8 +1588,8 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
     }
     const r = await dispatch();
     if (RETRYABLE_STATUSES.has(r.status)) {
-      // The wait after a registry's 429 is its pause, which the next attempt sits out.
-      const paced = pacing !== null && r.status === 429;
+      // The wait after a registry's refusal is its pause, which the next attempt sits out.
+      const paced = refusal !== null;
       const ra = r.headers['retry-after'];
       serverRetryDelay = paced ? 0 : cappedRetryAfterMs(typeof ra === 'string' ? ra : undefined, Date.now());
       const err = new Error(`HTTP ${r.status}`) as Error & {
@@ -1607,7 +1610,7 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
         maxAttempts: 5,
         baseMs: 200,
         capMs: 30_000,
-        retryOn: (err) => !stands && isRetryable(err, method),
+        retryOn: (err) => refusal !== 'stands' && isRetryable(err, method),
         delayFor: (err) => (err as { delayMs?: number }).delayMs,
       });
 

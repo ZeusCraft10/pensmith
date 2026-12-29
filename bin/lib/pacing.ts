@@ -9,10 +9,11 @@
 //   - pace: at most `max` requests start in any `perMs`, and at most
 //     `concurrency` are open at once. An answer's own rate-limit headers can
 //     lower either for the rest of the process, never raise it;
-//   - pause: after a 429 every request of that registry and kind waits out the
-//     same pause, for a bounded time in all;
-//   - give way: a Retry-After longer than the longest pause is not waited for,
-//     and no further request of that kind is made until it has passed.
+//   - pause: after a 429, or a 503 that says when to come back, every request
+//     of that registry and kind waits out the same pause, for a bounded time
+//     in all;
+//   - give way: a Retry-After longer than the longest that is waited for is
+//     not, and no further request of that kind is made until it has passed.
 //
 // All of it lasts one process: a command starts with nothing remembered.
 
@@ -38,6 +39,8 @@ interface Registry {
   search: Limit;
   /** The limits when the request carries the user's contact address. */
   polite?: { lookup: Limit; search: Limit };
+  /** The pauses searches sent without a key get in one command, where that is less than every registry gets. */
+  searchBudgetMs?: number;
 }
 
 const each = (perSecond: number, concurrency?: number): Limit => ({
@@ -75,17 +78,31 @@ const REGISTRIES: Readonly<Record<string, Registry>> = {
   // https://openlibrary.org/developers/api (2026-12-29): 1/s for a caller that does not identify itself.
   'openlibrary.org': one('Open Library', each(1)),
   // https://www.semanticscholar.org/product/api (2026-12-29): without a key, one pool shared by every caller.
-  'api.semanticscholar.org': one('Semantic Scholar', each(1)),
+  // In real sessions on 2026-12-29 its searches without a key got 1 answer in 13 for about 30 seconds of waiting, so
+  // research waits 15 seconds for it in all; a request with PENSMITH_S2_API_KEY has a limit of its own and waits as any.
+  'api.semanticscholar.org': { ...one('Semantic Scholar', each(1)), searchBudgetMs: 15_000 },
   // https://unpaywall.org/products/api (not re-read for this table): a daily figure only; ten a second is what pensmith asked at before.
   'api.unpaywall.org': one('Unpaywall', each(10)),
 };
 
-/** The longest one pause may be, and the longest Retry-After that is waited for. */
+/** The longest pause pensmith chooses itself, after a refusal that names no time. */
 const MAX_PAUSE_MS = 30_000;
-/** The pauses one registry gets in one command; past this, each request is sent once. */
-const PAUSE_BUDGET_MS = 60_000;
-/** A pause longer than this is said on stderr, so that a waiting command does not look hung. */
+/**
+ * The longest Retry-After that is waited for. OpenAlex, which finds most of
+ * research's works, asked for more than 30 and less than 90 seconds in real
+ * sessions on 2026-12-29, and giving way lost most of its searches.
+ */
+const MAX_RETRY_AFTER_MS = 75_000;
+/**
+ * The pauses one registry gets in one command; past this, each request is sent
+ * once. Room for one wait of the longest kind and some more, and far below the
+ * ten minutes Claude Code can give a command.
+ */
+const PAUSE_BUDGET_MS = 120_000;
+/** A pause longer than this is said on stderr, once for each registry, so that a waiting command does not look hung. */
 const ANNOUNCE_ABOVE_MS = 2_000;
+/** A registry already named is named again only for a pause longer than this. */
+const ANNOUNCE_AGAIN_ABOVE_MS = 15_000;
 /** The widest spacing an answer's headers can ask for: below one request in ten seconds no published limit goes. */
 const MAX_HEADER_GAP_MS = 10_000;
 
@@ -168,15 +185,18 @@ interface Gate {
 
 const lanes = new Map<string, Lane>();
 const gates = new Map<string, Gate>();
-interface Budget { ms: number; over: boolean }
+interface Budget { ms: number; readonly max: number; over: boolean }
 /** Pause time each registry has had in this command, and whether it is used up. */
 const spent = new Map<string, Budget>();
+/** The registries whose pause has been said in this command. */
+const said = new Set<string>();
 
 /** Test-only: forget everything this process has learned and counted. */
 export function _resetPacingForTest(): void {
   lanes.clear();
   gates.clear();
   spent.clear();
+  said.clear();
 }
 
 /** "about 3 hours", for a wait a Retry-After gave. */
@@ -213,19 +233,23 @@ export interface Slot {
   /** The request is over, however it ended. */
   release(): void;
   /**
-   * The registry answered. True for a 429 once the pauses are used up: this
-   * answer is the request's. False otherwise (after a 429 the pause is set, so
-   * ask again and wait it out). Throws, with the time it will answer, when
+   * The registry answered. For a refusal (a 429, or a 503 that says when to
+   * come back): 'paused' when the pause is set, so ask again and wait it out;
+   * 'stands' once the pauses are used up, so this answer is the request's.
+   * Null for any other answer. Throws, with the time it will answer, when
    * nothing of this kind is to be sent.
    */
-  answered(status: number, headers: Readonly<Record<string, string>>, body: string): boolean;
+  answered(status: number, headers: Readonly<Record<string, string>>, body: string): Refusal | null;
 }
+
+type Refusal = 'paused' | 'stands';
 
 /**
  * The pacing of a GET or HEAD to `url`, or null when the host is no registry
- * this table knows. `polite` says the request carries the contact address.
+ * this table knows. `polite` says the request carries the contact address,
+ * `keyed` an API key.
  */
-export function pacingFor(url: string, polite: boolean): { acquire(): Promise<Slot> } | null {
+export function pacingFor(url: string, polite: boolean, keyed = false): { acquire(): Promise<Slot> } | null {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -244,8 +268,10 @@ export function pacingFor(url: string, polite: boolean): { acquire(): Promise<Sl
   const gateKey = `${registry.name} ${kind}`;
   let gate = gates.get(gateKey);
   if (!gate) gates.set(gateKey, (gate = { pausedUntil: 0, step: 0, pauses: 0, blockedUntil: 0, why: '' }));
-  let budget = spent.get(registry.name);
-  if (!budget) spent.set(registry.name, (budget = { ms: 0, over: false }));
+  const own = kind === 'search' && !keyed ? registry.searchBudgetMs : undefined;
+  const budgetKey = own === undefined ? registry.name : gateKey;
+  let budget = spent.get(budgetKey);
+  if (!budget) spent.set(budgetKey, (budget = { ms: 0, max: own ?? PAUSE_BUDGET_MS, over: false }));
   return { acquire: () => turn(registry.name, lane!, limit, gate!, budget!) };
 }
 
@@ -269,30 +295,38 @@ async function turn(name: string, lane: Lane, limit: Limit, gate: Gate, budget: 
           rate !== null && per !== null ? Math.min(Math.ceil(per / rate), MAX_HEADER_GAP_MS) : 0,
           count(headers['x-concurrency-limit']) ?? Infinity,
         );
-        if (status !== 429) {
+        const asked = retryAfterMs(headers['retry-after']);
+        // A 503 without a time is a fault like any 5xx, and holds no other request.
+        if (status !== 429 && !(status === 503 && asked !== null && asked > 0)) {
           if (sentAfter === gate.pauses) gate.step = 0;
-          return false;
+          return null;
         }
-        return refused(name, gate, budget, sentAfter, headers['retry-after'], body);
+        return refused(name, gate, budget, sentAfter, status, asked, body);
       },
     };
   }
 }
 
-/** A 429 to a request sent after `sentAfter` pauses. */
+/** A Retry-After header in milliseconds from now, or null when it is absent or in neither of its two forms. */
+function retryAfterMs(value: string | undefined): number | null {
+  if (value === undefined || !/^\s*(?:\d+\s*$|[A-Z][a-z]{2},)/.test(value)) return null;
+  return parseRetryAfter(value, Date.now());
+}
+
+/** A refusal (429 or 503) of a request sent after `sentAfter` pauses, with the wait it asked for. */
 function refused(
   name: string,
   gate: Gate,
   budget: Budget,
   sentAfter: number,
-  retryAfter: string | undefined,
+  status: number,
+  asked: number | null,
   body: string,
-): boolean {
+): Refusal {
   const now = Date.now();
-  const asked = retryAfter === undefined || !/^\s*(?:\d+\s*$|[A-Z][a-z]{2},)/.test(retryAfter) ? null : parseRetryAfter(retryAfter, now);
   // OpenAlex's free daily allowance: a 429 whose reason says so.
   const daily = /\bdaily_budget\b/.test(body.slice(0, 4096));
-  if ((asked !== null && asked > MAX_PAUSE_MS) || (daily && asked === null)) {
+  if ((asked !== null && asked > MAX_RETRY_AFTER_MS) || (daily && asked === null)) {
     // Without a time, the allowance is good for the rest of this command.
     const wait = asked ?? 24 * 3_600_000;
     gate.blockedUntil = now + wait;
@@ -301,13 +335,13 @@ function refused(
       : `it asks for a longer wait and will answer again in ${about(wait)}`;
     throw new RegistryPausedError(gate.why);
   }
+  if (budget.over) return 'stands';
   // A request sent before the latest pause began is part of the same refusal.
-  if (budget.over) return true;
-  if (sentAfter !== gate.pauses) return false;
+  if (sentAfter !== gate.pauses) return 'paused';
   const base = asked ?? Math.min(MAX_PAUSE_MS, 1000 * 2 ** Math.min(gate.step, 10));
-  if (budget.ms + base > PAUSE_BUDGET_MS) {
+  if (budget.ms + base > budget.max) {
     budget.over = true;
-    return true;
+    return 'stands';
   }
   // A little jitter on a pause pensmith chose, so that two commands do not return together.
   const pause = asked ?? Math.min(MAX_PAUSE_MS, Math.round(base * (1 + Math.random() * 0.2)));
@@ -315,8 +349,10 @@ function refused(
   gate.pausedUntil = now + pause;
   gate.step += 1;
   gate.pauses += 1;
-  if (pause > ANNOUNCE_ABOVE_MS) {
-    process.stderr.write(`pensmith: ${name} asked for fewer requests (HTTP 429); waiting ${Math.round(pause / 1000)} s before asking it again.\n`);
+  if (pause > (said.has(name) ? ANNOUNCE_AGAIN_ABOVE_MS : ANNOUNCE_ABOVE_MS)) {
+    said.add(name);
+    const what = status === 429 ? 'asked for fewer requests' : 'cannot answer yet';
+    process.stderr.write(`pensmith: ${name} ${what} (HTTP ${status}); waiting ${Math.round(pause / 1000)} s before asking it again.\n`);
   }
-  return false;
+  return 'paused';
 }
