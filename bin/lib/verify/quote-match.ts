@@ -49,8 +49,9 @@
 //     few", "a little", "not only") may be left out only with its whole
 //     sentence: a sentence end stands between it and the quoted words on both
 //     sides. A semicolon, a comma, a dash or a parenthesis is no sentence end,
-//     nor is a full stop that may be an abbreviation's (`sureEnds`), nor the
-//     mark of a quoted question, whose answer the word may be. One
+//     nor is a full stop that may be an abbreviation's or a blank line with
+//     no mark before it, which a page break may be (`sureEnds`), nor the mark
+//     of a quoted question, whose answer the word may be. One
 //     exception: a "not only ... but" left out whole, with no other listed
 //     word left out beside it;
 //   - a bracketed insertion or replacement ("[the authors]", "[T]he", "[sic]"),
@@ -61,7 +62,11 @@
 //     word such a form replaces, nor "un", "non" or "dis" alone where the
 //     source has none. A bracket at the start or end of the quotation stands
 //     for the source words of its clause beside the quoted ones; one next to
-//     an ellipsis, for the listed words the ellipsis takes out of a sentence;
+//     an ellipsis, for the listed words the ellipsis takes out of a sentence.
+//     Whichever it is, a bracket puts a listed word back only where the source
+//     has it beside the quoted words, not across a clause mark, and a bracket
+//     that ends on the word closes up no source word there (`movedByBracket`);
+//   - "n't" is read with whichever apostrophe the text prints, spaced or not;
 //   - no quotation starts, or goes on after an ellipsis, right after the
 //     hyphen or en dash of "non-", "un-", "dis-" or a negation
 //     ("non-significant"), nor after "non", "un" or "dis" where the PDF text
@@ -211,9 +216,26 @@ function markToken(numbers: string): string {
 const markKey = (token: string): string =>
   [...token.slice(1, -1)].map((c) => MARK_ALPHABET[c.charCodeAt(0) - MARK_BASE]).join('');
 
-// The cleaning done before superscripts are read, and counted.
+// What a PDF's text or a source's typing may print for the apostrophe of
+// "n't": the curly and straight ones, a modifier letter, an accent or a prime.
+const APOSTROPHE_MARKS = String.raw`'\u2019\u2018\u02BC\u00B4\u0060\u2032`;
+// The "n't" of a contraction, spelled with any of them, a space beside it or
+// not. Spaced, it is read only after a word that is a contraction's stem, so
+// that "van 't Hoff" stays two words.
+const CONTRACTION_STEMS = [...NEGATIONS].filter((w) => w.endsWith('nt')).map((w) => w.slice(0, -1));
+const NEGATION_APOSTROPHE = new RegExp(
+  String.raw`(?<=n)[${APOSTROPHE_MARKS}](?=t(?![\p{L}\p{M}\p{N}]))` +
+  String.raw`|(?<=(?<![\p{L}\p{M}])(?:${[...CONTRACTION_STEMS, 'ain', 'mightn', 'shan'].join('|')}))` +
+  String.raw`(?:\s[${APOSTROPHE_MARKS}]\s?|[${APOSTROPHE_MARKS}]\s)(?=t(?![\p{L}\p{M}\p{N}${APOSTROPHE_MARKS}]))`,
+  'giu',
+);
+
+// The cleaning done before superscripts are read, and counted. It comes before
+// NFKC, which would take an acute accent apart. A straight apostrophe stays
+// one, so that a reason prints the word as the text does.
 const unbreak = (text: string): string =>
-  text.replace(PRIVATE_MARK_CHARS, ' ').replace(SOFT_HYPHEN, '').replace(INVISIBLE, '').replace(SPACED_MARK, '');
+  text.replace(PRIVATE_MARK_CHARS, ' ').replace(SOFT_HYPHEN, '').replace(INVISIBLE, '').replace(SPACED_MARK, '')
+    .replace(NEGATION_APOSTROPHE, (m) => (m.trim() === "'" ? "'" : '\u2019'));
 
 /** Whether a UTF-16 unit is a dash that sets a clause off (an em dash or a horizontal bar). */
 const isSetOffDash = (unit: number): boolean => unit === 0x2014 || unit === 0x2015;
@@ -332,14 +354,19 @@ interface Watched {
   degrees: string[];
   /** Every word, folded, a hyphenated pair also as one ("un-biased" as "unbiased"). */
   forms: Array<{ key: string; shown: string }>;
+  /** Whether a listed word is the first word, or the last. */
+  starts: boolean;
+  ends: boolean;
 }
 
-const noWatched = (): Watched => ({ listed: [], degrees: [], forms: [] });
+const noWatched = (): Watched => ({ listed: [], degrees: [], forms: [], starts: false, ends: false });
 
 const addWatched = (a: Watched, b: Watched): Watched => ({
   listed: [...a.listed, ...b.listed],
   degrees: [...a.degrees, ...b.degrees],
   forms: [...a.forms, ...b.forms],
+  starts: a.starts || b.starts,
+  ends: a.ends || b.ends,
 });
 
 const isWatchedKey = (key: string): boolean => NEGATIONS.has(key) || REVERSERS.has(key) || DEGREES.has(key);
@@ -365,6 +392,9 @@ interface Listed {
   kind: Kind;
   /** As printed, with the words that make its kind. */
   shown: string;
+  /** Its first and last tokens, the words that make its kind among them. */
+  from: number;
+  to: number;
 }
 
 /**
@@ -384,21 +414,21 @@ function listedAt(tokens: readonly Token[], i: number, text: string): Listed | n
   const plain = REVERSERS.has(key) || NEGATIONS.has(key);
   if (!plain && !NEGATIONS.has(t.key) && !contraction) return null;
   if ((key === 'not' || key === 't') && NOT_ONLY.has(tokens[i + 1]?.key ?? '')) {
-    const from = tokens[key === 't' ? i - 1 : i]!;
-    return { kind: 'not only', shown: text.slice(from.start, tokens[i + 1]!.end) };
+    const from = key === 't' ? i - 1 : i;
+    return { kind: 'not only', shown: text.slice(tokens[from]!.start, tokens[i + 1]!.end), from, to: i + 1 };
   }
   // Whether only space parts `tokens[j]` from the word before it.
   const spaced = (j: number): boolean => j > 0 && /^\s+$/.test(text.slice(tokens[j - 1]!.end, tokens[j]!.start));
   if ((key === 'few' || key === 'little') && spaced(i)) {
     const very = key === 'few' && tokens[i - 1]!.key === 'very' && spaced(i - 1);
     const a = very ? i - 2 : i - 1;
-    if (tokens[a]?.key === 'a') return { kind: `a ${key}`, shown: text.slice(tokens[a]!.start, t.end) };
+    if (tokens[a]?.key === 'a') return { kind: `a ${key}`, shown: text.slice(tokens[a]!.start, t.end), from: a, to: i };
   }
   // A word a line break cut in two is shown as both halves, a contraction with the word before its "t".
   const word = key !== t.key
     ? text.slice(t.start, t.end) + text.slice(tokens[i + 1]!.start, tokens[i + 1]!.end)
     : text.slice(plain ? t.start : prev!.start, t.end);
-  return { kind: REVERSERS.get(key) ?? 'negation', shown: word };
+  return { kind: REVERSERS.get(key) ?? 'negation', shown: word, from: plain ? i : i - 1, to: key !== t.key ? i + 1 : i };
 }
 
 /** The watched words of `tokens[from..to)` of `text`. */
@@ -407,7 +437,11 @@ function watched(tokens: readonly Token[], from: number, to: number, text: strin
   for (let i = from; i < to; i += 1) {
     const t = tokens[i]!;
     const word = listedAt(tokens, i, text);
-    if (word) out.listed.push(word);
+    if (word) {
+      out.listed.push(word);
+      out.starts ||= word.from === from;
+      out.ends ||= word.to === to - 1;
+    }
     if (DEGREES.has(wordKey(tokens, i))) out.degrees.push(text.slice(t.start, t.end));
     if (!t.word) continue;
     out.forms.push({ key: t.key, shown: text.slice(t.start, t.end) });
@@ -442,6 +476,67 @@ function unlike(held: readonly Listed[], source: readonly Listed[], beside: stri
   if (out !== undefined && in_ !== undefined) return `the bracket's "${in_}" does not say what the source's "${out}" does`;
   if (out !== undefined) return `the bracket would stand in for "${out}"`;
   return in_ === undefined ? null : notAmong(in_, beside);
+}
+
+// Punctuation that sets a clause off: a comma, a semicolon, a colon, a dash, a
+// parenthesis or a sentence end.
+const CLAUSE_MARK = /[,;:()–—.!?]/;
+// The marks that open an aside, each with the one that closes it. A semicolon,
+// a colon or a sentence end closes none.
+const ASIDES: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [[/,/, /,/], [/\(/, /\)/], [/[–—]/, /[–—]/]];
+
+/**
+ * Why a bracket that holds `held` may not put the source's listed words `words`
+ * back, or null. `before` and `after` are the last quoted token before the
+ * bracket and the first after it (null at the quotation's start or end).
+ *
+ * The count of the words says nothing of where they stood, and without this
+ * "which was not approved, reduced" is quoted as "[never] reduced". So a
+ * bracket puts a listed word back only where the source has it beside the
+ * quoted words it lands on: at most MAX_BRACKET_WORDS words before the next of
+ * them, with no clause mark between, and, when the bracket ends on the word,
+ * with no word between them that the bracket does not hold ("never approved
+ * reduced" is not "[never] reduced"; "Few of them had" may be "[Few
+ * apprentices] had"). At the quotation's end the same is asked of the words
+ * since the last quoted one. A word that follows that one directly and ends its
+ * clause there is beside the next one too when one aside, and nothing more,
+ * parts them ("did not, in most trials, reduce"). With more between, what the
+ * word denies may be left out: "did not, however, raise costs and reduced
+ * pain" is not "[did not reduce] pain".
+ */
+function movedByBracket(
+  src: QuoteSource,
+  words: readonly Listed[],
+  held: Watched,
+  before: number | null,
+  after: number | null,
+): string | null {
+  const tokens = src.keyed.tokens;
+  const has = new Set(held.forms.map((f) => f.key));
+  const gap = (t: number): string => src.text.slice(tokens[t]!.end, tokens[t + 1]!.start);
+  const marked = (t: number): boolean => CLAUSE_MARK.test(gap(t));
+  // Whether the words between token `from` and token `to` are one aside: marks
+  // that pair open and close it, and none stands inside.
+  const oneAside = (from: number, to: number): boolean => {
+    if (to - from < 2 || !ASIDES.some(([open, close]) => open.test(gap(from)) && close.test(gap(to - 1)))) return false;
+    for (let t = from + 1; t < to - 1; t += 1) if (marked(t)) return false;
+    return true;
+  };
+  // Whether token `from` runs on to token `to`, a few words later, with no
+  // clause mark; `closed`: with none but the bracket's words between.
+  const runsOn = (from: number, to: number, closed: boolean): boolean => {
+    if (to - from - 1 > MAX_BRACKET_WORDS) return false;
+    for (let t = from; t < to; t += 1) {
+      if (marked(t) || (closed && t > from && !has.has(tokens[t]!.key))) return false;
+    }
+    return true;
+  };
+  const moved = words.find((w) => !(after !== null
+    ? runsOn(w.to, after, held.ends) || (before !== null && runsOn(before, w.from, true) && oneAside(w.to, after))
+    : before !== null && runsOn(before, w.from, held.starts)));
+  return moved === undefined
+    ? null
+    : `the source's "${moved.shown}" stands apart from the quoted words, so a bracket may not put it beside them`;
 }
 
 /**
@@ -532,6 +627,7 @@ export interface QuoteSource {
   readonly runsTogether: boolean;
   sentenceEnds?: number[];
   sureEnds?: Int32Array;
+  listed?: { words: Listed[]; at: Int32Array };
 }
 
 // Chinese, Japanese, Thai, Tibetan and the like are written without spaces: a
@@ -933,16 +1029,13 @@ function bracketFits(src: QuoteSource, prevLast: number, first: number, held: Wa
   for (let t = prevLast + 1; t < first; t += 1) if (/\p{N}/u.test(tokens[t]!.key)) return false;
   const source = watched(tokens, prevLast + 1, first, src.text);
   const beside = 'the source words it stands for';
-  const why = turnedRound(held, source) ?? unlike(held.listed, source.listed, beside) ?? degreeAdded(held, source, beside) ?? (
-    held.degrees.length === 0 && source.degrees.length > 0 ? `the bracket would stand in for "${source.degrees[0]}"` : null
-  );
+  const why = turnedRound(held, source) ?? unlike(held.listed, source.listed, beside) ?? degreeAdded(held, source, beside) ??
+    movedByBracket(src, source.listed, held, prevLast, first) ?? (
+      held.degrees.length === 0 && source.degrees.length > 0 ? `the bracket would stand in for "${source.degrees[0]}"` : null
+    );
   if (why !== null) refuse(why);
   return why === null;
 }
-
-// Punctuation that sets a clause off: a comma, a semicolon, a colon, a dash, a
-// parenthesis or a sentence end.
-const CLAUSE_MARK = /[,;:()–—.!?]/;
 
 /**
  * Whether a bracket before the first quoted word (`dir` -1, the piece
@@ -982,6 +1075,7 @@ function edgeFits(src: QuoteSource, at: number, dir: -1 | 1, held: Watched, refu
   const beside = 'the source words beside the quotation';
   const why = turned ?? unlike(held.listed, near.listed, beside) ??
     (held.listed.length > 0 && pastNumber === true ? notAmong(held.listed[0]!.shown, beside) : null) ??
+    movedByBracket(src, near.listed, held, dir < 0 ? null : at, dir < 0 ? at : null) ??
     degreeAdded(held, near, beside);
   if (why !== null) refuse(why);
   return why === null;
@@ -994,14 +1088,37 @@ const DOTTED_BEFORE = /\p{L}\.\p{L}+$/u;
 const NUMBER_AFTER = /^\.["”’')\]]*\s+\p{N}/u;
 
 /**
- * The sentence ends of `src` that no abbreviation may have made. A listed word
- * is left out with its whole sentence only between two of them; where an
- * ellipsis stops, any sentence end still counts (`sentenceEndBetween`).
+ * The sentence ends of `src` that no abbreviation and no page break may have
+ * made: those a mark makes. A blank line before a capital or a number may be a
+ * page's furniture in mid-sentence ("did not", "12", "Journal of Trials",
+ * "reduce"). A listed word is left out with its whole sentence only between
+ * two of these; where an ellipsis stops, any sentence end still counts
+ * (`sentenceEndBetween`).
  */
 function sureEnds(src: QuoteSource): Int32Array {
   return (src.sureEnds ??= Int32Array.from(sentenceEndsOf(src).filter((at) =>
-    src.text[at] !== '.' ||
-    !(DOTTED_BEFORE.test(src.text.slice(Math.max(0, at - 32), at)) || NUMBER_AFTER.test(src.text.slice(at, at + 40))))));
+    /\S/.test(src.text[at]!) && (src.text[at] !== '.' ||
+    !(DOTTED_BEFORE.test(src.text.slice(Math.max(0, at - 32), at)) || NUMBER_AFTER.test(src.text.slice(at, at + 40)))))));
+}
+
+/**
+ * The listed words of `src`, in order, and the token each was read at. Read
+ * once: an ellipsis asks for those of its gap at every place it is tried.
+ */
+function listedOf(src: QuoteSource): { words: Listed[]; at: Int32Array } {
+  if (src.listed === undefined) {
+    const words: Listed[] = [];
+    const at: number[] = [];
+    for (let t = 0; t < src.keyed.tokens.length; t += 1) {
+      const word = listedAt(src.keyed.tokens, t, src.text);
+      if (word) {
+        words.push(word);
+        at.push(t);
+      }
+    }
+    src.listed = { words, at: Int32Array.from(at) };
+  }
+  return src.listed;
 }
 
 /**
@@ -1014,22 +1131,25 @@ function sureEnds(src: QuoteSource): Int32Array {
  */
 function elidedListed(src: QuoteSource, prevLast: number, first: number): Listed[] {
   const tokens = src.keyed.tokens;
-  const found: Array<{ t: number; word: Listed }> = [];
-  for (let t = prevLast + 1; t < first; t += 1) {
-    const word = listedAt(tokens, t, src.text);
-    if (word) found.push({ t, word });
-  }
-  if (found.length === 0) return [];
-  const { t: only, word } = found[0]!;
+  const { words, at } = listedOf(src);
+  const lo = upperBound(at, prevLast);
+  const hi = upperBound(at, first - 1);
+  if (lo === hi) return [];
   // Only a spelled-out "not": a "didn't just ... but" is no such exception.
-  if (found.length === 1 && word.kind === 'not only' && tokens[only]!.key === 'not' &&
-    tokens.slice(only + 2, first).some((tok) => tok.key === 'but')) return [];
+  if (hi - lo === 1 && words[lo]!.kind === 'not only' && tokens[at[lo]!]!.key === 'not' &&
+    tokens.slice(at[lo]! + 2, first).some((tok) => tok.key === 'but')) return [];
   const ends = sureEnds(src);
-  // A quoted question's mark does not part it from its answer: "Is it recovering? Hardly. Cover has changed".
-  return found
-    .filter(({ t }) => !(between(ends, tokens[prevLast]!.end - 1, tokens[t]!.start).some((at) => src.text[at] !== '?') &&
-      between(ends, tokens[t]!.end - 1, tokens[first]!.start).length > 0))
-    .map((f) => f.word);
+  // The first sentence end after the quoted words before, and the last one
+  // before those after. A quoted question's mark does not part it from its
+  // answer: "Is it recovering? Hardly. Cover has changed".
+  let i = upperBound(ends, tokens[prevLast]!.end - 1);
+  while (i < ends.length && src.text[ends[i]!] === '?') i += 1;
+  const opens = i < ends.length ? ends[i]! : Infinity;
+  const closes = ends[upperBound(ends, tokens[first]!.start - 1) - 1] ?? -1;
+  return words.slice(lo, hi).filter((_, k) => {
+    const t = tokens[at[lo + k]!]!;
+    return !(opens < t.start && closes >= t.end);
+  });
 }
 
 /**
@@ -1047,7 +1167,12 @@ function ellipsisRefused(src: QuoteSource, prevLast: number, first: number, held
   if (held.forms.length === 0) return null;
   const left = watched(src.keyed.tokens, prevLast + 1, first, src.text);
   const beside = 'the words the ellipsis leaves out';
-  return turnedRound(held, left) ?? unlike(held.listed, taken, beside) ?? degreeAdded(held, left, beside);
+  const why = turnedRound(held, left) ?? unlike(held.listed, taken, beside) ?? degreeAdded(held, left, beside);
+  if (why !== null) return why;
+  // A bracket that puts a taken word back answers for where it stood.
+  return movedByBracket(src, taken, held, prevLast, first) === null
+    ? null
+    : `here the ellipsis would leave out "${taken[0]!.shown}", in a sentence it quotes`;
 }
 
 /**

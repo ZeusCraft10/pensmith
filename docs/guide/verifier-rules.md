@@ -497,7 +497,7 @@ An ellipsis or a bracket may not turn a quote round.
 
 The listed words are the negations and these words:
 
-- the negations: "not", "no", "never", "without", "n't" and the like
+- the negations: "not", "no", "never", "without", "n't" and the like. "n't" is read with whichever apostrophe the PDF prints, with a space beside it or not
 - "fail", "fails", "failed", "failing"
 - "unable", "lack", "lacks", "lacked", "lacking"
 - "rarely", "seldom", "hardly", "barely", "scarcely"
@@ -512,6 +512,7 @@ None of these is a sentence end here:
 - a semicolon, a comma, a dash or a parenthesis
 - a full stop after an abbreviation or an initial
 - a full stop after a word with a stop inside it, "U.S." or "Ph.D.", or before a number, "Tab. 2"
+- a blank line with no full stop before it, since a page break can cut a sentence in two
 - the mark of a question the quote keeps when the listed word comes after it, as its answer may: "Is the reef recovering? Hardly."
 
 The one exception is a whole "not only … but" left out, with no other listed word left out with it. "not just", "not merely", "not simply" and "not solely" count the same way.
@@ -556,6 +557,12 @@ A bracket at the start or end of a quote stands for the source words of its clau
 
 A bracket next to an ellipsis puts back the listed words that the ellipsis takes out of a quoted sentence.
 
+Wherever a bracket stands, it puts a listed word back only where the source has it beside the quoted words:
+
+- There are at most three words between the listed word and the next quoted one, and no comma or other clause mark.
+- A bracket that ends on the listed word may not close up other words there. "The drug that was never approved reduced mortality" is not "The drug [never] reduced mortality". "Few of them had" may be "[Few apprentices] had".
+- One aside between a pair of commas, parentheses or dashes may stand between them when the bracket only puts the listed word back. "did not, in most trials, reduce" may be "… [did not] reduce". "did not, however, raise unemployment and reduced poverty" may not be "… [did not reduce] poverty".
+
 #### Starting a quote after a hyphen
 
 A quote may not start, or go on after an ellipsis, right after the hyphen or en dash of "non-", "un-", "dis-" or a negation: "significant" out of "non-significant".
@@ -569,7 +576,7 @@ The `NOT_FOUND` reason names the word and how to type the quote. A quote found a
 
 #### The cost, and what is not caught
 
-**The cost:** these rules read no grammar. So an honest quote whose ellipsis skips a listed word in the same sentence is refused, even in a clause that leaves the claim as it was. For example, "The vaccine, which was not tested in children, proved safe" may not be quoted as "The vaccine … proved safe". Type the passage whole, or paraphrase it. Over ten published papers, about 8 in 100 ellipses over a stretch set off by punctuation were refused.
+**The cost:** these rules read no grammar. So an honest quote whose ellipsis skips a listed word in the same sentence is refused, even in a clause that leaves the claim as it was. For example, "The vaccine, which was not tested in children, proved safe" may not be quoted as "The vaccine … proved safe". Type the passage whole, or paraphrase it. The same goes for an ellipsis over a heading that holds a listed word and no full stop, "No effect on pain". Over ten published papers, about 8 in 100 ellipses over a stretch set off by punctuation were refused.
 
 **Not caught:**
 
@@ -578,7 +585,9 @@ The `NOT_FOUND` reason names the word and how to type the quote. A quote found a
 - a quote that simply stops or starts beside a listed word
 - a listed word more than three words beyond a bracket at the start or end of a quote: "[The] patients" for "Hardly any of the older patients"
 - a bracketed "in" set apart from its word: `[in] adequate`
-- a full stop of an abbreviation pensmith does not list before a capital, "Inc. The", which counts as a sentence end.
+- a full stop of an abbreviation pensmith does not list before a capital, "Inc. The", which counts as a sentence end
+- a short sentence left out whole that denies the quoted one: "It is often said that X. This is not the case.", quoted as "X …" and what follows
+- a bracket that keeps a listed word and changes the words around it: `[was never once]` for "never approved", or "Schools [in few cases] improved" for "Schools with few resources improved".
 
 ### A source with no readable text
 
