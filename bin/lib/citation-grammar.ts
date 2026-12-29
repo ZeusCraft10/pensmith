@@ -3259,6 +3259,23 @@ const LIST_ITEM_MARKER = String.raw`(?:[-*+]|\(${LOWER_ITEM}\)|${LOWER_ITEM}[.)]
 // A line that starts one, in a block quote or not, indented or not.
 const ITEM_START = new RegExp(String.raw`^[ \t]*(?:>[ \t]*)*${LIST_ITEM_MARKER}[ \t]+`, 'gmu');
 
+// The same, at one place: whether a paragraph opens with a list item.
+const ITEM_FIRST = new RegExp(ITEM_START.source, 'muy');
+
+// Where each blank line of the last draft asked about starts, so that the end
+// of a paragraph of thousands of quotations is not searched for from each.
+let blankLines: { md: string; at: number[] } | null = null;
+
+/** Where the first blank line at or after `from` starts, or the end of `md`. */
+function nextBlankLine(md: string, from: number): number {
+  if (blankLines?.md !== md) {
+    const at: number[] = [];
+    for (const m of md.matchAll(/\n(?=[ \t\r]*\n)/g)) at.push(m.index);
+    blankLines = { md, at };
+  }
+  return blankLines.at[upperBound(blankLines.at, from - 1)] ?? md.length;
+}
+
 /**
  * The sentence of `md` that holds [start, end), as [sentenceStart, sentenceEnd).
  * A sentence never crosses a blank line, and an item of a list starts one. A
@@ -3278,27 +3295,39 @@ export function sentenceSpan(
   quotes: readonly Quote[] = [],
 ): [number, number] {
   const paraStart = paragraphStart(breaks, start);
-  const afterBreak = md.slice(end).search(BLANK_LINE);
-  const paraEnd = afterBreak === -1 ? md.length : end + afterBreak;
+  const paraEnd = nextBlankLine(md, end);
   const masked = (i: number): boolean =>
     (i >= start && i < end) || cites.some((c) => i >= c.start && i < c.end);
   const index = quotes.length > 0 ? quotationIndexOf(quotes) : null;
 
   let s = paraStart;
   let e = paraEnd;
-  for (const { at, boundary, unsure } of paragraphStops(md, paraStart, paraEnd)) {
-    if (unsure || masked(at) || (index !== null && inQuotationWords(index, at, boundary))) continue;
-    if (boundary <= start) s = boundary;
-    else if (at >= end) { e = boundary; break; }
+  // Looked for outwards from the span, so that a paragraph of thousands of
+  // quotations is not walked from its start for each of them.
+  const stops = paragraphStops(md, paraStart, paraEnd);
+  let after = 0;
+  for (let hi = stops.length; after < hi;) {
+    const mid = (after + hi) >> 1;
+    if (stops[mid]!.boundary <= start) after = mid + 1;
+    else hi = mid;
+  }
+  const ends = ({ at, boundary, unsure }: (typeof stops)[number]): boolean =>
+    !unsure && !masked(at) && !(index !== null && inQuotationWords(index, at, boundary));
+  for (let k = after - 1; k >= 0; k -= 1) {
+    if (ends(stops[k]!)) { s = stops[k]!.boundary; break; }
+  }
+  for (let k = after; k < stops.length; k += 1) {
+    if (stops[k]!.at >= end && ends(stops[k]!)) { e = stops[k]!.boundary; break; }
   }
   // Each item of a list is a sentence of its own, with a stop before it or
   // none. Pandoc reads a marker as an item only in a block whose first line is
   // one (`text` and then `- more` is one paragraph). The text is cut at the
   // paragraph's end, so that no marker after it is searched for.
-  const paragraph = md.slice(0, paraEnd);
-  ITEM_START.lastIndex = paraStart;
-  let item = ITEM_START.exec(paragraph);
-  if (item?.index === paraStart) {
+  ITEM_FIRST.lastIndex = paraStart;
+  if (ITEM_FIRST.test(md)) {
+    const paragraph = md.slice(0, paraEnd);
+    ITEM_START.lastIndex = paraStart;
+    let item = ITEM_START.exec(paragraph);
     for (; item !== null && item.index < e; item = ITEM_START.exec(paragraph)) {
       if (masked(item.index - 1)) continue;
       if (item.index <= start) s = Math.max(s, item.index);

@@ -16,6 +16,7 @@ import { verifySection, VISIBLE_ISLANDS_BIB, WROCHNA_NOTE_BIB, type VerifiedSect
 import { findQuotes } from '../bin/lib/citation-grammar.js';
 import { extractQuotes } from '../bin/lib/quote-extractor.js';
 import { draftProblems } from '../bin/lib/drafter-input.js';
+import { cpuMs } from './lib/cpu-ms.js';
 
 const BIB = VISIBLE_ISLANDS_BIB('islands') + WROCHNA_NOTE_BIB;
 
@@ -278,5 +279,26 @@ test('marks typed with a backslash still quote, as the export prints them', () =
     const invented = verify(`They write ${mark}${INVENTED}${mark} [@islands, p. 1].`);
     assert.deepEqual(rows(invented), [['islands', 'NOT_FOUND']], invented.out);
     assert.equal(invented.status, 2, invented.out);
+  }
+});
+
+test('a draft of thousands of notes, or of thousands of quotations in one paragraph, is read in step with its length', () => {
+  const quote = (i: number): string => `"alpha beta gamma delta ${i}"`;
+  const drafts: Array<[string, (n: number) => string]> = [
+    ['notes in paragraphs of their own', (n) =>
+      `${Array.from({ length: n }, (_, i) => `They say ${quote(i)}[^${i}].`).join('\n\n')}\n\n${Array.from({ length: n }, (_, i) => `[^${i}]: @k, p. 1.`).join('\n\n')}`],
+    ['notes in one paragraph', (n) =>
+      `${Array.from({ length: n }, (_, i) => `They say ${quote(i)}[^${i}].`).join(' ')}\n\n${Array.from({ length: n }, (_, i) => `[^${i}]: @k.`).join('\n')}`],
+    ['quotations in one paragraph', (n) => Array.from({ length: n }, (_, i) => `"alpha beta gamma delta ${i}."`).join(' ')],
+  ];
+  for (const [what, draft] of drafts) {
+    const md = draft(4000);
+    let found = 0;
+    const took = cpuMs(() => { found = findQuotes(md).length; });
+    assert.equal(found, 4000, what);
+    // Read again from its paragraph's start for each quotation, the two
+    // paragraphs took from about 1 s to 25 s and four times that at twice the
+    // length.
+    assert.ok(took < 8000, `${what}: ${Math.round(took)} ms`);
   }
 });
