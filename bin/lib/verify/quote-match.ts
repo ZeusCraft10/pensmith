@@ -480,6 +480,9 @@ function unlike(held: readonly Listed[], source: readonly Listed[], beside: stri
 // Punctuation that sets a clause off: a comma, a semicolon, a colon, a dash, a
 // parenthesis or a sentence end.
 const CLAUSE_MARK = /[,;:()–—.!?]/;
+// The marks that open an aside, each with the one that closes it. A semicolon,
+// a colon or a sentence end closes none.
+const ASIDES: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [[/,/, /,/], [/\(/, /\)/], [/[–—]/, /[–—]/]];
 
 /**
  * Why a bracket that holds `held` may not put the source's listed words `words`
@@ -495,7 +498,10 @@ const CLAUSE_MARK = /[,;:()–—.!?]/;
  * reduced" is not "[never] reduced"; "Few of them had" may be "[Few
  * apprentices] had"). At the quotation's end the same is asked of the words
  * since the last quoted one. A word that follows that one directly and ends its
- * clause there is beside it too ("did not, in most trials, reduce").
+ * clause there is beside the next one too when one aside, and nothing more,
+ * parts them ("did not, in most trials, reduce"). With more between, what the
+ * word denies may be left out: "did not, however, raise costs and reduced
+ * pain" is not "[did not reduce] pain".
  */
 function movedByBracket(
   src: QuoteSource,
@@ -506,7 +512,15 @@ function movedByBracket(
 ): string | null {
   const tokens = src.keyed.tokens;
   const has = new Set(held.forms.map((f) => f.key));
-  const marked = (t: number): boolean => CLAUSE_MARK.test(src.text.slice(tokens[t]!.end, tokens[t + 1]!.start));
+  const gap = (t: number): string => src.text.slice(tokens[t]!.end, tokens[t + 1]!.start);
+  const marked = (t: number): boolean => CLAUSE_MARK.test(gap(t));
+  // Whether the words between token `from` and token `to` are one aside: marks
+  // that pair open and close it, and none stands inside.
+  const oneAside = (from: number, to: number): boolean => {
+    if (to - from < 2 || !ASIDES.some(([open, close]) => open.test(gap(from)) && close.test(gap(to - 1)))) return false;
+    for (let t = from + 1; t < to - 1; t += 1) if (marked(t)) return false;
+    return true;
+  };
   // Whether token `from` runs on to token `to`, a few words later, with no
   // clause mark; `closed`: with none but the bracket's words between.
   const runsOn = (from: number, to: number, closed: boolean): boolean => {
@@ -517,7 +531,7 @@ function movedByBracket(
     return true;
   };
   const moved = words.find((w) => !(after !== null
-    ? runsOn(w.to, after, held.ends) || (before !== null && runsOn(before, w.from, true) && marked(w.to))
+    ? runsOn(w.to, after, held.ends) || (before !== null && runsOn(before, w.from, true) && oneAside(w.to, after))
     : before !== null && runsOn(before, w.from, held.starts)));
   return moved === undefined
     ? null
