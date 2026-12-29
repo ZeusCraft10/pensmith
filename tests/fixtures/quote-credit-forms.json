@@ -2140,5 +2140,29 @@
   "style": "author-date",
   "form": "a source sentence after, with no page",
   "md": "They say \"nobody told us what the form was for\". See [@k]."
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a rhetorical question after a citing sentence",
+  "md": "Reefs decline everywhere [@k]. \"Why does this matter?\" The answer is simple."
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a participant block under a narrative citing sentence",
+  "md": "As @k argues, reefs decline.\n\n> I never saw the reef alive.\n\n— Participant 4"
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "an interview question with a note on the guide",
+  "md": "She asked, \"Do you fish here often?\"[^1]\n\n[^1]: The interview guide follows @k."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "an essay title with a citing note",
+  "md": "Her essay \"The Death of the Reef\"[^1] says so.\n\n[^1]: @k."
  }
 ]

@@ -328,3 +328,11 @@ test('an introduction and a dash line that cite two works leave the quotation to
       [['islands', undefined]], intro);
   }
 });
+
+test('a quotation credited through a note that is not found says how to keep the words as the writer\'s own', () => {
+  const v = verify(`She asked, "${INVENTED}"[^1]\n\n[^1]: The guide follows @islands.`);
+  assert.deepEqual(rows(v), [['islands', 'NOT_FOUND']], v.out);
+  assert.match(v.record.quotes[0]!.reason, /credited through a note.*move the note's mark to the sentence that work supports/);
+  const typed = verify(`They write "${INVENTED}" [@islands].`);
+  assert.doesNotMatch(typed.record.quotes[0]!.reason, /credited through a note/);
+});
