@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findRawCitations, rawCitationsInProse, typedEscape } from '../bin/lib/citation-grammar.js';
+import { findQuotes, findRawCitations, rawCitationsInProse, typedEscape } from '../bin/lib/citation-grammar.js';
 import { draftProblems } from '../bin/lib/drafter-input.js';
 import { readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
@@ -170,6 +170,38 @@ bothReadings('verify blocks a marker that follows a typed control character', (e
     const v = verifyRows([r.text], styleOf(r), env);
     assert.equal(v.status, 2, v.out);
     assert.ok(rawKeys(v).includes('(2)'), v.out);
+  }
+});
+
+// The readers put a few characters into a text as marks of their own: a list
+// item's number, an element Pandoc does not print, a footnote's mark left out.
+// A draft may type each, and it must hide nothing beside it.
+const STAND_INS = ['\u0001', '\uFFFC', '\uFFFE', '\uFFFF'];
+const WORDS = 'the islands are rare and warm in every sea that we sailed';
+
+test('a character the readers use as a mark of their own, typed in a draft, hides nothing', async () => {
+  for (const c of STAND_INS) {
+    const name = `U+${c.charCodeAt(0).toString(16)}`;
+    const read = (text: string): string[] => findRawCitations(text, undefined, { style: 'vancouver' }).map((r) => r.raw);
+    assert.deepEqual(read(`Rare islands.\n${c}\n(3) Rare islands.`), ['(3)'], name);
+    assert.deepEqual(read(`Such islands are rare.\n${c}\nSmith, J. (2020). Ghost title.`), ['Smith, J. (2020)'], name);
+    for (const text of [`${c}\n\nHe said "${WORDS}" today.`, `He said "the islands[^1] are rare and warm in every sea that we sailed" ${c} today.\n\n[^1]: A remark.`]) {
+      assert.deepEqual(findQuotes(text).map((q) => q.text), [WORDS], `${name}: ${text}`);
+    }
+  }
+});
+
+test('the same characters hide nothing in the text Pandoc prints', needsTool('pandoc'), async () => {
+  for (const c of STAND_INS) {
+    // Typed, and written as a character reference, which Pandoc prints as the character.
+    for (const typed of [c, `&#${c.charCodeAt(0)};`]) {
+      for (const [text, raw] of [[`Rare islands.\n${typed}\n(3) Rare islands.`, '(3)'], [`Such islands are rare.\n${typed}\nSmith, J. (2020). Ghost title.`, 'Smith, J. (2020)']] as const) {
+        const reading = await readWithPandoc(text);
+        assert.equal(reading.status, 'read');
+        if (reading.status !== 'read') continue;
+        assert.deepEqual(rawCitationsInProse(reading.prose, undefined, undefined, { style: 'vancouver' }).map((r) => r.raw), [raw], JSON.stringify(text));
+      }
+    }
   }
 });
 

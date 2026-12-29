@@ -4343,11 +4343,6 @@ const SHORT_ITEM = /^[ \t\r\n]*(?!(?:as|while|when|whereas|because|but|which|tha
 // marker in the text Pandoc prints (enumerationText): `\u0001` and the number.
 const ENUMERATOR = /\((\d{1,2})\)|\u0001([\s\S])/g;
 const ITEM_NUMBER_MARK = '\u0001';
-/**
- * `text` with the mark's own character replaced: a draft may type it, and
- * Pandoc prints it, where it numbers no item.
- */
-const withoutItemMarks = (text: string): string => text.replaceAll(ITEM_NUMBER_MARK, '\uFFFD');
 // How far back the signs of an item are looked for.
 const ITEM_REACH = 60;
 // A full stop, `!` or `?` right before a number on its line, but for `vs.`,
@@ -5728,6 +5723,20 @@ export interface PrintedProse {
   emphases: Array<[number, number]>;
 }
 
+// The characters the readers put into a text as marks of their own: a list
+// item's number (ITEM_NUMBER_MARK), what Pandoc prints as no words
+// (OBJECT_MARK), a footnote's mark left out (MARK_LEFT_OUT), and markup taken
+// out of a line (mayRunOn).
+const STAND_INS = /[\u0001\uFFFC\uFFFE\uFFFF]/g;
+
+/**
+ * `text` with any of those characters that was typed in it replaced, one for
+ * one, so that every offset stays: a typed one would be taken for a mark, and
+ * hide what stands beside it. Every reader of a draft takes them out first, and
+ * Pandoc's reading takes them out of all it prints.
+ */
+export const withoutStandIns = (text: string): string => text.replace(STAND_INS, '\uFFFD');
+
 /** What stands in PrintedProse's text where Pandoc prints something that is not prose: the object replacement character. */
 export const OBJECT_MARK = '￼';
 
@@ -6144,12 +6153,11 @@ export function rawCitationsInProse(
   // The items stand in order, so the text is pieced together once.
   const pieces: string[] = [];
   let done = 0;
-  const unmarked = withoutItemMarks(text);
   for (const [at, n] of prose.numberedItems) {
-    pieces.push(unmarked.slice(done, at), ITEM_NUMBER_MARK, String.fromCharCode(n));
+    pieces.push(text.slice(done, at), ITEM_NUMBER_MARK, String.fromCharCode(n));
     done = at + 2;
   }
-  const enumerationText = pieces.join('') + unmarked.slice(done);
+  const enumerationText = pieces.join('') + text.slice(done);
   const inTable = within(() => tables);
   const marks = prose.emphases.flatMap(([a, b]) => [a, b]).sort((a, b) => a - b);
   return readTypedCitations(text, {
@@ -6209,7 +6217,7 @@ export function volumesInFormulas(md: string): Map<string, number> {
 export function rawCitationsInTypedMath(tex: string): RawCitation[] {
   return readTypedCitations(tex, {
     taken: [],
-    enumerationText: withoutItemMarks(tex),
+    enumerationText: tex,
     notes: [],
     marked: (start, end) => asTyped(tex, start, end),
     superscripts: [],
@@ -6458,6 +6466,7 @@ export function findRawCitations(
   opts: RawCitationOptions = {},
   quotedMarkers?: string[],
 ): RawCitation[] {
+  md = withoutStandIns(md);
   const { code, math, notProse, tables, rawFormats } = structureOf(md);
   const spans = cites.map(keySpans);
   const taken: Range[] = [...code, ...spans.flat()];
@@ -6499,7 +6508,7 @@ export function findRawCitations(
     });
   const typedRows = readTypedCitations(md, {
     taken,
-    enumerationText: withoutItemMarks(md),
+    enumerationText: md,
     // Nothing in a note is an entry without a year.
     notes: NOTE_YEAR.test(md) ? noteBodies(md).map((n): Range => [n.start, n.end]) : [],
     marked: (start, end) => asTyped(md, start, end),
@@ -7052,7 +7061,7 @@ function mayBeNoteText(ls: readonly MdLine[]): Range[] {
  */
 function noteMarksOf(md: string): Array<{ start: number; end: number; labels: string[] }> {
   const { sure, notProse, pandocNotProse } = structureOf(md);
-  if (sure.notes.size === 0 || md.includes(MARK_LEFT_OUT)) return [];
+  if (sure.notes.size === 0) return [];
   const noteText = mayBeNoteText(mdLines(md));
   const paragraph = paragraphsOf(md);
   const out: Array<{ start: number; end: number; labels: string[] }> = [];
@@ -7417,6 +7426,7 @@ function unsureStopBetween(md: string, from: number, to: number, cites: readonly
  * Pandoc prints as typed, are not quotations.
  */
 export function findQuotes(md: string, cites: readonly Citation[] = findCitations(md)): Quote[] {
+  md = withoutStandIns(md);
   // A span the grammar reads as prose may be code to Pandoc, and a quote mark
   // in it pairs with the next: a quotation either reading finds is checked.
   const structure = structureOf(md);

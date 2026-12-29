@@ -36,7 +36,7 @@
 import { tmpdir } from 'node:os';
 import { lastLines, PANDOC_READER, PandocError, runPandoc } from '../pandoc.js';
 import {
-  citedKeys, findCitations, findQuotes, inSorted, lineAt, mergeRanges, nonProseRanges, OBJECT_MARK, quotationHolds, quotationsInPlainMarks, upperBound,
+  citedKeys, findCitations, findQuotes, inSorted, lineAt, mergeRanges, nonProseRanges, OBJECT_MARK, quotationHolds, quotationsInPlainMarks, upperBound, withoutStandIns,
   type Citation, type PlainQuotation, type PrintedProse, type Quote,
 } from '../citation-grammar.js';
 import { decodeEntities } from '../csl-html.js';
@@ -531,7 +531,9 @@ export async function readWithPandoc(md: string): Promise<PandocReading> {
   const { stdout } = ran;
   let doc: unknown;
   try {
-    doc = JSON.parse(stdout);
+    // Any character the grammar uses as a mark of its own is taken out of all
+    // Pandoc prints, a character reference's too.
+    doc = JSON.parse(stdout, (_key, value: unknown) => (typeof value === 'string' ? withoutStandIns(value) : value));
   } catch {
     doc = undefined;
   }
