@@ -246,8 +246,10 @@ export type PrintedAgentAction = z.infer<typeof PrintedAgentActionSchema>;
 export type PrintedAction = z.infer<typeof PrintedActionSchema>;
 export type Envelope = z.infer<typeof EnvelopeSchema>;
 
+const gateArgs = (ref: string): string[] => ['gate', 'answer', ref];
+
 /** The words after `pensmith` that take in the answer to the question `ref`, with no option. */
-export const gateWords = (ref: string): string => `gate answer ${ref}`;
+export const gateWords = (ref: string): string => gateArgs(ref).join(' ');
 
 /** The words after `pensmith` that end the step of `action`, from the fields that are there, but for ANSWER_PLACE. */
 function wordsThatEnd(action: Exclude<Action, StopAction>): string[] {
@@ -259,7 +261,7 @@ function wordsThatEnd(action: Exclude<Action, StopAction>): string[] {
       return ['submit', action.id];
     case 'gate':
     case 'ack':
-      return ['gate', 'answer', action.ref];
+      return gateArgs(action.ref);
   }
 }
 

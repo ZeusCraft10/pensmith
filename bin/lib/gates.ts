@@ -410,9 +410,8 @@ export function dialogAnswer(record: GateRecord, answer: string): string[] | nul
   return 'error' in typed ? null : typed.options;
 }
 
-/** Whether `record`'s question was handed to the Claude Code session this runs in. */
-export function askedHere(record: GateRecord): record is GateRecord & { issued: IssuedQuestion } {
-  const id = claudeSessionId();
+/** Whether `record`'s question was handed to the Claude Code session `id`: the one this runs in, unless a hook names its own. */
+export function askedHere(record: GateRecord, id: string | null = claudeSessionId()): record is GateRecord & { issued: IssuedQuestion } {
   return id !== null && record.issued !== undefined && record.issued_to?.session_id === id;
 }
 

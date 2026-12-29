@@ -29,7 +29,7 @@
 // what stands in the way of that is the user's own permission prompt.
 
 import { gateWords, QuestionSchema } from '../bin/lib/actions/types.js';
-import { DIALOG_ANSWER_CHARS, dialogAnswer, questionSha256, readGateByRef, refIn, type GateRecord } from '../bin/lib/gates.js';
+import { askedHere, DIALOG_ANSWER_CHARS, dialogAnswer, questionSha256, readGateByRef, refIn, type GateRecord } from '../bin/lib/gates.js';
 import { isSessionId, paperOfHookFolder } from '../bin/lib/paths.js';
 import { callerOf } from './guard-rules.js';
 import { decidePreToolUse, readStdin } from './hook-io.js';
@@ -192,8 +192,8 @@ async function afterTheDialog(input: Input, sessionId: string, toolUseId: string
     const answer = answers?.[issued.question];
     if (typeof answer !== 'string' || answer === '' || answer.length > DIALOG_ANSWER_CHARS || dialogAnswer(record, answer) === null) return none;
     const kept = { tool_use_id: toolUseId, ref, question_sha256: noted.question_sha256, answer, answered_at: new Date().toISOString() };
-    // Kept either way, but the engine takes it only for a question handed to this session (askedHere).
-    taken = record.issued_to?.session_id === sessionId;
+    // Kept either way, but the engine takes it only for a question handed to this session.
+    taken = askedHere(record, sessionId);
     return { ...none, answers: [...earlier, kept].slice(-ANSWERS_KEPT) };
   });
   // Said only once the record is written: a write that failed throws above, and nothing was kept.

@@ -6,10 +6,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtPluginFile } from './lib/built-plugin.js';
+import { GUIDE_PAGES } from './lib/guide-pages.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
@@ -55,9 +56,8 @@ test('npm pack ships the guide pages the README sends a reader to, and names the
   // The README's guide links are relative: an installed package needs the pages, and npm's own
   // page needs the repository to turn the links into addresses.
   const files = packedFiles();
-  const pages = readdirSync(path.join(repoRoot, 'docs/guide')).filter((f) => f.endsWith('.md'));
-  assert.ok(pages.length > 0);
-  for (const f of pages) assert.ok(files.includes(`docs/guide/${f}`), `npm pack must ship docs/guide/${f}`);
+  assert.ok(GUIDE_PAGES.length > 0);
+  for (const page of GUIDE_PAGES) assert.ok(files.includes(page), `npm pack must ship ${page}`);
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { repository?: { url?: string } };
   assert.match(pkg.repository?.url ?? '', /github\.com\/ZeusCraft10\/pensmith/);
 });

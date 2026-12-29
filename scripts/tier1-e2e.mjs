@@ -171,8 +171,8 @@ const UNDER_PAPER = /(?:^|\/)\.paper\//;
 
 /**
  * `command` as a shell reads it, in one pass over its quotes, so that every
- * reader of a command line agrees on where a quoted span ends. Returns `words`
- * and `outside`.
+ * reader of a command line agrees on where a quoted span ends. Returns `words`,
+ * `outside` and `stop`.
  *
  * `words` are the arguments: quotes and backslashes taken off, and a new word
  * at white space and at `;`, `&`, `|`, `<`, `>`, `(` and `)` outside quotes.
@@ -187,12 +187,17 @@ const UNDER_PAPER = /(?:^|\/)\.paper\//;
  * makes the next character one too (the way `'it'\''s'` writes an apostrophe
  * inside a single-quoted word). Only the characters that stand for the shell
  * itself and for a flag are left.
+ *
+ * `stop` is where the shell ends the command that `command` starts with: the
+ * index of the first operator, redirect, line's end, closing parenthesis or
+ * `$(` outside quotes, or null when there is none.
  */
 function scanShell(command) {
   const words = [];
   let outside = '';
   let word = null;
   let quote = null;
+  let stop = null;
   const end = () => {
     if (word !== null) words.push(word);
     word = null;
@@ -217,13 +222,14 @@ function scanShell(command) {
       quote = ch;
       word ??= '';
     } else {
+      if (stop === null && (/[&;|<>`\n\r)]/.test(ch) || command.startsWith('$(', i))) stop = i;
       outside += ch;
       if (/[\s;&|<>()]/.test(ch)) end();
       else word = (word ?? '') + ch;
     }
   }
   end();
-  return { words, outside };
+  return { words, outside, stop };
 }
 
 /** The words of `command` as a shell reads them (`scanShell`). */
@@ -267,15 +273,11 @@ function engineAlone(command) {
 function engineArguments(command) {
   return [...command.matchAll(ENGINE_GIVEN)].map((m) => {
     const rest = command.slice(m.index + m[0].length);
-    let quote = null;
-    for (let i = 0; i < rest.length; i++) {
-      const ch = rest[i];
-      if (ch === '\\' && quote !== "'") i += 1;
-      else if (quote !== null) quote = ch === quote ? null : quote;
-      else if (ch === '"' || ch === "'") quote = ch;
-      else if (/[&;|<>`\n\r)]/.test(ch) || rest.startsWith('$(', i)) return rest.slice(0, i).replace(/[<>]/.test(ch) ? /\s\d+$/ : /$/, '').trim();
-    }
-    return rest.trim();
+    const { stop } = scanShell(rest);
+    if (stop === null) return rest.trim();
+    const given = rest.slice(0, stop);
+    // Digits set against a redirect name the file it redirects, and are no word of the engine's.
+    return (/[<>]/.test(rest[stop]) ? given.replace(/\s\d+$/, '') : given).trim();
   });
 }
 

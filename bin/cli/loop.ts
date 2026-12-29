@@ -266,7 +266,7 @@ async function takeSteps(root: string, opts: LoopOptions): Promise<number> {
   let last = 0;
   let endStateSaid = false;
   const read: ReadFiles = new Map();
-  for (let count = 0; ; count++) {
+  for (let first = true; ; first = false) {
     const resolved = await resolveNext(root, { yolo: flags.yolo, ...(request ? { request } : {}) });
     request = undefined;
     const { action, decision, section } = resolved;
@@ -282,7 +282,7 @@ async function takeSteps(root: string, opts: LoopOptions): Promise<number> {
     if (action.type === 'stop') {
       const code = await stopped(root, resolved, action, last, opts, endStateSaid);
       // A step asked for by name that cannot be taken is refused.
-      return opts.request !== undefined && count === 0 && action.reason === 'blocked' ? EXIT_REFUSED : code;
+      return opts.request !== undefined && first && action.reason === 'blocked' ? EXIT_REFUSED : code;
     }
 
     const step = stepOfResolved(resolved);

@@ -11,6 +11,7 @@ import fs, { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { GUIDE_PAGES } from './lib/guide-pages.js';
 
 function read(rel: string): string {
   return fs.readFileSync(path.resolve(rel), 'utf-8');
@@ -117,8 +118,7 @@ test('STYL-04: the style-match dual-use disclosure is present + honest', () => {
     'STYL-04: disclosure must frame the feature as matching the user\'s own/established voice');
   // No page a user reads promises more: the humanizer and the AI-likelihood score are described on
   // several of them, not only beside the disclosure.
-  const guide = fs.readdirSync(path.resolve('docs/guide')).filter((f) => f.endsWith('.md')).map((f) => `docs/guide/${f}`);
-  for (const page of ['README.md', 'plugin/README.md', 'PRIVACY.md', ...guide]) {
+  for (const page of ['README.md', 'plugin/README.md', 'PRIVACY.md', ...GUIDE_PAGES]) {
     const text = read(page);
     assert.ok(!/impersonate/i.test(text), `STYL-04: ${page} must NOT frame style-match as impersonation`);
     assert.ok(!/evade detection/i.test(text), `STYL-04: ${page} must NOT claim detection evasion`);

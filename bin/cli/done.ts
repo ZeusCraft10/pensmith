@@ -1173,7 +1173,7 @@ export const doneCommand = defineCommand({
       if (about.about === 'this') return cancel(about.audit.humanized ? stagedPath : null);
     }
     // What the user chose for this very export in the dialog, not taken in yet, says more than the flag.
-    if (yolo && keptBefore !== null && keptBefore.answer === undefined && insideClaudeCode() && chosenInDialog(keptBefore) !== null
+    if (yolo && keptBefore !== null && keptBefore.answer === undefined && chosenInDialog(keptBefore) !== null
       && keptAbout(keptBefore, currentCompileSha256(paperRoot)).about === 'this') {
       process.stderr.write(`pensmith done: the user has answered the export question in the dialog, and that answer counts over --yolo. Nothing was exported. Run \`pensmith ${gateWords(keptBefore.ref)}\`, which takes it in.\n`);
       process.exitCode = EXIT_REFUSED;

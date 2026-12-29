@@ -91,14 +91,15 @@ export const ackCommand = defineCommand({
     let asked: GateRecord | null = null;
     if (typeof args.reason !== 'string') {
       let held = readGate(root, 'ack', n);
-      const forThis = held !== null && held.args['citekey'] === citekey;
+      // A question kept for another citation of this section says nothing about this one.
+      if (held?.args['citekey'] !== citekey) held = null;
       // A question about the paper as it no longer is goes, with any answer to it.
-      if (held !== null && forThis && !gateAppliesNow(root, held)) {
+      if (held !== null && !gateAppliesNow(root, held)) {
         await closeGate(root, 'ack', n);
         if (inside) return refuse('the question kept for this citation was about the paper before it changed, so nothing is acknowledged. `pensmith next --json --ack <section> <key>` asks again.');
         held = null;
       }
-      const answer = forThis ? held?.answer : undefined;
+      const answer = held?.answer;
       if (held !== null && answer !== undefined && answer.options[0] !== 'reason') {
         await closeGate(root, 'ack', n);
         process.stdout.write(`pensmith ack: nothing is acknowledged; section ${n} stays blocked while it cites [@${citekey}].\n`);

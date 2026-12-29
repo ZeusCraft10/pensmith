@@ -30,6 +30,7 @@ import {
   renderPass3VerdictRow,
 } from '../bin/lib/verify/verdict-rows.js';
 import { DISCLAIMER } from '../bin/cli/intake.js';
+import { GUIDE_PAGES } from './lib/guide-pages.js';
 import { JOURNEY } from './lib/paper-stages.js';
 import { allowedRules, permissionPromise, readSkill, ruleTakesArguments, ruleWords, skillApproves } from './lib/skill.js';
 
@@ -39,8 +40,6 @@ const readme = read('README.md');
 /** The heading of the guide's section on what the plugin does inside Claude Code. */
 const WRITING_HEADING = 'Inside Claude Code your own session does the writing';
 const privacy = read('PRIVACY.md');
-/** The guide pages, which hold what the README leaves out. */
-const GUIDE_PAGES = readdirSync(path.join(repoRoot, 'docs/guide')).filter((f) => f.endsWith('.md')).sort().map((f) => `docs/guide/${f}`);
 /** One guide page by its file name. */
 const page = (name: string): string => read(`docs/guide/${name}`);
 /** The README and every guide page, each with its name. */
