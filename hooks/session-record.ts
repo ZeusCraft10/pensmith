@@ -66,6 +66,25 @@ export function recordSessionStart(id: string, source: string): Promise<void> {
   }));
 }
 
+/** What a hook says when a typed --yolo could be neither cleared nor removed with its record. */
+export const YOLO_MAY_STAND = 'pensmith: a typed --yolo may still be in force; type /pensmith to clear it.';
+
+/**
+ * A write that should have cleared a typed --yolo did not happen (the lock was
+ * held too long, the disk is full, the folder refuses new files), so the
+ * record is removed, which needs neither the lock nor space. The session then
+ * has no record, as far as every gate can tell. True when that failed too and
+ * the record still says the user typed --yolo.
+ */
+export async function removeUnclearedRecord(id: string): Promise<boolean> {
+  try {
+    await removePath(pensmithSessionRecord(id), { recursive: false });
+    return false;
+  } catch {
+    return readSessionRecord(id)?.yolo === true;
+  }
+}
+
 /** The session id in the name of a record, or of the temporary file of a write of one that was cut short; else null. */
 function recordId(name: string): string | null {
   const id = /^([^.]+)\.json(?:\.[0-9a-f]+\.tmp)?$/.exec(name)?.[1];

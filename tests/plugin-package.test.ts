@@ -272,6 +272,8 @@ const HOOKS: HookRow[] = [
   { event: 'PreToolUse', matcher: 'Bash', script: 'dist/guard.mjs', onFailure: 'continue' },
   // The question dialog, before it is shown and after: the hook that records the user's own answer.
   { event: 'PreToolUse', matcher: 'AskUserQuestion', script: 'dist/capture.mjs' },
+  // A slash command the user typed, for a typed --yolo. No matcher: the hook reads the command's name itself.
+  { event: 'UserPromptExpansion', matcher: '', script: 'dist/capture.mjs' },
   { event: 'PostToolUse', matcher: 'AskUserQuestion', script: 'dist/capture.mjs' },
 ];
 
@@ -307,7 +309,8 @@ test('hooks.json registers exactly the hooks in the table, each one command in t
   const registered: Array<Record<string, unknown>> = [];
   for (const [event, groups] of Object.entries(file.hooks)) {
     for (const group of groups) {
-      assert.deepEqual(Object.keys(group).sort(), ['hooks', 'matcher'], `${event}: a matcher and its hooks, nothing else`);
+      // The expansion of a slash command takes no matcher: its hook hears every one and reads the name.
+      assert.deepEqual(Object.keys(group).sort(), event === 'UserPromptExpansion' ? ['hooks'] : ['hooks', 'matcher'], `${event}: a matcher and its hooks, nothing else`);
       assert.equal(group.hooks.length, 1, `${event} ${group.matcher}: one command`);
       const h = group.hooks[0]!;
       assert.equal(h['type'], 'command');
@@ -316,7 +319,7 @@ test('hooks.json registers exactly the hooks in the table, each one command in t
         assert.ok(PORTABLE_HOOK_FIELDS.includes(key), `hooks.json uses "${key}", which older Claude Code drops`);
       }
       assert.equal(typeof h['timeout'], 'number', `${event} ${group.matcher}: a timeout`);
-      registered.push({ event, matcher: group.matcher, command: h['command'], onFailure: h['onFailure'] });
+      registered.push({ event, matcher: group.matcher ?? '', command: h['command'], onFailure: h['onFailure'] });
     }
   }
   assert.deepEqual(

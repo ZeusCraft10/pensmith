@@ -30,7 +30,7 @@ import { ask, canAskInTerminal, confirmOrNo } from '../lib/prompts.js';
 import { dispatchVerb, type GlobalFlags } from '../pensmith.js';
 import type { Ux02Verb } from '../lib/verbs.js';
 import { EXIT_NEEDS_ANSWER } from '../lib/exit-codes.js';
-import { typedByUser } from '../lib/host.js';
+import { yoloEstablished } from '../lib/host.js';
 
 /** Dispatcher seam — matches the dispatchVerb signature the tests spy on. */
 type Dispatcher = (
@@ -102,8 +102,8 @@ export const sketchCommand = defineCommand({
     //     (test seam) wins; --yolo skips the prompt; at a terminal ask();
     //     without one report the decision (exit 3). On decline: print +
     //     return WITHOUT creating ANY state (no-advance).
-    // --yolo counts only when the user typed it (typedByUser).
-    const yolo = typedByUser(args.yolo === true);
+    // --yolo counts only when the user typed it (yoloEstablished).
+    const yolo = yoloEstablished(args.yolo === true);
     let proceed: boolean;
     if (typeof args.confirm === 'boolean') {
       proceed = args.confirm;

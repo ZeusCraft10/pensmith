@@ -37,7 +37,7 @@ import { renderLearningEndState, resolveNext, routeNext } from './goal.js';
 import { projectRoot } from '../lib/paths.js';
 import { recordIssuedQuestion, YOLO_HELP } from '../lib/gates.js';
 import { errnoOf, PaperLinkError } from '../lib/atomic-write.js';
-import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from '../lib/host.js';
+import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP, yoloEstablished } from '../lib/host.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { parseSectionNumber } from '../lib/section-slug.js';
 import { TARGETED_FLAGS, typedTargetFlags } from '../lib/verbs.js';
@@ -108,8 +108,8 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
 
   const paperRoot = projectRoot();
   const tier = insideClaudeCode() ? 1 : 2;
-  // Inside Claude Code a flag on this command says nothing about what the user typed.
-  const yolo = tier === 2 && args['yolo'] === true;
+  // Inside Claude Code it is what the user typed, whatever this command line says.
+  const yolo = yoloEstablished(args['yolo'] === true);
   // The paper's stop after research is this tier's to apply, as it is for `next` itself (resolveNext).
   const resolved = await resolveNext(paperRoot, { ...(request ? { request } : {}), yolo });
   // A model's work is issued here, and only here: its brief is on disk before the action is printed.

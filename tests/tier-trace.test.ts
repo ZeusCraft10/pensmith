@@ -43,6 +43,9 @@ import { clarifierAnswer } from './lib/intake-script.js';
 import { emptyFolder, started } from './lib/paper-stages.js';
 import { newPaper, ONE, planOf, researchedPaper, sectionDir, statusOf, THREE } from './lib/planned-paper.js';
 import { playTier1 } from './lib/tier1-sim.js';
+import { capture } from './lib/dialog.js';
+import { hookPayload } from './lib/hook-payload.js';
+import { sessionWithHooks } from './lib/hooks-session.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
 const RESEARCH_GENERATOR = fileURLToPath(new URL('./lib/research-steps-generator.ts', import.meta.url));
@@ -337,6 +340,44 @@ test('proposing and approving the outline, then planning and drafting section 1,
   assert.ok(!existsSync(join(tier1, '.paper', 'COSTS.jsonl')), 'Tier 1 called no model');
   // One call for the outline, then one for the plan and one for the draft (verify's two advisory judges come after).
   assert.deepEqual(costRows(tier2).slice(0, 3).map((row) => row['scopeId']), ['outline', 'plan-1', 'write-1'], 'Tier 2 asked a model once for each of the three');
+});
+
+test('proposing the outline with a --yolo the user typed is the same in both tiers', async () => {
+  const start = await researchedPaper();
+  const tier1 = mkdtempSync(join(tmpdir(), 'pensmith-tier1-'));
+  const tier2 = mkdtempSync(join(tmpdir(), 'pensmith-tier2-'));
+  cpSync(start, tier1, { recursive: true });
+  cpSync(start, tier2, { recursive: true });
+
+  // Tier 2: a terminal asks for the outline, approves it with --yolo and plans section 1.
+  const terminal = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
+  for (const args of [['outline', '--yolo'], ['plan', '1']]) {
+    const r = terminal(tier2, args);
+    assert.equal(r.status, 0, `${args.join(' ')}\n${r.stdout}${r.stderr}`);
+  }
+
+  // Tier 1: the user types `/pensmith --yolo`, which the plugin's hook records, and the loop asks no question.
+  const session = sessionWithHooks();
+  const typed = { ...hookPayload('userpromptexpansion-slash-yolo-leading.json', { project: tier1, sessionId: session.session }), command_args: '--yolo' };
+  assert.equal(capture(typed, { session }).status, 0);
+  const played = playTier1(tier1, {
+    session,
+    model: (prompt, action) => (action.role === 'outline-author' ? outlineAnswer(requestOf(prompt)) : planAnswer(requestOf(prompt))),
+    until: (root) => existsSync(planOf(root, 1, 'arrays')) && statusOf(root, 1, 'arrays') === 'planned',
+  });
+  assert.equal(played.end, 'until');
+  assert.deepEqual(played.steps.map((s) => (s.action.type === 'agent' ? `agent ${s.action.role}` : s.action.type === 'run' ? `run ${s.action.verb} ${s.action.args.join(' ').replace(/ outline-[0-9a-f]{12}$/, ' <ref>')}` : s.action.type)), [
+    'agent outline-author',
+    'run gate answer <ref>',
+    'agent section-planner',
+  ]);
+
+  const trace1 = actionLines(tier1);
+  assertSameTrace(trace1.filter(isAgent), actionLines(tier2).filter(isAgent), 'outline and plan with --yolo');
+  assert.equal(readFileSync(join(tier1, '.paper', 'OUTLINE.md'), 'utf8'), readFileSync(join(tier2, '.paper', 'OUTLINE.md'), 'utf8'));
+  // The same approval, by the same means: each user typed --yolo.
+  assert.deepEqual(approvalTuples(tier1), [['outline', ['approve'], 'yolo']]);
+  assert.deepEqual(approvalTuples(tier2), [['outline', ['approve'], 'yolo']]);
 });
 
 test('starting a paper in an empty folder is the same in both tiers', () => {

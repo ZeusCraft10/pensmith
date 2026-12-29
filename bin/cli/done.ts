@@ -58,7 +58,7 @@ import { isPandocPresent } from '../lib/ecosystem-presence.js';
 import { atomicWriteFile, PaperLinkError, readdirOrNullSync, readFileGuardedSync, readFileOrNullSync, removePath } from '../lib/atomic-write.js';
 import { confirmOrNo, type PromptQuestion } from '../lib/prompts.js';
 import type { ArgumentChecks } from '../lib/section-slug.js';
-import { insideClaudeCode, typedByUser } from '../lib/host.js';
+import { insideClaudeCode, yoloEstablished } from '../lib/host.js';
 import {
   citedKeys,
   findCitations,
@@ -895,8 +895,13 @@ export const doneCommand = defineCommand({
   async run({ args }) {
     const paperRoot = projectRoot();
     const draftPath = join(paperDir(paperRoot), 'DRAFT.md');
-    // --yolo counts only when the user typed it (typedByUser): the export confirmation stays for a terminal.
-    const yolo = typedByUser(args.yolo === true);
+    // --yolo counts only when the user typed it: on this command line in a
+    // terminal, to /pensmith inside Claude Code.
+    const yolo = yoloEstablished(args.yolo === true);
+    // Inside Claude Code the flag holds for every run of the session, so an
+    // answer already given to the export question (the user's "cancel", or the
+    // one `gate answer` has just recorded) is applied to it, not passed over.
+    const yoloSkips = (gate: GateRecord): boolean => yolo && !(insideClaudeCode() && gate.answer !== undefined);
     // Consent to send the text to GPTZero is the user's own. Inside Claude Code
     // the session holds the command line, so a --score there is not their word:
     // the run is refused before anything is read, and the dialog asks instead.
@@ -1040,8 +1045,8 @@ export const doneCommand = defineCommand({
     // for another export, a "yes" and a question not yet answered are left to
     // the run below, which refuses an export that cannot be made before it
     // asks or uses anything kept.
-    const keptBefore = yolo ? null : readGate(paperRoot, 'export');
-    if (keptBefore?.answer !== undefined && keptBefore.answer.options[0] !== 'export') {
+    const keptBefore = readGate(paperRoot, 'export');
+    if (keptBefore?.answer !== undefined && !yoloSkips(keptBefore) && keptBefore.answer.options[0] !== 'export') {
       const about = keptAbout(keptBefore, currentCompileSha256(paperRoot));
       if (about.about === 'this') return cancel(about.audit.humanized ? stagedPath : null);
     }
@@ -1077,7 +1082,7 @@ export const doneCommand = defineCommand({
     const keptGate = readGate(paperRoot, 'export');
     let audit: ExportAudit | null = null;
     let answer: boolean | null = null;
-    if (keptGate && !yolo) {
+    if (keptGate && !yoloSkips(keptGate)) {
       const kept = keptAbout(keptGate, compile);
       if (kept.about === 'unreadable') {
         process.stderr.write('pensmith done: the export confirmation kept earlier cannot be read by this version of pensmith; the audit runs again.\n');

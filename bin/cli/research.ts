@@ -50,7 +50,7 @@ import { modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { PaperLinkError } from '../lib/atomic-write.js';
 import { isCostCapRefusal } from '../lib/budget.js';
 import { GenerationError, InsideClaudeCodeError } from '../lib/generator.js';
-import { insideClaudeCode, refuseInsideClaudeCode, typedByUser } from '../lib/host.js';
+import { insideClaudeCode, refuseInsideClaudeCode, yoloEstablished } from '../lib/host.js';
 import { ask } from '../lib/prompts.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { canAskForApproval, closeGate, readGate, stopForAnswer, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
@@ -201,10 +201,8 @@ export const researchCommand = defineCommand({
     },
   },
   async run({ args }) {
-    // A --yolo on the command line is the user's own only in a terminal. Inside
-    // Claude Code the session holds the command line, and what it types is not
-    // the user's word: the decisions stay kept for their answer.
-    const yolo = typedByUser(args.yolo === true);
+    // In a terminal the flag on this command line; inside Claude Code the one the user typed to /pensmith.
+    const yolo = yoloEstablished(args.yolo === true);
     const inside = insideClaudeCode();
     const root = projectRoot();
     // This run's --queries; a scope choice kept without a terminal brings its own.

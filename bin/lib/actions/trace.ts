@@ -39,7 +39,7 @@
 // whatever it holds. Every verb takes such a folder for the paper, so one
 // that holds only another tool's files gets the log too.
 
-import { atomicAppendFile, errnoOf, PaperLinkError } from '../atomic-write.js';
+import { atomicAppendFile, errnoOf, PaperLinkError, readFileOrNullSync } from '../atomic-write.js';
 import { loadProviderCapabilities } from '../capabilities.js';
 import { insideClaudeCode } from '../host.js';
 import { isFolder, paperActionsLog, paperDir } from '../paths.js';
@@ -80,6 +80,33 @@ async function keyInEnv(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * How many times Claude Code's agent was asked for this paper, as its
+ * ACTIONS.log has it: each attempt handed out inside Claude Code counts once,
+ * however often it was printed before its answer closed it. It is Tier 1's
+ * measure of work, where pensmith sends no tokens to count.
+ */
+export function agentRuns(paperRoot: string): number {
+  const open = new Set<string>();
+  let runs = 0;
+  for (const text of (readFileOrNullSync(paperActionsLog(paperRoot), 'utf8') ?? '').split('\n')) {
+    let line: Record<string, unknown>;
+    try {
+      line = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (line?.['type'] !== 'agent') continue;
+    const attempt = `${String(line['id'])} ${String(line['attempt'])}`;
+    if (line['event'] !== 'issued') open.delete(attempt);
+    else if (line['tier'] === 1 && !open.has(attempt)) {
+      open.add(attempt);
+      runs++;
+    }
+  }
+  return runs;
 }
 
 /** Append one line to the paper's ACTIONS.log. */

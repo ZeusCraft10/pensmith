@@ -36,9 +36,10 @@ import type { State } from '../lib/schemas/state.js';
 import { decisionFlags, readSectionState, sectionDraftIsAuthors, sectionVerb, type SectionStateRead } from '../lib/router.js';
 import { paperIntakeFile, paperIntakePendingFile, paperPassedOver, paperProjectFile, passedOverWords, sectionPlan, projectRoot } from '../lib/paths.js';
 import { resolveNext, routeNext } from './goal.js';
+import { agentRuns } from '../lib/actions/trace.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { PaperLinkError } from '../lib/atomic-write.js';
-import { insideClaudeCode } from '../lib/host.js';
+import { insideClaudeCode, yoloEstablished } from '../lib/host.js';
 import { askedUnasked, gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
 import { isTableDecision } from '../lib/outline-gate.js';
 import { approvedOutline, approvedResearch, approvedSources, capturedByOf, readApprovals, type ApprovalLine } from '../lib/approvals.js';
@@ -115,6 +116,15 @@ function openWorkLines(paperRoot: string): string[] {
   const open = allActionRecords(paperRoot).filter((r) => r.status === 'open').sort((a, b) => a.issued_at.localeCompare(b.issued_at));
   if (open.length === 0) return [];
   return ['  open work:', ...open.map((r) => `    ${r.role} for ${workWhere(r.section)}, attempt ${r.attempt} of ${r.max_attempts}`)];
+}
+
+/** How much of Claude Code's agent the paper has used, and whether a typed --yolo is skipping its approvals; none of either to say, no line. */
+function workLines(paperRoot: string, inside: boolean): string[] {
+  const runs = agentRuns(paperRoot);
+  return [
+    ...(runs > 0 ? [`  agent runs: ${runs} in Claude Code (pensmith sends no tokens there)`] : []),
+    ...(inside && yoloEstablished() ? ['  --yolo: you typed it, so the approval gates are skipped until you type /pensmith without it'] : []),
+  ];
 }
 
 /**
@@ -270,7 +280,7 @@ export const statusCommand = defineCommand({
         lines.push(`    §${n} ${slug}: ${cell}`);
       }
     }
-    lines.push(...waitingLines(paperRoot, !inside), ...openWorkLines(paperRoot), ...approvalLines(paperRoot));
+    lines.push(...waitingLines(paperRoot, !inside), ...openWorkLines(paperRoot), ...approvalLines(paperRoot), ...workLines(paperRoot, inside));
 
     if (inside) {
       // The step `next --json` hands out, in the stream's words.

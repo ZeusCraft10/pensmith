@@ -81,7 +81,7 @@ import { migrateLegacyLayout } from './lib/migrations/layout.js';
 import { isDryRun, PaperLinkError } from './lib/atomic-write.js';
 import { renderLearningEndState, resolveNext, routeNext } from './cli/goal.js';
 import { EXIT_ERROR, EXIT_OK, EXIT_REFUSED } from './lib/exit-codes.js';
-import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from './lib/host.js';
+import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP, yoloEstablished, YOLO_NOT_CONFIRMED } from './lib/host.js';
 import { OFFLINE_SKIP_NOTE, isOfflineMode, offlineForDryRun } from './lib/network-mode.js';
 import { resolveCostCap } from './lib/budget.js';
 import { reportFailure } from './lib/failure.js';
@@ -455,6 +455,8 @@ const NO_COST_VERBS: ReadonlySet<Ux02Verb> = new Set<Ux02Verb>([...LOOK_ONLY_VER
 export function shouldRunYoloCapPreflight(argv: string[], versionAsked: boolean = hasFlag(argv, 'version')): boolean {
   if (!hasFlag(argv, 'yolo')) return false;
   if (hasFlag(argv, 'estimate') || hasFlag(argv, 'dry-run') || isDryRun()) return false;
+  // Inside Claude Code pensmith calls no model, so there is nothing to cap.
+  if (insideClaudeCode()) return false;
   // Stub mode and offline make no paid call, so there is nothing to cap.
   if (isNoLlmMode() || isOfflineMode()) return false;
   if (wantsHelp(argv) || versionAsked) return false;
@@ -926,6 +928,20 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   // Below a paper the search passed over, before anything is read, written or described.
   if (await refuseBelowPassedOver(argv, positionals)) return;
 
+  // Inside Claude Code a --yolo on a command line is Claude's, and says nothing
+  // about the user: without the session's record that they typed it, the
+  // command is refused before anything is read or written, and a dry run says so.
+  if (hasFlag(argv, 'yolo') && !wantsHelp(argv) && !yoloEstablished(true)) {
+    if (hasFlag(argv, 'dry-run') || isDryRun()) {
+      const { refusedAtArguments } = await import('./lib/dry-run.js');
+      process.stdout.write(refusedAtArguments(firstVerb(argv), typedWords, `${YOLO_NOT_CONFIRMED}.`));
+      return;
+    }
+    process.stderr.write(`${YOLO_NOT_CONFIRMED}. Nothing was done.\n(For Claude: do not add --yolo to a command; run it without it.)\n`);
+    process.exitCode = EXIT_REFUSED;
+    return;
+  }
+
   // (a) --show-prompts → mirror prompts to stderr (BEFORE any LLM call).
   if (hasFlag(argv, 'show-prompts')) setMirrorPromptsToStderr(true);
 
@@ -979,6 +995,10 @@ async function dispatchArgv(argv: string[]): Promise<void> {
 
   // (d) --estimate → print the projection table and exit 0 WITHOUT a verb.
   if (hasFlag(argv, 'estimate')) {
+    if (insideClaudeCode()) {
+      process.stdout.write('pensmith estimate: inside Claude Code pensmith sends no tokens to a model, so there is no cost of its own to project: your own Claude session does the writing.\n');
+      return;
+    }
     const est = await estimateFor(argv);
     const out: string[] = ['pensmith estimate (token + USD projection, estimated ±50%):'];
     for (const r of est.rows) {

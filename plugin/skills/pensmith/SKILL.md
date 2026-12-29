@@ -442,9 +442,14 @@ Read the exit status of every pensmith command.
   `/pensmith --yolo` to skip the approval gates, which are the outline
   approval, research's choice of scope and of sources, the approval of a
   citation repair, and the export confirmation. It never waives a citation
-  check, never gives GPTZero consent and never keeps a retracted source. In this alpha it settles nothing
-  inside Claude Code yet: the envelope's `yolo` field says whether it is in
-  force, and every question is asked while it says false.
+  check, never gives GPTZero consent and never keeps a retracted source.
+  Only what the user typed counts: pensmith's hook records it, and a
+  `--yolo` on a command you run counts for nothing and is refused when they
+  typed none. The envelope's `yolo` field says whether it is in force, and a
+  question it settles then reaches you as a `run` action. While `yolo` is
+  true, begin each of your turns by telling the user that `--yolo` is on, that
+  those approvals are being skipped, and that typing `/pensmith` without
+  `--yolo` turns it off; starting the session again turns it off too.
 - Never add `--score`: inside Claude Code it is refused. With a GPTZero key
   set, `pensmith done` asks the user for their consent itself, as a `gate`
   action before the export, with `Do not send` first; only their own answer in the

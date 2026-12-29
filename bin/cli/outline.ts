@@ -37,7 +37,7 @@ import { paperDir, paperOutlineFile, projectRoot } from '../lib/paths.js';
 import { canAskForApproval, closeGate, readGate, stopForAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { approvedOutline, capturedByOf, recordApproval } from '../lib/approvals.js';
 import { modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
-import { insideClaudeCode, refuseInsideClaudeCode, typedByUser } from '../lib/host.js';
+import { insideClaudeCode, refuseInsideClaudeCode, typedByUser, yoloEstablished } from '../lib/host.js';
 import { markPlaceholder, isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { APPROVE, checkTable, dropNote, isTableDecision, keepOutline, keptOutline, OUTLINE_PENDING, outlineGateApplies, type KeptOutline, type OutlineFlags, type TableCheck } from '../lib/outline-gate.js';
@@ -160,10 +160,8 @@ export const outlineCommand = defineCommand({
     // A proposal kept for approval is applied with the waiver it was made
     // under, read from the gate record (pending.args) below.
     const { flags, waiverIgnored } = flagsOf(args);
-    // A --yolo on the command line is the user's own only in a terminal. Inside
-    // Claude Code the session holds the command line, and what it types is not
-    // the user's word: the decision stays kept for their answer.
-    const yolo = typedByUser(args.yolo === true);
+    // In a terminal the flag on this command line; inside Claude Code the one the user typed to /pensmith.
+    const yolo = yoloEstablished(args.yolo === true);
 
     // A decision kept for the user's approval, still about the intake and the
     // outline it was made for: apply their answer, approve it (--yolo), ask at

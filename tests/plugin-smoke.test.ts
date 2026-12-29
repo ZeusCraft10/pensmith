@@ -52,7 +52,7 @@ const DETAILS = [
   'Component inventory',
   '  Skills (1)  pensmith',
   '  Agents (1)  worker',
-  '  Hooks (3)  SessionStart, PreToolUse, PostToolUse  (harness-only — no model context cost)',
+  '  Hooks (4)  SessionStart, PreToolUse, PostToolUse, UserPromptExpansion  (harness-only — no model context cost)',
   '  MCP servers (0)',
   '  LSP servers (0)',
   '',
@@ -134,7 +134,7 @@ test('the smoke accepts what Claude Code lists for this plugin: one skill, one a
   for (const passed of [
     'exactly 1 skill',
     'exactly 1 agent (worker)',
-    'hooks on SessionStart, PreToolUse, PostToolUse and on no other event',
+    'hooks on SessionStart, PreToolUse, UserPromptExpansion, PostToolUse and on no other event',
     'no MCP servers',
     // Run for real on the tree the stand-in named as installed.
     'the installed skill\'s command prints the version',
@@ -242,10 +242,10 @@ test('the smoke fails when the installed plugin has no agent, or another one', P
 });
 
 test('the smoke fails when Claude Code loaded a hook on fewer events than hooks.json names, or on another one', POSIX_ONLY, (t) => {
-  for (const line of ['  Hooks (1)  SessionStart', '  Hooks (2)  SessionStart, PostToolUse', '  Hooks (2)  SessionStart, PreToolUse', '  Hooks (4)  SessionStart, PreToolUse, PostToolUse, Stop', '  Hooks (0)']) {
-    const r = runSmoke(t, ':', DETAILS.replace(/^ {2}Hooks \(3\).*$/m, line));
+  for (const line of ['  Hooks (1)  SessionStart', '  Hooks (2)  SessionStart, PostToolUse', '  Hooks (2)  SessionStart, PreToolUse', '  Hooks (3)  SessionStart, PreToolUse, PostToolUse', '  Hooks (5)  SessionStart, PreToolUse, PostToolUse, UserPromptExpansion, Stop', '  Hooks (0)']) {
+    const r = runSmoke(t, ':', DETAILS.replace(/^ {2}Hooks \(4\).*$/m, line));
     assert.equal(r.status, 1, r.stdout + r.stderr);
-    assert.match(r.stderr, /^FAIL hooks on SessionStart, PreToolUse, PostToolUse and on no other event$/m, r.stdout + r.stderr);
+    assert.match(r.stderr, /^FAIL hooks on SessionStart, PreToolUse, UserPromptExpansion, PostToolUse and on no other event$/m, r.stdout + r.stderr);
     assert.match(r.stdout, /^ok {3}exactly 1 agent \(worker\)$/m, 'the smoke must get as far as the hook check');
   }
 });

@@ -43,7 +43,7 @@ import { actionStep, modelWork, stepOf, stepOfResolved, type EngineStep, type Re
 import type { Envelope } from './actions/types.js';
 import { styleProfileFile } from './drafter-request.js';
 import { gptzeroConsentStage } from './honesty.js';
-import { dialogCaptureRunning } from './host.js';
+import { dialogCaptureRunning, yoloEstablished } from './host.js';
 import { intakeFile } from './intake-record.js';
 import { realRunNetworkMode } from './network-mode.js';
 import { lastCheckedOutline, outlineListFile, readOutline, tableKind } from './outline-read.js';
@@ -302,10 +302,9 @@ function consentAskedWhere(tier: Tier): string {
  * when a key is set and no answer is kept (a terminal asks, once per paper;
  * `--score` is the answer and `--no-score` skips the score; nothing is asked
  * offline), and then to confirm the export. A `--yolo` the user typed skips the
- * confirmation and never answers the consent question. Inside Claude Code a
- * `--yolo` is not the user's and no terminal asks anything: the consent and the
- * export's confirmation are asked in the question dialog or, with no hook to
- * record it, in a terminal.
+ * confirmation and never answers the consent question. Inside Claude Code no
+ * terminal asks anything: the consent and the export's confirmation are asked
+ * in the question dialog or, with no hook to record it, in a terminal.
  */
 function doneAsks(args: Record<string, unknown>, paperRoot: string, tier: Tier): { asks: string } | Record<string, never> {
   const asksConsent =
@@ -314,7 +313,7 @@ function doneAsks(args: Record<string, unknown>, paperRoot: string, tier: Tier):
     ...(asksConsent
       ? [`whether to send the paper text to GPTZero (asked once per paper${consentAskedWhere(tier)})`]
       : []),
-    ...(tier === 2 && args['yolo'] === true ? [] : ['confirm the export']),
+    ...(yoloEstablished(args['yolo'] === true) ? [] : ['confirm the export']),
   ];
   return asks.length === 0 ? {} : { asks: asks.join('; then ') };
 }
@@ -594,7 +593,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         summary: writes.length === 0
           ? 'Report state only.'
           : `Report state only: the paper itself is not changed, and a line is added to the session log${verb === 'doctor' ? ' unless a probe fails' : ''}.`,
-        reads: [paper('STATE.json'), '.paper/'],
+        reads: [paper('STATE.json'), ...(verb === 'status' ? [paper('ACTIONS.log')] : []), '.paper/'],
         writes,
         model: NO_MODEL,
         network: verb === 'doctor' ? ['health probes'] : [],
@@ -609,8 +608,8 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
  * the `--dry-run`. The verb never runs, so it reads and writes nothing and
  * asks no model, no registry and no one.
  */
-export function refusedAtArguments(verb: string, words: readonly string[], line: string): string {
-  const command = ['pensmith', verb, ...words].map(shellQuote).join(' ');
+export function refusedAtArguments(verb: string | null, words: readonly string[], line: string): string {
+  const command = ['pensmith', ...(verb === null ? [] : [verb]), ...words].map(shellQuote).join(' ');
   const refused: DryRunStep = { command, summary: `Refused: ${line}`, reads: [], writes: [], model: NO_MODEL, network: 'none' };
   return renderDryRun(`${LEAD} \`${command}\` would be refused with exit 2 as typed, so it reads, writes and asks nothing.`, refused);
 }

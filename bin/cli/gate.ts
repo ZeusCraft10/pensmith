@@ -17,6 +17,9 @@
 //   outside Claude Code, at a terminal's prompt     terminal
 //   outside Claude Code, from a script or a pipe    command_line
 //   with --yolo, in a terminal, and no option       yolo: what the flag approves (gates.ts)
+//   inside Claude Code, the user's typed --yolo,
+//     no option and no answer of theirs from the
+//     dialog                                        yolo, the same
 //   inside Claude Code, the question handed out
 //     with a hook that records dialog answers       hook: what the hook saw the user
 //                                                   choose in the dialog, and nothing
@@ -42,7 +45,7 @@ import { capturedByOf } from '../lib/approvals.js';
 import { deepEqual } from '../lib/deep-equal.js';
 import { answerGate, askedUnasked, DIALOG_ANSWER_CHARS, dialogAnswer, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, questionSha256, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
-import { claudeSessionId, insideClaudeCode, readSessionRecord } from '../lib/host.js';
+import { claudeSessionId, insideClaudeCode, readSessionRecord, yoloEstablished } from '../lib/host.js';
 import { canAskInTerminal } from '../lib/prompts.js';
 import { dispatchVerb } from '../pensmith.js';
 import { projectRoot } from '../lib/paths.js';
@@ -105,12 +108,22 @@ function fromTheDialog(record: GateRecord, typed: string): Taken {
 
 /**
  * The answer this run of `gate answer` takes for `record`: from the command
- * line, from a --yolo typed there, which counts only in a terminal, or, inside
- * Claude Code where the dialog's answers are recorded, from that record.
+ * line; from a --yolo the user typed, on this command line in a terminal and
+ * as the session's record holds it inside Claude Code; or, inside Claude Code
+ * where the dialog's answers are recorded, from that record.
  */
 function answerHere(record: GateRecord, typed: string, typedYolo: boolean): Taken {
   // Inside Claude Code the session holds this command line, so what it says is Claude's word for the user's answer.
   const inside = insideClaudeCode() ? insideCapture(record) : null;
+  // A --yolo the user typed there settles what it approves, unless they answered
+  // this very question in the dialog, which says more than the flag.
+  if (inside !== null && typed === '' && yoloEstablished()) {
+    const approved = yoloAnswer(record);
+    if (approved !== null) {
+      const answered = inside === 'hook' ? fromTheDialog(record, typed) : null;
+      return answered !== null && !('refused' in answered) ? answered : { capturedBy: 'yolo', options: approved };
+    }
+  }
   if (inside === 'hook') return fromTheDialog(record, typed);
   if (inside === 'terminal_only') {
     return {

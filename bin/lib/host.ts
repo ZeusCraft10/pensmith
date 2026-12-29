@@ -45,6 +45,23 @@ export function typedByUser(flag: boolean): boolean {
 }
 
 /**
+ * Whether a `--yolo` the user typed is in force. In a terminal the command
+ * line is theirs, so it is the flag `typed` there. Inside Claude Code the
+ * session composes the command line and a flag on it says nothing: it is what
+ * pensmith's hook wrote in the session's record when the user typed
+ * `/pensmith --yolo` (hooks/capture.ts), whatever this command line says. No
+ * record that can be believed is no.
+ */
+export function yoloEstablished(typed: boolean = false): boolean {
+  if (!insideClaudeCode()) return typed;
+  const id = claudeSessionId();
+  return id !== null && readSessionRecord(id)?.yolo === true;
+}
+
+/** What a command that carries `--yolo` inside Claude Code says when the session's record does not show the user typed it. */
+export const YOLO_NOT_CONFIRMED = 'pensmith could not confirm that you typed --yolo; type `/pensmith --yolo` yourself';
+
+/**
  * The id Claude Code gave the session that started this process, or null:
  * outside Claude Code, when it gave none, or when what it gave is not a
  * plain name (a file is named by it, so nothing else is taken).
@@ -73,7 +90,7 @@ export interface SessionRecord {
    * user's answers in the question dialog (hooks/capture.ts).
    */
   dialog_capture: boolean;
-  /** Whether the user typed `--yolo` in this session. No hook sets it yet. */
+  /** Whether the user's last typed `/pensmith` of this session carried `--yolo`. */
   yolo: boolean;
   /** The dialogs with a question of pensmith's that the capture hook let through, latest last. */
   asked: AskedInDialog[];
@@ -111,13 +128,17 @@ function entries<T>(value: unknown, keys: ReadonlyArray<keyof T & string>): T[] 
 /**
  * The record of the session `id`, or null when there is none that can be
  * believed: no file; a link, a pipe or a folder in its place (none is
- * followed or waited on); text that is not a record; a record of another
- * session or of a version this one does not know. Never throws.
+ * followed or waited on); a file another user owns; text that is not a
+ * record; a record of another session or of a version this one does not know.
+ * Never throws.
  */
 export function readSessionRecord(id: string): SessionRecord | null {
   let text: string | null;
   try {
-    text = readRegularFileOrNullSync(pensmithSessionRecord(id));
+    const file = pensmithSessionRecord(id);
+    text = readRegularFileOrNullSync(file);
+    // What another user wrote is not what this user typed or chose. Windows gives no user ids.
+    if (text !== null && process.getuid !== undefined && lstatSync(file).uid !== process.getuid()) return null;
   } catch {
     // Not a session id, or no data folder to look in (Windows without LOCALAPPDATA).
     return null;

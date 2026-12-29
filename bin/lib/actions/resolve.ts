@@ -90,7 +90,7 @@ import { join } from 'node:path';
 import { deepEqual } from '../deep-equal.js';
 import { ackBinding, gateAppliesNow } from '../gate-binding.js';
 import { askedUnasked, gateStep, insideCapture, listGates, newGateRecord, readGate, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
-import { claudeSessionId, insideClaudeCode } from '../host.js';
+import { claudeSessionId, insideClaudeCode, yoloEstablished } from '../host.js';
 import { checkTable, type TableProblemKind } from '../outline-gate.js';
 import { intakeStage } from '../intake-stage.js';
 import { lastCheckedOutline, readOutline, tableKind, unapprovedTableRead, type OutlineRead } from '../outline-read.js';
@@ -538,7 +538,7 @@ async function targeted(paperRoot: string, request: TargetedRequest, opts: Resol
       return withoutDecision(pendingAgent('section-planner', section, true), section.folder);
     }
     case 'ack':
-      return ackStep(paperRoot, request.n, request.key, opts.yolo === true);
+      return ackStep(paperRoot, request.n, request.key, yoloEstablished(opts.yolo === true));
     case 'retry':
       return retried(paperRoot, opts);
   }
@@ -877,7 +877,7 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
     return finish(`Your answer to a decision (${record.id}) is recorded, and the step it decides has not been finished with it.`);
   }
   if (yolo && yoloAnswer(record) !== null) {
-    return finish(`A --yolo you typed for this run settles this decision (${record.id}): what was kept for it is applied as it is.`);
+    return finish(`A --yolo you typed settles this decision (${record.id}): what was kept for it is applied as it is.`);
   }
   const built = questionFor(record);
   if (built === null) return null;
@@ -962,7 +962,7 @@ function routerDecision(paperRoot: string, opts: ResolveActionOptions): Promise<
  */
 export async function resolveAction(paperRoot: string, opts: ResolveActionOptions = {}): Promise<Resolved> {
   if (opts.request) return checkedWork(paperRoot, await targeted(paperRoot, opts.request, opts));
-  const waiting = waitingDecision(paperRoot, opts.yolo === true);
+  const waiting = waitingDecision(paperRoot, yoloEstablished(opts.yolo === true));
   if (waiting !== null) return waiting;
   const open = await openAction(paperRoot);
   if (open !== null) return checkedWork(paperRoot, open);

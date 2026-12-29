@@ -470,8 +470,10 @@ test('a `--yolo` on the command line inside Claude Code does not approve the kep
   const root = await researchedPaper();
   proposed(root);
   const ref = gateOf(root).ref;
+  // With no record that the user typed it, the command is refused.
   const r = cli(root, ['outline', '--yolo'], INSIDE_CLAUDE_CODE);
-  assert.equal(r.status, 3, r.stdout + r.stderr);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /could not confirm that you typed --yolo/);
   assert.ok(gateExists(root), 'the decision is still kept');
   assert.equal(gateOf(root).ref, ref);
   assert.equal(gateOf(root).answer, undefined);

@@ -108,7 +108,8 @@ test('--yolo: the README and the skill name the same gates as the help', () => {
   const skill = /^- Never add `--yolo` yourself[\s\S]*?(?=^- )/m.exec(repoFile('plugin/skills/pensmith/SKILL.md'))?.[0].replace(/\s+/g, ' ');
   assert.ok(skill, 'SKILL.md says the session never adds --yolo');
   assert.match(skill, /can type `\/pensmith --yolo`/, 'and that the user can type it themselves');
-  assert.match(skill, /settles nothing inside Claude Code yet/, 'and that, inside Claude Code, nothing is settled by it yet');
+  assert.match(skill, /a `--yolo` on a command you run counts for nothing/, 'and that, inside Claude Code, only the typed one counts');
+  assert.match(skill, /without `--yolo`/, 'and how the user turns it off');
   for (const gate of Object.keys(GATE_VERBS) as GateName[]) assert.match(skill, GATE_WORD[gate], `SKILL.md must name the ${gate} gate:\n${skill}`);
   assert.match(skill, /never waives a citation check/i);
 });

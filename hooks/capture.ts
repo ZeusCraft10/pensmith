@@ -3,7 +3,8 @@
 // readable, to plugin/dist/capture.mjs).
 //
 // Claude Code runs it before and after every AskUserQuestion call, with the
-// call as JSON on stdin. It is what makes an approval the user's own: inside
+// call as JSON on stdin, and when a slash command the user typed expands (for a
+// typed `--yolo`: onExpansion). It is what makes an approval the user's own: inside
 // Claude Code the session composes the commands, so `gate answer` takes a
 // decision pensmith asked only with what this hook saw the user choose
 // (bin/cli/gate.ts).
@@ -31,7 +32,7 @@ import { DIALOG_ANSWER_CHARS, dialogAnswer, questionSha256, readGateByRef, refIn
 import { isSessionId, paperOfHookFolder } from '../bin/lib/paths.js';
 import { callerOf } from './guard-rules.js';
 import { decidePreToolUse, readStdin } from './hook-io.js';
-import { mergeSessionRecord } from './session-record.js';
+import { mergeSessionRecord, removeUnclearedRecord, YOLO_MAY_STAND } from './session-record.js';
 
 /** The modes in which the dialog was seen to wait for the user. In any other, and in one not named, nothing is recorded. */
 const WAITS_FOR_THE_USER = ['default', 'acceptEdits', 'plan', 'bypassPermissions', 'auto'];
@@ -47,8 +48,29 @@ const waitingMode = (mode: unknown): string => (typeof mode === 'string' && WAIT
 const ASKED_KEPT = 8;
 const ANSWERS_KEPT = 8;
 
+/** The slash command of pensmith's own skill, as Claude Code names it for `/pensmith` and `/pensmith:pensmith` alike. */
+const PENSMITH_COMMAND = 'pensmith:pensmith';
+
+/**
+ * Whether `--yolo` is a leading flag of `args`, the words typed after the
+ * command: among those before the first that does not start with `--`. Only
+ * ASCII blanks part words, and `--` ends the flags, so a word in a question or
+ * a pasted brief, and a dash that only looks like a hyphen, are not the flag.
+ */
+function leadingYolo(args: string): boolean {
+  for (const word of args.split(/[ \t\r\n\f\v]+/).filter((w) => w !== '')) {
+    if (word === '--yolo') return true;
+    if (word === '--' || !word.startsWith('--')) return false;
+  }
+  return false;
+}
+
 type Input = {
   hook_event_name?: unknown;
+  expansion_type?: unknown;
+  command_name?: unknown;
+  command_source?: unknown;
+  command_args?: unknown;
   tool_name?: unknown;
   tool_input?: unknown;
   tool_response?: unknown;
@@ -158,6 +180,29 @@ async function afterTheDialog(input: Input, sessionId: string, toolUseId: string
   });
 }
 
+/**
+ * A slash command a person typed expanded. Claude Code sends this event for
+ * no prompt the session makes for itself, so it is the one thing that shows
+ * what the user typed: whether their `/pensmith` carries `--yolo`. A later one
+ * without it takes the flag back.
+ */
+async function onExpansion(input: Input): Promise<void> {
+  const { session_id: sessionId, command_args: args } = input;
+  if (input.expansion_type !== 'slash_command' || input.command_source !== 'plugin' || input.command_name !== PENSMITH_COMMAND) return;
+  if (callerOf(input) !== 'main' || !isSessionId(sessionId) || typeof args !== 'string') return;
+  const yolo = leadingYolo(args);
+  try {
+    await mergeSessionRecord(sessionId, (r) => ({ ...r, yolo }));
+  } catch (err) {
+    // A flag that was not saved approves nothing. One that was not taken back must not stay.
+    if (!yolo && (await removeUnclearedRecord(sessionId))) {
+      const frame = { hookSpecificOutput: { hookEventName: 'UserPromptExpansion', additionalContext: YOLO_MAY_STAND } };
+      process.stdout.write(`${JSON.stringify(frame)}\n`);
+    }
+    throw err;
+  }
+}
+
 async function main(): Promise<void> {
   const raw = await readStdin();
   let input: Input;
@@ -166,6 +211,7 @@ async function main(): Promise<void> {
   } catch {
     return;
   }
+  if (input.hook_event_name === 'UserPromptExpansion') return onExpansion(input);
   if (input.tool_name !== 'AskUserQuestion') return;
   const refs = [...questionsOf(input.tool_input), ...questionsOf(input.tool_response)].map((q) => (typeof q['question'] === 'string' ? refIn(q['question']) : null));
   const ref = refs.find((r): r is string => r !== null);
@@ -184,4 +230,5 @@ try {
 } catch (err) {
   process.stderr.write(`[pensmith capture] skipped: ${err instanceof Error ? err.message : String(err)}\n`);
 }
-process.exit(0);
+// Exit once what was written to stdout has left.
+process.stdout.write('', () => process.exit(0));
