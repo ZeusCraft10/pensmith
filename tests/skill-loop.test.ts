@@ -35,6 +35,10 @@ const noModel = (): never => {
   throw new Error('no model step is expected here');
 };
 
+test('SKILL.md gives the engine\'s Bash calls the longest timeout: a step that asks the registries outlasts the default two minutes', () => {
+  assert.match(section(readSkill().body, 'Engine command'), /`timeout`[^.]*\b600000\b/);
+});
+
 test('SKILL.md has a row for each type of action, runs the words of its `then` as they are, and spells no command with a label', () => {
   const { body } = readSkill();
   const types = ActionSchema.options.map((o) => o.shape.type.value);
