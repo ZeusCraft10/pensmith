@@ -63,7 +63,7 @@
 
 import { z } from 'zod/v4';
 import { existsSync } from 'node:fs';
-import { atomicWriteFile, readFileGuardedSync } from './atomic-write.js';
+import { atomicWriteFile, readFileGuardedSync, refuseFolderAt } from './atomic-write.js';
 import { updateFrontmatter, parseFrontmatter } from './frontmatter.js';
 import { withLock } from './lock.js';
 import {
@@ -1040,6 +1040,9 @@ export async function readRepair(paperRoot: string, n: number, slug: string, qui
   const verifPath = sectionVerification(n, slug, paperRoot);
   const none = (code: NoRepairCode, message: string, flagged: string | null = null): ReadRepair => ({ ok: false, code, flagged, message });
 
+  refuseFolderAt(verifPath, 'report');
+  refuseFolderAt(planPath, 'plan');
+  refuseFolderAt(draftPath, 'draft');
   if (!existsSync(verifPath)) return none('not_verified', `No VERIFICATION.md at section ${n} — nothing to revise.`);
   const verificationMd = readFileGuardedSync(verifPath, 'utf8');
   const rows = parseVerdictRowDetails(verificationMd);
@@ -1327,9 +1330,14 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     if (!kept.answer && insideClaudeCode()) throw new InsideClaudeCodeError();
     await closeGate(opts.paperRoot, 'revise', opts.n);
     if (kept.answer) {
+      // With the draft and the report as they were, it is the check of the change itself that fails now: a
+      // source taken out of the plan since it was proposed, say.
+      const why = checked === null
+        ? `The change answered was proposed for an earlier DRAFT.md or VERIFICATION.md of section ${opts.n}`
+        : `The change answered can no longer be used in section ${opts.n} (${checked.reason})`;
       return {
         ...base, accepted: false, rejected: true, answerStale: true,
-        message: `${base.message} The change answered was proposed for an earlier DRAFT.md or VERIFICATION.md of section ${opts.n}, so it was not applied; DRAFT.md unchanged. Run \`pensmith verify ${opts.n}\`, then revise again.`.trim(),
+        message: `${base.message} ${why}, so it was not applied; DRAFT.md unchanged. Run \`pensmith verify ${opts.n}\`, then revise again.`.trim(),
       };
     }
   }

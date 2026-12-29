@@ -140,6 +140,9 @@ export async function writeAttempt(
   const brief = renderBrief(prompt, { id: place.id, nonce, output: outputFile(paperRoot, { ...place, attempt }) });
   // The brief it replaces is read first, as every work file is, so a link out of .paper/ there is refused as a read.
   await writeWorkFile(paperRoot, briefFile(paperRoot, place), brief);
+  // An attempt can take over an earlier one's answer name, where a late worker may have written since. Left
+  // there it would be handed in as this attempt's answer, refused for its nonce, and the attempt would be gone.
+  await removePath(outputFile(paperRoot, { ...place, attempt }));
   return {
     attempt,
     nonce_sha256: sha256(nonce),

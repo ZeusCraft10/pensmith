@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promptSha256, readBrief } from '../bin/lib/actions/brief.js';
@@ -223,4 +223,57 @@ test('an applied swap leaves the section needing verification, and the next step
   assert.equal(step.type, 'run', JSON.stringify(step));
   assert.deepEqual([step.verb, step.args], ['verify', ['1']]);
   assert.ok(!existsSync(join(root, '.paper', 'FINAL.md')));
+});
+
+test('an answer a late worker writes under an earlier attempt\'s name does not use up the attempt that takes the name over', () => {
+  const session = sessionWithHooks({ record: { dialog_capture: true, yolo: true } });
+  const root = flagged();
+  const run = claude(root, session.env);
+  const first = asAgent(run.next());
+  const late = howToAnswer(first);
+  handIn(root, run, first, swapAnswer('other1999'));
+  // A second worker of attempt 1 finishes after its answer was refused and removed.
+  writeFileSync(late.output, JSON.stringify({ action: first.id, nonce: late.nonce, result: swapAnswer('b2021') }));
+  handIn(root, run, run.next(), swapAnswer('other1999'));
+  const third = asAgent(run.next());
+  assert.equal(third.attempt, 3, JSON.stringify(third));
+  assert.equal(third.output, late.output, 'the third attempt is written under the first one\'s name');
+  assert.ok(!existsSync(third.output), 'and nothing stands there when it is handed out');
+  assert.deepEqual(handIn(root, run, third, swapAnswer('b2021')).out, { accepted: true, changes: 1 });
+});
+
+test('an approved change that can no longer be used says why, and does not blame files that are as they were', () => {
+  const root = flagged();
+  const run = claude(root);
+  handIn(root, run, run.next(), swapAnswer('b2021'));
+  const gate = asGate(run.next());
+  const before = draftOf(root);
+  const plan = join(sectionFolder(root, 1), 'PLAN.md');
+  writeFileSync(plan, readFileSync(plan, 'utf8').replace('[a2020, b2021]', '[a2020]'));
+  const r = run('gate', 'answer', gate.ref, 'Apply');
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /not in assigned_sources/);
+  assert.doesNotMatch(r.stdout, /earlier DRAFT\.md or VERIFICATION\.md/);
+  assert.equal(draftOf(root), before);
+  assert.equal(readGate(root, 'revise', 1), null);
+});
+
+test('a folder where the section keeps its report or its plan is refused by name, and no repair is handed out', () => {
+  // The stream reads the plan before it thinks of a repair, and has a stop of its own for one it cannot read.
+  for (const [file, kept, args] of [
+    ['VERIFICATION.md', 'report', ['next', '--json']],
+    ['VERIFICATION.md', 'report', ['plan', '1', '--revise']],
+    ['PLAN.md', 'plan', ['plan', '1', '--revise']],
+  ] as const) {
+    const root = flagged();
+    const at = join(sectionFolder(root, 1), file);
+    rmSync(at);
+    mkdirSync(at);
+    const r = args[0] === 'next' ? claude(root)(...args) : scriptedCli(GENERATOR)(root, [...args]);
+    const what = `${args.join(' ')}, a folder at ${file}`;
+    assert.deepEqual([r.status, r.stdout], [2, ''], `${what}: ${r.stderr}`);
+    assert.match(r.stderr, new RegExp(`refused to read .*${file.replace('.', '\\.')}: it is a folder, not a file, so no ${kept} can be kept there\\. Move or remove it\\.`), what);
+    assert.doesNotMatch(r.stderr, /EISDIR|\n\s+at /, `${what}: one line, no stack trace`);
+    assert.ok(!existsSync(join(root, '.paper', 'actions')), `${what}: nothing was issued`);
+  }
 });
