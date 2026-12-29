@@ -141,6 +141,7 @@ test('verify blocks a bracket that turns the source round, and names the word', 
     ['islands', 'Unfortunately, Theorem 2 shows that this is not [impossible]', 'impossible'],
     ['islands', 'Unfortunately, Theorem 2 shows that this is not [im] possible', 'im'],
     ['islands', '[Fortunately], Theorem 2 shows that this is not possible', 'Fortunately'],
+    ['islands', 'there are arbitrarily large finite point sets in the plane ... [not without a] visible island of size 13', 'no'],
   ] as const;
   const v = verify(...cases.map(([key, quote]) => [quote, key] as const));
   assert.equal(v.status, 2, v.out);
