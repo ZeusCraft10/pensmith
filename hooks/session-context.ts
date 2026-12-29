@@ -14,8 +14,9 @@
 // sections the paper has.
 //
 // The skill spells the command that follows an action, and holds the rules
-// for approvals. After a compaction or a resume the skill's text may be gone
-// from the conversation, so the command for the next action is given too.
+// for approvals. After a compaction, a resume or a branch the skill's text may
+// be gone from the conversation, so the command for the next action is given
+// too.
 
 import path from 'node:path';
 import { lastRecord, openActionRecords } from '../bin/lib/actions/records.js';
@@ -160,7 +161,9 @@ async function whereItStands(projectDir: string, source: string): Promise<string
     if (decision !== null) return decision;
     const work = openWork(projectDir);
     // A compaction forgets which agents were started and stops none. A resume needs no wait: a background agent ends
-    // with the process that ran it, and waiting for its notice would stall the session.
+    // with the process that ran it, and waiting for its notice would stall the session. A branch (`fork`) is told what
+    // a resume is: whether an agent of the session it came from goes on is not known, and these words claim nothing
+    // about one, where the wait could hold the branch for a notice that never comes.
     if (work !== null) return source === 'compact' ? `${work} ${WAIT_FOR_NOTICE}` : work;
     const next = await nextStepWithin(projectDir, ROUTER_TIMEOUT_MS);
     return next === null ? unknown : (insteadOf(projectDir, next) ?? describeNextStep(next, dialogCaptureRunning()));
@@ -193,7 +196,8 @@ export async function buildSessionContext(projectDir: string, source: string, pl
   } catch {
     // Logging is best-effort here; never let it block session start.
   }
-  const command = source === 'compact' || source === 'resume' ? nextActionCommand(pluginRoot) : null;
+  // The sources that go on with a conversation already held: `fork` is a session branched from another.
+  const command = ['compact', 'resume', 'fork'].includes(source) ? nextActionCommand(pluginRoot) : null;
   return [
     'This project contains a pensmith academic-paper workspace (.paper/).',
     stands,

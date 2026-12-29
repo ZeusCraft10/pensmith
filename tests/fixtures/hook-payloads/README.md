@@ -1,11 +1,11 @@
 # Recorded hook inputs
 
-Each `.json` file here is the JSON that Claude Code gave one hook call on stdin. The hook tests feed these to the built hook scripts. Nothing here was written by hand or from memory.
+Each `.json` file here is the JSON that Claude Code gave one hook call on stdin. The hook tests feed these to the built hook scripts. Nothing here was written by hand or from memory, but for the two `sessionstart-fork` files (see "A branched session").
 
 ## How they were recorded
 
 - **When and where:** on Linux, by two Phase 2 plan tasks. T01 recorded the first table below on 2026-12-11. T02 recorded the AskUserQuestion files of the second table on 2026-12-11, and the six whose name ends in `.cc346.json` on 2026-12-13. Three PreToolUse files of run M1 (acceptEdits, plan and multi-select) were cut from that run's log on 2026-12-13, after the task's review asked for them; the session itself is the one of 2026-12-11.
-- **Claude Code version:** 2.1.341 for every file whose name has no `.cc<version>` part. A name that ends in `.cc345.json` was recorded on 2.1.345, and one that ends in `.cc346.json` on 2.1.346.
+- **Claude Code version:** 2.1.341 for every recording whose name has no `.cc<version>` part. A name that ends in `.cc345.json` was recorded on 2.1.345, and one that ends in `.cc346.json` on 2.1.346.
 - **How the session was driven:** a file with `.ui` in its name (`.ui.json`, `.ui.cc345.json`, `.ui.cc346.json`) comes from the real terminal UI, driven through tmux. Every other file comes from a headless run (`claude -p`).
 - **The plugin:** a throwaway plugin named `pensmith`, with a `pensmith` skill that runs the loop, two small probe skills, one `worker` agent, a fake engine and hooks that write their stdin to a log. It is described in `docs/plans/phase-2-inputs/README.md`, and what T01 changed in it is in `spike-t01-hook-facts.md` beside that file. It is not pensmith's code. The fake engine names its work folders the way the plan does (`.paper/work/sections/<NN-slug>/<32 hex>/`).
 - **The AskUserQuestion files** come from a session with that plugin in which a typed prompt told Claude to call AskUserQuestion with a question read from a file. Pensmith's engine did not issue those questions: see "The AskUserQuestion files" below.
@@ -110,11 +110,15 @@ What a test needs to know about these files:
 - **The sessions in bypassPermissions and auto mode** that these files come from were started with `--tools AskUserQuestion`, so no other tool existed in them. Two later sessions with every tool showed the same dialog and the same wait; no file was cut from those.
 - **Runs M1 and M3 had that one tool as well.** So did M2, from which no file was cut. The acceptEdits, plan and multi-select files (M1) and the no-answers file (M3) therefore come from sessions in which AskUserQuestion was the only tool. Plan mode was seen in that one session only, on 2.1.341.
 
+## A branched session
+
+`/branch` in the terminal UI, and `--fork-session` with `--resume` or `--continue`, start a session with a new id whose SessionStart input has `source: "fork"`. The controller of the plan saw this four times on 2.1.358 on 2026-12-29 (three headless, one in the terminal UI), with a hook that has no matcher. No payload of those runs was saved. `sessionstart-fork.json` (headless) and `sessionstart-fork.ui.json` (terminal UI) were written by hand with the keys that were seen; their values are made up, and the order of their keys is not a recording's.
+
 ## What differs between the versions
 
 On 2.1.345 a tool event has two more top-level keys than on 2.1.341: `model` and `context_window`. Nothing else differed in the one run that was repeated. On 2.1.346 the key set of an AskUserQuestion event equals that of 2.1.345. A hook must ignore keys it does not know.
 
-The terminal UI adds `scratchpad_dir` to every event, and `model` to SessionStart for `startup` and `compact`. A headless run sends `model` only for `compact`.
+The terminal UI adds `scratchpad_dir` to every event, and `model` to SessionStart for `startup`, `compact` and `fork` (which also has `session_title` there). A headless run sends `model` only for `compact`.
 
 For a tool event that is the whole difference. The key sets of a worker's Write, a worker's Read, a Bash call and the Agent call were compared between a headless run (R1) and a terminal UI session (F4): the terminal UI has `scratchpad_dir` and nothing else differs.
 
