@@ -377,7 +377,9 @@ Every command is `node "${CLAUDE_PLUGIN_ROOT}/dist/<file>.mjs"` with no other va
 | write | the main session or another agent | anywhere outside `.paper` | no decision; normal permissions apply |
 | Read | a pensmith agent | `BRIEF.md`, `OUTPUT.json` or `OUTPUT-2.json` in a token folder inside `.paper/work/` | no decision |
 | Read | a pensmith agent | anything else | deny |
-| Read | the main session or another agent | anything | no decision (the script exits at once) |
+| Read | the main session | a regular file with one name, directly in the running plugin's `skills/pensmith/reference/`, outside plan mode (question 8, T21) | `allow` |
+| Read | the main session | anything else | no decision; never refused |
+| Read | another agent | anything | no decision (the script exits at once) |
 
 The second row matters: an agent turned by text in a source must not be able to write a git hook or a shell profile, even in a permissive mode.
 
@@ -1440,6 +1442,16 @@ Left for later:
 - **Failing test:** `tests/reference-files.test.ts`: SKILL.md links every reference file and no other; no reference file contains a runnable command or `${CLAUDE_PLUGIN_ROOT}`; every verb a file names is in `bin/lib/verbs.ts`; none of the six stale statements appears.
 - **Steps:** write the five files from the content table, rewriting for the action loop rather than copying; link them from SKILL.md; change the `allowed-tools` test, then add the Read rule to the list and make the smoke accept it; delete `workflows/` and the empty root `agents/`; change the tests in the second table.
 - **Exit:** tests pass; the smoke passes; `workflows/` does not exist; the one real-session check of the two rules is run and its output saved.
+- **As built.** As the block at the top of the task says: no Read rule, and `allowed-tools` and its shape checks are unchanged.
+  - **The guard's row** (`decideReferenceRead` in `hooks/guard-rules.ts`; `mainRead` in `hooks/guard.ts`). Approved: a Read with no `agent_type` and no `agent_id`, outside plan mode, of a path absolute as typed with no `.` or `..` part, whose real path is a regular file with one name directly in the reference folder. A main-session Read is never refused or blocked: whatever fails while it is judged, the hook exits 0 with no decision. Only a path whose last folders are `skills/pensmith/reference` is looked up on disk. The other Reads keep their decision, the worker's included (a reference file is not its brief, so it is refused one).
+  - **Ruling: the plugin folder is the hook's own location**, not `CLAUDE_PLUGIN_ROOT`. Claude Code starts the hook from the folder the variable names, so the two agree there; where it is unset or names something else, the copy that runs is the one it speaks for. The variable, which any parent process can set, is not read.
+  - **Ruling: narrower than "inside".** Only direct children of the folder (the plugin has no folders there), and nothing when the folder itself, or a folder between it and the plugin's root, is a link.
+  - **Ruling: `sketch.md`.** The old note had Claude run `new` with the thesis option. The skill never runs `new`, so the file has Claude talk the thesis through and the user start the paper in a terminal.
+  - **Ruling: the one other use of the plugin root variable in SKILL.md** is the path of each reference file. The test that counted the variable only in the command (`tests/plugin-package.test.ts`, the one-spelling test) now counts those paths too.
+  - **Ruling: the reference files hold no flag at all**, so none can be copied into a command. `tests/reference-files.test.ts` holds that, the stop codes, the gate options and the command words to the engine's.
+  - **Smoke:** `scripts/plugin-smoke.mjs` checks that the installed skill has exactly the five files and that the installed guard approves a Read of one, in both installed copies. `checkSkillCommand` is unchanged.
+  - **Tests:** `tests/cli-verbs.test.ts` lost its comparison of file names with verbs and replaced it with nothing; the dispatcher test beside it covers the verbs. The `ask`-rule entry of the content table is in `troubleshooting.md` without the version numbers.
+  - **Left for later:** the real-session Read of a reference file in the turn after the invoking one (the controller's); a denied Read of a reference file as a warning in the headless report (T22); the README statement about a Read prompt is not written (T23), and PRD's and CLAUDE.md's `workflows/` sentences are the controller's and T23's; T16 rewrites `revise.md` when the repair is handed out on the stream.
 
 ### P2-T22 — Headless end-to-end, the nightly, and the eval (L)
 
