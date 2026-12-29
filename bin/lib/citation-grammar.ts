@@ -2235,8 +2235,10 @@ const HTML_ELEMENT_LINE = new RegExp(String.raw`^<(${HTML_BLOCK_TAGS})(?:[ \t][^
 // The opening line of a fenced div (three colons or more, then a class or attributes) and its closing line.
 const DIV_OPEN = /^ {0,3}:{3,}[ \t]*(?:[^\s:{}]+|\{[^}]*\})[ \t]*:*[ \t]*$/;
 const DIV_CLOSE = /^ {0,3}:{3,}[ \t]*$/;
+/** `t` with its escapes and code spans blanked, length kept: a bar left in it splits pipe-table cells. */
+const maskCellBars = (t: string): string => t.replace(/\\./g, '__').replace(/`[^`]*`/g, (code) => '_'.repeat(code.length));
 /** Whether `t` has a bar that splits a pipe table's cells: one that is not escaped and not in a code span. */
-const hasCellBar = (t: string): boolean => t.replace(/\\./g, '').replace(/`[^`]*`/g, '').includes('|');
+const hasCellBar = (t: string): boolean => maskCellBars(t).includes('|');
 
 /** What the lines above a line leave open, as paragraphAfter reads them. */
 interface Above {
@@ -3947,7 +3949,8 @@ const NOTE_BODY = String.raw`${NAMES_FIRST},[ \t]+(?:[*_]{1,2}|["“])[^\n]*?(?<
 // an entry leads with them.
 const NOTE_NAMES = String.raw`(?:${ENTRY_AUTHORS}|${GIVEN_FIRST}(?:,[ \t]+${GIVEN_FIRST})*(?:,?[ \t]+(?:and|&)[ \t]+${GIVEN_FIRST})?(?:,?[ \t]+et[ \t]+al\.)?|${SURNAME_ANY}[ \t]+et[ \t]+al\.)`;
 // A title in emphasis or in quotation marks.
-const NOTE_TITLE = String.raw`(?:\*{1,2}[^*\n]{2,300}\*{1,2}|_{1,2}[^_\n]{2,300}_{1,2}|["“][^"“”\n]{2,300}["”])`;
+const titleForm = (most: string): string => String.raw`(?:\*{1,2}[^*\n]{2,${most}}\*{1,2}|_{1,2}[^_\n]{2,${most}}_{1,2}|["“][^"“”\n]{2,${most}}["”])`;
+const NOTE_TITLE = titleForm('300');
 const NOTE_REFERENCE = new RegExp(String.raw`^${NOTE_NAMES},[ \t]+${NOTE_TITLE}`, 'u');
 const NOTE_YEAR = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])/u;
 // The words in small letters that the imprint between a title and its year holds.
@@ -4038,7 +4041,7 @@ function noteEntries(note: string, authorUnit: RegExp): Range[] {
 // shaped like an entry (`Smith, John. Ghost Title. Phantom Press, 2020.`),
 // and once one is, every line with a year.
 const LIST_ITEM_LINE = new RegExp(LIST_MARKER, 'u');
-const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])|\bn\.\s?d\./u;
+const YEAR_IN_LINE = new RegExp(String.raw`${NOTE_YEAR.source}|\bn\.\s?d\.`, 'u');
 
 // A numeric citation marker: `[1]`, `[2-4]`, `[1, 4]`, `[8–10; 12]`, and with
 // a lead, a locator, a lettered entry or an `and` list (`[see 1]`,
@@ -4296,26 +4299,26 @@ function lineItems(paragraph: string): ReadonlySet<number> {
 
 type ParagraphReader = (paragraph: string) => ReadonlySet<number>;
 
-// The paragraphs of the text read last, and what was read of those asked about.
-let lastParagraphs: {
+// For each reader, the paragraphs of the text it read last, and what it read
+// of those asked about: the readers are asked about two texts in turn.
+const lastParagraphs = new Map<ParagraphReader, {
   text: string;
   ends: number[];
-  found: Map<ParagraphReader, Map<number, ReadonlySet<number>>>;
-} | undefined;
+  found: Map<number, ReadonlySet<number>>;
+}>();
 
 /** Whether `read` finds the number at `start` in `text`, reading its paragraph once. */
 function inParagraph(text: string, start: number, read: ParagraphReader): boolean {
-  if (lastParagraphs?.text !== text) {
-    lastParagraphs = { text, ends: [...text.matchAll(BLANK_LINE_BREAKS)].map((m) => m.index), found: new Map() };
+  let last = lastParagraphs.get(read);
+  if (last?.text !== text) {
+    lastParagraphs.set(read, last = { text, ends: [...text.matchAll(BLANK_LINE_BREAKS)].map((m) => m.index), found: new Map() });
   }
-  const { ends } = lastParagraphs;
+  const { ends } = last;
   const k = upperBound(ends, start);
   // A paragraph starts after the blank line that ends the one before.
   const from = k === 0 ? 0 : ends[k - 1]!;
-  let paragraphs = lastParagraphs.found.get(read);
-  if (paragraphs === undefined) lastParagraphs.found.set(read, paragraphs = new Map());
-  let found = paragraphs.get(k);
-  if (found === undefined) paragraphs.set(k, found = read(text.slice(from, ends[k] ?? text.length)));
+  let found = last.found.get(k);
+  if (found === undefined) last.found.set(k, found = read(text.slice(from, ends[k] ?? text.length)));
   return found.has(start - from);
 }
 
@@ -4336,8 +4339,7 @@ interface Cell { text: string; from: number; to: number }
 
 /** The cells of the pipe table row `line`, which stands at `at`. */
 function cellsOf(line: string, at: number): Cell[] {
-  // An escaped bar and one in code split no cell.
-  const masked = line.replace(/\\./g, '__').replace(/`[^`]*`/g, (code) => '_'.repeat(code.length));
+  const masked = maskCellBars(line);
   const cells: Cell[] = [];
   let from = 0;
   for (let i = 0; i <= masked.length; i += 1) {
@@ -4350,8 +4352,40 @@ function cellsOf(line: string, at: number): Cell[] {
   return cells;
 }
 
-/** A pipe table of a draft: its heading row and the rows under the delimiter row. */
-interface PipeTable { heading: Cell[]; rows: Cell[][] }
+/** A pipe table of a draft: its heading row, the rows under the delimiter row, and where each row's line starts. */
+interface PipeTable { heading: Cell[]; rows: Cell[][]; starts: number[]; columns: Map<number, Column> }
+
+/** How many cells of a column under the heading hold text, a number among other words, or more than markers. */
+interface Column { filled: number; numbered: number; worded: number }
+
+const isNumbered = (t: string): boolean => /\d/.test(t) && !MARKERS_ALONE.test(t);
+
+/** Column `i` of `table`, counted once. */
+function columnOf(table: PipeTable, i: number): Column {
+  let column = table.columns.get(i);
+  if (column !== undefined) return column;
+  table.columns.set(i, column = { filled: 0, numbered: 0, worded: 0 });
+  for (const cells of table.rows) {
+    const t = cells[i]?.text ?? '';
+    if (t === '') continue;
+    column.filled += 1;
+    if (isNumbered(t)) column.numbered += 1;
+    if (!MARKERS_ALONE.test(t)) column.worded += 1;
+  }
+  return column;
+}
+
+/** The index of the last of `cells`, in order, that starts at or before `at`, or -1. */
+function cellAt(cells: readonly Cell[], at: number): number {
+  let lo = 0;
+  let hi = cells.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (cells[mid]!.from <= at) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
 
 /** The pipe tables of `text`, and where each stands, in order. */
 function pipeTables(text: string): { at: Range[]; tables: PipeTable[] } {
@@ -4361,10 +4395,14 @@ function pipeTables(text: string): { at: Range[]; tables: PipeTable[] } {
   for (let i = 1; i < lines.length; i += 1) {
     if (!PIPE_TABLE_RULE.test(lines[i]!.text) || !lines[i - 1]!.text.includes('|')) continue;
     const rows: Cell[][] = [];
+    const starts: number[] = [];
     let j = i + 1;
-    for (; j < lines.length && lines[j]!.text.includes('|'); j += 1) rows.push(cellsOf(lines[j]!.text, lines[j]!.start));
+    for (; j < lines.length && lines[j]!.text.includes('|'); j += 1) {
+      starts.push(lines[j]!.start);
+      rows.push(cellsOf(lines[j]!.text, lines[j]!.start));
+    }
     at.push([lines[i - 1]!.start, rows.length > 0 ? lines[j - 1]!.end : lines[i]!.end]);
-    tables.push({ heading: cellsOf(lines[i - 1]!.text, lines[i - 1]!.start), rows });
+    tables.push({ heading: cellsOf(lines[i - 1]!.text, lines[i - 1]!.start), rows, starts, columns: new Map() });
     i = j;
   }
   return { at, tables };
@@ -4386,19 +4424,22 @@ function aloneInCell(text: string, start: number, end: number): boolean | undefi
   if (k < 0) return undefined;
   const table = lastPipeTables.tables[k]!;
   const raw = text.slice(start, end);
-  const holds = (c: Cell): boolean => c.from <= start && end <= c.to && c.text === raw;
+  const holds = (c: Cell | undefined): boolean => c !== undefined && c.from <= start && end <= c.to && c.text === raw;
   // A number in the heading row labels its column.
-  if (table.heading.some(holds)) return false;
-  const row = table.rows.find((cells) => cells.some(holds));
+  if (holds(table.heading[cellAt(table.heading, start)])) return false;
+  const row = table.rows[upperBound(table.starts, start) - 1];
   if (row === undefined) return undefined;
-  const i = row.findIndex(holds);
+  const i = cellAt(row, start);
+  if (!holds(row[i])) return undefined;
   const heading = table.heading[i]?.text ?? '';
   if (SOURCE_COLUMN.test(heading)) return true;
   if (COUNTED.test(heading) || /^\(?\d+\)?$/.test(heading) || (i > 0 && COUNTED.test(row[0]!.text))) return false;
-  const others = table.rows.filter((cells) => cells !== row).map((cells) => cells[i]?.text ?? '').filter((t) => t !== '');
-  if (others.some((t) => /\d/.test(t) && !MARKERS_ALONE.test(t))) return false;
-  if (i === 0 && others.length > 0 && others.every((t) => MARKERS_ALONE.test(t))) return false;
-  return heading !== '' || others.length > 0;
+  // The other cells of the column: its counts, less this cell's part in them.
+  const column = columnOf(table, i);
+  const others = column.filled - 1;
+  if (column.numbered > (isNumbered(raw) ? 1 : 0)) return false;
+  if (i === 0 && others > 0 && column.worded === (MARKERS_ALONE.test(raw) ? 0 : 1)) return false;
+  return heading !== '' || others > 0;
 }
 
 /**
@@ -5027,7 +5068,7 @@ function unitFollows(after: string): boolean {
 }
 
 // An emphasised or a quoted title that ends right before what follows it: `*Phantom Letters*, `.
-const TITLE_BEFORE = /(?:\*{1,2}[^*\n]{2,}\*{1,2}|_{1,2}[^_\n]{2,}_{1,2}|["“][^"“”\n]{2,}["”])[ \t]*[,.;:]?[ \t]*$/u;
+const TITLE_BEFORE = new RegExp(String.raw`${titleForm('')}[ \t]*[,.;:]?[ \t]*$`, 'u');
 
 // What introduces a source right before a volume: `See`, `as`, a marker or a
 // bracket and `and` (`[2] and 12(3), 45-67`), a DOI or a link, or a typed
@@ -5668,7 +5709,14 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     // heading ends it, as it ends the section it heads: a `#` heading, a
     // setext one, or a bold line of title-like words (endsHeadingScope). A
     // heading of notes ends none here: `Primary Sources` labels a part of a list.
-    const until = headings.slice(hi + 1).find((n) => !n.notes && (n.sure || !h.sure))?.start ?? text.length;
+    // Under a heading of notes the next one reads the rest just as this one
+    // would, so this one stops at the end of that heading's line.
+    const next = headings.slice(hi + 1).find((n) => h.notes || (!n.notes && (n.sure || !h.sure)));
+    let until = next?.start ?? text.length;
+    if (next?.notes) {
+      const eol = text.indexOf('\n', next.start + next.raw.length);
+      until = eol === -1 ? text.length : eol;
+    }
     const rows = mdLines(text.slice(from, until)).slice(1);
     const lines: Array<{ at: number; text: string; entry: boolean; paragraph: number }> = [];
     let paragraph = 0;
@@ -5814,10 +5862,14 @@ export function rawCitationsInProse(
   const nameInElement = (start: number, end: number): boolean =>
     elements.some(([a, b]) => b > start && a < end && (a > start || b < end)
       && !/\p{L}/u.test(text.slice(start, Math.max(start, a)) + text.slice(Math.min(end, b), end)));
-  let enumerationText = text;
+  // The items stand in order, so the text is pieced together once.
+  const pieces: string[] = [];
+  let done = 0;
   for (const [at, n] of prose.numberedItems) {
-    enumerationText = `${enumerationText.slice(0, at)}${ITEM_NUMBER_MARK}${String.fromCharCode(n)}${enumerationText.slice(at + 2)}`;
+    pieces.push(text.slice(done, at), ITEM_NUMBER_MARK, String.fromCharCode(n));
+    done = at + 2;
   }
+  const enumerationText = pieces.join('') + text.slice(done);
   const marks = prose.emphases.flatMap(([a, b]) => [a, b]).sort((a, b) => a - b);
   return readTypedCitations(text, {
     taken: [],
