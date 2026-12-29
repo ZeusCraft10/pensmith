@@ -6345,6 +6345,8 @@ interface QuoteMark {
   twoCharacters?: true;
   /** A mark that reads only where its shape says it opens and closes (tightlyOpens, markClosesAt). */
   tight?: true;
+  /** No other use has the character, so it opens wherever it is tight against what follows. */
+  directed?: true;
   /** The closing mark is also the apostrophe, so it closes only where no apostrophe could stand. */
   apostrophe?: true;
 }
@@ -6385,8 +6387,8 @@ const QUOTE_MARKS: Readonly<Record<string, QuoteMarkReadings>> = {
   '『': { closers: '』', spaced: true },
   '”': { ...ONLY_LATER, later: tight('”') },
   '’': { ...ONLY_LATER, later: { closers: '’', spaced: false, tight: true, apostrophe: true } },
-  '‟': { ...ONLY_LATER, later: tight('”') },
-  '〝': { ...ONLY_LATER, later: tight('〞〟') },
+  '‟': { ...ONLY_LATER, later: { ...tight('”'), directed: true } },
+  '〝': { ...ONLY_LATER, later: { ...tight('〞〟'), directed: true } },
   '＂': { ...ONLY_LATER, later: tight('＂') },
 };
 // TeX's ``double quotes'', which Pandoc prints as two backticks and two apostrophes.
@@ -6451,14 +6453,18 @@ const CLOSING_MARKS: ReadonlySet<string> = new Set(Object.values(QUOTE_MARKS).fl
 // delimiter (`point.”`, `point.)`, `*point.*`).
 const SENTENCE_CLOSERS: ReadonlySet<string> = new Set([...CLOSING_MARKS, ')', ']', ...EMPHASIS_DELIMITERS]);
 
-// What a second reading's mark may stand right after and right before. Before
-// it: nothing, space, a bracket, a dash, a slash, a colon, emphasis, a block
-// quote's `>` or another opening mark, never a letter, a digit or a stop,
-// which is what the same character follows where it closes a quotation, ends
-// a measurement (12”) or is an apostrophe (dogs’). After it: the start of a
-// word, so that a lone closing mark opens nothing.
-const TIGHT_BEFORE = /^[\s([{<>:*_~/=\-—–‒―«‹“‘„‚"']$/u;
-const TIGHT_AFTER = /^(?:[\p{L}\p{N}¿¡$[(*_`“‘„«‹"'’…]|\.\.)/u;
+// What a second reading's mark may open right after and right before. Before
+// it: nothing, space, a bracket, a dash, a slash, a comma, a colon, emphasis,
+// a block quote's `>`, another opening mark or a letter of a script written
+// without spaces; never another letter, a digit or a stop, which is what the
+// same character follows where it closes a quotation, ends a measurement
+// (12”) or is an apostrophe (dogs’). After it: anything but space, closing
+// punctuation or another closing mark, so that a lone closing mark opens
+// nothing.
+const TIGHT_BEFORE = /^[\s([{<>,;:*_~/=\-—–‒―«‹“‘„‚"'\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u;
+const TIGHT_AFTER = /^(?:\.\.|(?![\s.,;:!?)\]}”»›|>=/\\])[^])/u;
+// What no closing mark stands right after: there it opens a quotation.
+const NOT_BEFORE_CLOSER = /^[\s([{]?$/u;
 // What `’` sets off as an apostrophe at a word's start: English, Dutch and
 // other clipped words (’em, ’tis, ’round, ’s avonds, ’t Hooft), and a decade
 // or any number (’60s, ’90).
@@ -6505,7 +6511,7 @@ function markOpeningAt(
     mark = later ? readings?.later : readings?.closers ? readings : undefined;
   }
   if (!mark) return null;
-  if (mark.tight && !tightBefore(references ? printedBefore(md, i) : md[i - 1] ?? '')) return null;
+  if (mark.tight && !mark.directed && !tightBefore(references ? printedBefore(md, i) : md[i - 1] ?? '')) return null;
   if (notes?.has(i + width)) return { mark, width, key, reference };
   const next = md[i + width];
   if (next === undefined || next === '\n' || (!mark.spaced && /\s/.test(next))) return null;
@@ -6529,7 +6535,7 @@ export function markShape(text: string, i: number, apostrophe: boolean): { opens
   const before = text[i - 1] ?? '';
   return {
     opens: tightBefore(before) && tightAfter(text.slice(i + 1, i + 13), apostrophe),
-    closes: !/^\s?$/u.test(before) && !isWordChar(text[i + 1]) && !(apostrophe && mayBeApostrophe(text, i, 1)),
+    closes: !NOT_BEFORE_CLOSER.test(before) && !(apostrophe && (isWordChar(text[i + 1]) || mayBeApostrophe(text, i, 1))),
   };
 }
 
@@ -6541,15 +6547,11 @@ const WORDS_GO_ON = /^[*_~]{0,3}(?:[ \t]+|[ \t]*\r?\n[ \t]*(?![ \t\r\n]))[*_~]{0
 
 /**
  * Whether the `’` at `j` may be an apostrophe that ends a word, so that it
- * closes no quotation: after an `s`, where words go on (`the students’
- * work`), and after a word's `in`, which drops its g (`goin’ home`,
- * `goin’, then`) unless a citation's bracket follows.
+ * closes no quotation: after an `s` (`the students’ work`) or a word's `in`
+ * that dropped its g (`goin’ home`), where words go on.
  */
 function mayBeApostrophe(md: string, j: number, width: number): boolean {
-  const before = md.slice(Math.max(0, j - 4), j);
-  const rest = md.slice(j + width, j + width + 24);
-  if (/[sS]$/.test(before)) return WORDS_GO_ON.test(rest);
-  return /\p{Ll}[iI]n$/u.test(before) && !/^[ \t]*[([]/.test(rest);
+  return /(?:[sS]|\p{Ll}in)$/u.test(md.slice(Math.max(0, j - 4), j)) && WORDS_GO_ON.test(md.slice(j + width, j + width + 24));
 }
 
 /**
@@ -6570,9 +6572,9 @@ function markClosesAt(md: string, j: number, mark: QuoteMark, references: boolea
     if (char.length !== 1 || !mark.closers.includes(char)) return -1;
   }
   if (mark.tight) {
-    const before = references ? printedBefore(md, j) : md[j - 1] ?? '';
-    if (/^\s?$/u.test(before) || isWordChar(md[j + width])) return -1;
-    return mark.apostrophe && mayBeApostrophe(md, j, width) ? -1 : width;
+    if (NOT_BEFORE_CLOSER.test(references ? printedBefore(md, j) : md[j - 1] ?? '')) return -1;
+    // A double mark closes even before a letter, as “…” does; `’` is an apostrophe there.
+    return mark.apostrophe && (isWordChar(md[j + width]) || mayBeApostrophe(md, j, width)) ? -1 : width;
   }
   const closesBeforeWord = char === '"' || char === '”';
   return mark.spaced || !(/\s/.test(md[j - 1]!) || (isWordChar(md[j + width]) && !closesBeforeWord)) ? width : -1;
@@ -7387,6 +7389,7 @@ const SECOND_READINGS = new WeakSet<Quote>();
 // Whether a draft may hold a mark with a second reading, as itself or as a
 // character reference.
 const MAY_HOLD_LATER_MARK = new RegExp(`[${LATER_MARKS}&]`);
+const LATER_MARK_AT = new RegExp(MAY_HOLD_LATER_MARK.source, 'g');
 
 const quoteId = (q: Quote): string => `${q.kind}:${q.start}:${q.end}`;
 
@@ -7578,7 +7581,11 @@ function quotesIn(
   if (MAY_HOLD_LATER_MARK.test(md)) {
     later = true;
     firstSpans = mergeRanges(first.map((q): Range => [q.start, q.end]));
-    for (let i = 0; i < md.length; i += 1) i = readAt(i);
+    // Only where such a mark, or a reference that may name one, is typed.
+    let next = 0;
+    for (const { index } of md.matchAll(LATER_MARK_AT)) {
+      if (index >= next) next = readAt(index) + 1;
+    }
   }
   const all = [...known, ...out];
   // A quotation of a first reading is credited as if there were no second

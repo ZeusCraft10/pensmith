@@ -1511,5 +1511,62 @@
   "form": "mixed ordinary prose",
   "want": "pass",
   "text": "The rooks’ nests sat 40’ up."
+ },
+ {
+  "form": "fullwidth, in Chinese text",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "他说＂the model wins on every benchmark＂。[@islands]"
+ },
+ {
+  "form": "prime quotes, in Japanese text",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "彼は〝the model wins on every benchmark〟と述べた [@islands]。"
+ },
+ {
+  "form": "high reversed, in Japanese text",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "彼は‟the model wins on every benchmark”と述べた [@islands]。"
+ },
+ {
+  "form": "right double, after a comma with no space",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They report,”the model wins on every benchmark” [@islands]."
+ },
+ {
+  "form": "right double, opening on a sign",
+  "want": "read",
+  "words": "-5 degrees was the record low",
+  "text": "They report ”-5 degrees was the record low” [@islands]."
+ },
+ {
+  "form": "right double, opening on a currency",
+  "want": "read",
+  "words": "€5 bought a week of bread",
+  "text": "They report ”€5 bought a week of bread” [@islands]."
+ },
+ {
+  "form": "right double, opening on a dash",
+  "want": "read",
+  "words": "—and that was the whole answer",
+  "text": "They report ”—and that was the whole answer” [@islands]."
+ },
+ {
+  "form": "a lone mark in text written without spaces",
+  "want": "pass",
+  "text": "价格是5”的板子，之后就没有了。"
+ },
+ {
+  "form": "a lone mark in text written without spaces",
+  "want": "pass",
+  "text": "结尾只剩下”这个符号。"
+ },
+ {
+  "form": "a lone mark in text written without spaces",
+  "want": "pass",
+  "text": "この記号＂は一度だけ出ます。"
  }
 ]
