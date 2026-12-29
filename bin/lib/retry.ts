@@ -37,6 +37,8 @@ export interface RetryOptions {
    * Default: () => true (retry every error).
    */
   retryOn?: (err: unknown, attempt: number) => boolean;
+  /** The delay before the next attempt, in place of the backoff; undefined keeps the backoff. */
+  delayFor?: (err: unknown) => number | undefined;
   /** Observation hook — fires after every failed attempt (including the last). */
   onAttempt?: (attempt: number, err: unknown) => void;
 }
@@ -174,7 +176,7 @@ export async function retry<T>(
       o.onAttempt(attempt, err);
       if (attempt >= o.maxAttempts) break;
       if (!o.retryOn(err, attempt)) break;
-      const delay = fullJitterDelayMs(attempt, o.baseMs, o.capMs);
+      const delay = opts.delayFor?.(err) ?? fullJitterDelayMs(attempt, o.baseMs, o.capMs);
       await sleep(delay);
     }
   }
