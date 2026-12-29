@@ -18,7 +18,8 @@
 //      (bin/lib/verify/quote-match.ts).
 //
 // Verdicts:
-//   - OK               found word for word in the cited work's PDF
+//   - OK               found in the cited work's PDF; the reason says whether an
+//                      ellipsis or a bracket was bridged
 //   - NOT_FOUND        not in the source text (blocks compile and export),
 //                      also when the PDF could not be confirmed as the work:
 //                      a made-up quotation must not pass as unverifiable; also
