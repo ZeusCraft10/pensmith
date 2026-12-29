@@ -762,7 +762,9 @@ test('in a terminal, a decision that waits comes before `plan` and `verify` type
   const repair = (await repairWaiting()).root;
   const bare = await assertDryRunChangesNothing(['--dry-run'], repair, [/the next step is `pensmith plan 1 --revise`, because a decision is waiting for your answer \(revise-1\)/]);
   const typed = await assertDryRunChangesNothing(['plan', '--dry-run'], repair, [/^ {2}Asks: {4}approve the proposed change$/m]);
-  assert.equal(typed.stdout, bare.stdout);
+  // The same account, but for what only the bare run does: it goes on after this step.
+  assert.equal(typed.stdout, bare.stdout.replace(' It is the first step: the run goes on after it until it needs you.', ''));
+  assert.notEqual(typed.stdout, bare.stdout);
 });
 
 test('dry run: in a terminal the next step keeps the router\'s reason and the step\'s own account', async () => {

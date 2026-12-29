@@ -14,9 +14,10 @@ SKILL.md.
 
 A registry that could not be reached gives UNRESOLVED, never OK.
 
-In their own terminal a bare `pensmith` (or `pensmith next`) takes step after
-step until it needs them, and its exit status is the last step's. Inside Claude
-Code it is refused: the loop there is yours, one action at a time.
+In their own terminal, pensmith run with no command (or with the `next` verb)
+takes step after step until it needs them, and its exit status is the last
+step's. Inside Claude Code it is refused: the loop there is yours, one action at
+a time.
 
 ## Stops
 
