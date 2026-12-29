@@ -44,7 +44,7 @@ pensmith verify: section 1: [@smith2024attention] is FABRICATED
 
 You need:
 
-- **Claude Code 2.1.341 or newer**, the version the plugin is tested with.
+- **Claude Code 2.1.341 or newer**, the version the plugin is tested with. Older versions may refuse its manifest or ignore parts of its hooks.
 - **Node.js 22.12 or newer on your `PATH`.** In the shell you start Claude Code from, `node --version` must print `v22.12.0` or later. Claude Code's native installer does not install Node. The plugin's hooks run with `node`; if it is missing, Claude Code blocks Claude's file reads and edits in every project until it is there or the plugin is disabled. Bash commands still run.
 - [Pandoc](https://pandoc.org/installing.html) to get a Word file, and TeX (pdflatex) as well for a PDF. Without Pandoc you get Markdown, and part of the citation check does not run.
 
@@ -56,6 +56,8 @@ Once a release is published, install the latest release from inside Claude Code:
 /plugin marketplace add ZeusCraft10/pensmith
 /plugin install pensmith@pensmith
 ```
+
+A release is the built plugin, so nothing is built or installed with npm on your machine.
 
 For the command line as well (you do not need it for the plugin):
 

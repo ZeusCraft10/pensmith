@@ -4,6 +4,8 @@ In Claude Code you need one command, `/pensmith`. The rest of this page is for a
 
 `pensmith next` handles the order for you, and `pensmith status` shows where the paper is and what comes next. The other commands jump to a specific step. The table is generated from each command's own help text.
 
+A bare `pensmith` prints which step it is taking, and why, before each one. It stops at a question, a stop (a flagged citation to repair, say), a refusal or a failure, and its exit status is the last step's (3 when a question is waiting).
+
 A command you name (`pensmith plan 2`, `write 1`, `verify 1`, `compile`, `done`) still takes that one step. The sections of a wave are taken one after the other here; `pensmith write` with no number drafts them side by side.
 
 If you call `pensmith` from a script of your own, one call can now take many steps and spend what they cost, up to the cost cap. A loop of yours that ran it once per step should run it once and act on the exit status; to stop after one step, name the command.

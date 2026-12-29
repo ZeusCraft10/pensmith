@@ -38,6 +38,10 @@ Math the reader passes over without reading it is refused too: a definition (`\n
 
 No metadata stamp, footer or fingerprint is written into exported documents. Every exported file is scanned before it is written, and the export is refused if it names pensmith, carries the marker pensmith puts round source data in its prompts, or names a `.paper/` path, even in the text: the text is model-written, so it never counts as yours there (the drafter is sent back a draft that does). The paper's text is read for those three before any format is made, as written and as Pandoc prints it, because a PDF's page text is compressed and a scan of the finished file cannot read it; `done` refuses such a paper before its audit. The [disclaimer](../../README.md#disclaimer) is the only disclosure mechanism.
 
+## The humanizer and the AI-likelihood score
+
+In this alpha `pensmith done` does not call the humanizer skill. It exports the compiled draft as it is. With a `GPTZERO_API_KEY` set and your consent it reports the AI-likelihood score of the text, for your information only: it says nothing certain about what any detector will decide, and pensmith does not try to change it.
+
 ## Pandoc and TeX
 
 Install [Pandoc](https://pandoc.org/installing.html) as well: a docx or PDF export needs it, and so does the full citation check (see [The citation verifier](verifier.md#the-full-check-needs-pandoc)). A PDF is typeset by pdflatex, which cannot set some characters as typed, in a formula or outside one (Greek, Cyrillic or CJK letters, and symbols such as ≤ or −); `done` tries the PDF before its audit and refuses such a paper, naming the character, so export docx instead or write the symbol as its TeX command (`$\le$`).
