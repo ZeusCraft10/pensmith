@@ -1333,7 +1333,18 @@ Left for later:
 - **A key removed** between issue and call, or between two attempts, stops a terminal's run of any role before the next request (`requireModel` in `run-agent.ts`).
 - **`role_not_migrated` is gone,** with `notMigrated`, `needsModel`, `refuseModelStepInTerminal` and its row in `reference/troubleshooting.md`. `plan <n> --revise` inside Claude Code, where it would ask a model, now refuses as `plan` and `write` do, sending the session to `next --json`.
 - **The exception list** holds the two judges only.
-- **Not done here:** the standalone `revise` command is still not a verb; a real nested session of the repair was not run.
+- **Not done here:** the standalone `revise` command is still not a verb.
+- **Seen in a real session** (the controller, 2026-12-29, Claude Code 2.1.358 on Linux, a small model, a one-section paper whose draft cites a work that does not exist, against the live registries). *Headless, with `--yolo` typed:* `verify` called the citation FABRICATED, the repair was handed to the worker, its swap was accepted and applied (`captured_by` `yolo`), and the section verified, the paper compiled and the docx was exported, with no denied call, for under two US cents. *In a terminal, with no flag:* the same repair was put to the dialog, "Apply" was taken from it (`captured_by` `hook`), the draft changed and the section verified; `done` then stopped because Crossref and doi.org answered 429 for the paper's one source (UNRESOLVED), which it says. That session also showed the two defects P2-M2 fixes: the change was not printed before the question, and two of the engine's commands were spelled so that Claude Code asked for permission.
+
+### P2-M2 — What real sessions showed at the questions: material nobody saw, and commands Claude composed (M)
+
+**Goal:** the user sees what they are deciding before the question opens, and Claude copies the engine's commands and does not compose them.
+
+- **Found by** the controller in real terminal sessions on 2026-12-28 and 2026-12-29 (Claude Code 2.1.358, a small model). SKILL.md's `gate` rule says to show what the files in `show` say. Claude read the file with the Read tool, whose result Claude Code folds away, and opened the dialog without printing it, in every first question of the sessions recorded so far: two choices of sources, two outlines, three exports and one repair. T12a's record of its sessions says what was answered and does not say this: it was not looked at. And Claude sometimes put quotation marks round an `id`, added the chosen option's label where `capture` is `hook`, or handed in the work folder's name for the `id`; each makes Claude Code ask the user for permission.
+- **Depends on:** T12a, T16, T21.
+- **Files:** `bin/lib/actions/types.ts`, `bin/cli/next.ts`, `hooks/capture.ts`, `plugin/skills/pensmith/SKILL.md`, `plugin/skills/pensmith/reference/gates.md`, `tests/next-json.test.ts`, `tests/hooks/`, `tests/skill-loop.test.ts`, `tests/lib/tier1-sim.ts`, `tests/lib/skill.ts`, `tests/docs.test.ts`.
+- **Steps:** every action but a `stop` carries `then`, the words after `pensmith` that end the step; SKILL.md says to run them as they are and to write out the material before the dialog; the hook that keeps the user's answer names the command that takes it in; the label of an option is spelled in `reference/gates.md` only, for `capture` `model_attested`.
+- **Exit:** tests pass; the controller repeats the real sessions on the head and records the counts here.
 
 ### P2-T17 — Waves (M)
 
