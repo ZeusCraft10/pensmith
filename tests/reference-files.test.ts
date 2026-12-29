@@ -17,7 +17,8 @@ import { STOP_REASONS, ActionSchema } from '../bin/lib/actions/types.js';
 import { ROLE_NAMES } from '../bin/lib/actions/roles.js';
 import { GATE_NAMES, GATE_LABELS } from '../bin/lib/gates.js';
 import { PLUMBING_VERBS, UX02_VERBS } from '../bin/lib/verbs.js';
-import { readSkill, PLUGIN_ROOT_VARIABLE } from './lib/skill.js';
+import { ATTENTION_CODES } from '../bin/lib/router.js';
+import { codeSpans, readSkill, section, PLUGIN_ROOT_VARIABLE } from './lib/skill.js';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const FOLDER = path.join(repo, 'plugin', 'skills', 'pensmith', 'reference');
@@ -42,8 +43,7 @@ test('SKILL.md links every reference file by its path in the plugin, and no othe
   }
   const linked = [...body.matchAll(/reference\/([\w.-]+\.md)/g)].map((m) => m[1]!);
   assert.deepEqual([...new Set(linked)].sort(), NAMES);
-  const section = /^## Reference files\n([\s\S]*?)(?=^## )/m.exec(body)?.[1] ?? '';
-  assert.match(section.replace(/\s+/g, ' '), /guard hook approves your Read of (them|these files)/i);
+  assert.match(section(body, 'Reference files').replace(/\s+/g, ' '), /guard hook approves your Read of (them|these files)/i);
 });
 
 test('no reference file holds a runnable command, a flag or the plugin root variable', () => {
@@ -66,23 +66,24 @@ test('every command word a reference file sets as code is a verb the CLI has, or
   // The stop codes of the troubleshooting table are held to the engine's by the next test.
   for (const [, code] of read('troubleshooting.md').matchAll(/^\| `([a-z_]+)` \|/gm)) known.add(code!);
   for (const name of NAMES) {
-    for (const [, span] of read(name).matchAll(/`([^`\n]+)`/g)) {
+    for (const span of codeSpans(read(name), name)) {
       // A span with a capital, a digit, a dot, a slash or an underscore is a file, a field, a verdict or a code.
-      if (!/^[a-z][a-z_ -]*$/.test(span!)) continue;
-      const [word, ...rest] = span!.split(' ');
+      if (!/^[a-z][a-z_ -]*$/.test(span)) continue;
+      const [word, ...rest] = span.split(' ');
       if (span === 'gate answer' || span === 'claude -p') continue;
       assert.ok(known.has(word!) && rest.length === 0, `${name}: \`${span}\` is not a verb or a word of the stream`);
     }
   }
 });
 
-test('every stop code the troubleshooting file lists is one the engine gives', () => {
+test('every stop code the troubleshooting file lists is one the engine gives, and every attention code is listed', () => {
   const sources = ['bin/lib/router.ts', 'bin/lib/actions/resolve.ts', 'bin/lib/actions/attention.ts',
     'bin/lib/actions/roles.ts', 'bin/lib/planner-request.ts', 'bin/lib/drafter-request.ts', 'bin/lib/outline-request.ts']
     .map((f) => readFileSync(path.join(repo, f), 'utf8')).join('\n');
   const codes = [...read('troubleshooting.md').matchAll(/^\| `([a-z][a-z0-9_]*_[a-z0-9_]+|exported)` \|/gm)].map((m) => m[1]!);
   assert.ok(codes.length >= 20, `the file lists the stop codes, found ${codes.length}`);
   for (const code of codes) assert.ok(sources.includes(`'${code}'`), `no stop has the code ${code}`);
+  for (const code of ATTENTION_CODES) assert.ok(codes.includes(code), `the file has no row for the stop code ${code}`);
 });
 
 test('the gates file names each question\'s options as the engine words them', () => {

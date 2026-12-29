@@ -140,9 +140,10 @@ function checkReferenceFiles(label, installPath) {
 }
 
 /** Run the installed hook for the tool `matcher` on `call`, as Claude Code runs it. */
-function runInstalledHook(installPath, matcher, call) {
-  const group = (hooksOf(installPath).PreToolUse ?? []).find((g) => g.matcher.split('|').includes(matcher));
-  check(`hooks.json has a hook on ${matcher}`, group !== undefined, JSON.stringify(hooksOf(installPath), null, 2));
+function runInstalledHook(label, installPath, matcher, call) {
+  const hooks = hooksOf(installPath);
+  const group = (hooks.PreToolUse ?? []).find((g) => g.matcher.split('|').includes(matcher));
+  check(`${label}: hooks.json has a hook on ${matcher}`, group !== undefined, JSON.stringify(hooks, null, 2));
   const command = withInstallPath(group.hooks[0].command, installPath);
   return { command, ...run(command, [], { shell: true, input: JSON.stringify(call), env: { ...process.env, CLAUDE_PLUGIN_ROOT: installPath } }) };
 }
@@ -150,7 +151,7 @@ function runInstalledHook(installPath, matcher, call) {
 /** Check that the installed guard approves the main session's Read of a reference file. */
 function checkReferenceRead(label, installPath) {
   const call = { hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: path.join(installPath, 'skills', 'pensmith', 'reference', REFERENCE_FILES[0]) } };
-  const r = runInstalledHook(installPath, 'Read', call);
+  const r = runInstalledHook(label, installPath, 'Read', call);
   check(label, r.status === 0 && r.stdout.includes('"permissionDecision":"allow"'), `${r.command}\n${r.out}`);
 }
 
@@ -160,13 +161,9 @@ function checkReferenceRead(label, installPath) {
  * ${CLAUDE_PLUGIN_ROOT} and the tool call as JSON on stdin.
  */
 function checkGuard(label, installPath) {
-  const hooks = hooksOf(installPath);
-  const onWrite = (hooks.PreToolUse ?? []).find((group) => group.matcher.split('|').includes('Write'));
-  check(`${label}: hooks.json has a hook on Write`, onWrite !== undefined, JSON.stringify(hooks, null, 2));
-  const command = withInstallPath(onWrite.hooks[0].command, installPath);
   const call = { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: path.join(sandbox, 'project', '.paper', 'OUTLINE.md'), content: '' } };
-  const r = run(command, [], { shell: true, input: JSON.stringify(call), env: { ...process.env, CLAUDE_PLUGIN_ROOT: installPath } });
-  check(label, r.status === 0 && r.stdout.includes('"permissionDecision":"deny"'), `${command}\n${r.out}`);
+  const r = runInstalledHook(label, installPath, 'Write', call);
+  check(label, r.status === 0 && r.stdout.includes('"permissionDecision":"deny"'), `${r.command}\n${r.out}`);
 }
 
 const unbuilt = (() => {

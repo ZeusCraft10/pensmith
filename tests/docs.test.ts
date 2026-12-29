@@ -22,6 +22,7 @@ import { insideClaudeCodeRefusal } from '../bin/lib/host.js';
 import { RUN_VERBS } from '../bin/lib/actions/resolve.js';
 import { ActionSchema } from '../bin/lib/actions/types.js';
 import { PLUMBING_VERBS } from '../bin/lib/verbs.js';
+import { section } from './lib/skill.js';
 import {
   parseVerdictRows,
   renderPass1VerdictRow,
@@ -52,15 +53,6 @@ test('README states the alpha status, the version and the Phase-1 API-key need',
   assert.match(readme, /ANTHROPIC_API_KEY/);
   assert.match(readme, /Node\.js 22\.12|node-%3E%3D22\.12/);
 });
-
-/** The section of `md` under `## <heading>`, up to the next `## ` heading. */
-function section(md: string, heading: string): string {
-  const start = md.indexOf(`\n## ${heading}\n`);
-  assert.ok(start >= 0, `the document must have a "## ${heading}" section`);
-  const rest = md.slice(start + 1);
-  const end = rest.indexOf('\n## ', 1);
-  return end < 0 ? rest : rest.slice(0, end);
-}
 
 /** The shell commands in fenced code blocks of `md`, comments and blank lines dropped. */
 const commandsIn = (md: string): string[] =>

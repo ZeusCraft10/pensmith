@@ -147,7 +147,7 @@ const REASON = {
   reference: 'pensmith: this is one of the skill\'s own reference files.',
 } as const;
 
-const NONE: GuardVerdict = { decision: 'none', reason: '' };
+export const NONE: GuardVerdict = { decision: 'none', reason: '' };
 const allow = (reason: string): GuardVerdict => ({ decision: 'allow', reason });
 const deny = (reason: string): GuardVerdict => ({ decision: 'deny', reason });
 
@@ -218,6 +218,12 @@ function isUnder(p: string, dir: string | null): boolean {
   return outer.length > 0 && outer.length <= inner.length && outer.every((s, i) => s === inner[i]);
 }
 
+/** Nothing is approved in plan mode. */
+const mayApprove = (plan: boolean | undefined): boolean => plan !== true;
+
+/** Nor, of a file, for a path that is not absolute as it was typed: it could not say which file it was for. */
+const mayApprovePath = (plan: boolean | undefined, typed: string, sep: string): boolean => mayApprove(plan) && isAbsoluteAsTyped(typed, sep);
+
 /**
  * The guard's answer for one file-tool call. A refusal stands as judge() gives
  * it. An approval is taken back in plan mode, for a path that is not absolute
@@ -227,7 +233,7 @@ function isUnder(p: string, dir: string | null): boolean {
 export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
   const verdict = judge(call, place);
   if (verdict.decision !== 'allow') return verdict;
-  return call.plan !== true && isAbsoluteAsTyped(call.typed, place.sep) && namesPaperFolder(call.target, place) ? verdict : NONE;
+  return mayApprovePath(call.plan, call.typed, place.sep) && namesPaperFolder(call.target, place) ? verdict : NONE;
 }
 
 /** What the call gets by its path and its caller. */
@@ -297,8 +303,8 @@ function namesFor(p: string, place: Pick<ReferencePlace, 'sep' | 'foldsCase'>): 
  * Read of the main session costs no look at its path and cannot fail on it.
  */
 export function namesReferenceFolder(typed: string, place: Pick<ReferencePlace, 'sep' | 'foldsCase'>): boolean {
-  const above = namesFor(typed, place).slice(-1 - REFERENCE_FOLDER.length, -1);
-  return above.length === REFERENCE_FOLDER.length && above.every((s, i) => s === REFERENCE_FOLDER[i]);
+  // No name holds a '/', so the joined texts are equal only where the names are.
+  return namesFor(typed, place).slice(-1 - REFERENCE_FOLDER.length, -1).join('/') === REFERENCE_FOLDER.join('/');
 }
 
 /**
@@ -308,11 +314,9 @@ export function namesReferenceFolder(typed: string, place: Pick<ReferencePlace, 
  * really is a file directly in the plugin's own reference folder.
  */
 export function decideReferenceRead(read: ReferenceRead, place: ReferencePlace): GuardVerdict {
-  if (read.plan || place.folder === null || !read.file || !isAbsoluteAsTyped(read.typed, place.sep)) return NONE;
+  if (!mayApprovePath(read.plan, read.typed, place.sep) || place.folder === null || !read.file) return NONE;
   if (namesFor(read.typed, place).some((s) => s === '.' || s === '..')) return NONE;
-  const folder = namesFor(place.folder, place);
-  const parent = namesFor(read.target, place).slice(0, -1);
-  const inside = parent.length === folder.length && parent.every((s, i) => s === folder[i]);
+  const inside = namesFor(read.target, place).slice(0, -1).join('/') === namesFor(place.folder, place).join('/');
   return inside ? allow(REASON.reference) : NONE;
 }
 
@@ -399,7 +403,7 @@ export function decideBash(
   sep: string,
   justIssued: () => string | null,
 ): GuardVerdict {
-  if (call.caller !== 'main' || call.plan || call.command === null) return NONE;
+  if (call.caller !== 'main' || !mayApprove(call.plan) || call.command === null) return NONE;
   const command = call.command;
   const start = engineCommandStarts(pluginRoot, sep).find((opening) => command.startsWith(opening));
   if (start === undefined) return NONE;
@@ -463,9 +467,14 @@ export function resolveToolPath(given: string): Pick<GuardCall, 'typed' | 'given
   return { typed: given, given: abs, entry, target: realTarget(abs), link: linkTarget(entry) !== null };
 }
 
+/** Where `p` really lands, a relative one taken from this process's working folder. */
+export function resolveTarget(p: string): string {
+  return realTarget(path.resolve(p));
+}
+
 /** The real path of the folder `dir`, for comparing with a resolved tool path; null stays null. */
 export function resolveFolder(dir: string | null): string | null {
-  return dir === null ? null : realTarget(path.resolve(dir));
+  return dir === null ? null : resolveTarget(dir);
 }
 
 /**
@@ -486,10 +495,13 @@ export function guardPlace(): GuardPlace {
 
 /** One hook input, read as far as the guard needs it. */
 export type GuardInput =
-  /** Not a call the guard decides: another event, another tool, or a read by an agent that is not pensmith's. */
+  /**
+   * Not a call the guard decides: another event, another tool, a read by an agent that is not pensmith's, or a
+   * read by the main session whose input does not name one file.
+   */
   | { kind: 'skip' }
-  /** A Read by the main session. `path` is null unless its input names one file and nothing else to judge. */
-  | { kind: 'main_read'; plan: boolean; path: string | null }
+  /** A Read by the main session whose input names one file and nothing else to judge. */
+  | { kind: 'main_read'; plan: boolean; path: string }
   /**
    * A Bash call. `command` is null unless the tool's input asks for nothing
    * but running it; `cwd` is the session's working folder as the input gives it.
@@ -562,7 +574,7 @@ export function readGuardInput(input: unknown): GuardInput {
   // Before anything can count as unreadable: the main session's Read is never blocked.
   if (read && caller === 'main') {
     const file = given['file_path'];
-    return { kind: 'main_read', plan, path: typeof file === 'string' && file !== '' && given['notebook_path'] === undefined ? file : null };
+    return typeof file === 'string' && file !== '' && given['notebook_path'] === undefined ? { kind: 'main_read', plan, path: file } : { kind: 'skip' };
   }
   // Write and Edit name their file in file_path, NotebookEdit in notebook_path.
   // Whichever is there is judged, and both when both are. A key that holds

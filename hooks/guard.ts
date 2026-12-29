@@ -33,7 +33,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRegularFileOrNullSync } from '../bin/lib/atomic-write.js';
 import { WORK_BRIEF, paperActionsLog, paperDir, paperOfHookFolder, systemFoldsCase } from '../bin/lib/paths.js';
-import { decide, decideBash, decideReferenceRead, guardPlace, isAbsoluteAsTyped, issuedStep, namesReferenceFolder, readGuardInput, REFERENCE_FOLDER, resolveFolder, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
+import { decide, decideBash, decideReferenceRead, guardPlace, isAbsoluteAsTyped, issuedStep, namesReferenceFolder, NONE, readGuardInput, REFERENCE_FOLDER, resolveFolder, resolveTarget, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
 import { decidePreToolUse, finish, readStdin } from './hook-io.js';
 
 const block = (why: string): Promise<never> => finish(2, process.stderr, `pensmith guard: ${why}\n`);
@@ -61,17 +61,18 @@ function holdsBrief(file: string): boolean {
 }
 
 /**
- * Whether writing `file` writes that file and no other: nothing is there yet,
- * or a regular file with this one name. A second name (a hard link) would
- * carry the write into whatever else is called by it.
+ * Whether what is at `file` is a regular file with this one name. A second
+ * name (a hard link) would carry a write, or a read, into whatever else is
+ * called by it. With `missingPasses`, nothing there passes too: a write makes
+ * the file.
  */
-function isOwnFile(file: string): boolean {
+function isSoleFile(file: string, missingPasses = false): boolean {
   try {
     const at = lstatSync(file);
     return at.isFile() && at.nlink === 1;
   } catch (err) {
-    // Only "nothing there" passes: a path that cannot be looked at is not approved.
-    return (err as NodeJS.ErrnoException).code === 'ENOENT';
+    // Only "nothing there" can pass: a path that cannot be looked at is not approved.
+    return missingPasses && (err as NodeJS.ErrnoException).code === 'ENOENT';
   }
 }
 
@@ -82,7 +83,7 @@ function isOwnFile(file: string): boolean {
 function judged(given: string): ReturnType<typeof resolveToolPath> & { brief: boolean; ownFile: boolean } {
   const resolved = resolveToolPath(given);
   // Both are looked for where the path really lands: an approval rests on the real path alone.
-  return { ...resolved, brief: holdsBrief(resolved.target), ownFile: isOwnFile(resolved.target) };
+  return { ...resolved, brief: holdsBrief(resolved.target), ownFile: isSoleFile(resolved.target, true) };
 }
 
 /**
@@ -104,21 +105,11 @@ function referenceFolder(): string | null {
   }
 }
 
-/** Whether what is at `file` is a regular file with one name. A missing one is not. */
-function isSoleFile(file: string): boolean {
-  try {
-    const at = lstatSync(file);
-    return at.isFile() && at.nlink === 1;
-  } catch {
-    return false;
-  }
-}
-
 /** The answer for the main session's Read of `given`: only a path that names a reference folder is looked up at all. */
 function mainRead(given: string, plan: boolean): GuardVerdict {
   const place = { sep: path.sep, foldsCase: systemFoldsCase() };
-  if (!namesReferenceFolder(given, place)) return { decision: 'none', reason: '' };
-  const { target } = resolveToolPath(given);
+  if (!namesReferenceFolder(given, place)) return NONE;
+  const target = resolveTarget(given);
   return decideReferenceRead({ plan, typed: given, target, file: isSoleFile(target) }, { ...place, folder: referenceFolder() });
 }
 
@@ -185,7 +176,7 @@ async function main(): Promise<never> {
   if (call.kind === 'skip') return finish(0);
   if (call.kind === 'main_read') {
     neverBlocked = true;
-    return call.path === null ? finish(0) : answer(mainRead(call.path, call.plan));
+    return answer(mainRead(call.path, call.plan));
   }
   // A call that cannot be read is blocked when it may concern a paper or a worker agent, and left alone otherwise.
   const unreadable = (): Promise<never> => (call.caller === 'pensmith' || /\.paper/i.test(raw) ? block(UNREADABLE) : finish(0));

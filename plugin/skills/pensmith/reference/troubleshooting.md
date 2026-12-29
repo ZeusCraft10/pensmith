@@ -51,11 +51,6 @@ refused). Its `message` says it in words; `code` says which stop it is:
 A step asked for by name can also stop because it is not due (the section is
 already planned or drafted, or has no plan yet); the `message` says which.
 
-## Asking for something by name
-
-Redo, replan, try again and keep a retracted source are the rows of SKILL.md's
-table of what the user can ask for. Each asks the user to allow the command.
-
 ## Hooks switched off
 
 With hooks off (`disableAllHooks`, or a bare session) nothing guards `.paper/`,

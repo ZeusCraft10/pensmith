@@ -706,7 +706,7 @@ test('the main session and other agents read what they like: the guard says noth
 // ---------------------------------------------------------------------------
 
 const PLUGIN = fileURLToPath(new URL('../../plugin', import.meta.url));
-const REFERENCES = ['agents.md', 'gates.md', 'revise.md', 'sketch.md', 'troubleshooting.md'];
+const REFERENCES = readdirSync(path.join(PLUGIN, 'skills', 'pensmith', 'reference'));
 
 /** An installed copy of the plugin: the built guard and the skill's folder, in a folder of its own. */
 function installedCopy(): string {
