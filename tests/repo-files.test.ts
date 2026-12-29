@@ -302,7 +302,7 @@ export const PENDING_HASH_PINS: ReadonlyArray<{ slug: string; path: string; deci
   { slug: 'intake-clarifier',    path: 'templates/prompts/intake-clarifier.md',    decision: 'D-12', hash: '4e754d9f7aa557b5914867568a4b6e1be502d4165e4a616b972ec0066a7d75e7' },  // structured questions, matching ClarifierSchema
   { slug: 'topic-disambiguator', path: 'templates/prompts/topic-disambiguator.md', decision: 'D-12', hash: '165e533fa1119ffca44a4876212679207d65501d7b71d0b9ed9de123df84b96e' },
   { slug: 'source-evaluator',    path: 'templates/prompts/source-evaluator.md',    decision: 'D-12', hash: '4d7cf1446b8bfe28db0cb1b2369873909a172a8c53106a28e85021b1f5ee332c' },
-  { slug: 'outline-author',      path: 'templates/prompts/outline-author.md',      decision: 'D-12', hash: '471deef8e5481c914219688fdcf9a65bfe0395974ad79dc0a0df7edf5b9bec7b' },  // structured outline, matching ProposedOutlineSchema
+  { slug: 'outline-author',      path: 'templates/prompts/outline-author.md',      decision: 'D-12', hash: 'f47446649002f650ec61695fd3a979c65ea7e9b24cb4fa3312a8b33ada0151bf' },  // structured outline, matching ProposedOutlineSchema
   { slug: 'section-planner',     path: 'templates/prompts/section-planner.md',     decision: 'D-12', hash: '0211fe329464f43336d1210fadec5b64a49000247d0b4594fef533b3c91d21ba' },  // structured plan, matching SectionPlanSchema
   { slug: 'section-drafter',     path: 'templates/prompts/section-drafter.md',     decision: 'D-12', hash: 'b981a4bf1ee104e5d8daea7de371db18ab8d6a14c00ff06418742ae9f1cca07b' },
   { slug: 'pass1-fuzzy-judge',   path: 'templates/prompts/pass1-fuzzy-judge.md',   decision: 'D-12 + D-13 DORMANT in Phase 3', hash: 'da4956f0bbc24197739f8bfa75dcf4c29c6dac905dd33ba7c5ea94c48902149e' },
