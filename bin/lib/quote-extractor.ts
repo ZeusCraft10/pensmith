@@ -43,6 +43,8 @@ export interface ExtractedQuote {
   ambiguousWith?: readonly string[];
   /** `ambiguousWith` is the work of a note right after the quotation. */
   fromNote?: true;
+  /** `ambiguousWith` is the work of the source line under a block quotation. */
+  fromLine?: true;
 }
 
 /**
@@ -111,7 +113,7 @@ export function extractQuotes(draftMd: string, cites: readonly Citation[] = find
     for (const citekey of keys) {
       out.push({
         text: q.text, citekey, kind: q.kind, unattributed: false,
-        ...(ambiguousWith.length > 0 ? { ambiguousWith, ...(q.rivalFromNote ? { fromNote: true as const } : {}) } : {}),
+        ...(ambiguousWith.length > 0 ? { ambiguousWith, ...(q.rivalFromNote ? { fromNote: true as const } : {}), ...(q.rivalFromLine ? { fromLine: true as const } : {}) } : {}),
       });
     }
   }

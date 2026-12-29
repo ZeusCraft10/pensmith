@@ -6456,6 +6456,11 @@ export interface Quote {
   noteCitation?: Citation;
   /** `rival` is the work of a note right after the quotation, not one typed in its sentence. */
   rivalFromNote?: true;
+  /**
+   * `rival` is the work of the dash line under a block quotation, and
+   * `citation` that of the sentence that introduces it.
+   */
+  rivalFromLine?: true;
   /** It cites nothing, and a note that cites nothing follows it: it is listed at any length. */
   noted?: true;
   /**
@@ -7413,28 +7418,37 @@ function blockAttribution(
   cites: readonly Citation[],
   breaks: readonly number[],
   noting: Noting,
-): Citation | null {
+): { citation: Citation | null; rival?: Citation; rivalFromLine?: true } {
   // A citation inside the block, usually on its last line.
   const inside = cites.filter((c) => c.start >= start && c.start < end);
   if (inside.length > 0) {
     // One typed right before a note's mark is the block's own, not the note's.
     const last = inside.at(-1)!;
     const before = inside.at(-2);
-    return before && noting?.cited.note.has(last) && !noting.cited.note.has(before) && ONLY_MARKS.test(md.slice(before.end, last.start))
-      ? before : last;
+    return { citation: before && noting?.cited.note.has(last) && !noting.cited.note.has(before) && ONLY_MARKS.test(md.slice(before.end, last.start))
+      ? before : last };
   }
   // A source line under it: a paragraph that opens with a dash and names the work.
   const next = end + (/^\s*/.exec(md.slice(end))?.[0].length ?? 0);
   const named = dashLineCitation(md, next, cites, breaks);
-  if (named) return named;
+  if (named) {
+    // The sentence that introduces the block may name another work: two works
+    // could be the source. A citation in an earlier sentence introduces nothing.
+    const intro = introducedBy(md, start, cites, breaks, noting);
+    const other = intro && !intro.items.some((i) => named.items.some((n) => n.key === i.key));
+    const words = md.slice(0, start).trimEnd().length;
+    return other && intro.start >= sentenceSpan(md, words - 1, words, cites, breaks)[0]
+      ? { citation: intro, rival: named, rivalFromLine: true }
+      : { citation: named };
+  }
   const intro = introducedBy(md, start, cites, breaks, noting);
   // A citation that opens the next paragraph: `[@key, p. 4]` on its own line.
   // A bare one that is the subject of a sentence there (`@b disagrees`) leaves
   // an introduced quotation to its introduction.
   const bare = citationAt(md, cites, next);
   const opening = bare ?? openingParenthesis(md, cites, next);
-  if (opening && !(intro && bare && goesOn(md, bare))) return opening;
-  return intro ?? null;
+  if (opening && !(intro && bare && goesOn(md, bare))) return { citation: opening };
+  return { citation: intro ?? null };
 }
 
 // What may stand before a quotation that opens its paragraph: emphasis, or a list item's marker.
@@ -8216,7 +8230,7 @@ function quotesIn(
   for (const quote of toCredit.filter(inNote)) credit(quote, asTyped);
   for (const quote of toCredit.filter((q) => !inNote(q))) credit(quote, outside);
   function credit(quote: Quote, { text, sources, paragraphs, notesOfText }: typeof asTyped): void {
-    if (quote.kind === 'block') quote.citation = blockAttribution(text, quote.start, quote.end, sources, paragraphs, notesOfText);
+    if (quote.kind === 'block') Object.assign(quote, blockAttribution(text, quote.start, quote.end, sources, paragraphs, notesOfText));
     else {
       const among = SECOND_READINGS.has(quote) ? all : early;
       Object.assign(quote, inlineAttribution(text, quote.start, quote.end, sources, paragraphs, among, notesOfText));

@@ -526,7 +526,7 @@ function sourceLineSpan(md: string, q: Quote, c: Citation, cites: readonly Citat
  * citations set after that sentence's stop (endOfTrailer); where it takes the
  * introduction of the paragraph before, with that sentence. A block quotation
  * goes with its block, its citation or note mark, the source line that holds
- * it (sourceLineSpan), and the sentence that introduces it: one that ends in a
+ * it (sourceLineSpan) or names another work, and the sentence that introduces it: one that ends in a
  * colon, or one the quotation is credited through. A note or a bracket in a
  * sentence before the introduction stays, but for a bracket before a colon. A
  * footnote left with no mark goes too.
@@ -596,6 +596,10 @@ export function withoutQuotations(
       const after = /^(?:[.,;:!?]|[ \t]*\r?(?:\n|$))/.test(md.slice(c.end, c.end + 80));
       spans.push(sourceLineSpan(md, q, c, cites) ?? [after ? spaceBefore(md, c.start) : c.start, c.end]);
     }
+    // A source line that names another work than the introduction goes with
+    // the block it stood under, where it holds nothing but a source.
+    const under = q.rivalFromLine ? sourceLineSpan(md, q, q.rival!, cites) : null;
+    if (under) spans.push(under);
   }
   // A footnote with no mark left goes too: Pandoc prints none, and its
   // citation of the key would stand in no sentence.

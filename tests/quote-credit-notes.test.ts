@@ -167,8 +167,6 @@ test('a block quotation takes the work of the dash line under it', () => {
   ]) {
     assert.deepEqual(credited(`${block}\n\n${line}\n\n[^1]: @islands.`), [['islands', INVENTED]], line);
   }
-  // The dash line names the source over an introduction that cites another work.
-  assert.deepEqual(credited(`@wrochna2022 is blunt:\n\n${block}\n\n— [@islands]`), [['islands', INVENTED]]);
   // A rule is no dash line, and a dash line with no citation credits nothing.
   for (const md of [`${block}\n\n---\n\nSee the rest [@islands].`, `${block}\n\n— Ada Lovelace`]) {
     assert.deepEqual(credited(md), [['', INVENTED]], md);
@@ -313,5 +311,20 @@ test('an abbreviation "no." before a word does not part a quotation from its cit
     const v = verify(md);
     assert.deepEqual(rows(v), [['islands', 'NOT_FOUND']], v.out);
     assert.equal(v.status, 2, v.out);
+  }
+});
+
+test('an introduction and a dash line that cite two works leave the quotation to neither', () => {
+  for (const intro of ['The claim [@wrochna2022, p. 2] is this:', '@wrochna2022 is blunt:', 'In their words [@wrochna2022],']) {
+    const v = verify(`${intro}\n\n> ${ISLANDS_SAYS}\n\n-- @islands`);
+    assert.deepEqual(rows(v).map(([, verdict]) => verdict), ['NOT_FOUND'], v.out);
+    assert.match(v.record.quotes[0]!.reason, /wrochna2022 is cited where this quotation is introduced and islands on the source line.*checked it against neither/s);
+    assert.equal(v.status, 2, v.out);
+  }
+  // The same work in both is one work, and a citation in an earlier sentence
+  // of the paragraph introduces nothing.
+  for (const intro of ['The claim [@islands, p. 1] is this:', 'The point is old [@wrochna2022]. One of them put it plainly:']) {
+    assert.deepEqual(findQuotes(`${intro}\n\n> ${ISLANDS_SAYS}\n\n— [@islands]`).map((q) => [q.citation?.items[0]?.key, q.rival]),
+      [['islands', undefined]], intro);
   }
 });

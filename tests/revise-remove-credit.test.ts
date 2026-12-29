@@ -212,6 +212,8 @@ const ROWS: Row[] = [
   stays('a credit in the sentence after the quotation', `The report says, “${W}.” The finding stands [@${K}].`),
   // "The chair said no." ends the writer's sentence. "report no. Seven" between
   // a quotation and its citation, and a "no." inside a parenthesis, end none.
+  block('an introduction and a source line that cite two works', `As @${K} writes,\n\n`, `\n\n— [@${B}]`,
+    [`As @${K} writes,`, `> ${W}`, `— [@${B}]`]),
   stays('a citation after a "no." before a number in words', `“${W},” wrote the authors of report no. Seven [@${K}, p. 1].`),
   stays('a "no." inside a parenthesis', `The bulletin (vol. 3, no. Suppl 2) has it that “${W}” [@${K}].`),
   stays('a sentence after one that ends in "no."', `Smith wrote “${W}” [@${K}, p. 3].`, 'The chair said no.'),

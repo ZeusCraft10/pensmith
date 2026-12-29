@@ -129,6 +129,12 @@ export async function runPass3(
       NO_CITATION_KEY);
       continue;
     }
+    if (q.ambiguousWith && q.fromLine) {
+      push('NOT_FOUND', `${q.citekey} is cited where this quotation is introduced and ${andList(q.ambiguousWith)} on the source line under it, ` +
+        'so pensmith cannot tell which of them it is from and checked it against neither — cite its source at the end of the ' +
+        'quotation\'s own last line, as [@key, p. N]');
+      continue;
+    }
     if (q.ambiguousWith && q.fromNote) {
       push('NOT_FOUND', `the sentence names ${q.citekey} as the author of this quotation and the note after it cites ${andList(q.ambiguousWith)}, ` +
         'so pensmith cannot tell which of them it is from and checked it against neither — cite its source right after the closing ' +
