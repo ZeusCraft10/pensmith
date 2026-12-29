@@ -35,7 +35,7 @@ import { readOutline, type OutlineRead } from '../lib/outline-read.js';
 import type { State } from '../lib/schemas/state.js';
 import { decisionFlags, readSectionState, sectionDraftIsAuthors, sectionVerb, type SectionStateRead } from '../lib/router.js';
 import { paperIntakeFile, paperIntakePendingFile, paperPassedOver, paperProjectFile, passedOverWords, sectionPlan, projectRoot } from '../lib/paths.js';
-import { resolveNext, routeNext } from './goal.js';
+import { resolveNext } from './goal.js';
 import { agentRuns } from '../lib/actions/trace.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { PaperLinkError } from '../lib/atomic-write.js';
@@ -51,7 +51,7 @@ import path from 'node:path';
 import { readLibrarySync } from '../lib/library.js';
 import { isEngineSlug, workWhere } from '../lib/actions/attention.js';
 import { allActionRecords } from '../lib/actions/store.js';
-import { actionStep, actionWords } from '../lib/actions/resolve.js';
+import { actionStep, actionWords, stepOfResolved, type NextAction } from '../lib/actions/resolve.js';
 import { typedStep } from '../lib/dry-run.js';
 
 /** How an answer was given, as status says it. */
@@ -201,6 +201,23 @@ function outlineProblemInside(outline: Exclude<OutlineRead, { ok: true }>): stri
   }
 }
 
+/** The step an intake under way is at, as the action stream gives it. */
+function intakeStep(action: NextAction): string {
+  switch (action.type) {
+    case 'converse':
+      return action.questions[0]?.id === 'assignment'
+        ? 'the assignment is still to be given'
+        : `${action.questions.length} questions about the paper are waiting for your answers`;
+    case 'pending_agent':
+    case 'agent':
+      return "the clarifier's suggested answers are still to be written";
+    case 'run':
+      return action.verb === 'submit' ? "the clarifier's answer is written and not taken in yet" : action.why;
+    default:
+      return actionWords(action);
+  }
+}
+
 export const statusCommand = defineCommand({
   meta: {
     name: 'status',
@@ -227,9 +244,11 @@ export const statusCommand = defineCommand({
             ? 'was started and has no answers yet'
             : null;
         if (started !== null) {
+          // Which step of intake it is, from the stream; a file intake cannot use is refused here by name, as `next --json` refuses it.
+          const at = intakeStep((await resolveNext(paperRoot, { quiet: true })).action);
           process.stdout.write(inside
-            ? `pensmith status: the paper in ${paperRoot} ${started}; type /pensmith there to answer its questions.\n`
-            : `pensmith status: the paper in ${paperRoot} ${started} — run \`pensmith new\` in ${paperRoot} to answer its questions.\n`);
+            ? `pensmith status: the paper in ${paperRoot} ${started}: ${at}. Type /pensmith there to go on.\n`
+            : `pensmith status: the paper in ${paperRoot} ${started}: ${at} — run \`pensmith\` in ${paperRoot} to go on.\n`);
           process.exitCode = EXIT_REFUSED;
           return { ok: false, reason: 'intake-pending' };
         }
@@ -290,27 +309,38 @@ export const statusCommand = defineCommand({
       return { ok: true, next: action.type === 'run' ? action.verb : action.type === 'pending_agent' ? 'agent' : action.type };
     }
 
-    // resolveNextAction NEVER throws (C4/C5-HIGH); surface the next action.
-    // Goal-aware tier: pass the goal→stopAfterResearch mapping so the surfaced
-    // "next" line reflects the learning hard-stop. status is a READ-ONLY view —
-    // it does NOT render TUTORIAL.md (rendering belongs to the action-taking
-    // callers next/resume/bare; status only reports).
-    const decision = await routeNext(paperRoot);
-    // A section the router sends to `write --force` for a DRAFT.md it finds missing may have a folder there, which the
-    // router reads as no draft and the real write refuses, so status refuses it as `next --json` does, not offers the
-    // write. An unforced write was reached through the router's own read of the draft, which refused it already.
-    if (decision.verb === 'write' && decision.force === true) sectionDraftIsAuthors(paperRoot, decision.n, decision.slug);
-    const next =
-      decision.verb === 'status'
-        ? `status (${decision.reason})`
-        : 'n' in decision
-          ? [`${decision.verb} §${decision.n}`, ...decisionFlags(decision)].join(' ')
-          : decision.verb;
+    // The step the terminal's loop would take, from the same resolver as
+    // `next --json`, with the goal's stop after research applied. status is a
+    // READ-ONLY view: it does NOT render TUTORIAL.md.
+    const resolved = await resolveNext(paperRoot);
+    const { action, decision } = resolved;
+    const step = stepOfResolved(resolved);
+    // The router's own decision, in its words, while it is what comes next; a question, failed work or a
+    // step of the stream's own is said as the stream says it.
+    const routed = decision !== null && (action.type === 'stop' ? action.reason !== 'failed' : step?.verb === decision.verb);
+    let next: string;
+    let why: string | undefined;
+    if (routed) {
+      // A section the router sends to `write --force` for a DRAFT.md it finds missing may have a folder there, which the
+      // router reads as no draft and the real write refuses, so status refuses it as `next --json` does, not offers the
+      // write. An unforced write was reached through the router's own read of the draft, which refused it already.
+      if (decision.verb === 'write' && decision.force === true) sectionDraftIsAuthors(paperRoot, decision.n, decision.slug);
+      next =
+        decision.verb === 'status'
+          ? `status (${decision.reason})`
+          : 'n' in decision
+            ? [`${decision.verb} §${decision.n}`, ...decisionFlags(decision)].join(' ')
+            : decision.verb;
+      why = decision.why;
+    } else {
+      next = step === null ? actionStep(action) : [step.verb, ...step.args].join(' ').replace(/^(plan|write|verify) (\d+)/, '$1 §$2');
+      why = action.type === 'stop' && action.reason === 'failed' ? `${action.message} Run \`pensmith next --retry\` to try again.` : actionWords(action);
+    }
     lines.push(`  next: ${next}`);
-    if (decision.why) lines.push(`  why: ${decision.why}`);
+    if (why) lines.push(`  why: ${why}`);
 
     process.stdout.write(lines.join('\n') + '\n');
-    return { ok: true, next: decision.verb };
+    return { ok: true, next: step?.verb ?? action.type };
   },
 });
 

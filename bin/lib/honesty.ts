@@ -296,7 +296,7 @@ export function gptzeroConsentStage(
  */
 export async function decideGptzeroConsent(
   paperRoot: string,
-  opts: { score?: boolean; terminal: boolean },
+  opts: { score?: boolean; terminal: boolean; asking?: () => Promise<void> },
 ): Promise<GptzeroConsent> {
   switch (gptzeroConsentStage(paperRoot, { score: opts.score, offline: isOfflineMode() })) {
     case 'no-key': return { consent: false, skip: 'no-key' };
@@ -316,6 +316,7 @@ export async function decideGptzeroConsent(
     );
     return { consent: false, skip: 'no-consent' };
   }
+  await opts.asking?.();
   process.stdout.write(`pensmith: ${loadDisclosureNote()}\n`);
   const consent = await confirmOrNo({
     id: 'honesty-gptzero-consent',

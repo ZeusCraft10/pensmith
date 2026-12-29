@@ -44,6 +44,7 @@ import { APPROVE, checkTable, dropNote, isTableDecision, keepOutline, keptOutlin
 import { hasOutline, outlineRequest, outlineRulesAt, type OutlineChecks } from '../lib/outline-request.js';
 import { readOutline } from '../lib/outline-read.js';
 import { outlineProblems, writeOutline, type Outline } from '../lib/outline-store.js';
+import { takesOneStep } from '../lib/actions/one-step.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
 
 /** Ask the person at the terminal whether to accept the outline. */
@@ -253,6 +254,8 @@ export const outlineCommand = defineCommand({
         const kept = readGate(root, 'outline');
         const keptProposal = kept === null ? null : keptOutline(root, kept);
         if (kept === null || keptProposal === null) throw new Error('the outline proposal was accepted, and the decision it opens cannot be read');
+        // In a terminal's loop the proposal is one step, and the question about it the next.
+        if (takesOneStep(args)) return { ok: true, path: outlinePath, mode: 'proposed' };
         return settle(root, kept, keptProposal, flags, yolo);
       }
       case 'failed':

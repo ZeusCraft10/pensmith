@@ -154,6 +154,8 @@ export interface ResearchHit {
 }
 
 export interface ReviseOptions {
+  /** Keep an accepted proposal for the user's answer, and ask nothing (a terminal's loop asks in its next step). */
+  keepOnly?: boolean;
   paperRoot: string;
   n: number;
   slug: string;
@@ -1162,7 +1164,9 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
       return { ...base, rejectedReason: asked.message, answerStale: true, message: `${base.message} ${asked.message}`.trim() };
     }
     const checked = checkKept(repair, asked.record);
-    return checked.ok ? settleKept(asked.record, checked.proposal, checked.prepared) : unusable(checked.reason);
+    if (!checked.ok) return unusable(checked.reason);
+    // A caller that takes the proposal and the question about it as two steps gets the change back, waiting.
+    return opts.keepOnly ? waits(checked.proposal.action, asked.record, checked.prepared) : settleKept(asked.record, checked.proposal, checked.prepared);
   }
 
   let lastRejection = '';

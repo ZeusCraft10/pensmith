@@ -32,6 +32,7 @@ import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { readGate, stopForAnswer } from '../lib/gates.js';
 import { renderPlan } from '../lib/plan-store.js';
 import { plannerRequest, type PlannerRefusalCode } from '../lib/planner-request.js';
+import { takesOneStep } from '../lib/actions/one-step.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
 import { withoutAskAgain } from '../lib/actions/answer-file.js';
 
@@ -144,11 +145,12 @@ export const planCommand = defineCommand({
       let result: Awaited<ReturnType<typeof runRevise>>;
       try {
         // Inside Claude Code --yolo is what the user typed, whatever this line says.
-        result = await runRevise({ paperRoot: root, n, slug, yolo: yoloEstablished(args.yolo === true) });
+        result = await runRevise({ paperRoot: root, n, slug, yolo: yoloEstablished(args.yolo === true), keepOnly: takesOneStep(args) });
       } catch (e) {
         if (e instanceof InsideClaudeCodeError || e instanceof MissingApiKeyError) return refuseNoModel('plan', e, CLAUDE_REPAIRS);
         throw e;
       }
+      if (result.pending && takesOneStep(args)) return { ok: true, mode: 'revise-proposed' };
       if (result.pending) {
         // No terminal to ask in: the checked change waits for the user's answer.
         // The change is shown as revise prepares it now (with the replacement

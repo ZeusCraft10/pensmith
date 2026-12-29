@@ -48,6 +48,8 @@ import {
   type ExportOptions,
 } from '../lib/exporter.js';
 import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, projectRoot } from '../lib/paths.js';
+import { recordIssuedGate } from '../lib/actions/trace.js';
+import { takesOneStep } from '../lib/actions/one-step.js';
 import { canAskForApproval, closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
 import { consentBinding, exportBinding } from '../lib/gate-binding.js';
 import { isOfflineMode } from '../lib/network-mode.js';
@@ -867,6 +869,15 @@ export const argumentChecks: ArgumentChecks = {
       : null,
 };
 
+/**
+ * A question `done` asks at its own prompt while the loop runs it is one the
+ * stream hands out inside Claude Code, so its line goes into ACTIONS.log as
+ * the loop's own lines do.
+ */
+async function traceAsked(paperRoot: string, args: Record<string, unknown>, gate: 'export' | 'gptzero-consent'): Promise<void> {
+  if (takesOneStep(args)) await recordIssuedGate(paperRoot, gate);
+}
+
 export const doneCommand = defineCommand({
   meta: {
     name: 'done',
@@ -1116,6 +1127,7 @@ export const doneCommand = defineCommand({
       // alike): only with a key, and only with the user's consent, which
       // defaults to no and which --yolo never gives.
       const consent = await decideGptzeroConsent(paperRoot, {
+        asking: () => traceAsked(paperRoot, args, 'gptzero-consent'),
         ...(typeof args.score === 'boolean' ? { score: args.score } : {}),
         terminal: canAskForApproval(process.stderr),
       });
@@ -1260,6 +1272,7 @@ export const doneCommand = defineCommand({
         );
         return { ok: false, pending: true, ref: record.ref };
       }
+      await traceAsked(paperRoot, args, 'export');
       const gateResult = await runDoneGate({
         ...gateInputs,
         yolo: false,

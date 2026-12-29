@@ -47,6 +47,7 @@ import { answerGate, askedUnasked, DIALOG_ANSWER_CHARS, dialogAnswer, GATE_VERBS
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { claudeSessionId, insideClaudeCode, readSessionRecord, yoloEstablished } from '../lib/host.js';
 import { canAskInTerminal } from '../lib/prompts.js';
+import { ONE_STEP, takesOneStep } from '../lib/actions/one-step.js';
 import { dispatchVerb } from '../pensmith.js';
 import { projectRoot } from '../lib/paths.js';
 
@@ -206,7 +207,7 @@ export const gateCommand = defineCommand({
     // Run the step the decision is for again, which applies the answer recorded for it; `note` says so first.
     const finish = (note: string): Promise<unknown> => {
       process.stderr.write(`pensmith gate: ${note}\n`);
-      return dispatchVerb(GATE_VERBS[record.gate], { args: record.args });
+      return dispatchVerb(GATE_VERBS[record.gate], { args: { ...record.args, ...(takesOneStep(args) ? { [ONE_STEP]: true } : {}) } });
     };
     // An answer already recorded, and nothing new given: finish the step it decides.
     if (typed === '' && record.answer !== undefined) return finish(`finishing \`pensmith ${GATE_VERBS[record.gate]}\` with the answer recorded for ${record.ref}.`);

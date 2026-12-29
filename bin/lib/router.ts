@@ -86,6 +86,8 @@ import {
   sectionFolderName,
   sectionPlan,
   sectionVerificationRecord,
+  paperIntakePendingFile,
+  paperProjectFile,
 } from './paths.js';
 import { parseFrontmatter } from './frontmatter.js';
 import { readOutline } from './outline-read.js';
@@ -675,7 +677,11 @@ export async function resolveNextAction(
       await loadState(paperRoot);
     } catch (e) {
       if (e instanceof PaperLinkError) throw e;
-      if (e instanceof StateNotFoundError) return { verb: 'new', why: 'no paper has been started here' };
+      // Intake keeps the assignment or its pending answers before STATE.json is made.
+      if (e instanceof StateNotFoundError) {
+        const underWay = existsSync(paperProjectFile(paperRoot)) || existsSync(paperIntakePendingFile(paperRoot));
+        return { verb: 'new', why: underWay ? 'its intake is under way' : 'no paper has been started here' };
+      }
       diagnose(`[pensmith] STATE.json at ${paperRoot} is unreadable/corrupt: ${(e as Error).message}\n`);
       return { verb: 'status', reason: 'attention', code: 'state_unreadable', why: `STATE.json is unreadable or corrupt: ${(e as Error).message}` };
     }

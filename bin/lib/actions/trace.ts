@@ -163,14 +163,23 @@ export async function recordAnswered(paperRoot: string, answered: { id: string; 
  * cannot be written there (PaperLinkError when that is because of a link).
  */
 export async function recordIssued(paperRoot: string, envelope: { tier: Envelope['tier']; action: Action }, section: string | null): Promise<void> {
+  await appendIssued(paperRoot, envelope.tier, described(envelope.action), section);
+}
+
+async function appendIssued(paperRoot: string, tier: Envelope['tier'], action: Record<string, unknown>, section: string | null): Promise<void> {
   if (!isFolder(paperDir(paperRoot))) return;
   const line = {
     time: new Date().toISOString(),
     event: 'issued',
-    tier: envelope.tier,
+    tier,
     key_in_env: await keyInEnv(),
-    ...described(envelope.action),
+    ...action,
     section,
   };
   await appendLine(paperRoot, line);
+}
+
+/** The line of the question of gate `gate`, asked by a step of a terminal's loop at its own prompt. */
+export async function recordIssuedGate(paperRoot: string, gate: string): Promise<void> {
+  await appendIssued(paperRoot, 2, { type: 'gate', id: gate }, null);
 }

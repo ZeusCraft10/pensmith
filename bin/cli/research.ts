@@ -66,6 +66,7 @@ import {
 } from '../lib/research-gate.js';
 import { dropResearchFiles, readEvaluation, researchStep, writeCandidates, writeScopes, type ResearchStep, type Scope } from '../lib/research-store.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from '../lib/network-mode.js';
+import { takesOneStep } from '../lib/actions/one-step.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
 import { readGoalFromConfig, renderLearningEndState, stopAfterResearchFor } from './goal.js';
 
@@ -204,6 +205,8 @@ export const researchCommand = defineCommand({
     // In a terminal the flag on this command line; inside Claude Code the one the user typed to /pensmith.
     const yolo = yoloEstablished(args.yolo === true);
     const inside = insideClaudeCode();
+    // Inside Claude Code, and in a terminal's loop, a run takes the one step the files say is next.
+    const oneStep = inside || takesOneStep(args);
     const root = projectRoot();
     // This run's --queries; a scope choice kept without a terminal brings its own.
     let queries: unknown = args.queries;
@@ -250,7 +253,7 @@ export const researchCommand = defineCommand({
       }
     };
 
-    /** Inside Claude Code a run takes one step, and says which. */
+    /** A run that takes one step says which. */
     const stepped = (what: string): Result => {
       process.stdout.write(`pensmith research: ${what}\n`);
       return { ok: true, mode: 'step' };
@@ -432,7 +435,7 @@ export const researchCommand = defineCommand({
       // Nothing found is a result: research is done, with no source to judge.
       if (found.length === 0) return finish(0, [], null);
       await writeCandidates(root, { scope: at.scope.label, searched, candidates: identified(found) });
-      return inside ? stepped(`found ${found.length} candidate sources for the scope; they are judged next.`) : MOVED;
+      return oneStep ? stepped(`found ${found.length} candidate sources for the scope; they are judged next.`) : MOVED;
     };
 
     // ── The evaluation of what was found. ──
@@ -476,7 +479,7 @@ export const researchCommand = defineCommand({
       }
     };
 
-    // Each pass takes the step the kept decisions and files say is next. A terminal goes on to the one after it; inside Claude Code it is the only one this run takes.
+    // Each pass takes the step the kept decisions and files say is next. A run typed in a terminal goes on to the one after it.
     for (let pass = 0; pass < 12; pass++) {
       // 1. The sources decision kept for the user: nothing is searched or judged again, so this needs neither the network nor a key.
       const sources = await keptDecision(root, 'research-candidates', KeptCandidatesSchema);
@@ -493,7 +496,7 @@ export const researchCommand = defineCommand({
         }
         const settled = await settleScope(scope.record, scope.kept.scopes);
         if (settled !== MOVED) return settled;
-        if (inside) return stepped('the search scope is chosen; the registries are searched next.');
+        if (oneStep) return stepped('the search scope is chosen; the registries are searched next.');
         continue;
       }
 
@@ -520,16 +523,17 @@ export const researchCommand = defineCommand({
           // The decision these files wait on is not kept: it is kept again, for the user to answer.
           await openScopeGate(root, at.scopes.scopes, typeof queries === 'string' ? queries : at.scopes.queries);
           // Inside Claude Code the stream asks it next, as a question; this step has nothing of the scopes to print.
-          if (inside) return stepped('the choice of search scope is kept again; it is asked next.');
+          if (oneStep) return stepped('the choice of search scope is kept again; it is asked next.');
           did = MOVED;
           break;
         case 'choose-sources':
           await openSourcesGate(root, keptCandidates(at.found, at.evaluation), typeof queries === 'string' ? queries : undefined);
-          if (inside) return stepped('the choice of sources is kept again; it is asked next.');
+          if (oneStep) return stepped('the choice of sources is kept again; it is asked next.');
           did = MOVED;
           break;
       }
       if (did !== MOVED) return did;
+      if (oneStep) return stepped(at.step === 'scopes' ? 'the search scopes are proposed.' : 'the sources found are judged.');
     }
     throw new Error('research went on through more steps than it has');
   },
