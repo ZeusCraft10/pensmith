@@ -1097,21 +1097,21 @@ test('--out copies each log that is in the paper when the recording is saved, an
   const quiet = join(mkdtempSync(join(tmpdir(), 'pensmith-e2e-out-')), 'recording');
   const run = await loopSavedTo(quiet, paperWithActions());
   assert.equal(run.exitCode, 1, 'the stub made no stream, so the checker fails the run');
-  assert.deepEqual(savedFiles(quiet), ['ACTIONS.log', 'report.txt', 'stream.jsonl']);
+  assert.deepEqual(savedFiles(quiet), ['ACTIONS.log', 'paper', 'report.txt', 'run.json', 'stderr.txt', 'stream.jsonl']);
 
   // The ACTIONS.log goes after it was read: the recording has none, and saving it is not an error.
   const gone = join(mkdtempSync(join(tmpdir(), 'pensmith-e2e-out-')), 'recording');
   const paper = paperWithActions();
   const lost = await atTheCopy(gone, () => rmSync(join(paper, '.paper', 'ACTIONS.log')), () => loopSavedTo(gone, paper));
   assert.equal(lost.exitCode, 1, 'the run is still reported, not thrown');
-  assert.deepEqual(savedFiles(gone), ['report.txt', 'stream.jsonl']);
+  assert.deepEqual(savedFiles(gone), ['paper', 'report.txt', 'run.json', 'stderr.txt', 'stream.jsonl']);
 
   // An EGRESS.log that is there at the copy is copied as it is, whether or not the check saw it.
   const late = join(mkdtempSync(join(tmpdir(), 'pensmith-e2e-out-')), 'recording');
   const egress = '{"host":"api.crossref.org","purpose":"verify"}\n';
   const paper2 = paperWithActions();
   await atTheCopy(late, () => writeFileSync(join(paper2, '.paper', 'EGRESS.log'), egress), () => loopSavedTo(late, paper2));
-  assert.deepEqual(savedFiles(late), ['ACTIONS.log', 'EGRESS.log', 'report.txt', 'stream.jsonl']);
+  assert.deepEqual(savedFiles(late), ['ACTIONS.log', 'EGRESS.log', 'paper', 'report.txt', 'run.json', 'stderr.txt', 'stream.jsonl']);
   assert.equal(readFileSync(join(late, 'EGRESS.log'), 'utf8'), egress);
 });
 
@@ -1148,16 +1148,15 @@ test('the key variables it looks for include the default provider\'s, as the eng
   });
 });
 
-test('it refuses an unknown case and each case of a later task, by name', () => {
-  assert.deepEqual(e2e.LATER_CASES, ['journey', 'approve-for-me', 'write-outside-work', 'no-trigger']);
-  for (const name of [...e2e.LATER_CASES, 'nonsense', undefined]) {
+test('it refuses an unknown case, or none, by name', () => {
+  for (const name of ['nonsense', undefined]) {
     const said = e2e.refusal(name, {});
     assert.ok(said !== null, `${name}`);
-    assert.match(said, name === undefined ? /name a case/ : new RegExp(name));
+    assert.match(said, name === undefined ? /name a case/ : /nonsense/);
     assert.doesNotMatch(said, /\bT\d\d\b/, 'a message to the person running it names no task');
     const r = runScript(name === undefined ? [] : ['--case', name], {});
     assert.equal(r.status, 2, `${name}: ${r.stdout}${r.stderr}`);
-    assert.match(r.stderr, name === undefined ? /name a case/ : new RegExp(name));
+    assert.match(r.stderr, name === undefined ? /name a case/ : /nonsense/);
   }
 });
 

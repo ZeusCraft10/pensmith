@@ -41,7 +41,6 @@ export type Line = Record<string, unknown>;
 
 /** The checker's part of scripts/tier1-e2e.mjs, as the test sees it. */
 export interface E2eScript {
-  LATER_CASES: string[];
   PROVIDER_KEY_VARS: string[];
   checkLoop(input: { messages: Line[]; actions: Line[] | null; egress: Line[] | null }): { failures: string[]; warnings: string[]; facts: Record<string, unknown> };
   checkRecording(dir: string): { failures: string[]; warnings: string[]; facts: Record<string, unknown> };
