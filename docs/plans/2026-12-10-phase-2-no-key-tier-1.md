@@ -1257,7 +1257,7 @@ What differs from the steps:
 Rulings:
 
 - The only check `ack` had on a reason was that it is not empty; `--reason` in a terminal still has no minimum length. A reason that holds a control character or a line break is now refused in the terminal and in the dialog alike.
-- The dialog's free text is also how a user talks back to the session, and no command undoes an acknowledgement, so there it is held to more: a text that reads as a question (it ends in a question mark) or a refusal (it starts with "no," or holds the words of one of the two options), or that has fewer than four words, keeps nothing. The words are a reading of signs: a longer refusal worded otherwise is still taken, which is why SKILL.md also has Claude run nothing for a question or a refusal. A real reason of three words is refused and the user types it again.
+- The dialog's free text is also how a user talks back to the session, and no command undoes an acknowledgement, so there it is held to more, by signs: a text keeps nothing when it reads as a refusal (it begins with no, nope, nah, never, not, don't, do not, cancel, stop, skip, forget, remove, delete or drop, a "please" before it or not, or holds "do not want", "don't want", "not keep", "take it out", "leave it out", "remove it" or the words of one of the two options), when it begins with a yes or an ok, when it reads as a question (it ends in a question mark or begins with a word such as what, why, is or can), or when it has fewer than four words. A real reason with one of these signs is refused and the user words it again, which costs less than lifting a RETRACTED block nobody asked to lift. A refusal or a question with none of them is still taken, as is one in another language, which is why SKILL.md also has Claude run nothing for one.
 - The spaces at the ends of a reason are not kept; the words are recorded as typed, and `gate answer` does not print them back.
 - A dismissed or label-answered retraction question is not asked again unasked: an `ack` gate with no answer is left out of the action stream, the session-start text, `status` and `gate list`. `next --json --ack` asks it again.
 - A rejection keeps no line in `APPROVALS.log`. A kept reason is recorded there as `ack` with the option `acknowledge`, never the reason's text.
@@ -1277,7 +1277,7 @@ Added after the review of the task:
 
 Left for later:
 
-- A step of an answered question that fails for another reason (a file that cannot be written) is still handed out again; SKILL.md stops at the second failure. A `revise` question has the same shape as before this task.
+- A link, a folder or a device where an `ack` answer or its `APPROVALS.log` line would be written, and an ACKNOWLEDGEMENTS.json that does not read, are stops that name the file. A step of an answered question that fails for another reason (permissions, a full disk) is still handed out again; SKILL.md stops at the second failure. A `revise` question has the same shape as before this task.
 - T13: the typed `--yolo`; neither of these two questions may ever take it.
 - The repair of a flagged citation is still a terminal's (SKILL.md's Exit-2 text is unchanged there).
 - `tests/lib/tier1-sim.ts` still throws on an `ack` action; the loop never issues one unasked.

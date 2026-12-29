@@ -377,21 +377,34 @@ export function reasonProblem(reason: string): string | null {
 /** The fewest words typed in the dialog that are taken as a reason. */
 export const DIALOG_REASON_WORDS = 4;
 
+/** First words that decline or give an order instead of saying why; a "please" before one changes nothing. */
+const DECLINING_STARTS: ReadonlySet<string> = new Set(['no', 'nope', 'nah', 'never', 'nevermind', 'not', 'dont', "don't", 'cancel', 'stop', 'skip', 'forget', 'remove', 'delete', 'drop']);
+/** First words that agree to something, which says nothing about why the paper cites the work. */
+const AGREEING_STARTS: ReadonlySet<string> = new Set(['yes', 'yeah', 'ok', 'okay']);
+/** First words of a question typed without its mark. */
+const ASKING_STARTS: ReadonlySet<string> = new Set(['what', "what's", 'why', 'how', 'who', 'when', 'which', 'is', 'are', 'can', 'could', 'should', 'does', 'do']);
+/** Words that decline wherever they stand. */
+const DECLINING_WORDS = /\b(?:do not want|don't want|dont want|not keep|take (?:it|that) out|leave (?:it|that) out|remove (?:it|that))\b/;
+
 /**
  * Why `typed`, the free text of the dialog, is not taken as the reason a
  * retracted source is kept, or null when it is. That box is also how a user
  * talks back to the session, and no command undoes an acknowledgement, so it is
- * held to more than a reason typed after `--reason`: a question, a refusal and a
- * few words keep nothing. Words alone cannot tell every refusal from a reason,
- * which is why SKILL.md also has Claude run nothing for one.
+ * held to more than a reason typed after `--reason`: a question, a refusal, a
+ * yes or an ok and a few words keep nothing. These are signs, not a reading of
+ * the sentence, so a real reason that shows one is refused and worded again,
+ * which costs little; SKILL.md also has Claude run nothing for a refusal.
  */
 export function dialogReasonProblem(typed: string): string | null {
   const basic = reasonProblem(typed);
   if (basic !== null) return basic;
-  if (/[?\uFF1F\u061F][^\p{L}\p{N}]*$/u.test(typed)) return 'it reads as a question';
   const words = typed.toLowerCase().replace(/\u2019/g, "'").replace(/[^\p{L}\p{M}\p{N}']+/gu, ' ').trim();
+  // Without the marks a quoted word carries.
+  const first = words.replace(/^(?:please )+/, '').split(' ')[0]!.replace(/^'+|'+$/g, '');
   const [keepNothing, later] = GATE_LABELS.ack.map((l) => l.toLowerCase()) as [string, string];
-  if (/^\W*(?:no|nope)\s*[,.;:!]/i.test(typed) || [keepNothing, keepNothing.replace('do not', "don't"), later].some((l) => words.includes(l))) return 'it reads as a refusal';
+  if (DECLINING_STARTS.has(first) || words.startsWith('do not ') || DECLINING_WORDS.test(words) || [keepNothing, later].some((l) => words.includes(l))) return 'it reads as a refusal';
+  if (AGREEING_STARTS.has(first)) return 'it begins with a yes or an ok, not with why the paper cites the work';
+  if (/[?\uFF1F\u061F][^\p{L}\p{N}]*$/u.test(typed) || ASKING_STARTS.has(first)) return 'it reads as a question';
   // Counted by word boundaries, not spaces: some scripts are written without any.
   const count = [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(typed)].filter((s) => s.isWordLike).length;
   return count < DIALOG_REASON_WORDS ? `it is shorter than ${DIALOG_REASON_WORDS} words` : null;

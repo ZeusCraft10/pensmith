@@ -85,7 +85,7 @@ function fromTheDialog(record: GateRecord, typed: string): Taken {
       refused:
         'no choice and no reason of the user\'s from the dialog is recorded for this question' +
         `${problem === null ? '' : `, since what was typed is not taken as a reason: ${problem}`}. A dismissed dialog is no answer, a reason is one line of ${DIALOG_REASON_WORDS} words or more ` +
-        `and at most ${DIALOG_ANSWER_CHARS.toLocaleString('en-US')} characters, neither a question nor a refusal, with no control, invisible or direction-changing character, ` +
+        `and at most ${DIALOG_ANSWER_CHARS.toLocaleString('en-US')} characters, neither a question nor a refusal and not beginning with a yes or an ok, with no control, invisible or direction-changing character, ` +
         `and nothing is recorded in a permission mode other than default, acceptEdits, plan, bypassPermissions or auto. ${NOT_ASKED_AGAIN}`,
     };
   }

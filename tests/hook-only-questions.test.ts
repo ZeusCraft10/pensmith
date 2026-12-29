@@ -10,7 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -203,6 +203,12 @@ test('a refusal, a question or a few words typed in the dialog is no reason', ()
     'no', 'No.', 'decline', 'ask me later', 'Do not keep it.', 'do not keep it!', 'No, do not keep it', 'no, take it out of the paper',
     "Please don't keep it in there", 'what was it retracted for?', 'why was the work retracted then\uFF1F', "I don't know",
     'leave it out', 'not sure yet', '....  ... .. .',
+    // A refusal needs no comma after the "no", a yes or an ok says nothing about
+    // why, and a question is one without its mark too.
+    'No thanks I changed my mind', 'no i do not want to keep it', 'No thanks, remove it please', 'nah take that source out please',
+    'I do not want to keep this', 'remove it from the paper please', 'please remove that source from my paper', 'never mind, forget the whole thing',
+    'yes yes yes yes', 'ok ok ok ok', 'okay then go ahead', 'cancel this and go back', 'what is this about anyway', "What's this question for",
+    "'no' is my answer to that", 'not worth it, drop the source', 'do we have to keep it',
   ];
   for (const words of typed) {
     const s = session();
@@ -255,6 +261,31 @@ test('an answered question whose reason cannot be recorded stops the loop, and i
   assert.deepEqual(reasonsKept(ackFile), [REASON]);
 });
 
+test('a link or a folder where a reason or its approval is recorded stops the loop by name, and is finished once it is gone', () => {
+  const blockers: Array<{ name: RegExp; put: (root: string, ackFile: string) => string }> = [
+    { name: /ACKNOWLEDGEMENTS\.json/, put: (root, ackFile) => { symlinkSync(join(root, 'nowhere.json'), ackFile); return ackFile; } },
+    { name: /APPROVALS\.log/, put: (root) => { const log = join(root, '.paper', 'APPROVALS.log'); mkdirSync(log); return log; } },
+  ];
+  for (const { name, put } of blockers) {
+    const s = session();
+    const { root, ackFile } = retractedSection();
+    const action = asAck(s.next(root, ['--ack', '1', 'wakefield1998']));
+    chooseInDialog(action.ask, REASON, s.dialog(root));
+    const blocker = put(root, ackFile);
+    assert.notEqual(s.cli(root, ['gate', 'answer', action.ref]).status, 0);
+    for (const args of [[], ['--ack', '1', 'wakefield1998']]) {
+      const stop = s.next(root, args);
+      assert.equal(stop.type, 'stop', JSON.stringify(stop));
+      assert.match(stop.type === 'stop' ? stop.message : '', name);
+    }
+    rmSync(blocker, { recursive: true });
+    const run = s.next(root);
+    assert.deepEqual(run.type === 'run' ? [run.verb, run.args] : run.type, ['gate', ['answer', action.ref]]);
+    assert.equal(s.cli(root, ['gate', 'answer', action.ref]).status, 0);
+    assert.deepEqual(reasonsKept(ackFile), [REASON]);
+  }
+});
+
 test('the file that cannot take a reason is named before the user is asked to type one', () => {
   const s = session();
   const { root, ackFile } = retractedSection();
@@ -278,6 +309,12 @@ test('an answer for a section whose folder the outline has since renamed is not 
   assert.doesNotMatch(r.stderr, /--slug/);
   assert.equal(existsSync(ackFile), false);
   assert.deepEqual(gatesKept(root), []);
+});
+
+test('the verdict on a retracted source says where it can be kept from inside Claude Code too', () => {
+  const { root } = retractedSection();
+  const verdicts = read(join(root, '.paper', 'sections', '01-intro', 'VERIFICATION.md'));
+  assert.match(verdicts, /in a terminal[^\n]*inside Claude Code/);
 });
 
 // ---- sending the text to GPTZero ----

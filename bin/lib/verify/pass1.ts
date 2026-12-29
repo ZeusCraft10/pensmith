@@ -215,7 +215,7 @@ function retractedResult(ctx: CiteContext, what: string, titleJW = 0, authorJW: 
   }
   return result(ctx.ck, 'RETRACTED',
     `${what}${RETRACTED_ADVICE[1]} if the paper discusses the retraction, acknowledge this citation with ` +
-    `\`pensmith ack ${ctx.section ?? '<N>'} ${ctx.ck} --reason "<why>"\``, titleJW, authorJW);
+    `\`pensmith ack ${ctx.section ?? '<N>'} ${ctx.ck} --reason "<why>"\` in a terminal, or inside Claude Code in the question pensmith asks there`, titleJW, authorJW);
 }
 
 /** A DOI OpenAlex is asked about for a work, with what a retraction listed under it says. */
