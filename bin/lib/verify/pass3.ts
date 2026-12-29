@@ -18,7 +18,8 @@
 //      (bin/lib/verify/quote-match.ts).
 //
 // Verdicts:
-//   - OK               found word for word in the cited work's PDF
+//   - OK               found in the cited work's PDF; the reason says whether an
+//                      ellipsis or a bracket was bridged
 //   - NOT_FOUND        not in the source text (blocks compile and export),
 //                      also when the PDF could not be confirmed as the work:
 //                      a made-up quotation must not pass as unverifiable; also
@@ -126,6 +127,12 @@ export async function runPass3(
       push('UNATTRIBUTED', 'a direct quotation with no citation, so no source can be checked — if it quotes a source, ' +
         'cite it as [@key, p. N]; your own data (an interview, a participant) or an epigraph can stay, but check it yourself',
       NO_CITATION_KEY);
+      continue;
+    }
+    if (q.ambiguousWith && q.fromNote) {
+      push('NOT_FOUND', `the sentence names ${q.citekey} as the author of this quotation and the note after it cites ${andList(q.ambiguousWith)}, ` +
+        'so pensmith cannot tell which of them it is from and checked it against neither — cite its source right after the closing ' +
+        'quote mark, as "…" [@key, p. N]');
       continue;
     }
     if (q.ambiguousWith) {

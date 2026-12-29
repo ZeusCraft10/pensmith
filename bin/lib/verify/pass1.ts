@@ -36,6 +36,7 @@
 // scores (0..1) for the record that was compared. `authorJW` is null (`n/a` in
 // a row) when no author was compared with anyone.
 
+import { uncreditedQuotes } from '../quote-extractor.js';
 import { parseBibByCitekey, parseBibFieldsByCitekey } from '../citations.js';
 import { existsSync } from 'node:fs';
 import { readFileGuardedSync } from '../atomic-write.js';
@@ -60,6 +61,7 @@ import {
   isIdentifierKind,
   LINE_MARKER,
   mdLines,
+  NOT_A_NOTE_REFERENCE,
   NOT_A_REFERENCE_LIST,
   OBJECT_MARK,
   QUOTE_MARKERS,
@@ -547,6 +549,9 @@ const TYPED_WHAT: Readonly<Record<Exclude<RawCitationKind, 'reference'>, string>
 const REFERENCE_REASON = `a reference list typed into the draft, which nothing checks — cite each work it lists as [@key] ${FROM_BIB} ` +
   `and leave it out: pensmith writes the reference list from CITATIONS.bib; ${NOT_A_REFERENCE_LIST}`;
 
+const NOTE_REASON = `a reference typed in a note or under a heading of notes, which nothing checks — cite the work as [@key] ${FROM_BIB} ` +
+  `(a note may hold [@key, p. 45]); ${NOT_A_NOTE_REFERENCE}`;
+
 /**
  * Why `row`, a citation typed as text, blocks, and how to fix it. The way to
  * write text that only looks like one fits the row: backticks for an
@@ -554,8 +559,8 @@ const REFERENCE_REASON = `a reference list typed into the draft, which nothing c
  * bracket, a word between them; an escaped comma is advised only where it
  * clears the row (a name nothing marks as a work).
  */
-function rawReason(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork' | 'inFormula'>): string {
-  if (row.kind === 'reference') return REFERENCE_REASON;
+function rawReason(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork' | 'inFormula' | 'note'>): string {
+  if (row.kind === 'reference') return row.note ? NOTE_REASON : REFERENCE_REASON;
   const what = TYPED_WHAT[row.kind];
   if (row.inFormula) return typedReason(what, 'take it out of the formula');
   return typedReason(what, escapeAdvice(row) ?? bareEscape(row));
@@ -705,6 +710,8 @@ interface DraftEscapes {
   bracketed: (printed: string) => boolean;
   /** Commas (`\,`), which say a name and year in a citation's own text is none. */
   commaed: (printed: string) => boolean;
+  /** Brackets, commas and full stops, any of which says a reference's shape in a note is none. */
+  noted: (printed: string) => boolean;
 }
 
 /** The escapes of `md`, each kind read when first asked about. */
@@ -717,6 +724,7 @@ function draftEscapes(md: string): DraftEscapes {
     stopped: lazy(escapedStops),
     bracketed: lazy((d) => escapedMarks(d, /\\[()[\]]/g)),
     commaed: lazy((d) => escapedMarks(d, /\\,/g)),
+    noted: lazy((d) => escapedMarks(d, /\\[()[\].,]/g)),
   };
 }
 
@@ -728,6 +736,7 @@ function draftEscapes(md: string): DraftEscapes {
  * bracket.
  */
 function clearedByEscape(row: RawCitation, printed: string, escapes: DraftEscapes): boolean {
+  if (row.note) return escapes.noted(printed);
   if (row.whole === true) return row.kind === 'reference' && escapes.stopped(printed);
   if (isIdentifierKind(row.kind)) return false;
   if (row.bare && !row.namesWork && escapes.commaed(printed)) return true;
@@ -863,7 +872,7 @@ export async function runPass1(
   // the draft holds it or as Pandoc prints it. `passes` says whether one
   // that no row names is no citation all the same.
   const named = rawRows.map((r) => asPrinted(oneLine(r.raw)));
-  const report = (row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork' | 'inFormula'>, where: string, passes?: (printed: string) => boolean): void => {
+  const report = (row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork' | 'inFormula' | 'note'>, where: string, passes?: (printed: string) => boolean): void => {
     const { raw } = row;
     const printed = asPrinted(oneLine(raw));
     const parts = printed.split(OBJECT_MARK).map((part) => part.trim());
@@ -923,6 +932,10 @@ export async function runPass1(
       // A character reference in the address made Pandoc's text: it may hold a control character, which a row never prints.
       report({ kind, raw: raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ') }, where, (printed) => named.some((n) => printed.includes(n)));
     }
+  }
+  for (const q of new Map(uncreditedQuotes(draftMd, cites).map((u) => [u.text, u])).values()) {
+    const shown = q.text.length > 80 ? `${q.text.slice(0, 80).trimEnd()}…` : q.text;
+    results.push({ citekey: oneLine(`“${shown}”`), verdict: 'UNPARSEABLE', titleJW: 0, authorJW: 0, reason: q.reason });
   }
   for (const u of findUnparseableCitations(draftMd, cites)) {
     results.push({

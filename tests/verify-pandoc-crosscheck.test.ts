@@ -34,6 +34,7 @@ import { CITATION_COUNTS, PLACES_DRAFT, PROSE_LISTS_DRAFT, SOURCES_ROWS, SOURCES
 import { compareReadings, lineList, readWithPandoc, type PandocMath, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
 import { findCitations, findQuotes, findRawCitations, linkDestinations, OBJECT_MARK, rawCitationsInProse, type PrintedProse } from '../bin/lib/citation-grammar.js';
 import { parseBibForPass1, runPass1, type Pass1Options, type Pass1Result } from '../bin/lib/verify/pass1.js';
+import { cpuMs } from './lib/cpu-ms.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
@@ -58,7 +59,7 @@ const crossRows = (v: VerifiedSection): VerifiedSection['record']['citations'] =
   v.record.citations.filter((c) => c.verdict === 'UNPARSEABLE');
 
 /** Pandoc's prose that is `text` alone: no citation, quotation or inline element in it. */
-const printedAs = (text: string): PrintedProse => ({ text, citationTexts: [], quotations: [], plainQuotations: [], elements: [], superscripts: [], tables: [] });
+const printedAs = (text: string): PrintedProse => ({ text, citationTexts: [], quotations: [], plainQuotations: [], elements: [], superscripts: [], tables: [], numberedItems: [], notes: [], emphases: [] });
 
 /** The rows Pass 1 gives `md`, with `opts` and no bibliography, for citations typed as text. */
 const rawRows = async (md: string, opts: Pass1Options): Promise<Pass1Result[]> =>
@@ -124,7 +125,12 @@ test('cross-check: through the real verify, a quotation Pandoc prints that the g
   const decade = rows.find((r) => r.citekey.includes('90s and the ’80s the authors'));
   assert.ok(decade, JSON.stringify(v.record.citations, null, 1));
   assert.match(decade.reason, /quotation on line 3 /);
-  assert.match(decade.reason, /type them as ’/, 'the reason says how to write an apostrophe');
+  assert.match(decade.reason, /type each as ’/, 'the reason says how to write an apostrophe');
+  // A backslash is no way out: Pandoc prints `\'` as a plain mark, which a
+  // reader sees, and the verifier reads two of them as a quotation's marks.
+  assert.doesNotMatch(decade.reason, /\\'/, 'the reason advises no backslash');
+  const typed = verifySection(`# Introduction\n\nIn the ’90s and the ’80s the authors’ proof was short [@${KEY}].\n`, BIB);
+  assert.equal(typed.status, 0, typed.out);
   const block = rows.find((r) => r.citekey.includes('every point set in general position'));
   assert.ok(block, JSON.stringify(v.record.citations, null, 1));
   assert.match(block.reason, /block quotation on line 6 /);
@@ -1100,7 +1106,7 @@ test("Pass 1 reads no typed citation in Pandoc's prose that the draft escapes, q
       elements: elements.map(at),
       plainQuotations: [],
       superscripts: [],
-      tables: [],
+      tables: [], numberedItems: [], notes: [], emphases: [],
     };
   };
   // A bracket the draft escapes is no citation, and Pandoc prints it bare.
@@ -1216,14 +1222,13 @@ test('cross-check: quotations are placed fast beside a long code block of their 
   const keys = [1, 2, 3, 4, 5].map((n) => `k${n}`);
   const md = ['# Introduction', '', ...keys.map((k, i) => `Claim ${i + 1}: the authors write "${q}" [@${k}].\n`), '```text', ...lines, '```', ''].join('\n');
   const reading: PandocReading = { status: 'read', keys, citedWithin: [], quotes: keys.map(() => quotedAsPandocReadsIt(q)), images: [], links: [], math: [], prose: printedAs(''), refsContainers: 0, apiVersion: [1, 23, 1] };
-  let t = performance.now();
-  assert.deepEqual(compareReadings(md, reading).rows, [], 'the grammar reads each quotation');
-  assert.ok(performance.now() - t < 1000, `covered: ${Math.round(performance.now() - t)} ms`);
+  let ms = cpuMs(() => assert.deepEqual(compareReadings(md, reading).rows, [], 'the grammar reads each quotation'));
+  assert.ok(ms < 1000, `covered: ${Math.round(ms)} ms`);
   // Read by a grammar that found none of them, no place covers any of them:
   // every start is searched to its end.
-  t = performance.now();
-  const missed = compareReadings(md, reading, { cites: [], quotes: [] });
-  assert.ok(performance.now() - t < 1000, `uncovered: ${Math.round(performance.now() - t)} ms`);
+  let missed!: ReturnType<typeof compareReadings>;
+  ms = cpuMs(() => { missed = compareReadings(md, reading, { cites: [], quotes: [] }); });
+  assert.ok(ms < 1000, `uncovered: ${Math.round(ms)} ms`);
   assert.deepEqual(missed.rows.map((r) => r.citekey), [`“${q}”`]);
   assert.match(missed.rows[0]!.reason, /on lines 3, 5, 7, 9 and 11/);
 });

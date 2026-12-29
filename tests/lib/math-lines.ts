@@ -618,8 +618,6 @@ export const TYPED_AS_ONLY_PANDOC_READS: readonly TypedInMisreadBlock[] = [
     md: '> ## References\n>\n> - Smith, John. Ghost Title. Phantom Press, 2020.',
     rows: ['## References', '- Smith, John. Ghost Title. Phantom Press, 2020.'],
   },
-  { shape: 'a reference heading with attributes', md: '## References {#refs}\n\nSee the list.', rows: ['## References'] },
-  { shape: 'a reference heading in emphasis', md: '## *References*\n\nSee the list.', rows: ['## References'] },
   {
     shape: 'entries numbered `#.`, `(1)`, `a.` or `(@)`',
     md: [

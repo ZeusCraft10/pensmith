@@ -45,6 +45,7 @@ import { corpusEntries } from './lib/verify-cli.js';
 import { PLAN_BRIEF } from './lib/plan-script.js';
 import { answer, howToAnswer, printed } from './lib/worker-answer.js';
 import { MAX_WORK_ATTEMPTS } from '../bin/lib/paths.js';
+import { cpuMsAsync } from './lib/cpu-ms.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -175,9 +176,8 @@ test('an id is read only in the shape the engine gives it: a role of plain words
   // as a short one: the time it takes does not grow with the square of its
   // length, whether it opens with a digit or with the role of a real action.
   for (const long of ['00-'.repeat(40_000) + 'x', 'section-drafter-' + '00-'.repeat(40_000) + 'x']) {
-    const started = performance.now();
-    const outcome = await submitAction(p.root, long);
-    const took = performance.now() - started;
+    let outcome!: Awaited<ReturnType<typeof submitAction>>;
+    const took = await cpuMsAsync(async () => { outcome = await submitAction(p.root, long); });
     assert.deepEqual(outcome, { kind: 'refused', code: 'unknown_action', message: 'no action has this id. Ask for the next action again.' });
     assert.ok(took < 1000, `a long id is refused at once, not after ${Math.round(took)} ms`);
   }

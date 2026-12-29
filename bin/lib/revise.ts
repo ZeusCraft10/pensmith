@@ -70,11 +70,16 @@ import {
   citationsOf,
   clusterWithoutKey,
   findCitations,
+  afterSourceDash,
   findQuotes,
+  noteBodies,
   paragraphBreaks,
   renameCitedKey,
   sentenceSpan,
+  afterItemMarker,
+  stopClosingQuotation,
   type Citation,
+  type NoteBody,
   type Quote,
 } from './citation-grammar.js';
 import { oneLine, parseVerdictRowDetails, REPAIRABLE_VERDICTS, type VerdictRow } from './verify/verdict-rows.js';
@@ -324,8 +329,10 @@ function quotationASwapWouldMove(draftMd: string, failing: FailingCitation, cite
   const span = shownSentence(draftMd, failing, cites);
   if (!span) return undefined;
   // Every quotation here is attributed to a citation of the key.
+  // A quotation credited through a note has a second citation, in the note.
   return quotationsOf(draftMd, failing.citekey, undefined, cites)
-    .find((q) => inside(span)(q.citation!) || (q.start < span[1] && q.end > span[0]));
+    .find((q) => inside(span)(q.citation!) || (q.noteCitation !== undefined && inside(span)(q.noteCitation))
+      || (q.start < span[1] && q.end > span[0]));
 }
 
 /**
@@ -432,6 +439,94 @@ function cut(md: string, s: number, e: number): string {
   return before + after;
 }
 
+/** Where `md` is without the spaces and tabs before `at`. */
+const spaceBefore = (md: string, at: number): number => md.slice(0, at).replace(/[ \t]+$/, '').length;
+
+/** Where the definition of a footnote opens. */
+const definitionStart = (md: string, note: NoteBody): number => md.lastIndexOf('[^', note.start - 1);
+
+// What may stand between a quotation and a note's mark or citation set after
+// it: space on one line or a wrapped one, punctuation and a page note.
+const TRAILER_GAP = /(?:[ \t.,;:!?…]|\r?\n(?![ \t]*\r?\n)|\([^()\n]{0,40}\))*/y;
+const TRAILER_MARK = /\[\^[^\]\s]+\]/y;
+const CLOSING_STOP = /[ \t]*[.!?…]+/y;
+// The quoted words end in a stop of their own, inside the closing mark.
+const STOP_INSIDE = /[.!?…][*_~)\]"'”’»]+$/;
+const OPENING_BRACKET = /^\s*\[/;
+// Words that follow in the same item: on the line, or on one that opens none.
+const ITEM_GOES_ON = /^[ \t]*(?:\r?\n(?![ \t]*(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*)?\S/;
+// What follows ends the paragraph or opens a sentence.
+const SENTENCE_FOLLOWS = /^(?:\s*$|[ \t]*\r?\n[ \t]*\r?\n|\s+[*_~]*["“‘'\p{Lu}\p{N}[@])/u;
+
+/**
+ * Where the sentence of the inline quotation `q` ends when note marks or
+ * citations in brackets follow it: after the last of them, where a full stop
+ * stands before one, after it or inside the closing mark, and a new sentence
+ * follows. Null otherwise. The shared sentence reader runs on past a stop
+ * inside the marks, and a span that reached a mark set after the full stop
+ * took the next sentence with it.
+ */
+function endOfTrailer(md: string, q: Quote, cites: readonly Citation[], notes: readonly NoteBody[]): number | null {
+  let stop = STOP_INSIDE.test(md.slice(q.start, q.end));
+  let end = -1;
+  for (let at = q.end; ;) {
+    TRAILER_GAP.lastIndex = at;
+    const gap = TRAILER_GAP.exec(md)![0];
+    const next = at + gap.length;
+    TRAILER_MARK.lastIndex = next;
+    const mark = TRAILER_MARK.exec(md);
+    const inline = notes.find((n) => n.label === null && n.at === next);
+    const cite = cites.find((c) => c.start === next && !c.narrative);
+    const past = mark ? next + mark[0].length : inline ? inline.end + 1 : cite?.end;
+    if (past === undefined) break;
+    stop ||= /[.!?…]/.test(gap.replace(/\([^()]*\)/g, ''));
+    end = at = past;
+  }
+  if (end < 0) return null;
+  CLOSING_STOP.lastIndex = end;
+  const closing = CLOSING_STOP.exec(md);
+  if (closing) {
+    stop = true;
+    end += closing[0].length;
+  }
+  return stop && SENTENCE_FOLLOWS.test(md.slice(end, end + 80)) ? end : null;
+}
+
+/** The sentence of `md` that ends where the text before the quotation at `start` does: its introduction. */
+function introductionSpan(md: string, start: number, cites: readonly Citation[], breaks: readonly number[]): [number, number] {
+  const end = md.slice(0, start).trimEnd().length;
+  return sentenceSpan(md, end - 1, end, cites, breaks);
+}
+
+// Words a source line may hold in lower case; every other word of one starts
+// with a capital, unless it stands in a title set off by emphasis or marks.
+const SOURCE_WORDS: ReadonlySet<string> = new Set([
+  'a', 'al', 'an', 'and', 'as', 'at', 'bin', 'by', 'cf', 'ch', 'cited', 'da', 'de', 'del', 'den', 'der', 'di', 'du',
+  'ed', 'eds', 'et', 'for', 'from', 'ibid', 'ibn', 'in', 'la', 'le', 'no', 'of', 'on', 'p', 'pp', 'quoted', 'see', 'the',
+  'to', 'trans', 'translated', 'van', 'vol', 'von', 'y',
+]);
+const SET_OFF_TITLE = /\*[^*\n]+\*|_[^_\n]+_|“[^”\n]*”|"[^"\n]*"/g;
+
+/**
+ * The source line under the block quotation `q` that holds its citation `c`,
+ * from its dash to the end of the citation's line, or null when `c` stands on
+ * no such line or the line holds more than a source: a sentence of the
+ * author's that only opens with a dash keeps its words.
+ */
+function sourceLineSpan(md: string, q: Quote, c: Citation, cites: readonly Citation[]): [number, number] | null {
+  const from = q.end + (/^\s*/.exec(md.slice(q.end))?.[0].length ?? 0);
+  const words = afterSourceDash(md, from);
+  if (words === null || c.start < words || /\n[ \t\r]*\n/.test(md.slice(from, c.start))) return null;
+  const newline = md.indexOf('\n', c.end);
+  const to = newline === -1 ? md.length : newline;
+  const own = [c, ...cites].filter((x) => x.start >= words && x.end <= to)
+    .map((x): Edit => ({ s: x.start - words, e: x.end - words, text: ' ' }));
+  const rest = applyEdits(md.slice(words, to), own.filter((x, i) => own.findIndex((y) => y.s === x.s) === i))
+    .replace(/\[\^[^\]\s]+\]/g, ' ').replace(SET_OFF_TITLE, ' ');
+  const named = (rest.match(/\p{L}[\p{L}\p{M}'’-]*/gu) ?? []).every((w) => /^\p{Lu}/u.test(w) || SOURCE_WORDS.has(w.toLowerCase()));
+  return named ? [from, to] : null;
+}
+
 /**
  * `md` with quotations attributed to `key` taken out, and the text taken out.
  *
@@ -443,10 +538,16 @@ function cut(md: string, s: number, e: number): string {
  * itself failed), every quotation attributed to `key` alone; one that cites
  * other works too stays with them, to be checked against them.
  *
- * An inline quotation goes with its sentence. A block quotation goes with its
- * block, the sentence that introduces it with a colon, and its citation.
+ * An inline quotation goes with its sentence, and with the note marks and
+ * citations set after that sentence's stop (endOfTrailer); where it takes the
+ * introduction of the paragraph before, with that sentence. A block quotation
+ * goes with its block, its citation or note mark, the source line that holds
+ * it (sourceLineSpan), and the sentence that introduces it: one that ends in a
+ * colon, or one the quotation is credited through. A note or a bracket in a
+ * sentence before the introduction stays, but for a bracket before a colon. A
+ * footnote left with no mark goes too.
  */
-function withoutQuotations(
+export function withoutQuotations(
   md: string,
   key: string,
   misquoted: { start: string; foundIn: readonly string[] } | undefined,
@@ -455,22 +556,72 @@ function withoutQuotations(
   const breaks = paragraphBreaks(md);
   const spans: Array<[number, number]> = [];
   const rewrites: Array<{ s: number; e: number; text: string }> = [];
+  const notes = noteBodies(md);
+  const quotes = findQuotes(md, cites);
   for (const q of quotationsOf(md, key, misquoted?.start, cites)) {
     const c = q.citation!;
     if (!misquoted && c.items.some((i) => i.key !== key)) continue;
     if (misquoted && c.items.some((i) => i.key !== key && misquoted.foundIn.includes(i.key))) {
-      if (!c.narrative) rewrites.push({ s: c.start, e: c.end, text: clusterWithoutKey(c, key) });
+      // In a note, the note's own citation is the one that changes.
+      const typed = q.noteCitation ?? c;
+      if (!typed.narrative) rewrites.push({ s: typed.start, e: typed.end, text: clusterWithoutKey(typed, key) });
       continue;
     }
+    const introEnd = md.slice(0, q.start).trimEnd().length;
+    const colon = md[introEnd - 1] === ':';
+    // A citation typed in brackets before a colon goes with the quotation
+    // wherever it stands; a note's mark, or any citation before a comma,
+    // belongs to the sentence it is in.
+    const earlier = (intro: readonly [number, number]): void => {
+      if (colon && !q.noteCitation && c.end <= intro[0]) spans.push([c.start, c.end]);
+    };
     if (q.kind === 'inline') {
-      spans.push(sentenceSpan(md, Math.min(q.start, c.start), Math.max(q.end, c.end), cites, breaks));
-    } else {
-      spans.push([q.start, q.end]);
-      const intro = md.slice(0, q.start).replace(/\s+$/, '');
-      if (intro.endsWith(':')) spans.push(sentenceSpan(md, intro.length - 1, intro.length, cites, breaks));
-      if (c.start >= q.end || c.end <= q.start) spans.push([c.start, c.end]);
+      const own = sentenceSpan(md, q.start, q.end, cites, breaks, quotes);
+      // With no mark or citation to take along, a stop inside the closing mark
+      // ends the sentence; a bracket after it is not left behind on its own.
+      const closed = stopClosingQuotation(md, q.start, q.end, breaks);
+      own[1] = endOfTrailer(md, q, cites, notes)
+        ?? (closed !== null && !OPENING_BRACKET.test(md.slice(closed, closed + 80)) ? closed : own[1]);
+      // A list item's marker stays for what is left of the item.
+      const line = md.lastIndexOf('\n', own[0]) + 1;
+      const words = afterItemMarker(md, line, breaks);
+      if (words > line && words >= own[0] && md[own[1] - 1] !== '\n' && ITEM_GOES_ON.test(md.slice(own[1]))) {
+        own[0] = words;
+        own[1] += /^\s*/.exec(md.slice(own[1]))![0].length;
+      }
+      if (c.start >= own[0] && c.end <= own[1]) {
+        spans.push(own);
+      } else if (c.end <= own[0] && /\n[ \t\r]*\n/.test(md.slice(introEnd, q.start))) {
+        const intro = introductionSpan(md, q.start, cites, breaks);
+        spans.push(intro, own);
+        earlier(intro);
+      } else {
+        spans.push(sentenceSpan(md, Math.min(q.start, c.start), Math.max(q.end, c.end), cites, breaks));
+      }
+      continue;
+    }
+    spans.push([q.start, q.end]);
+    // Before the block, the citation is one the introduction credits it
+    // through, whether that ends in a colon or a comma.
+    if (colon || c.end <= q.start) {
+      const intro = introductionSpan(md, q.start, cites, breaks);
+      spans.push(intro);
+      earlier(intro);
+    }
+    if (c.start >= q.end) {
+      const after = /^(?:[.,;:!?]|[ \t]*\r?(?:\n|$))/.test(md.slice(c.end, c.end + 80));
+      spans.push(sourceLineSpan(md, q, c, cites) ?? [after ? spaceBefore(md, c.start) : c.start, c.end]);
     }
   }
+  // A footnote with no mark left goes too: Pandoc prints none, and its
+  // citation of the key would stand in no sentence.
+  const opened = new Set(notes.filter((n) => n.label !== null).map((n) => definitionStart(md, n)));
+  const gone = (at: number): boolean => spans.some(([s, e]) => at >= s && at < e);
+  const marks = [...md.matchAll(/\[\^([^\]\s]+)\]/g)].filter((m) => !opened.has(m.index));
+  const left = new Set(marks.filter((m) => !gone(m.index)).map((m) => m[1]!));
+  const orphaned = new Set(marks.map((m) => m[1]!).filter((label) => !left.has(label)));
+  spans.push(...notes.filter((n) => n.label !== null && orphaned.has(n.label))
+    .map((n): [number, number] => [definitionStart(md, n), n.end]));
   // Overlapping deletions become one; a rewrite inside a deletion goes with it.
   const deletions: Array<[number, number]> = [];
   for (const [s, e] of spans.sort((a, b) => a[0] - b[0])) {
@@ -688,10 +839,45 @@ function patchFor(
     if (kept !== '') return { s: c.start, e: c.end, text: kept };
     return { s: text.slice(0, c.start).trimEnd().length, e: c.end, text: '' };
   });
-  const patched = applyEdits(text, edits);
+  const { all: whole, patched } = withoutEmptiedNotes(text, edits);
   return patched === draftMd
     ? { refused: 'the remove changed nothing in DRAFT.md' }
-    : { patched, removed, changes: [...changes, ...sentenceChanges(text, edits, left)], unchanged: 0 };
+    : { patched, removed, changes: [...changes, ...sentenceChanges(text, whole, left)], unchanged: 0 };
+}
+
+/**
+ * `md` with `edits`, which take a key's citations out, applied, and every note
+ * they leave with no word in it taken out whole, with its marks: a note that
+ * held only the key's citation would print as an empty one. `all` is the edits
+ * as made.
+ */
+function withoutEmptiedNotes(md: string, edits: readonly Edit[]): { all: Edit[]; patched: string } {
+  const notes = noteBodies(md);
+  const whole: Edit[] = [];
+  const definitions = new Set<Edit>();
+  for (const note of notes) {
+    const inside = edits.filter((ed) => ed.s >= note.start && ed.e <= note.end);
+    const body = applyEdits(md.slice(note.start, note.end), inside.map((ed) => ({ ...ed, s: ed.s - note.start, e: ed.e - note.start })));
+    if (inside.length === 0 || /[\p{L}\p{N}]/u.test(body)) continue;
+    if (note.label === null) {
+      whole.push({ s: spaceBefore(md, note.start - 2), e: note.end + 1, text: '' });
+      continue;
+    }
+    const definition = { s: definitionStart(md, note), e: note.end, text: '' };
+    whole.push(definition);
+    definitions.add(definition);
+    // Pandoc prints the last definition of a label; with that one gone, so go the marks.
+    if (notes.filter((n) => n.label === note.label).at(-1) !== note) continue;
+    const mark = `[^${note.label}]`;
+    for (let at = md.indexOf(mark); at !== -1; at = md.indexOf(mark, at + 1)) {
+      if (!notes.some((n) => n.label === note.label && definitionStart(md, n) === at)) whole.push({ s: spaceBefore(md, at), e: at + mark.length, text: '' });
+    }
+  }
+  const all = [...edits.filter((ed) => !whole.some((w) => ed.s < w.e && ed.e > w.s)), ...whole].sort((a, b) => b.s - a.s);
+  let patched = md;
+  // A definition goes as a paragraph does, leaving no blank lines behind.
+  for (const ed of all) patched = definitions.has(ed) ? cut(patched, ed.s, ed.e) : patched.slice(0, ed.s) + ed.text + patched.slice(ed.e);
+  return { all, patched };
 }
 
 /** How much deleted text the message shows. */

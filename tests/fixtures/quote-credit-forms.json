@@ -1,0 +1,2144 @@
+[
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "before the stop",
+  "md": "They say \"islands exist in every large set\"[^1].\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "after the stop",
+  "md": "They say \"islands exist in every large set.\"[^1]\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "after a comma",
+  "md": "They say \"islands exist in every large set\",[^1] and move on.\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "after emphasis",
+  "md": "They say *\"islands exist in every large set\"*[^1].\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "later in the sentence",
+  "md": "The claim \"islands exist in every large set\" is made early on.[^1]\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "after a page note",
+  "md": "They say \"islands exist in every large set\" (p. 1).[^1]\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "inside the marks",
+  "md": "They say \"islands exist in every large set[^1]\" here.\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a bullet item",
+  "md": "- They say \"islands exist in every large set\"[^1].\n- Another item.\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a numbered item",
+  "md": "1. They say \"islands exist in every large set\"[^1].\n2. Another item.\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a table cell",
+  "md": "| Claim | Note |\n|---|---|\n| \"islands exist in every large set\"[^1] | early |\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "the next cell",
+  "md": "| Claim | Note |\n|---|---|\n| \"islands exist in every large set\" | early[^1] |\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a heading",
+  "md": "## \"islands exist in every large set\"[^1]\n\nText.\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a block quotation",
+  "md": "> islands exist in every large set[^1]\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a block quotation with an introduction",
+  "md": "They write:[^1]\n\n> islands exist in every large set\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a block quotation, comma introduction",
+  "md": "In their words,[^1]\n\n> islands exist in every large set\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a dash line with a note",
+  "md": "> islands exist in every large set\n\n--- Lovelace[^1]\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a dash line inside the block",
+  "md": "> islands exist in every large set\n> --- Lovelace[^1]\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a note before the quotation",
+  "md": "As they put it,[^1] \"islands exist in every large set\".\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "an inline note",
+  "md": "They say \"islands exist in every large set\"^[@k, p. 1.]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "an inline note with a stop",
+  "md": "They say \"islands exist in every large set\"^[See Smith. @k.]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition above",
+  "md": "[^1]: @k, p. 1.\n\nThey say \"islands exist in every large set\"[^1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition far below",
+  "md": "They say \"islands exist in every large set\"[^1].\n\nFiller text.\n\nMore filler.\n\n## Next\n\nMore.\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a second paragraph of the note",
+  "md": "They say \"islands exist in every large set\"[^1].\n\n[^1]: On method.\n\n    The words are @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition in a block quote",
+  "md": "They say \"islands exist in every large set\"[^1].\n\n> [^1]: @k."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition given twice",
+  "md": "They say \"islands exist in every large set\"[^1].\n\n[^1]: nothing.\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "two quotations, one sentence",
+  "md": "Both \"First islands exist in every large set\"[^1] and \"islands exist in every large set\"[^1] hold.\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "two marks",
+  "md": "They say \"islands exist in every large set\"[^2][^1].\n\n[^2]: On method.\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition in a list item",
+  "md": "They say \"islands exist in every large set\"[^1].\n\n- Item.\n\n    [^1]: @k."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a sentence before, note",
+  "md": "They are blunt.[^1] \"islands exist in every large set\".\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a paragraph before, note",
+  "md": "They are blunt.[^1]\n\n> islands exist in every large set\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a source line, note",
+  "md": "> islands exist in every large set\n\nSee [^1].\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a note on a source sentence",
+  "md": "They say \"islands exist in every large set\". See[^1].\n\n[^1]: @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "before the stop",
+  "md": "They say \"islands exist in every large set\" [@k]."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "after a comma",
+  "md": "They say \"islands exist in every large set\", [@k] and move on."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "after emphasis",
+  "md": "They say *\"islands exist in every large set\"* [@k]."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a bullet item",
+  "md": "- They say \"islands exist in every large set\" [@k].\n- Another item."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a table cell",
+  "md": "| Claim | Note |\n|---|---|\n| \"islands exist in every large set\" [@k] | early |"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a heading",
+  "md": "## \"islands exist in every large set\" [@k]\n\nText."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a block quotation",
+  "md": "> islands exist in every large set [@k]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a colon introduction",
+  "md": "@k writes:\n\n> islands exist in every large set"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a comma introduction",
+  "md": "In their words [@k],\n\n> islands exist in every large set"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a comma introduction, inline",
+  "md": "In their words [@k],\n\n\"islands exist in every large set.\""
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a colon introduction, inline",
+  "md": "In their words [@k]:\n\n\"islands exist in every large set\""
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a narrative comma introduction",
+  "md": "As @k puts it,\n\n> islands exist in every large set"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line, three hyphens",
+  "md": "> islands exist in every large set\n\n--- [@k]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line, two hyphens",
+  "md": "> islands exist in every large set\n\n-- [@k]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line, em dash",
+  "md": "> islands exist in every large set\n\n— [@k]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line, en dash and a name",
+  "md": "> islands exist in every large set\n\n– Ada Lovelace [@k]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line inside the block",
+  "md": "> islands exist in every large set\n> --- [@k]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "the next paragraph",
+  "md": "> islands exist in every large set\n\n[@k]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a narrative sentence before a block",
+  "md": "@k is blunt about it.\n\n> islands exist in every large set"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a sentence before the quotation",
+  "md": "The claim is strong [@k]. \"islands exist in every large set.\""
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a sentence before, more follows",
+  "md": "@k is blunt about it. \"islands exist in every large set.\" Nothing more is said."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a paragraph before the quotation",
+  "md": "The claim is strong [@k].\n\n\"islands exist in every large set\""
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a source line under a block",
+  "md": "> islands exist in every large set\n\nSee [@k]."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a source line in parentheses",
+  "md": "> islands exist in every large set\n\n(see [@k])"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a source sentence after",
+  "md": "They say \"islands exist in every large set\". See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a source line, Source",
+  "md": "> islands exist in every large set\n\nSource: [@k]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash under a quoted paragraph",
+  "md": "\"islands exist in every large set\"\n\n— [@k]"
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "before the stop",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\"[^1].\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "after the stop",
+  "md": "They say \"every lattice point of the plane is visible from the origin here.\"[^1]\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "after a comma",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\",[^1] and move on.\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "after emphasis",
+  "md": "They say *\"every lattice point of the plane is visible from the origin here\"*[^1].\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "later in the sentence",
+  "md": "The claim \"every lattice point of the plane is visible from the origin here\" is made early on.[^1]\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "after a page note",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\" (p. 1).[^1]\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "inside the marks",
+  "md": "They say \"every lattice point of the plane is visible from the origin here[^1]\" here.\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a bullet item",
+  "md": "- They say \"every lattice point of the plane is visible from the origin here\"[^1].\n- Another item.\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a numbered item",
+  "md": "1. They say \"every lattice point of the plane is visible from the origin here\"[^1].\n2. Another item.\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a table cell",
+  "md": "| Claim | Note |\n|---|---|\n| \"every lattice point of the plane is visible from the origin here\"[^1] | early |\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "the next cell",
+  "md": "| Claim | Note |\n|---|---|\n| \"every lattice point of the plane is visible from the origin here\" | early[^1] |\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a heading",
+  "md": "## \"every lattice point of the plane is visible from the origin here\"[^1]\n\nText.\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a block quotation",
+  "md": "> every lattice point of the plane is visible from the origin here[^1]\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a block quotation with an introduction",
+  "md": "They write:[^1]\n\n> every lattice point of the plane is visible from the origin here\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a block quotation, comma introduction",
+  "md": "In their words,[^1]\n\n> every lattice point of the plane is visible from the origin here\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a dash line with a note",
+  "md": "> every lattice point of the plane is visible from the origin here\n\n--- Lovelace[^1]\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a dash line inside the block",
+  "md": "> every lattice point of the plane is visible from the origin here\n> --- Lovelace[^1]\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a note before the quotation",
+  "md": "As they put it,[^1] \"every lattice point of the plane is visible from the origin here\".\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "an inline note",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\"^[@k, p. 1.]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "an inline note with a stop",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\"^[See Smith. @k.]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition above",
+  "md": "[^1]: See [@k, p. 1].\n\nThey say \"every lattice point of the plane is visible from the origin here\"[^1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition far below",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\"[^1].\n\nFiller text.\n\nMore filler.\n\n## Next\n\nMore.\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a second paragraph of the note",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\"[^1].\n\n[^1]: On method.\n\n    The words are @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition in a block quote",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\"[^1].\n\n> [^1]: @k."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition given twice",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\"[^1].\n\n[^1]: nothing.\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "two quotations, one sentence",
+  "md": "Both \"First every lattice point of the plane is visible from the origin here\"[^1] and \"every lattice point of the plane is visible from the origin here\"[^1] hold.\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "two marks",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\"[^2][^1].\n\n[^2]: On method.\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition in a list item",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\"[^1].\n\n- Item.\n\n    [^1]: @k."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a sentence before, note",
+  "md": "They are blunt.[^1] \"every lattice point of the plane is visible from the origin here\".\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a paragraph before, note",
+  "md": "They are blunt.[^1]\n\n> every lattice point of the plane is visible from the origin here\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a source line, note",
+  "md": "> every lattice point of the plane is visible from the origin here\n\nSee [^1].\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a note on a source sentence",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\". See[^1].\n\n[^1]: See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "before the stop",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\" [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "after a comma",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\", [@k, p. 1] and move on."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "after emphasis",
+  "md": "They say *\"every lattice point of the plane is visible from the origin here\"* [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a bullet item",
+  "md": "- They say \"every lattice point of the plane is visible from the origin here\" [@k, p. 1].\n- Another item."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a table cell",
+  "md": "| Claim | Note |\n|---|---|\n| \"every lattice point of the plane is visible from the origin here\" [@k, p. 1] | early |"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a heading",
+  "md": "## \"every lattice point of the plane is visible from the origin here\" [@k, p. 1]\n\nText."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a block quotation",
+  "md": "> every lattice point of the plane is visible from the origin here [@k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a colon introduction",
+  "md": "@k writes:\n\n> every lattice point of the plane is visible from the origin here"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a comma introduction",
+  "md": "In their words [@k, p. 1],\n\n> every lattice point of the plane is visible from the origin here"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a comma introduction, inline",
+  "md": "In their words [@k, p. 1],\n\n\"every lattice point of the plane is visible from the origin here.\""
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a colon introduction, inline",
+  "md": "In their words [@k, p. 1]:\n\n\"every lattice point of the plane is visible from the origin here\""
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a narrative comma introduction",
+  "md": "As @k puts it,\n\n> every lattice point of the plane is visible from the origin here"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line, three hyphens",
+  "md": "> every lattice point of the plane is visible from the origin here\n\n--- [@k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line, two hyphens",
+  "md": "> every lattice point of the plane is visible from the origin here\n\n-- [@k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line, em dash",
+  "md": "> every lattice point of the plane is visible from the origin here\n\n— [@k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line, en dash and a name",
+  "md": "> every lattice point of the plane is visible from the origin here\n\n– Ada Lovelace [@k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line inside the block",
+  "md": "> every lattice point of the plane is visible from the origin here\n> --- [@k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "the next paragraph",
+  "md": "> every lattice point of the plane is visible from the origin here\n\n[@k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a narrative sentence before a block",
+  "md": "@k is blunt about it.\n\n> every lattice point of the plane is visible from the origin here"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a sentence before the quotation",
+  "md": "The claim is strong [@k, p. 1]. \"every lattice point of the plane is visible from the origin here.\""
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a sentence before, more follows",
+  "md": "@k is blunt about it. \"every lattice point of the plane is visible from the origin here.\" Nothing more is said."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a paragraph before the quotation",
+  "md": "The claim is strong [@k, p. 1].\n\n\"every lattice point of the plane is visible from the origin here\""
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a source line under a block",
+  "md": "> every lattice point of the plane is visible from the origin here\n\nSee [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a source line in parentheses",
+  "md": "> every lattice point of the plane is visible from the origin here\n\n(see [@k, p. 1])"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a source sentence after",
+  "md": "They say \"every lattice point of the plane is visible from the origin here\". See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a source line, Source",
+  "md": "> every lattice point of the plane is visible from the origin here\n\nSource: [@k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash under a quoted paragraph",
+  "md": "\"every lattice point of the plane is visible from the origin here\"\n\n— [@k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "before the stop",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\"[^1].\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "after the stop",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried.\"[^1]\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "after a comma",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\",[^1] and move on.\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "after emphasis",
+  "md": "They say *\"the number of visible islands grows without any bound in every large point set we tried\"*[^1].\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "later in the sentence",
+  "md": "The claim \"the number of visible islands grows without any bound in every large point set we tried\" is made early on.[^1]\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "after a page note",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\" (p. 1).[^1]\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "inside the marks",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried[^1]\" here.\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a bullet item",
+  "md": "- They say \"the number of visible islands grows without any bound in every large point set we tried\"[^1].\n- Another item.\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a numbered item",
+  "md": "1. They say \"the number of visible islands grows without any bound in every large point set we tried\"[^1].\n2. Another item.\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a table cell",
+  "md": "| Claim | Note |\n|---|---|\n| \"the number of visible islands grows without any bound in every large point set we tried\"[^1] | early |\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "the next cell",
+  "md": "| Claim | Note |\n|---|---|\n| \"the number of visible islands grows without any bound in every large point set we tried\" | early[^1] |\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a heading",
+  "md": "## \"the number of visible islands grows without any bound in every large point set we tried\"[^1]\n\nText.\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a block quotation",
+  "md": "> the number of visible islands grows without any bound in every large point set we tried[^1]\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a block quotation with an introduction",
+  "md": "They write:[^1]\n\n> the number of visible islands grows without any bound in every large point set we tried\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a block quotation, comma introduction",
+  "md": "In their words,[^1]\n\n> the number of visible islands grows without any bound in every large point set we tried\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a dash line with a note",
+  "md": "> the number of visible islands grows without any bound in every large point set we tried\n\n--- Lovelace[^1]\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a dash line inside the block",
+  "md": "> the number of visible islands grows without any bound in every large point set we tried\n> --- Lovelace[^1]\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a note before the quotation",
+  "md": "As they put it,[^1] \"the number of visible islands grows without any bound in every large point set we tried\".\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "an inline note",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\"^[@k, p. 1.]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "an inline note with a stop",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\"^[See Smith. @k.]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition above",
+  "md": "[^1]: Lovelace puts it so, [-@k].\n\nThey say \"the number of visible islands grows without any bound in every large point set we tried\"[^1]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition far below",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\"[^1].\n\nFiller text.\n\nMore filler.\n\n## Next\n\nMore.\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a second paragraph of the note",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\"[^1].\n\n[^1]: On method.\n\n    The words are @k, p. 1."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition in a block quote",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\"[^1].\n\n> [^1]: @k."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition given twice",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\"[^1].\n\n[^1]: nothing.\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "two quotations, one sentence",
+  "md": "Both \"First the number of visible islands grows without any bound in every large point set we tried\"[^1] and \"the number of visible islands grows without any bound in every large point set we tried\"[^1] hold.\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "two marks",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\"[^2][^1].\n\n[^2]: On method.\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a definition in a list item",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\"[^1].\n\n- Item.\n\n    [^1]: @k."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a sentence before, note",
+  "md": "They are blunt.[^1] \"the number of visible islands grows without any bound in every large point set we tried\".\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a paragraph before, note",
+  "md": "They are blunt.[^1]\n\n> the number of visible islands grows without any bound in every large point set we tried\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a source line, note",
+  "md": "> the number of visible islands grows without any bound in every large point set we tried\n\nSee [^1].\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "note",
+  "form": "a note on a source sentence",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\". See[^1].\n\n[^1]: Lovelace puts it so, [-@k]."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "before the stop",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\" [see @k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "after a comma",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\", [see @k, p. 1] and move on."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "after emphasis",
+  "md": "They say *\"the number of visible islands grows without any bound in every large point set we tried\"* [see @k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a bullet item",
+  "md": "- They say \"the number of visible islands grows without any bound in every large point set we tried\" [see @k, p. 1].\n- Another item."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a table cell",
+  "md": "| Claim | Note |\n|---|---|\n| \"the number of visible islands grows without any bound in every large point set we tried\" [see @k, p. 1] | early |"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a heading",
+  "md": "## \"the number of visible islands grows without any bound in every large point set we tried\" [see @k, p. 1]\n\nText."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a block quotation",
+  "md": "> the number of visible islands grows without any bound in every large point set we tried [see @k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a colon introduction",
+  "md": "@k writes:\n\n> the number of visible islands grows without any bound in every large point set we tried"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a comma introduction",
+  "md": "In their words [see @k, p. 1],\n\n> the number of visible islands grows without any bound in every large point set we tried"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a comma introduction, inline",
+  "md": "In their words [see @k, p. 1],\n\n\"the number of visible islands grows without any bound in every large point set we tried.\""
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a colon introduction, inline",
+  "md": "In their words [see @k, p. 1]:\n\n\"the number of visible islands grows without any bound in every large point set we tried\""
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a narrative comma introduction",
+  "md": "As @k puts it,\n\n> the number of visible islands grows without any bound in every large point set we tried"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line, three hyphens",
+  "md": "> the number of visible islands grows without any bound in every large point set we tried\n\n--- [see @k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line, two hyphens",
+  "md": "> the number of visible islands grows without any bound in every large point set we tried\n\n-- [see @k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line, em dash",
+  "md": "> the number of visible islands grows without any bound in every large point set we tried\n\n— [see @k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line, en dash and a name",
+  "md": "> the number of visible islands grows without any bound in every large point set we tried\n\n– Ada Lovelace [see @k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash line inside the block",
+  "md": "> the number of visible islands grows without any bound in every large point set we tried\n> --- [see @k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "the next paragraph",
+  "md": "> the number of visible islands grows without any bound in every large point set we tried\n\n[see @k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a narrative sentence before a block",
+  "md": "@k is blunt about it.\n\n> the number of visible islands grows without any bound in every large point set we tried"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a sentence before the quotation",
+  "md": "The claim is strong [see @k, p. 1]. \"the number of visible islands grows without any bound in every large point set we tried.\""
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a sentence before, more follows",
+  "md": "@k is blunt about it. \"the number of visible islands grows without any bound in every large point set we tried.\" Nothing more is said."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a paragraph before the quotation",
+  "md": "The claim is strong [see @k, p. 1].\n\n\"the number of visible islands grows without any bound in every large point set we tried\""
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a source line under a block",
+  "md": "> the number of visible islands grows without any bound in every large point set we tried\n\nSee [see @k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a source line in parentheses",
+  "md": "> the number of visible islands grows without any bound in every large point set we tried\n\n(see [see @k, p. 1])"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a source sentence after",
+  "md": "They say \"the number of visible islands grows without any bound in every large point set we tried\". See [@k, p. 1]."
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a source line, Source",
+  "md": "> the number of visible islands grows without any bound in every large point set we tried\n\nSource: [see @k, p. 1]"
+ },
+ {
+  "want": "caught",
+  "style": "author-date",
+  "form": "a dash under a quoted paragraph",
+  "md": "\"the number of visible islands grows without any bound in every large point set we tried\"\n\n— [see @k, p. 1]"
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a term of two words, with a citation",
+  "md": "The \"dark matter\" problem persists.[^1]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a term with a note that explains it",
+  "md": "The \"so called dark matter\" idea is old.[^2]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a title with a note",
+  "md": "She read \"The Origin of Species\"[^2] twice.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a title, cited work in another sentence",
+  "md": "\"The Origin of Species\" is widely read. Its reception is studied [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "an interview question with a note on method",
+  "md": "We asked \"how did you first hear of it\"[^2] of everyone.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a proverb with a note",
+  "md": "As the saying goes, \"a stitch in time saves nine.\"[^2]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a participant, no citation near",
+  "md": "One participant said \"I never thought of it that way before\" in the second round.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a participant block after an uncited sentence",
+  "md": "Earlier work set the frame [^1]. One participant put it plainly.\n\n> I never thought of it that way before (Participant 3)\n\nOthers agreed.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a participant block, comma introduction",
+  "md": "When asked, one said,\n\n> I never thought of it that way before\n\nThe theme recurs [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a dash opens the next paragraph",
+  "md": "> I never thought of it that way before\n\n— and that was the end of it, as far as anyone knew.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a citation in the next sentence",
+  "md": "They kept saying \"I never thought of it that way before\" all week. Others report the same [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a citation in the sentence before",
+  "md": "Others report the same [^1]. They kept saying \"I never thought of it that way before\" all week.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a heading between",
+  "md": "Others report the same [^1].\n\n## Interviews\n\n> I never thought of it that way before\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a further-reading sentence after",
+  "md": "They kept saying \"I never thought of it that way before\" all week. See the appendix [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a paragraph that begins like a source",
+  "md": "> I never thought of it that way before\n\nFrom these accounts [^1] we learn little.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a note on another row",
+  "md": "| Item | Note |\n|---|---|\n| \"how did you first hear of it\" | open |\n| other | checked[^2] |\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a note on a heading line above",
+  "md": "## Findings on a stitch in time saves nine[^2]\nThe \"so called dark matter\" idea recurs.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "an epigraph",
+  "md": "\"a stitch in time saves nine.\"\n\nThe study begins here [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a quoted paragraph after an uncited one",
+  "md": "The second round went differently.\n\n\"I never thought of it that way before.\"\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a list of survey items",
+  "md": "The items were these:\n\n- \"how did you first hear of it\"\n- \"I never thought of it that way before\"\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a survey list set off in a block",
+  "md": "The scale follows earlier work [^1].\n\n> - how did you first hear of it\n> - I never thought of it that way before\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a term with a note that cites a work",
+  "md": "The \"so called dark matter\" idea is old.[^1]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a title before a citing note",
+  "md": "She read \"The Origin of Species\"[^1] twice.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "an interview question, note cites the method",
+  "md": "We asked \"how did you first hear of it\"[^1] of everyone.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a proverb with a citing note",
+  "md": "As the saying goes, \"a stitch in time saves nine.\"[^1]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a participant block after a citing sentence",
+  "md": "This echoes earlier findings [^1].\n\n> I never thought of it that way before (Participant 3)\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a participant sentence after a citing sentence",
+  "md": "This echoes earlier findings [^1]. \"I never thought of it that way before.\"\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a participant, comma introduction that cites",
+  "md": "As in earlier work [^1],\n\n> I never thought of it that way before\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a term of two words, with a citation",
+  "md": "The \"dark matter\" problem persists.[@k]"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a term with a note that explains it",
+  "md": "The \"so called dark matter\" idea is old.^[On the sampling frame.]"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a title with a note",
+  "md": "She read \"The Origin of Species\"^[On the sampling frame.] twice."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a title, cited work in another sentence",
+  "md": "\"The Origin of Species\" is widely read. Its reception is studied [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "an interview question with a note on method",
+  "md": "We asked \"how did you first hear of it\"^[On the sampling frame.] of everyone."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a proverb with a note",
+  "md": "As the saying goes, \"a stitch in time saves nine.\"^[On the sampling frame.]"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a participant, no citation near",
+  "md": "One participant said \"I never thought of it that way before\" in the second round."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a participant block after an uncited sentence",
+  "md": "Earlier work set the frame [@k]. One participant put it plainly.\n\n> I never thought of it that way before (Participant 3)\n\nOthers agreed."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a participant block, comma introduction",
+  "md": "When asked, one said,\n\n> I never thought of it that way before\n\nThe theme recurs [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a dash opens the next paragraph",
+  "md": "> I never thought of it that way before\n\n— and that was the end of it, as far as anyone knew."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a citation in the next sentence",
+  "md": "They kept saying \"I never thought of it that way before\" all week. Others report the same [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a citation in the sentence before",
+  "md": "Others report the same [@k]. They kept saying \"I never thought of it that way before\" all week."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a heading between",
+  "md": "Others report the same [@k].\n\n## Interviews\n\n> I never thought of it that way before"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a further-reading sentence after",
+  "md": "They kept saying \"I never thought of it that way before\" all week. See the appendix [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a paragraph that begins like a source",
+  "md": "> I never thought of it that way before\n\nFrom these accounts [@k] we learn little."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a note on another row",
+  "md": "| Item | Note |\n|---|---|\n| \"how did you first hear of it\" | open |\n| other | checked^[On the sampling frame.] |"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a note on a heading line above",
+  "md": "## Findings on a stitch in time saves nine^[On the sampling frame.]\nThe \"so called dark matter\" idea recurs."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "an epigraph",
+  "md": "\"a stitch in time saves nine.\"\n\nThe study begins here [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a quoted paragraph after an uncited one",
+  "md": "The second round went differently.\n\n\"I never thought of it that way before.\""
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a list of survey items",
+  "md": "The items were these:\n\n- \"how did you first hear of it\"\n- \"I never thought of it that way before\""
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a survey list set off in a block",
+  "md": "The scale follows earlier work [@k].\n\n> - how did you first hear of it\n> - I never thought of it that way before"
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a term with a note that cites a work",
+  "md": "The \"so called dark matter\" idea is old.[@k]"
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a title before a citing note",
+  "md": "She read \"The Origin of Species\"[@k] twice."
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "an interview question, note cites the method",
+  "md": "We asked \"how did you first hear of it\"[@k] of everyone."
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a proverb with a citing note",
+  "md": "As the saying goes, \"a stitch in time saves nine.\"[@k]"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a participant block after a citing sentence",
+  "md": "This echoes earlier findings [@k].\n\n> I never thought of it that way before (Participant 3)"
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a participant sentence after a citing sentence",
+  "md": "This echoes earlier findings [@k]. \"I never thought of it that way before.\""
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a participant, comma introduction that cites",
+  "md": "As in earlier work [@k],\n\n> I never thought of it that way before"
+ },
+ {
+  "want": "limit",
+  "style": "author-date",
+  "form": "a parenthetical citation in the sentence before a block",
+  "md": "The claim is strong [@k].\n\n> I never thought of it that way before"
+ },
+ {
+  "want": "limit",
+  "style": "note",
+  "form": "a note at the end of the paragraph",
+  "md": "They say \"a stitch in time saves nine\" early on. It matters a lot.[^1]\n\n[^1]: @k."
+ },
+ {
+  "want": "limit",
+  "style": "author-date",
+  "form": "a citation in the sentence before, the quotation in a longer one",
+  "md": "The claim is strong [@k]. They write that \"I never thought of it that way before\" in passing."
+ },
+ {
+  "want": "limit",
+  "style": "author-date",
+  "form": "a source sentence after, with no page",
+  "md": "They say \"I never thought of it that way before\". See [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a term of two words, with a citation",
+  "md": "The \"dark matter\" problem persists.[^1]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a term with a note that explains it",
+  "md": "The \"the tragedy of the commons\" idea is old.[^2]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a title with a note",
+  "md": "She read \"A Room of One's Own\"[^2] twice.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a title, cited work in another sentence",
+  "md": "\"A Room of One's Own\" is widely read. Its reception is studied [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "an interview question with a note on method",
+  "md": "We asked \"what made you stay so long\"[^2] of everyone.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a proverb with a note",
+  "md": "As the saying goes, \"all that glitters is not gold.\"[^2]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a participant, no citation near",
+  "md": "One participant said \"we just kept going until the money ran out\" in the second round.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a participant block after an uncited sentence",
+  "md": "Earlier work set the frame [^1]. One participant put it plainly.\n\n> we just kept going until the money ran out (Participant 3)\n\nOthers agreed.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a participant block, comma introduction",
+  "md": "When asked, one said,\n\n> we just kept going until the money ran out\n\nThe theme recurs [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a dash opens the next paragraph",
+  "md": "> we just kept going until the money ran out\n\n— and that was the end of it, as far as anyone knew.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a citation in the next sentence",
+  "md": "They kept saying \"we just kept going until the money ran out\" all week. Others report the same [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a citation in the sentence before",
+  "md": "Others report the same [^1]. They kept saying \"we just kept going until the money ran out\" all week.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a heading between",
+  "md": "Others report the same [^1].\n\n## Interviews\n\n> we just kept going until the money ran out\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a further-reading sentence after",
+  "md": "They kept saying \"we just kept going until the money ran out\" all week. See the appendix [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a paragraph that begins like a source",
+  "md": "> we just kept going until the money ran out\n\nFrom these accounts [^1] we learn little.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a note on another row",
+  "md": "| Item | Note |\n|---|---|\n| \"what made you stay so long\" | open |\n| other | checked[^2] |\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a note on a heading line above",
+  "md": "## Findings on all that glitters is not gold[^2]\nThe \"the tragedy of the commons\" idea recurs.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "an epigraph",
+  "md": "\"all that glitters is not gold.\"\n\nThe study begins here [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a quoted paragraph after an uncited one",
+  "md": "The second round went differently.\n\n\"we just kept going until the money ran out.\"\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a list of survey items",
+  "md": "The items were these:\n\n- \"what made you stay so long\"\n- \"we just kept going until the money ran out\"\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a survey list set off in a block",
+  "md": "The scale follows earlier work [^1].\n\n> - what made you stay so long\n> - we just kept going until the money ran out\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a term with a note that cites a work",
+  "md": "The \"the tragedy of the commons\" idea is old.[^1]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a title before a citing note",
+  "md": "She read \"A Room of One's Own\"[^1] twice.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "an interview question, note cites the method",
+  "md": "We asked \"what made you stay so long\"[^1] of everyone.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a proverb with a citing note",
+  "md": "As the saying goes, \"all that glitters is not gold.\"[^1]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a participant block after a citing sentence",
+  "md": "This echoes earlier findings [^1].\n\n> we just kept going until the money ran out (Participant 3)\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a participant sentence after a citing sentence",
+  "md": "This echoes earlier findings [^1]. \"we just kept going until the money ran out.\"\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a participant, comma introduction that cites",
+  "md": "As in earlier work [^1],\n\n> we just kept going until the money ran out\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a term of two words, with a citation",
+  "md": "The \"dark matter\" problem persists.[@k]"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a term with a note that explains it",
+  "md": "The \"the tragedy of the commons\" idea is old.^[On the sampling frame.]"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a title with a note",
+  "md": "She read \"A Room of One's Own\"^[On the sampling frame.] twice."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a title, cited work in another sentence",
+  "md": "\"A Room of One's Own\" is widely read. Its reception is studied [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "an interview question with a note on method",
+  "md": "We asked \"what made you stay so long\"^[On the sampling frame.] of everyone."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a proverb with a note",
+  "md": "As the saying goes, \"all that glitters is not gold.\"^[On the sampling frame.]"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a participant, no citation near",
+  "md": "One participant said \"we just kept going until the money ran out\" in the second round."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a participant block after an uncited sentence",
+  "md": "Earlier work set the frame [@k]. One participant put it plainly.\n\n> we just kept going until the money ran out (Participant 3)\n\nOthers agreed."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a participant block, comma introduction",
+  "md": "When asked, one said,\n\n> we just kept going until the money ran out\n\nThe theme recurs [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a dash opens the next paragraph",
+  "md": "> we just kept going until the money ran out\n\n— and that was the end of it, as far as anyone knew."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a citation in the next sentence",
+  "md": "They kept saying \"we just kept going until the money ran out\" all week. Others report the same [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a citation in the sentence before",
+  "md": "Others report the same [@k]. They kept saying \"we just kept going until the money ran out\" all week."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a heading between",
+  "md": "Others report the same [@k].\n\n## Interviews\n\n> we just kept going until the money ran out"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a further-reading sentence after",
+  "md": "They kept saying \"we just kept going until the money ran out\" all week. See the appendix [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a paragraph that begins like a source",
+  "md": "> we just kept going until the money ran out\n\nFrom these accounts [@k] we learn little."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a note on another row",
+  "md": "| Item | Note |\n|---|---|\n| \"what made you stay so long\" | open |\n| other | checked^[On the sampling frame.] |"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a note on a heading line above",
+  "md": "## Findings on all that glitters is not gold^[On the sampling frame.]\nThe \"the tragedy of the commons\" idea recurs."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "an epigraph",
+  "md": "\"all that glitters is not gold.\"\n\nThe study begins here [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a quoted paragraph after an uncited one",
+  "md": "The second round went differently.\n\n\"we just kept going until the money ran out.\""
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a list of survey items",
+  "md": "The items were these:\n\n- \"what made you stay so long\"\n- \"we just kept going until the money ran out\""
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a survey list set off in a block",
+  "md": "The scale follows earlier work [@k].\n\n> - what made you stay so long\n> - we just kept going until the money ran out"
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a term with a note that cites a work",
+  "md": "The \"the tragedy of the commons\" idea is old.[@k]"
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a title before a citing note",
+  "md": "She read \"A Room of One's Own\"[@k] twice."
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "an interview question, note cites the method",
+  "md": "We asked \"what made you stay so long\"[@k] of everyone."
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a proverb with a citing note",
+  "md": "As the saying goes, \"all that glitters is not gold.\"[@k]"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a participant block after a citing sentence",
+  "md": "This echoes earlier findings [@k].\n\n> we just kept going until the money ran out (Participant 3)"
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a participant sentence after a citing sentence",
+  "md": "This echoes earlier findings [@k]. \"we just kept going until the money ran out.\""
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a participant, comma introduction that cites",
+  "md": "As in earlier work [@k],\n\n> we just kept going until the money ran out"
+ },
+ {
+  "want": "limit",
+  "style": "author-date",
+  "form": "a parenthetical citation in the sentence before a block",
+  "md": "The claim is strong [@k].\n\n> we just kept going until the money ran out"
+ },
+ {
+  "want": "limit",
+  "style": "note",
+  "form": "a note at the end of the paragraph",
+  "md": "They say \"all that glitters is not gold\" early on. It matters a lot.[^1]\n\n[^1]: @k."
+ },
+ {
+  "want": "limit",
+  "style": "author-date",
+  "form": "a citation in the sentence before, the quotation in a longer one",
+  "md": "The claim is strong [@k]. They write that \"we just kept going until the money ran out\" in passing."
+ },
+ {
+  "want": "limit",
+  "style": "author-date",
+  "form": "a source sentence after, with no page",
+  "md": "They say \"we just kept going until the money ran out\". See [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a term of two words, with a citation",
+  "md": "The \"dark matter\" problem persists.[^1]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a term with a note that explains it",
+  "md": "The \"an invisible hand at work\" idea is old.[^2]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a title with a note",
+  "md": "She read \"The Structure of Scientific Revolutions\"[^2] twice.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a title, cited work in another sentence",
+  "md": "\"The Structure of Scientific Revolutions\" is widely read. Its reception is studied [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "an interview question with a note on method",
+  "md": "We asked \"would you do the same again\"[^2] of everyone.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a proverb with a note",
+  "md": "As the saying goes, \"too many cooks spoil the broth.\"[^2]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a participant, no citation near",
+  "md": "One participant said \"nobody told us what the form was for\" in the second round.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a participant block after an uncited sentence",
+  "md": "Earlier work set the frame [^1]. One participant put it plainly.\n\n> nobody told us what the form was for (Participant 3)\n\nOthers agreed.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a participant block, comma introduction",
+  "md": "When asked, one said,\n\n> nobody told us what the form was for\n\nThe theme recurs [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a dash opens the next paragraph",
+  "md": "> nobody told us what the form was for\n\n— and that was the end of it, as far as anyone knew.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a citation in the next sentence",
+  "md": "They kept saying \"nobody told us what the form was for\" all week. Others report the same [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a citation in the sentence before",
+  "md": "Others report the same [^1]. They kept saying \"nobody told us what the form was for\" all week.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a heading between",
+  "md": "Others report the same [^1].\n\n## Interviews\n\n> nobody told us what the form was for\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a further-reading sentence after",
+  "md": "They kept saying \"nobody told us what the form was for\" all week. See the appendix [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a paragraph that begins like a source",
+  "md": "> nobody told us what the form was for\n\nFrom these accounts [^1] we learn little.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a note on another row",
+  "md": "| Item | Note |\n|---|---|\n| \"would you do the same again\" | open |\n| other | checked[^2] |\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a note on a heading line above",
+  "md": "## Findings on too many cooks spoil the broth[^2]\nThe \"an invisible hand at work\" idea recurs.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "an epigraph",
+  "md": "\"too many cooks spoil the broth.\"\n\nThe study begins here [^1].\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a quoted paragraph after an uncited one",
+  "md": "The second round went differently.\n\n\"nobody told us what the form was for.\"\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a list of survey items",
+  "md": "The items were these:\n\n- \"would you do the same again\"\n- \"nobody told us what the form was for\"\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "note",
+  "form": "a survey list set off in a block",
+  "md": "The scale follows earlier work [^1].\n\n> - would you do the same again\n> - nobody told us what the form was for\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a term with a note that cites a work",
+  "md": "The \"an invisible hand at work\" idea is old.[^1]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a title before a citing note",
+  "md": "She read \"The Structure of Scientific Revolutions\"[^1] twice.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "an interview question, note cites the method",
+  "md": "We asked \"would you do the same again\"[^1] of everyone.\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a proverb with a citing note",
+  "md": "As the saying goes, \"too many cooks spoil the broth.\"[^1]\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a participant block after a citing sentence",
+  "md": "This echoes earlier findings [^1].\n\n> nobody told us what the form was for (Participant 3)\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a participant sentence after a citing sentence",
+  "md": "This echoes earlier findings [^1]. \"nobody told us what the form was for.\"\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "cost",
+  "style": "note",
+  "form": "a participant, comma introduction that cites",
+  "md": "As in earlier work [^1],\n\n> nobody told us what the form was for\n\n[^1]: @k.\n\n[^2]: On the sampling frame."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a term of two words, with a citation",
+  "md": "The \"dark matter\" problem persists.[@k]"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a term with a note that explains it",
+  "md": "The \"an invisible hand at work\" idea is old.^[On the sampling frame.]"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a title with a note",
+  "md": "She read \"The Structure of Scientific Revolutions\"^[On the sampling frame.] twice."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a title, cited work in another sentence",
+  "md": "\"The Structure of Scientific Revolutions\" is widely read. Its reception is studied [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "an interview question with a note on method",
+  "md": "We asked \"would you do the same again\"^[On the sampling frame.] of everyone."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a proverb with a note",
+  "md": "As the saying goes, \"too many cooks spoil the broth.\"^[On the sampling frame.]"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a participant, no citation near",
+  "md": "One participant said \"nobody told us what the form was for\" in the second round."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a participant block after an uncited sentence",
+  "md": "Earlier work set the frame [@k]. One participant put it plainly.\n\n> nobody told us what the form was for (Participant 3)\n\nOthers agreed."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a participant block, comma introduction",
+  "md": "When asked, one said,\n\n> nobody told us what the form was for\n\nThe theme recurs [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a dash opens the next paragraph",
+  "md": "> nobody told us what the form was for\n\n— and that was the end of it, as far as anyone knew."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a citation in the next sentence",
+  "md": "They kept saying \"nobody told us what the form was for\" all week. Others report the same [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a citation in the sentence before",
+  "md": "Others report the same [@k]. They kept saying \"nobody told us what the form was for\" all week."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a heading between",
+  "md": "Others report the same [@k].\n\n## Interviews\n\n> nobody told us what the form was for"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a further-reading sentence after",
+  "md": "They kept saying \"nobody told us what the form was for\" all week. See the appendix [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a paragraph that begins like a source",
+  "md": "> nobody told us what the form was for\n\nFrom these accounts [@k] we learn little."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a note on another row",
+  "md": "| Item | Note |\n|---|---|\n| \"would you do the same again\" | open |\n| other | checked^[On the sampling frame.] |"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a note on a heading line above",
+  "md": "## Findings on too many cooks spoil the broth^[On the sampling frame.]\nThe \"an invisible hand at work\" idea recurs."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "an epigraph",
+  "md": "\"too many cooks spoil the broth.\"\n\nThe study begins here [@k]."
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a quoted paragraph after an uncited one",
+  "md": "The second round went differently.\n\n\"nobody told us what the form was for.\""
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a list of survey items",
+  "md": "The items were these:\n\n- \"would you do the same again\"\n- \"nobody told us what the form was for\""
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a survey list set off in a block",
+  "md": "The scale follows earlier work [@k].\n\n> - would you do the same again\n> - nobody told us what the form was for"
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a term with a note that cites a work",
+  "md": "The \"an invisible hand at work\" idea is old.[@k]"
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a title before a citing note",
+  "md": "She read \"The Structure of Scientific Revolutions\"[@k] twice."
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "an interview question, note cites the method",
+  "md": "We asked \"would you do the same again\"[@k] of everyone."
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a proverb with a citing note",
+  "md": "As the saying goes, \"too many cooks spoil the broth.\"[@k]"
+ },
+ {
+  "want": "pass",
+  "style": "author-date",
+  "form": "a participant block after a citing sentence",
+  "md": "This echoes earlier findings [@k].\n\n> nobody told us what the form was for (Participant 3)"
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a participant sentence after a citing sentence",
+  "md": "This echoes earlier findings [@k]. \"nobody told us what the form was for.\""
+ },
+ {
+  "want": "cost",
+  "style": "author-date",
+  "form": "a participant, comma introduction that cites",
+  "md": "As in earlier work [@k],\n\n> nobody told us what the form was for"
+ },
+ {
+  "want": "limit",
+  "style": "author-date",
+  "form": "a parenthetical citation in the sentence before a block",
+  "md": "The claim is strong [@k].\n\n> nobody told us what the form was for"
+ },
+ {
+  "want": "limit",
+  "style": "note",
+  "form": "a note at the end of the paragraph",
+  "md": "They say \"too many cooks spoil the broth\" early on. It matters a lot.[^1]\n\n[^1]: @k."
+ },
+ {
+  "want": "limit",
+  "style": "author-date",
+  "form": "a citation in the sentence before, the quotation in a longer one",
+  "md": "The claim is strong [@k]. They write that \"nobody told us what the form was for\" in passing."
+ },
+ {
+  "want": "limit",
+  "style": "author-date",
+  "form": "a source sentence after, with no page",
+  "md": "They say \"nobody told us what the form was for\". See [@k]."
+ }
+]
