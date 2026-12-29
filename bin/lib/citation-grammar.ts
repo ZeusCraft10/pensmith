@@ -3928,6 +3928,8 @@ const MAYBE_REFERENCE_HEADING_NAMES = `${SOURCE_HEADING_NAMES}|${NOTES_HEADING_N
 // appendix's `A.1`), and what Pandoc does not print after it (`{-}`,
 // `{.unnumbered}`, `{#refs}`).
 const HEADING_NUMBER = String.raw`(?:(?:\d{1,3}(?:\.\d{1,3}){0,3}|[a-z](?:\.\d{1,3}){1,3})[.)]?|[ivxl]{1,6}[.)])[ \t]+`;
+// A list's mark, which opens a heading's line only before a name in bold or emphasis.
+const HEADING_LIST_MARK = String.raw`(?:[-+*]|#\.|[a-z][.)]|\((?:\d{1,3}|[ivxl]{1,6}|[a-z])\))[ \t]+`;
 const HEADING_ATTRIBUTES = String.raw`(?:[ \t]*\{[^{}\n]{0,80}\})?`;
 const EMPHASIS_MARK = String.raw`(?:\*\*\*|___|\*\*|__|\*|_)`;
 /**
@@ -3939,7 +3941,7 @@ const EMPHASIS_MARK = String.raw`(?:\*\*\*|___|\*\*|__|\*|_)`;
  */
 const headingLine = (names: string): string =>
   String.raw`^ {0,3}(?:#{1,6}[ \t]+${EMPHASIS_MARK}?(?:${HEADING_NUMBER})?${EMPHASIS_MARK}?`
-  + String.raw`|(?:${HEADING_NUMBER}|[-+*][ \t]+(?=[*_]))?${EMPHASIS_MARK}(?:${HEADING_NUMBER})?)?`
+  + String.raw`|(?:${HEADING_NUMBER}|${HEADING_LIST_MARK}(?=[*_]))?${EMPHASIS_MARK}(?:${HEADING_NUMBER})?)?`
   + String.raw`(?:(?:key|selected|list[ \t]+of)[ \t]+)?(?:${names})(?:[ \t]+and[ \t]+further[ \t]+reading)?`
   + String.raw`(?:[ \t]+\((?:APA|MLA|Chicago|IEEE|AMA|Vancouver|Harvard|in[ \t]+order[ \t]+of)[^()\n]{0,30}\))?`
   + String.raw`(?:\.(?=[*_]))?(?:[ \t]?:)?${EMPHASIS_MARK}?:?${HEADING_ATTRIBUTES}(?:[ \t]+#+)?${HEADING_ATTRIBUTES}[ \t]*$`;
@@ -4222,6 +4224,10 @@ const RAISED_AFTER: ReadonlySet<string> = new Set([
   ...'CO NO SO PO NH CH OH'.split(' '),
 ]);
 
+// Units spelled out, which take a power only after a dash typed for its minus
+// sign (`5 mg kg–¹ day–¹`): `each day²` is a citation.
+const SPELLED_OUT_UNITS: ReadonlySet<string> = new Set('second minute hour day week month year metre meter litre liter gram'.split(' '));
+
 /** Where the bracket that closes at the end of `before` opens, or -1. */
 function opensAt(before: string): number {
   const close = before.at(-1);
@@ -4272,14 +4278,18 @@ function raisedAsMarker(text: string, start: number, raw: string): boolean {
     // makes it a minus sign.
     const rest = before.slice(0, dash.index);
     if (/\d$/.test(rest)) return false;
-    return !/[\p{L}\p{M})\]]$/u.test(rest) || citesAfter(rest, raw);
+    return !/[\p{L}\p{M})\]]$/u.test(rest) || citesAfter(rest, raw, dash[0] !== '—' && dash[0] !== '---');
   }
   if (PUNCTUATION_BEFORE_NUMBER.includes(last) || (/\d/.test(last) && NUMBERED_NAME.test(before))) return true;
   return citesAfter(before, raw);
 }
 
-/** Whether a number raised after `before`, which ends in no punctuation, cites: after a word or a bracket that no power follows. */
-function citesAfter(before: string, raw: string): boolean {
+/**
+ * Whether a number raised after `before`, which ends in no punctuation, cites:
+ * after a word or a bracket that no power follows. `minus`: a dash that may
+ * stand for a minus sign parts them.
+ */
+function citesAfter(before: string, raw: string, minus = false): boolean {
   const last = before.at(-1);
   if (last === ')' || last === ']') {
     const open = opensAt(before);
@@ -4293,7 +4303,7 @@ function citesAfter(before: string, raw: string): boolean {
   if (word === undefined) return /\p{L}$/u.test(before);
   if ([...word].length === 1 || /\p{Script=Greek}/u.test(word)) return false;
   // One number after such a word is its power or index; a list or a range is a marker.
-  return !(RAISED_AFTER.has(word) && !/[,;–—⁻-]/u.test(raw));
+  return !((RAISED_AFTER.has(word) || (minus && SPELLED_OUT_UNITS.has(word))) && !/[,;–—⁻-]/u.test(raw));
 }
 
 // Words a number in parentheses names an equation after (`Eq. (3)`,
@@ -5541,7 +5551,7 @@ function opensBlock(md: string, at: number, line: string): boolean {
 }
 
 // A list's mark before a heading's name.
-const LIST_MARK_BEFORE_NAME = /^ {0,3}(?:(?:\d{1,3}|[ivxl]{1,6}|[a-z])[.)]|[-+*])[ \t]/i;
+const LIST_MARK_BEFORE_NAME = new RegExp(String.raw`^ {0,3}(?:\d{1,3}[.)][ \t]|[ivxl]{1,6}[.)][ \t]|${HEADING_LIST_MARK})`, 'i');
 // The next line with anything on it, and the lines that go on with it.
 const NEXT_WORDS = /\S[^\n]*(?:\n(?![ \t\r]*(?:\n|$)|[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t])[^\n]*){0,5}/g;
 // How an entry that wraps over lines may open: with names, or a title in quotes.
@@ -5562,7 +5572,7 @@ function namesAList(md: string, end: number, line: string): boolean {
 }
 
 // A heading's line that a number or a bullet opens.
-const LIST_MARKED_NAME = /^ {0,3}(?:\d|[a-z]\.\d|[ivxl]{1,6}[.)]|[-+*][ \t])/i;
+const LIST_MARKED_NAME = new RegExp(String.raw`^ {0,3}(?:\d|[a-z]\.\d|[ivxl]{1,6}[.)]|${HEADING_LIST_MARK})`, 'i');
 
 /** The line of `text` before the one that starts at `at`, and where it starts; null at the start. */
 function lineBefore(text: string, at: number): { start: number; text: string } | null {
@@ -5863,8 +5873,9 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     const marked = r.marked(start, end);
     const out: Range[] = [];
     let from = 0;
-    // A block quote's marks and the line breaks of a paragraph are spaces.
-    const quoted = marked.text.replace(/(?<=^|\n)(?:[ \t]*>)+/g, (marks) => ' '.repeat(marks.length));
+    // A block quote's marks and the line breaks of a paragraph are spaces, a
+    // break typed with a backslash too.
+    const quoted = marked.text.replace(/(?<=^|\n)(?:[ \t]*>)+|(?<!\\)\\(?=\r?\n)/g, (marks) => ' '.repeat(marks.length));
     for (const paragraph of quoted.split(/(\n[ \t\r]*\n)/)) {
       // Pandoc prints a no-break space after an abbreviation (`Dr. Ghost`).
       for (const view of entryViews(paragraph.replace(/[\r\n\u00a0]/g, ' '))) {
