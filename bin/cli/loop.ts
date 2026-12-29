@@ -122,6 +122,24 @@ function actionKey(action: Resolved['action'], resolved: Resolved): string {
   }
 }
 
+/** Which actions a run has taken, and so which it takes no more. */
+export function loopGuard(): { next(key: string, paper: string): 'take' | 'repeat' | 'bound' } {
+  const seen = new Set<string>();
+  let previous: string | null = null;
+  let taken = 0;
+  return {
+    next(key, paper) {
+      if (taken >= MAX_STEPS) return 'bound';
+      const state = `${key}\n${paper}`;
+      if (key === previous || seen.has(state)) return 'repeat';
+      seen.add(state);
+      previous = key;
+      taken++;
+      return 'take';
+    },
+  };
+}
+
 /** The names of the words a step's verb takes, in order. */
 const POSITIONALS: Partial<Record<Ux02Verb, readonly string[]>> = { plan: ['n'], write: ['n'], verify: ['n'], gate: ['action', 'ref'], ack: ['n', 'key'] };
 
@@ -165,6 +183,16 @@ function didNotWork(result: unknown): boolean {
   if (result === null || typeof result !== 'object') return false;
   const { ok, mode } = result as { ok?: unknown; mode?: unknown };
   return ok === false || mode === 'placeholder';
+}
+
+/**
+ * Whether a `verify` that left exit 2 reached a verdict on its section: it
+ * then returns the status it gave, and the stream says what comes next. One
+ * that was refused (a write through a link, the cost cap) returns nothing, and
+ * ends the run as any refusal does.
+ */
+function reachedVerdict(result: unknown): boolean {
+  return result !== null && typeof result === 'object' && typeof (result as { status?: unknown }).status === 'string';
 }
 
 /** `decision` as a step line says it, or the step's own words and the stream's reason. */
@@ -244,20 +272,20 @@ async function noteAsked(root: string, opts: LoopOptions): Promise<void> {
 /** The steps of the paper at `root`, one after the other. Returns the exit status of the run: the last step's. */
 async function takeSteps(root: string, opts: LoopOptions): Promise<number> {
   const { flags } = opts;
-  const seen = new Set<string>();
+  const guard = loopGuard();
+  const closed = new Set<string>();
   let request = opts.request;
-  let previous: string | null = null;
   let last = 0;
   let endStateSaid = false;
   const read: ReadFiles = new Map();
-  for (let count = 0; count < MAX_STEPS; count++) {
+  for (let count = 0; ; count++) {
     const resolved = await resolveNext(root, { yolo: flags.yolo, ...(request ? { request } : {}) });
     request = undefined;
     const { action, decision, section } = resolved;
     // A stop that only closes work the role now refuses (a draft the author wrote since it was asked for) is
     // said, and the paper is looked at again, as the next `next --json` call looks at it.
-    if (action.type === 'stop' && resolved.refused !== undefined && !seen.has(actionKey(action, resolved))) {
-      seen.add(actionKey(action, resolved));
+    if (action.type === 'stop' && resolved.refused !== undefined && !closed.has(actionKey(action, resolved))) {
+      closed.add(actionKey(action, resolved));
       process.stderr.write(`${opts.prefix}: ${action.message}\n`);
       await issueResolved(root, resolved);
       await recordIssued(root, { tier: 2, action }, resolved.section);
@@ -271,13 +299,14 @@ async function takeSteps(root: string, opts: LoopOptions): Promise<number> {
 
     const step = stepOfResolved(resolved);
     const key = actionKey(action, resolved);
-    const state = `${key}\n${paperDigest(root, read)}`;
-    if (key === previous || seen.has(state)) {
-      process.stderr.write(`${opts.prefix}: \`${step === null ? key : [step.verb, ...step.args].join(' ')}\` came round again with nothing changed, so it is not taken again.\n`);
+    const taken = guard.next(key, paperDigest(root, read));
+    if (taken !== 'take') {
+      const why = taken === 'bound'
+        ? `stopped after ${MAX_STEPS} steps`
+        : `\`${step === null ? key : [step.verb, ...step.args].join(' ')}\` came round again with nothing changed, so it is not taken again`;
+      process.stderr.write(`${opts.prefix}: ${why}.\n`);
       return last === 0 ? EXIT_REFUSED : last;
     }
-    seen.add(state);
-    previous = key;
     if (step === null) return last;
 
     process.stderr.write(`${stepLine(opts.prefix, decision, step, action)}\n`);
@@ -293,12 +322,10 @@ async function takeSteps(root: string, opts: LoopOptions): Promise<number> {
       return code;
     }
     // A verdict that blocks does not end the run: the stream says what comes next. Anything else that did not go through ends it.
-    if (code !== 0 && !(step.verb === 'verify' && code === EXIT_REFUSED)) return code;
+    if (code !== 0 && !(step.verb === 'verify' && code === EXIT_REFUSED && reachedVerdict(result))) return code;
     // With no model, work that has nothing to fall back on writes a placeholder at most: the run ends there.
     if (code === 0 && (didNotWork(result) || (action.type === 'pending_agent' && isNoLlmMode() && roleNamed(action.role)?.exhausted === undefined))) return code;
   }
-  process.stderr.write(`${opts.prefix}: stopped after ${MAX_STEPS} steps.\n`);
-  return EXIT_REFUSED;
 }
 
 /**
@@ -309,7 +336,16 @@ export async function runLoop(opts: LoopOptions): Promise<void> {
   const root = projectRoot();
   let release: () => Promise<void>;
   try {
-    release = await tryAcquire(path.join(root, '.pensmith-loop'), { timeoutMs: 200, retryDelayMs: 100 });
+    release = await tryAcquire(path.join(root, '.pensmith-loop'), {
+      timeoutMs: 200,
+      retryDelayMs: 100,
+      // Suspended for longer than the lock is good for, and another run took it: the paper is that run's now,
+      // and this one stops where it is, as a run that is killed does.
+      onCompromised: () => {
+        process.stderr.write(`${opts.prefix}: another run took over this paper while this one was suspended, so this run stops.\n`);
+        process.exit(EXIT_REFUSED);
+      },
+    });
   } catch (e) {
     if ((e as { code?: unknown }).code !== 'ELOCKED') throw e;
     process.stderr.write(`${opts.prefix}: another run of pensmith is taking this paper's steps, so this one does nothing.\n`);

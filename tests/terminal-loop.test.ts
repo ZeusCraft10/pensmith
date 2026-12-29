@@ -7,13 +7,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync, utimesSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { paperDigest, type ReadFiles } from '../bin/cli/loop.js';
+import { loopGuard, paperDigest, type ReadFiles } from '../bin/cli/loop.js';
 import { tryAcquire } from '../bin/lib/lock.js';
-import { pendingDecision, scriptedCli, type CliStreams } from './lib/cli-env.js';
+import { pendingDecision, scriptedCli, TSX, type CliStreams } from './lib/cli-env.js';
 import { pathWithoutPandoc } from './lib/export-fixture.js';
 import { actionLines } from './lib/files.js';
 import { modelCalls } from './lib/scripted-model.js';
@@ -105,6 +105,87 @@ test('an answer that is never taken ends the run, and is not paid for again unti
   const good = p.run(['next', '--retry', '--yolo']);
   assert.equal(good.status, 0, good.stdout + good.stderr);
   assert.equal(steps(good).at(-1), 'status (done)', good.stderr);
+});
+
+/** How often a run was told to stop because a step came round again. */
+const cameRound = (r: CliStreams): string[] => [...r.stderr.matchAll(/^pensmith: `(.+?)` came round again/gm)].map((m) => m[1]!);
+
+const text = (p: Paper, ...below: string[]): string => readFileSync(path.join(p.root, '.paper', ...below), 'utf8');
+
+test('a verify that is refused ends the run, where a verdict that blocks does not', { skip: process.platform === 'win32' ? 'no symlinks' : false }, () => {
+  const p = started();
+  assert.equal(p.run(['--yolo']).status, 0);
+  const report = path.join(p.root, '.paper', 'sections', '01-visible-islands', 'VERIFICATION.md');
+  rmSync(report);
+  rmSync(path.join(path.dirname(report), 'VERIFICATION.json'));
+  const outside = path.join(mkdtempSync(path.join(tmpdir(), 'pensmith-loop-out-')), 'report.md');
+  writeFileSync(outside, '# Elsewhere\n');
+  symlinkSync(outside, report);
+  const before = actionLines(p.root).length;
+
+  const r = p.run(['--yolo']);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.deepEqual(steps(r), ['pensmith verify 1'], r.stderr);
+  assert.match(r.stderr, /REFUSED/, r.stderr);
+  assert.deepEqual(actionLines(p.root).slice(before).map((l) => l['verb']), ['verify']);
+});
+
+test('steps that undo each other are stopped before either is paid for a third time', () => {
+  const p = started();
+  assert.equal(p.run(['--yolo']).status, 0);
+  // Neither work is what its entry says, and the repair swaps one for the other.
+  const bib = path.join(p.root, '.paper', 'CITATIONS.bib');
+  writeFileSync(bib, text(p, 'CITATIONS.bib')
+    .replace('Covering {Islands} in {Plane} {Point} {Sets}', 'Fixed Points of Contraction Mappings')
+    .replace('A {Note} on {Visible} {Islands}', 'Shoreline Erosion Surveys'));
+  const section = path.join(p.root, '.paper', 'sections', '02-covering-islands');
+  writeFileSync(path.join(section, 'PLAN.md'), text(p, 'sections', '02-covering-islands', 'PLAN.md')
+    .replace('  - fabilamonroy2012\n', '  - fabilamonroy2012\n  - leuchtner2022\n')
+    .replace(/^status: verified$/m, 'status: written')
+    .replace(/^verified_against_draft_hash:.*$/m, 'verified_against_draft_hash: null'));
+  rmSync(path.join(section, 'VERIFICATION.md'));
+  rmSync(path.join(section, 'VERIFICATION.json'));
+  const calls = modelCalls(p.log).length;
+
+  const r = p.run(['--yolo']);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.deepEqual(cameRound(r), ['plan 2 --revise'], r.stderr);
+  assert.equal(modelCalls(p.log).slice(calls).filter((c) => c.step === 'revise').length, 2, r.stderr);
+});
+
+test('the loop takes no action a third time and no run takes more than 500', () => {
+  const guard = loopGuard();
+  assert.equal(guard.next('verify 1', 'a'), 'take');
+  assert.equal(guard.next('verify 1', 'b'), 'repeat', 'right after it was taken, though the paper moved');
+  assert.equal(guard.next('compile', 'a'), 'take');
+  assert.equal(guard.next('verify 1', 'a'), 'repeat', 'with the paper as it was before');
+  const long = loopGuard();
+  for (let i = 0; i < 500; i++) assert.equal(long.next(`step ${i}`, 'a'), 'take');
+  assert.equal(long.next('one more', 'a'), 'bound');
+});
+
+test('a run whose paper another run took over while it was suspended stops with one line', async () => {
+  const p = started();
+  const r = p.run([], { PENSMITH_JOURNEY_TAKEOVER: '1' });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /another run took over this paper while this one was suspended/);
+  assert.doesNotMatch(r.stderr, /ECOMPROMISED|\n\s+at /, 'no stack trace');
+});
+
+test('a run killed as an approved outline is written does not ask the model for another', () => {
+  const p = started();
+  // The killed run leaves its lock in the data folder, which is this run's own so that it can be cleared.
+  const home = mkdtempSync(path.join(tmpdir(), 'pensmith-loop-home-'));
+  const own = { HOME: home, XDG_DATA_HOME: home, LOCALAPPDATA: home, USERPROFILE: home, APPDATA: home };
+  const kill = `--import ${new URL('./lib/kill-after.ts', import.meta.url).href}`;
+  const killed = p.run(['--yolo'], { ...own, NODE_OPTIONS: `--import ${TSX} ${kill}`, PENSMITH_TEST_KILL_AFTER: 'gates/outline.json' });
+  assert.notEqual(killed.status, 0, killed.stdout + killed.stderr);
+  assert.equal(modelCalls(p.log).filter((c) => c.step === 'outline').length, 1, killed.stderr);
+  rmSync(home, { recursive: true, force: true });
+
+  const again = p.run(['--yolo'], own);
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.equal(modelCalls(p.log).filter((c) => c.step === 'outline').length, 1, again.stderr);
 });
 
 test('a second run on the same paper does nothing while one holds it', async () => {
