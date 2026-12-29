@@ -390,7 +390,7 @@ function sentenceChanges(
 ): Array<PassageChange & { at: number }> {
   const spans: Array<{ s: number; e: number; edits: Edit[] }> = [];
   for (const ed of [...edits].sort((a, b) => a.s - b.s)) {
-    const [s, e] = sentenceSpan(md, ed.s, ed.e, cites, breaks);
+    const [s, e] = sentenceSpan(md, ed.s, ed.e, cites, breaks, [], true);
     const last = spans[spans.length - 1];
     if (last && s < last.e) {
       last.e = Math.max(last.e, e);
@@ -495,7 +495,7 @@ function endOfTrailer(md: string, q: Quote, cites: readonly Citation[], notes: r
 /** The sentence of `md` that ends where the text before the quotation at `start` does: its introduction. */
 function introductionSpan(md: string, start: number, cites: readonly Citation[], breaks: readonly number[]): [number, number] {
   const end = md.slice(0, start).trimEnd().length;
-  return sentenceSpan(md, end - 1, end, cites, breaks);
+  return sentenceSpan(md, end - 1, end, cites, breaks, [], true);
 }
 
 // Words a source line may hold in lower case; every other word of one starts
@@ -542,7 +542,7 @@ function sourceLineSpan(md: string, q: Quote, c: Citation, cites: readonly Citat
  * citations set after that sentence's stop (endOfTrailer); where it takes the
  * introduction of the paragraph before, with that sentence. A block quotation
  * goes with its block, its citation or note mark, the source line that holds
- * it (sourceLineSpan), and the sentence that introduces it: one that ends in a
+ * it (sourceLineSpan) or names another work, and the sentence that introduces it: one that ends in a
  * colon, or one the quotation is credited through. A note or a bracket in a
  * sentence before the introduction stays, but for a bracket before a colon. A
  * footnote left with no mark goes too.
@@ -576,7 +576,7 @@ export function withoutQuotations(
       if (colon && !q.noteCitation && c.end <= intro[0]) spans.push([c.start, c.end]);
     };
     if (q.kind === 'inline') {
-      const own = sentenceSpan(md, q.start, q.end, cites, breaks, quotes);
+      const own = sentenceSpan(md, q.start, q.end, cites, breaks, quotes, true);
       // With no mark or citation to take along, a stop inside the closing mark
       // ends the sentence; a bracket after it is not left behind on its own.
       const closed = stopClosingQuotation(md, q.start, q.end, breaks);
@@ -596,7 +596,7 @@ export function withoutQuotations(
         spans.push(intro, own);
         earlier(intro);
       } else {
-        spans.push(sentenceSpan(md, Math.min(q.start, c.start), Math.max(q.end, c.end), cites, breaks));
+        spans.push(sentenceSpan(md, Math.min(q.start, c.start), Math.max(q.end, c.end), cites, breaks, [], true));
       }
       continue;
     }
@@ -612,6 +612,10 @@ export function withoutQuotations(
       const after = /^(?:[.,;:!?]|[ \t]*\r?(?:\n|$))/.test(md.slice(c.end, c.end + 80));
       spans.push(sourceLineSpan(md, q, c, cites) ?? [after ? spaceBefore(md, c.start) : c.start, c.end]);
     }
+    // A source line that names another work than the introduction goes with
+    // the block it stood under, where it holds nothing but a source.
+    const under = q.rivalFromLine ? sourceLineSpan(md, q, q.rival!, cites) : null;
+    if (under) spans.push(under);
   }
   // A footnote with no mark left goes too: Pandoc prints none, and its
   // citation of the key would stand in no sentence.

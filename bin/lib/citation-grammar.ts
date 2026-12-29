@@ -2913,10 +2913,16 @@ export function clusterWithoutKey(c: Citation, key: string): string {
 // Sentences
 // ---------------------------------------------------------------------------
 
-// A full stop after one of these is not the end of a sentence. "no." and "nos."
-// stand for "number" only before one, so a draft's stop after them ends the
-// sentence where what follows can open one and is no number (endsDraftSentence).
+// A full stop after one of these is not the end of a sentence. The repair that
+// takes a sentence out of a draft (`forRemoval`) reads two places otherwise
+// than the reader of citations and quotations does, since a sentence taken too
+// far loses words the writer wrote: "no." may be the word at a sentence's end
+// ("The chair said no. Smith wrote"), and a sentence may open with emphasis or
+// a parenthesis (OPENS_SET_OFF). The reader keeps both as one sentence: "report
+// no. Seven" split there parts a quotation from the citation after it, which
+// then goes unchecked.
 const NUMBER_ABBREVIATION = /(?<![\p{L}.])nos?$/iu;
+const OPEN_PARENTHESIS = /\([^()]*$/;
 // A word that starts with a capital and goes on in lower case, a citation key,
 // or quoted words: no number (`A-12`, `IV` and a quoted `B-12` are).
 const NOT_A_NUMBER = /^(?:\p{Lu}\p{Ll}|@|(?:["“‘«„]|``)\p{L}\p{Ll})/u;
@@ -2967,13 +2973,14 @@ const DRAFT_WORD_LOOKBACK = WORD_LOOKBACK * 8;
  * printedBetween), so a stop or an initial typed as a character reference
  * (`et al&period;`, `U&period;S.`) is the abbreviation it prints. `floor` is
  * the offset the word cannot start before, and `next` where what follows the
- * stop and its space starts.
+ * stop and its space starts. With `forRemoval`, "no." and "nos." end a sentence
+ * where what follows can open one and is no number, outside a parenthesis.
  */
-function endsDraftSentence(md: string, floor: number, at: number, next: number): boolean {
+function endsDraftSentence(md: string, floor: number, at: number, next: number, forRemoval: boolean): boolean {
   if (printedAt(md, at).char !== '.') return true;
   const before = printedBetween(md, Math.max(floor, at - DRAFT_WORD_LOOKBACK), at);
   return !isAbbreviation(before)
-    || (NUMBER_ABBREVIATION.test(before) && NOT_A_NUMBER.test(printedBetween(md, next, next + DRAFT_WORD_LOOKBACK)));
+    || (forRemoval && NUMBER_ABBREVIATION.test(before) && !OPEN_PARENTHESIS.test(before) && NOT_A_NUMBER.test(printedBetween(md, next, next + DRAFT_WORD_LOOKBACK)));
 }
 
 /**
@@ -3043,6 +3050,9 @@ function paragraphStart(breaks: readonly number[], at: number): number {
 //    sentence credits them to the later one. A quotation that leans on a
 //    credit across such a stop, with a work cited after it, is the source of
 //    neither work (unsureStopBetween).
+// Emphasis delimiters or opening brackets, then a capital: how a sentence that
+// is set off opens.
+const OPENS_SET_OFF = /^(?:[*_~]{1,3}|[([])+["“‘]?\p{Lu}/u;
 const RUNS_ON = /^[,;:.!?)\]}]$/;
 const OPENS_SENTENCE = new RegExp(`^${OPENER}$`, 'u');
 const EMPHASIS_DELIMITERS = '*_~';
@@ -3186,7 +3196,7 @@ interface SentenceStop {
  * and neither is a full stop after an abbreviation or an initial
  * (endsDraftSentence, which reads the word before it from `from` on).
  */
-function* sentenceStops(md: string, from: number, to: number): Generator<SentenceStop> {
+function* sentenceStops(md: string, from: number, to: number, forRemoval = false): Generator<SentenceStop> {
   const candidate = new RegExp(STOP_CANDIDATE, 'g');
   candidate.lastIndex = from;
   for (let m = candidate.exec(md); m !== null && m.index < to; m = candidate.exec(md)) {
@@ -3203,20 +3213,20 @@ function* sentenceStops(md: string, from: number, to: number): Generator<Sentenc
       if (next >= to) continue;
       const start = sentenceStart(md, next, to);
       if (start === 'runs-on') continue;
-      unsure = start === 'unsure';
+      unsure = start === 'unsure' && !(forRemoval && OPENS_SET_OFF.test(md.slice(next, next + 8)));
     }
-    if (endsDraftSentence(md, from, m.index, next)) yield { at: m.index, boundary, unsure };
+    if (endsDraftSentence(md, from, m.index, next, forRemoval)) yield { at: m.index, boundary, unsure };
   }
 }
 
 // sentenceSpan asks for the stops of a paragraph once for each quotation in it.
-let lastStops: { md: string; from: number; to: number; stops: readonly SentenceStop[] } | null = null;
+let lastStops: { md: string; from: number; to: number; forRemoval: boolean; stops: readonly SentenceStop[] } | null = null;
 
 /** sentenceStops of the paragraph [from, to) of `md`, read once for the quotations that ask in a row. */
-function paragraphStops(md: string, from: number, to: number): readonly SentenceStop[] {
-  if (lastStops?.md === md && lastStops.from === from && lastStops.to === to) return lastStops.stops;
-  const stops = [...sentenceStops(md, from, to)];
-  lastStops = { md, from, to, stops };
+function paragraphStops(md: string, from: number, to: number, forRemoval: boolean): readonly SentenceStop[] {
+  if (lastStops?.md === md && lastStops.from === from && lastStops.to === to && lastStops.forRemoval === forRemoval) return lastStops.stops;
+  const stops = [...sentenceStops(md, from, to, forRemoval)];
+  lastStops = { md, from, to, forRemoval, stops };
   return stops;
 }
 
@@ -3225,10 +3235,10 @@ function paragraphStops(md: string, from: number, to: number): readonly Sentence
  * [start, end): past its closing marks and notes, where the quoted words end in
  * a stop and a sure start of a sentence follows; otherwise null. sentenceSpan,
  * which ends no sentence inside the span it is asked about, runs on past such a
- * stop, as in American punctuation.
+ * stop, as in American punctuation. Read as the repair reads a sentence.
  */
 export function stopClosingQuotation(md: string, start: number, end: number, breaks: readonly number[]): number | null {
-  const stop = paragraphStops(md, paragraphStart(breaks, start), nextBlankLine(md, end))
+  const stop = paragraphStops(md, paragraphStart(breaks, start), nextBlankLine(md, end), true)
     .find((s) => s.at >= start && s.at < end && s.boundary >= end);
   return stop && !stop.unsure ? stop.boundary : null;
 }
@@ -3318,6 +3328,7 @@ function nextBlankLine(md: string, from: number): number {
  * words of any of the inline `quotes`, which ends a sentence of the quoted
  * text, not the writer's (`"short. Then more"`, `"short … Then more"`), unless
  * it closes the quotation (`"a point." "..."`: the sentence ends there).
+ * `forRemoval` is for the repair that takes a sentence out: see ABBREVIATIONS.
  */
 export function sentenceSpan(
   md: string,
@@ -3326,6 +3337,7 @@ export function sentenceSpan(
   cites: readonly Citation[] = findCitations(md),
   breaks: readonly number[] = paragraphBreaks(md),
   quotes: readonly Quote[] = [],
+  forRemoval = false,
 ): [number, number] {
   const paraStart = paragraphStart(breaks, start);
   const paraEnd = nextBlankLine(md, end);
@@ -3337,7 +3349,7 @@ export function sentenceSpan(
   let e = paraEnd;
   // Looked for outwards from the span, so that a paragraph of thousands of
   // quotations is not walked from its start for each of them.
-  const stops = paragraphStops(md, paraStart, paraEnd);
+  const stops = paragraphStops(md, paraStart, paraEnd, forRemoval);
   let after = 0;
   for (let hi = stops.length; after < hi;) {
     const mid = (after + hi) >> 1;
@@ -6449,6 +6461,11 @@ export interface Quote {
   noteCitation?: Citation;
   /** `rival` is the work of a note right after the quotation, not one typed in its sentence. */
   rivalFromNote?: true;
+  /**
+   * `rival` is the work of the dash line under a block quotation, and
+   * `citation` that of the sentence that introduces it.
+   */
+  rivalFromLine?: true;
   /** It cites nothing, and a note that cites nothing follows it: it is listed at any length. */
   noted?: true;
   /**
@@ -7349,8 +7366,9 @@ function lastQuoted(md: string, start: number, end: number): string {
 
 // A dash that opens a source line, typed or as a character reference.
 const SOURCE_DASH = String.raw`(?:---?(?!-)|[—–]|&(?:mdash|ndash|#821[12]);)`;
-// What opens a source line under a quotation: a dash, then a name or a citation.
-const DASH_LINE = new RegExp(String.raw`${SOURCE_DASH}[ \t]*(?=[^\s\-—–|])`, 'y');
+// What opens a source line under a quotation: a dash, in emphasis or not
+// (`*— Ada Lovelace [@k]*`), then a name or a citation.
+const DASH_LINE = new RegExp(String.raw`[*_]{0,3}${SOURCE_DASH}[ \t]*(?=[^\s\-—–|])`, 'y');
 
 /** Where the words of a source line that starts at `at` start, past its dash, or null where none starts there. */
 export function afterSourceDash(md: string, at: number): number | null {
@@ -7406,28 +7424,37 @@ function blockAttribution(
   cites: readonly Citation[],
   breaks: readonly number[],
   noting: Noting,
-): Citation | null {
+): { citation: Citation | null; rival?: Citation; rivalFromLine?: true } {
   // A citation inside the block, usually on its last line.
   const inside = cites.filter((c) => c.start >= start && c.start < end);
   if (inside.length > 0) {
     // One typed right before a note's mark is the block's own, not the note's.
     const last = inside.at(-1)!;
     const before = inside.at(-2);
-    return before && noting?.cited.note.has(last) && !noting.cited.note.has(before) && ONLY_MARKS.test(md.slice(before.end, last.start))
-      ? before : last;
+    return { citation: before && noting?.cited.note.has(last) && !noting.cited.note.has(before) && ONLY_MARKS.test(md.slice(before.end, last.start))
+      ? before : last };
   }
   // A source line under it: a paragraph that opens with a dash and names the work.
   const next = end + (/^\s*/.exec(md.slice(end))?.[0].length ?? 0);
   const named = dashLineCitation(md, next, cites, breaks);
-  if (named) return named;
+  if (named) {
+    // The sentence that introduces the block may name another work: two works
+    // could be the source. A citation in an earlier sentence introduces nothing.
+    const intro = introducedBy(md, start, cites, breaks, noting);
+    const other = intro && !intro.items.some((i) => named.items.some((n) => n.key === i.key));
+    const words = md.slice(0, start).trimEnd().length;
+    return other && intro.start >= sentenceSpan(md, words - 1, words, cites, breaks)[0]
+      ? { citation: intro, rival: named, rivalFromLine: true }
+      : { citation: named };
+  }
   const intro = introducedBy(md, start, cites, breaks, noting);
   // A citation that opens the next paragraph: `[@key, p. 4]` on its own line.
   // A bare one that is the subject of a sentence there (`@b disagrees`) leaves
   // an introduced quotation to its introduction.
   const bare = citationAt(md, cites, next);
   const opening = bare ?? openingParenthesis(md, cites, next);
-  if (opening && !(intro && bare && goesOn(md, bare))) return opening;
-  return intro ?? null;
+  if (opening && !(intro && bare && goesOn(md, bare))) return { citation: opening };
+  return { citation: intro ?? null };
 }
 
 // What may stand before a quotation that opens its paragraph: emphasis, or a list item's marker.
@@ -7497,9 +7524,11 @@ function inlineAttribution(
   if (typed && !stopped && !asked) return { citation: typed };
   const inner = cites.filter((c) => c.start > start && c.end <= end);
   const [s, e] = sentenceSpan(md, start, end, cites, breaks, quotes);
-  // A note in a table's row or a heading credits nothing on another line.
+  // A footnote's mark in a table's row or a heading credits nothing on another
+  // line. An inline note's citation (`^[@key]`) is typed there, like any other.
   const bound = lineOfRowOrHeading(md, start, end, noting);
-  const near = (c: Citation): boolean => !bound || !noting!.cited.note.has(c) || (c.start >= bound[0] && c.start < bound[1]);
+  const near = (c: Citation): boolean =>
+    !bound || !noting!.cited.note.has(c) || md[c.start] === '^' || (c.start >= bound[0] && c.start < bound[1]);
   const preceding = cites.filter((c) => c.start >= s && c.end <= start && near(c));
   if (direct && !stopped && !asked) {
     // A note right after the quotation, and a work the sentence names as
@@ -7536,7 +7565,7 @@ function inlineAttribution(
 
 /**
  * The line of the quotation at [start, end) where it is a table's row or a
- * heading, which a note on another line is not a note on; otherwise null.
+ * heading, which a footnote on another line is not a note on; otherwise null.
  */
 function lineOfRowOrHeading(md: string, start: number, end: number, noting: Noting): Range | null {
   if (!noting || !inSorted(noting.notes.lineBound, start)) return null;
@@ -7860,7 +7889,7 @@ function followedByNote(
 }
 
 // A last line of a block quotation that opens with a dash.
-const DASH_LAST_LINE = new RegExp(String.raw`\n[ \t]*${SOURCE_DASH}[^\n]*$`);
+const DASH_LAST_LINE = new RegExp(String.raw`\n[ \t]*[*_]{0,3}${SOURCE_DASH}[^\n]*$`);
 
 /**
  * A block quotation's text without its source line, where that line holds no
@@ -8209,7 +8238,7 @@ function quotesIn(
   for (const quote of toCredit.filter(inNote)) credit(quote, asTyped);
   for (const quote of toCredit.filter((q) => !inNote(q))) credit(quote, outside);
   function credit(quote: Quote, { text, sources, paragraphs, notesOfText }: typeof asTyped): void {
-    if (quote.kind === 'block') quote.citation = blockAttribution(text, quote.start, quote.end, sources, paragraphs, notesOfText);
+    if (quote.kind === 'block') Object.assign(quote, blockAttribution(text, quote.start, quote.end, sources, paragraphs, notesOfText));
     else {
       const among = SECOND_READINGS.has(quote) ? all : early;
       Object.assign(quote, inlineAttribution(text, quote.start, quote.end, sources, paragraphs, among, notesOfText));

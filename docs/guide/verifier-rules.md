@@ -602,15 +602,17 @@ In a note style the source of a quotation is in a note.
 - A quotation may be followed by a footnote mark `[^1]` or an inline note `^[…]`, right after it or later in its sentence.
 - It is checked against the first citation of that note, at any length from three words, whichever paragraph of the note holds it. It is as if that citation were typed where the mark stands.
 - A citation typed right after the quotation still wins.
-- A sentence may name one work as the author of the words, `@a` or `[-@a]`, while the note right after them cites another. The quotation is then checked against neither and blocks.
+- A sentence may name one work before the quotation as the author of the words, `@a` or `[-@a]`, while the note right after them cites another. The quotation is then checked against neither and blocks.
+- Where a work is named only after the quotation, as in `"…"[^1], as @j argues`, the quotation is checked against the note's work.
 - A note with no citation leaves the quotation as it was, listed as `UNATTRIBUTED` from three words.
 - A mark with no definition is text. Of two definitions of one label the last counts, as Pandoc prints them.
 
 #### Block quotes and introductions
 
-- A block quote is also checked against the citation on a source line that opens the next paragraph, or is its own last line, with a dash: `--- [@k, p. 3]`.
+- A block quote is also checked against the citation on a source line that opens the next paragraph, or is its own last line, with a dash: `--- [@k, p. 3]`. The line may be in italics.
 - A block quote, or a quotation that opens its paragraph, is also checked against the citation in a paragraph that introduces it.
 - That paragraph ends in a colon or a comma, as in `In their words [@k, p. 3],`.
+- The introducing sentence may cite one work and the source line under the block another. The quotation is then checked against neither and blocks. Cite its source at the end of its own last line.
 
 ### A citation beside a quotation that nothing credits
 
@@ -631,12 +633,16 @@ What this leaves:
 
 - A note that cites several works is read by its first citation, so the others are not checked against the quotation.
 - A note that opens with `cf.` is checked against that work.
+- A note that only points to another note, `See.[^2]`, cites nothing. Its quotation is listed as `UNATTRIBUTED` and does not block.
 - A note at the end of a paragraph, in another sentence than the quotation, neither credits nor blocks it.
 - A citation in parentheses in the sentence before a block quote supports its own claim and leaves the block unattributed.
 - A source sentence with no page in the quotation's own paragraph, `"…". See [@k].`, is not read. Nor is one with more on its line.
 - A name typed on a dash line inside a block quote is still read as quoted words, so it reads `NOT_FOUND`.
 
-The cost: a proverb, a title, an interview question or a participant's words are checked against a work when a citing note follows them. A participant's words or an epigraph right after a sentence whose citation reads as their source block until a sentence of yours stands between.
+The cost:
+
+- A proverb, a title, an interview question or a participant's words are checked against a work when a citing note follows them. They read `NOT_FOUND` unless the work prints them. Move the note's mark to the sentence the work supports, or take off the marks.
+- A participant's words, an epigraph or a question you put in marks yourself, `"Why does this matter?"`, may stand right after a sentence whose citation reads as their source. They block until a sentence of yours stands between.
 
 ### More quotation marks
 

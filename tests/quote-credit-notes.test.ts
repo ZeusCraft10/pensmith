@@ -143,6 +143,21 @@ test('a footnote on a heading, a row or an item gives no work to another one', (
   }
 });
 
+test('an inline note on another line of a heading or a table still checks the quotation there', () => {
+  const says = 'so called visible islands';
+  for (const md of [
+    `Text.\n\n## "${says}"\nIn the report^[@islands, p. 1.] they said this.`,
+    `"${says}"\n=====\nIn the report^[@islands, p. 1.] they said this.`,
+    `| "${says}" | b |\n|---|---|\n| y | z^[@islands.] |`,
+    `| a | b |\n|---|---|\n| y | z^[@islands.] |\n| "${says}" | x |`,
+  ]) {
+    assert.deepEqual(credited(md), [['islands', says]], md);
+  }
+  const v = verify(`Some text here.\n\n## "${INVENTED}"\nIn the report^[@islands, p. 1.] they said this.`);
+  assert.equal(v.status, 2, v.out);
+  assert.deepEqual(rows(v), [['islands', 'NOT_FOUND']], v.out);
+});
+
 test('a note inside a note is no note, and a quotation in a note is read as before', () => {
   const md = 'See the remark.[^1]\n\n[^1]: He writes "so called visible islands"[^2] there.\n\n[^2]: @islands.';
   assert.deepEqual(credited(md), []);
@@ -164,11 +179,10 @@ const block = `> ${INVENTED}`;
 test('a block quotation takes the work of the dash line under it', () => {
   for (const line of [
     '--- [@islands, p. 3]', '-- [@islands]', '— [@islands]', '– Ada Lovelace [@islands]', '&mdash; [@islands]', '--- Lovelace[^1]',
+    '*— @islands*', '**--- Ada Lovelace [@islands]**', '_– [@islands, p. 3]_',
   ]) {
     assert.deepEqual(credited(`${block}\n\n${line}\n\n[^1]: @islands.`), [['islands', INVENTED]], line);
   }
-  // The dash line names the source over an introduction that cites another work.
-  assert.deepEqual(credited(`@wrochna2022 is blunt:\n\n${block}\n\n— [@islands]`), [['islands', INVENTED]]);
   // A rule is no dash line, and a dash line with no citation credits nothing.
   for (const md of [`${block}\n\n---\n\nSee the rest [@islands].`, `${block}\n\n— Ada Lovelace`]) {
     assert.deepEqual(credited(md), [['', INVENTED]], md);
@@ -301,4 +315,40 @@ test('a draft of thousands of notes, or of thousands of quotations in one paragr
     // length.
     assert.ok(took < 8000, `${what}: ${Math.round(took)} ms`);
   }
+});
+
+test('an abbreviation "no." before a word does not part a quotation from its citation', () => {
+  const words = 'visible islands of every size exist in every set';
+  for (const md of [
+    `"${words}," wrote the authors of report no. Seven [@islands, p. 1].`,
+    `@islands (vol. 3, no. Suppl 2) wrote that "${words}".`,
+    `@islands, writing from no. Ten Downing Street, held that "${words}".`,
+  ]) {
+    const v = verify(md);
+    assert.deepEqual(rows(v), [['islands', 'NOT_FOUND']], v.out);
+    assert.equal(v.status, 2, v.out);
+  }
+});
+
+test('an introduction and a dash line that cite two works leave the quotation to neither', () => {
+  for (const intro of ['The claim [@wrochna2022, p. 2] is this:', '@wrochna2022 is blunt:', 'In their words [@wrochna2022],']) {
+    const v = verify(`${intro}\n\n> ${ISLANDS_SAYS}\n\n-- @islands`);
+    assert.deepEqual(rows(v).map(([, verdict]) => verdict), ['NOT_FOUND'], v.out);
+    assert.match(v.record.quotes[0]!.reason, /wrochna2022 is cited where this quotation is introduced and islands on the source line.*checked it against neither/s);
+    assert.equal(v.status, 2, v.out);
+  }
+  // The same work in both is one work, and a citation in an earlier sentence
+  // of the paragraph introduces nothing.
+  for (const intro of ['The claim [@islands, p. 1] is this:', 'The point is old [@wrochna2022]. One of them put it plainly:']) {
+    assert.deepEqual(findQuotes(`${intro}\n\n> ${ISLANDS_SAYS}\n\n— [@islands]`).map((q) => [q.citation?.items[0]?.key, q.rival]),
+      [['islands', undefined]], intro);
+  }
+});
+
+test('a quotation credited through a note that is not found says how to keep the words as the writer\'s own', () => {
+  const v = verify(`She asked, "${INVENTED}"[^1]\n\n[^1]: The guide follows @islands.`);
+  assert.deepEqual(rows(v), [['islands', 'NOT_FOUND']], v.out);
+  assert.match(v.record.quotes[0]!.reason, /credited through a note.*move the note's mark to the sentence that work supports/);
+  const typed = verify(`They write "${INVENTED}" [@islands].`);
+  assert.doesNotMatch(typed.record.quotes[0]!.reason, /credited through a note/);
 });

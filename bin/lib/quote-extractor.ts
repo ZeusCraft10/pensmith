@@ -43,6 +43,10 @@ export interface ExtractedQuote {
   ambiguousWith?: readonly string[];
   /** `ambiguousWith` is the work of a note right after the quotation. */
   fromNote?: true;
+  /** `ambiguousWith` is the work of the source line under a block quotation. */
+  fromLine?: true;
+  /** `citekey` is the work of a note after the quotation, not one typed in the draft's text. */
+  viaNote?: true;
 }
 
 /**
@@ -63,10 +67,15 @@ export interface UncreditedQuote {
   reason: string;
 }
 
-const BESIDE_REASON: Readonly<Record<Beside, string>> = {
-  'sentence before it': 'the sentence before it cites a work',
-  'source line after it': 'a source line after it cites a work',
-  note: 'its note is defined where pensmith does not read a note (write the definition at the start of a line, after a blank line)',
+// Where the citation stands, and what sets a quotation that is from no cited work apart from it.
+const APART = 'put a sentence of your own between the two';
+const BESIDE_REASON: Readonly<Record<Beside, readonly [string, string]>> = {
+  'sentence before it': ['the sentence before it cites a work', APART],
+  'source line after it': ['a source line after it cites a work', APART],
+  note: [
+    'its note is defined where pensmith does not read a note (write the definition at the start of a line, after a blank line)',
+    'move the note\'s mark to the sentence that work supports',
+  ],
 };
 
 /** Whether `q` blocks for the citation beside it: it has a row of its own (uncreditedQuotes) and no other. */
@@ -84,9 +93,9 @@ export function uncreditedQuotes(draftMd: string, cites: readonly Citation[] = f
     (blocksForBeside(q)
       ? [{
         text: q.text,
-        reason: `a quotation that no rule gives a source: ${BESIDE_REASON[q.beside]}, so it was checked against none — ` +
+        reason: `a quotation that no rule gives a source: ${BESIDE_REASON[q.beside][0]}, so it was checked against none — ` +
           'cite its source right after the quotation, as "…" [@key, p. N] (a block quotation: at the end of its last line); ' +
-          'if it is from no cited work, put a sentence of your own between the two',
+          `if it is from no cited work, ${BESIDE_REASON[q.beside][1]}`,
       }]
       : []));
 }
@@ -111,7 +120,8 @@ export function extractQuotes(draftMd: string, cites: readonly Citation[] = find
     for (const citekey of keys) {
       out.push({
         text: q.text, citekey, kind: q.kind, unattributed: false,
-        ...(ambiguousWith.length > 0 ? { ambiguousWith, ...(q.rivalFromNote ? { fromNote: true as const } : {}) } : {}),
+        ...(q.noteCitation ? { viaNote: true as const } : {}),
+        ...(ambiguousWith.length > 0 ? { ambiguousWith, ...(q.rivalFromNote ? { fromNote: true as const } : {}), ...(q.rivalFromLine ? { fromLine: true as const } : {}) } : {}),
       });
     }
   }
