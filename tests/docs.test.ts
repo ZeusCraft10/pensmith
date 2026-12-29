@@ -602,7 +602,8 @@ test('the skill says what the user can ask for, what it never does, and what --y
 
   assert.match(flags, /Never add `--yolo` yourself, on any command/);
   assert.match(flags, /Never add `--score`/);
-  assert.match(flags, /settles nothing inside Claude Code yet/, 'the flag does nothing inside Claude Code in this alpha, and the skill says so');
+  assert.match(flags, /Only what the user typed counts/, 'inside Claude Code a --yolo on a command is not the user\'s');
+  assert.match(flags, /begin each of your turns by telling the user that `--yolo` is on/, 'and the session says so while it is on');
   assert.match(skillBetween('## Honesty'), /not judged inside Claude Code in this alpha/, 'claim support is not claimed in Tier 1');
 });
 

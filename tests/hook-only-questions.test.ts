@@ -206,11 +206,14 @@ test('with no record of the session, keeping a retracted source is a terminal\'s
 test('done --score inside Claude Code sends nothing and keeps no consent', async () => {
   const s = session(null);
   const root = await readyToExport();
-  for (const args of [['done', '--score'], ['done', '--yolo', '--score']]) {
-    const r = s.cli(root, args, WITH_KEY);
-    assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
-    assert.match(r.stderr, /consent/i);
-  }
+  const refused = s.cli(root, ['done', '--score'], WITH_KEY);
+  assert.equal(refused.status, 2, `${refused.stdout}${refused.stderr}`);
+  assert.match(refused.stderr, /consent/i);
+  // With a --yolo the user typed, --score is refused all the same.
+  s.hooks.keep({ yolo: true });
+  const flagged = s.cli(root, ['done', '--yolo', '--score'], WITH_KEY);
+  assert.equal(flagged.status, 2, `${flagged.stdout}${flagged.stderr}`);
+  assert.match(flagged.stderr, /consent/i);
   assert.equal(consented(root), null);
   assert.equal(sentToDetector(root), 0);
   assert.deepEqual(exportedFiles(root), []);
@@ -279,7 +282,11 @@ test('"Send" chosen in the dialog is kept, and the text goes to GPTZero once', a
 test('--yolo does not consent, and with no record of the session the consent is a terminal\'s', async () => {
   const s = session(null);
   const root = await readyToExport();
-  const r = s.cli(root, ['done', '--yolo'], WITH_KEY);
+  // With no record that the user typed it, the flag is refused; without it, the question is a terminal's.
+  const flagged = s.cli(root, ['done', '--yolo'], WITH_KEY);
+  assert.equal(flagged.status, 2, `${flagged.stdout}${flagged.stderr}`);
+  assert.match(flagged.stderr, /could not confirm that you typed --yolo/);
+  const r = s.cli(root, ['done'], WITH_KEY);
   assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
   assert.match(r.stderr, /terminal that Claude Code did not start/);
   const action = s.next(root, [], WITH_KEY);
@@ -288,8 +295,9 @@ test('--yolo does not consent, and with no record of the session the consent is 
   assert.equal(sentToDetector(root), 0);
   assert.deepEqual(exportedFiles(root), []);
 
-  // With a record, --yolo typed by the session changes nothing either.
+  // A --yolo the user typed changes nothing either: the consent is theirs to give in the dialog.
   const held = session();
+  held.hooks.keep({ dialog_capture: true, yolo: true });
   const other = await readyToExport();
   assert.equal(held.cli(other, ['done', '--yolo'], WITH_KEY).status, 3);
   assert.equal(asGate(held.next(other, [], WITH_KEY)).yolo, 'never');

@@ -932,7 +932,7 @@ test('the schema takes a question with two or three options, and refuses one and
   }
 });
 
-test('with --yolo in a terminal a waiting outline gate is a step to run, not a question; inside Claude Code the flag settles nothing', async () => {
+test('with --yolo in a terminal a waiting outline gate is a step to run, not a question; inside Claude Code a flag no one typed is refused', async () => {
   const { root, record } = await outlineWaiting();
   const envelope = issue(root, ['--yolo']);
   assert.deepEqual([envelope.tier, envelope.yolo], [2, true]);
@@ -940,8 +940,9 @@ test('with --yolo in a terminal a waiting outline gate is a step to run, not a q
   assert.deepEqual(step, { type: 'run', verb: 'gate', args: ['answer', record.ref] });
   assert.match(why, /--yolo/);
   assert.equal(gateRecord(root, 'outline').answer, undefined, 'handing the step out answers nothing');
-  // Inside Claude Code a flag on this command says nothing about what the user typed: the question is asked.
-  const inside = issue(root, ['--yolo'], { CLAUDECODE: '1' });
+  // Inside Claude Code a flag on this command says nothing about what the user typed: it is refused, and the question is asked.
+  assert.throws(() => issue(root, ['--yolo'], { CLAUDECODE: '1' }), /could not confirm that you typed --yolo/);
+  const inside = issue(root, [], { CLAUDECODE: '1' });
   assert.deepEqual([inside.yolo, inside.action.type], [false, 'gate']);
 });
 

@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { runCli } from './lib/export-fixture.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 import { outlineTable } from './lib/outline-fixture.js';
+import { sessionWithHooks } from './lib/hooks-session.js';
 
 /** No model and no placeholder: the run a person with no key gets. */
 const NO_KEY = { PENSMITH_NO_LLM: '' };
@@ -80,7 +81,9 @@ for (const step of STEPS) {
 
   test(`pensmith ${step.args.join(' ')} inside Claude Code refuses without asking for a key`, () => {
     const root = paper(step.setup);
-    const r = runCli(step.args, root, { ...NO_KEY, CLAUDECODE: '1' });
+    // A step typed with --yolo is one the user's own /pensmith --yolo leads to: with no record of that it is refused for the flag.
+    const host = step.args.includes('--yolo') ? sessionWithHooks({ record: { dialog_capture: true, yolo: true } }).env : { CLAUDECODE: '1' };
+    const r = runCli(step.args, root, { ...NO_KEY, ...host });
     const out = r.stdout + r.stderr;
     assert.equal(r.status, 2, out);
     assert.match(
