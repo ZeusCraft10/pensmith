@@ -128,7 +128,7 @@ Several actions that the user might think of as standalone are **folded into the
 - **Detection-aware honesty pass** runs as part of humanize.
 - **Plagiarism check** runs as part of `done` (after verify, before humanize).
 
-Standalone power-user paths (`/pensmith verify`, `/pensmith humanize`, `/pensmith score`, `/pensmith plagiarism`) exist but aren't in the README's quick start.
+Standalone power-user paths (`pensmith verify`, `pensmith humanize`, `pensmith score`, `pensmith plagiarism`) exist but aren't in the README's quick start.
 
 ### 5.4 Natural-language skill triggering
 
@@ -173,10 +173,10 @@ The state isolation by directory structure makes this work; the workflow doesn't
 Pensmith maintains a global library of all your papers across folders, with optional grouping by class.
 
 - `~/.pensmith/library/index.json` (or platform equivalent — see §13) maps name → folder path → status → class
-- `/pensmith list` shows all papers, grouped by class, with status
-- `/pensmith list --class "PHIL 101"` filters by class
-- `/pensmith open <name>` switches active context (changes cwd or sets pointer)
-- `/pensmith new` prompts for class assignment at intake (optional; "Unfiled" if skipped)
+- `pensmith list` shows all papers, grouped by class, with status
+- `pensmith list --class "PHIL 101"` filters by class
+- `pensmith open <name>` switches active context (changes cwd or sets pointer)
+- `pensmith new` prompts for class assignment at intake (optional; "Unfiled" if skipped)
 - Class names are free-form strings (`PHIL 101`, `ENGL-250`, `Senior Thesis`, etc.)
 - Per-paper folders still hold `.paper/` state; library is just an index over them
 
@@ -188,7 +188,7 @@ Status values: `intake`, `research`, `outline`, `sectioning` (with section count
 
 Each subsection below describes a workflow stage. Most are invoked transparently by `/pensmith`; the verb shown is the explicit-shortcut form.
 
-### 7.1 Intake (`/pensmith new`)
+### 7.1 Intake (`pensmith new`)
 
 - Accepts the assignment as a file (`--from`, or an `assignment.{txt,md,pdf}` found in the folder), pasted text or piped input, and keeps it word for word under `## Assignment` in `PROJECT.md`. Answers are recorded as structured fields in `INTAKE.json`.
 - Asks six questions (topic, discipline, length, citation style, audience, counterargument): in Claude Code's conversation (Tier 1), or at the terminal. Goal, style samples, PII redaction and a starting thesis are options of `pensmith new`. The list below is what intake records or can be told:
@@ -202,9 +202,9 @@ Each subsection below describes a workflow stage. Most are invoked transparently
 - Discipline preset's defaults can be overridden inline ("use MLA instead of APA" in plain English; pensmith parses).
 - Writes `.paper/PROJECT.md` and `.paper/config.toml`.
 - Prints the disclaimer.
-- Routes to `/pensmith research`.
+- Routes to `pensmith research`.
 
-### 7.2 Research (`/pensmith research`)
+### 7.2 Research (`pensmith research`)
 
 - Reads PROJECT.md + config.toml.
 - **Topic disambiguation gate**: spawns a tiny disambiguation subagent that scans the assignment for ambiguous terms (e.g., "transformer" could be ML or EE). If ambiguous, asks the user before searching. Saves wasted research passes.
@@ -217,7 +217,7 @@ Each subsection below describes a workflow stage. Most are invoked transparently
 - Writes `.paper/RESEARCH.md` (curated source list with abstracts + why-relevant notes) and `.paper/CITATIONS.bib` (BibTeX seed).
 - Each citation gets a `last_verified` ISO timestamp (§7.12).
 
-### 7.3 Outline (`/pensmith outline`)
+### 7.3 Outline (`pensmith outline`)
 
 This is the equivalent of GSD's `roadmap` step — it produces the section structure that the rest of the workflow iterates over.
 
@@ -232,7 +232,7 @@ This is the equivalent of GSD's `roadmap` step — it produces the section struc
 - User can disable per-paper at intake or via `--no-counter` on the outline command.
 - Skipped for non-argumentative paper types (lab reports, summaries, primers).
 
-### 7.5 Plan section (`/pensmith plan <N>` — equivalent to `/gsd:plan-phase`)
+### 7.5 Plan section (`pensmith plan <N>` — equivalent to `/gsd:plan-phase`)
 
 - Reads the section's stub PLAN.md from outline.
 - For each claim the section will make: identifies which sources support it, what evidence is required, what counterexamples should be addressed.
@@ -240,16 +240,16 @@ This is the equivalent of GSD's `roadmap` step — it produces the section struc
 - Optional `--research <query>` flag: triggers a section-scoped research pass for additional sources if the outline allocation is insufficient.
 - Writes `.paper/sections/<N>/PLAN.md` (claim-source mapping, paragraph-level structure, target word count, voice hints).
 
-### 7.6 Write section (`/pensmith write <N>` — equivalent to `/gsd:execute-phase`)
+### 7.6 Write section (`pensmith write <N>` — equivalent to `/gsd:execute-phase`)
 
 - Reads `sections/<N>/PLAN.md`.
 - The write subagent's prompt receives ONLY the sources mapped to this section (source-isolation enforced by directory structure, not just prompt convention).
 - Drafts the section.
 - Writes `.paper/sections/<N>/DRAFT.md`.
 - **Style-match (§7.18)** is applied per-section if enabled.
-- After writing, automatically chains to verify (§7.7) unless `--no-verify` is set.
+- After writing, automatically chains to verify (§7.7).
 
-### 7.7 Verify section (`/pensmith verify <N>` — equivalent to `/gsd:verify-work`)
+### 7.7 Verify section (`pensmith verify <N>` — equivalent to `/gsd:verify-work`)
 
 Bounded to a single section. Four passes, all scoped to this section's draft:
 
@@ -285,7 +285,7 @@ Bounded to a single section. Four passes, all scoped to this section's draft:
 
 Output `.paper/sections/<N>/VERIFICATION.md` with summary table. A section is `verified` only when Passes 1 and 3 have no blocking verdict: `FABRICATED`, `MIS-CITED`, `RETRACTED` not acknowledged, `UNRESOLVED`, `RAW_CITATION`, `UNPARSEABLE` and quote `NOT_FOUND`.
 
-### 7.8 Compile (`/pensmith compile` — equivalent to `/gsd:complete-milestone`)
+### 7.8 Compile (`pensmith compile` — equivalent to `/gsd:complete-milestone`)
 
 This is the equivalent of GSD's milestone completion. It assembles the verified sections into a coherent paper.
 
@@ -296,7 +296,7 @@ This is the equivalent of GSD's milestone completion. It assembles the verified 
 - **Citation density check**: per-discipline density target (§8); flags out-of-range paragraphs.
 - Writes `.paper/DRAFT.md` (the compiled paper) and `.paper/COMPILE-REPORT.md` (transitions changed, contradictions flagged, density stats).
 
-### 7.9 Done (`/pensmith done` or `/pensmith export`)
+### 7.9 Done (`pensmith done` or `pensmith export`)
 
 The umbrella for finishing. Equivalent to GSD's `/gsd:ship`.
 
@@ -308,7 +308,7 @@ The umbrella for finishing. Equivalent to GSD's `/gsd:ship`.
 - Exports to `.docx` / `.pdf` / `.tex` / `.md` (via pandoc if present, else markdown for docx).
 - **No metadata stamp. No visible footer. No trace of pensmith in the exported document.** This is a deliberate user-facing design choice. The README disclaimer (§3) is the project's only integrity-disclosure mechanism.
 - Bundles `.paper/CITATIONS.bib` formatted in the configured citation style.
-- Flags: `--raw` skips humanize. `--no-verify` skips the final whole-paper verify pass (warns; refuses to combine with `--raw` without `--yolo`).
+- Flags: `--raw` skips humanize. There is no flag that skips verification on the way to an export.
 
 ### 7.10 Humanize (folded into `done`)
 
@@ -362,13 +362,13 @@ In `producing a draft` mode (default), the explain wrapping is silent unless the
 - Where a paper stands is derived from the files in `.paper/`; a step interrupted part-way is taken again from them.
 - The session-start hook adds context to the session: where the paper stands, and after a compaction, a resume or a branch the command for the next step. It cannot make a skill run. It also writes a small record of the session in pensmith's data folder.
 - There is no PreCompact hook and no PostToolUse checkpoint.
-- `/pensmith status` shows: current paper, current section, per-section status (✓ written/verified, ⌛ in progress, ⌽ pending), running cost meter.
+- `pensmith status` shows: current paper, current section, per-section status (✓ written/verified, ⌛ in progress, ⌽ pending), running cost meter.
 
-### 7.15 Add source manually (`/pensmith add`)
+### 7.15 Add source manually (`pensmith add`)
 
 For when the researcher misses something the user knows about. Accepts a DOI / arXiv ID / URL / local PDF path; verifies it; adds to RESEARCH.md. **Surfaces a "should I remap sections to use this?" prompt** so the user doesn't end up with a stranded source not mapped to any section.
 
-### 7.16 Sketch / thinking-partner mode (`/pensmith sketch`)
+### 7.16 Sketch / thinking-partner mode (`pensmith sketch`)
 
 Entry point for users who haven't found their angle yet.
 
@@ -376,7 +376,7 @@ Entry point for users who haven't found their angle yet.
 - Pensmith asks 4–5 Socratic questions: "What about it interests you?" "What position have you heard that you disagree with?" "Who's the audience?" "What's the one sentence you want them to walk away believing?"
 - Synthesizes a candidate thesis statement.
 - User refines or accepts.
-- Drops into regular `/pensmith new` intake with the thesis pre-filled.
+- Drops into regular `pensmith new` intake with the thesis pre-filled.
 
 ### 7.17 Plagiarism check (free-only)
 
@@ -415,7 +415,7 @@ For power users / batch processing / CI testing:
 - Approvals are otherwise taken from the user's real answer: in Claude Code's question dialog, or at a terminal's prompt.
 - Default-off. README documents this as deliberately gated behavior.
 
-### 7.21 Health check (`/pensmith doctor`)
+### 7.21 Health check (`pensmith doctor`)
 
 Run before the user's first paper or any time something feels off:
 
@@ -463,7 +463,7 @@ Override examples:
 At intake, the user can specify a folder of PDFs they've already read:
 
 ```
-/pensmith new --pdfs ~/Documents/cs101-readings/
+pensmith new --pdfs ~/Documents/cs101-readings/
 ```
 
 Or interactively: "I have a folder of assigned readings — want me to use those?" → pasted path.
@@ -650,7 +650,7 @@ These are the operational guarantees. Each maps to a specific common pitfall.
 - **Approval gates are non-negotiable by default.** Outline approval and export confirmation only skip with `--yolo`, and only one the user typed (§7.20).
 - **Tests cover the verifier.** `tests/fixtures/known-bad-citations.json` has 10+ plausibly-formatted but fabricated DOIs; verifier must flag all 10 as FABRICATED. Same for known-bad-quotes (NOT_FOUND in cited source). Network-required tests gated.
 - **Documentation generated from the CLI.** The command table (`docs/guide/commands.md`) is generated from each command's own help text; tests fail when it is stale.
-- **`/pensmith doctor` ships in v0.1.0** so users can self-diagnose before reporting issues.
+- **`pensmith doctor` ships in v0.1.0** so users can self-diagnose before reporting issues.
 
 ---
 
@@ -663,12 +663,12 @@ mkdir /tmp/test-paper && cd /tmp/test-paper
 echo "Write a 1500-word literature review on attention mechanisms in transformers, APA style." > assignment.txt
 
 # Tier 1 (in a Claude Code session in /tmp/test-paper):
-/pensmith doctor                          # health check passes
+pensmith doctor                          # health check passes
 /pensmith                                 # starts intake automatically
 # answer questions, approve research, approve outline
 # /pensmith plans, writes, and verifies each section automatically
 # you can interject "redo section 3" at any point and it works
-/pensmith done --format docx              # compile + final verify + plagiarism + humanize + honesty + export
+pensmith done --format docx              # compile + final verify + plagiarism + humanize + honesty + export
 ```
 
 Pass conditions:
@@ -677,12 +677,12 @@ Pass conditions:
 3. `.paper/COMPILE-REPORT.md` shows transitions changed, contradictions flagged (target: 0), citation density per section in range.
 4. The exported `.docx` has zero pensmith metadata, zero visible footer, zero trace.
 5. Honesty score appears before AND after humanize in `.paper/VERIFICATION.md`; framed as "improves prose, not evades detection."
-6. `/pensmith list` (run from any directory) shows the test paper with class and status.
+6. `pensmith list` (run from any directory) shows the test paper with class and status.
 7. The same workflow runs through Tier 2 against an Ollama model (`pensmith` CLI with `--runtime ollama`) with same correctness guarantees, lower prose quality acceptable.
-8. `/pensmith --dry-run` from a fresh project completes without making any external calls.
-9. `/pensmith --estimate` reports a projected cost before any LLM calls happen.
+8. `pensmith --dry-run` from a fresh project completes without making any external calls.
+9. `pensmith --estimate` reports a projected cost before any LLM calls happen.
 10. `tests/tier-contract.test.ts` is green: Tier 1 and Tier 2 take the same action trace against fixtures (§14).
-11. Re-doing a single section (`/pensmith plan 3 --revise && /pensmith write 3 && /pensmith verify 3`) never modifies any other section's files.
+11. Re-doing a single section (`pensmith plan 3 --revise && pensmith write 3 && pensmith verify 3`) never modifies any other section's files.
 12. Killing the process mid-section and resuming completes the section correctly from the last checkpoint.
 
 ---

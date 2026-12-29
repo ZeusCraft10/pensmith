@@ -82,7 +82,7 @@ Open Claude Code in the folder you want the paper in, and type:
 4. It plans, drafts and checks each section. **The drafts are written by your own Claude session.** Inside Claude Code pensmith calls no model, with or without an API key, so you need no key; the writing counts against your Claude usage.
 5. It compiles the paper and asks before it exports. The file is in `.paper/export/`: a Word file with Pandoc installed, otherwise Markdown.
 
-If a citation fails its check, it proposes a repair and asks before changing the draft. You can stop at any point and type `/pensmith` again to go on.
+If a citation is flagged, it can propose a repair, and it asks before changing the draft. You can stop at any point and type `/pensmith` again to go on.
 
 As one example of time and cost: a paper of about 500 words in six sections went from an empty folder to a Word file in under 7 minutes on a small model, with approvals skipped, for about 13 US cents of the session's usage. It varies with the paper, the model and how long you take to answer.
 
