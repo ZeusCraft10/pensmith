@@ -268,3 +268,15 @@ test('a citation that does not stand beside a quotation blocks nothing', () => {
     assert.deepEqual(findQuotes(md).filter((q) => q.beside), [], md);
   }
 });
+
+test('marks typed with a backslash still quote, as the export prints them', () => {
+  // Pandoc prints `\'…\'` and `\"…\"` as plain marks, which a reader takes for
+  // a quotation, so the words between them are checked like any other.
+  for (const mark of ['\\\'', '\\"']) {
+    const real = verify(`They write ${mark}${ISLANDS_SAYS}${mark} [@islands, p. 1].`);
+    assert.deepEqual(rows(real), [['islands', 'OK']], real.out);
+    const invented = verify(`They write ${mark}${INVENTED}${mark} [@islands, p. 1].`);
+    assert.deepEqual(rows(invented), [['islands', 'NOT_FOUND']], invented.out);
+    assert.equal(invented.status, 2, invented.out);
+  }
+});

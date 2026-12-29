@@ -125,7 +125,12 @@ test('cross-check: through the real verify, a quotation Pandoc prints that the g
   const decade = rows.find((r) => r.citekey.includes('90s and the ’80s the authors'));
   assert.ok(decade, JSON.stringify(v.record.citations, null, 1));
   assert.match(decade.reason, /quotation on line 3 /);
-  assert.match(decade.reason, /type them as ’/, 'the reason says how to write an apostrophe');
+  assert.match(decade.reason, /type each as ’/, 'the reason says how to write an apostrophe');
+  // A backslash is no way out: Pandoc prints `\'` as a plain mark, which a
+  // reader sees, and the verifier reads two of them as a quotation's marks.
+  assert.doesNotMatch(decade.reason, /\\'/, 'the reason advises no backslash');
+  const typed = verifySection(`# Introduction\n\nIn the ’90s and the ’80s the authors’ proof was short [@${KEY}].\n`, BIB);
+  assert.equal(typed.status, 0, typed.out);
   const block = rows.find((r) => r.citekey.includes('every point set in general position'));
   assert.ok(block, JSON.stringify(v.record.citations, null, 1));
   assert.match(block.reason, /block quotation on line 6 /);
