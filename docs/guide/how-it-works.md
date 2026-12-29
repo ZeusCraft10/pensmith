@@ -48,6 +48,7 @@ A link you name with `--from` is followed, since you named it.
 - Slugs are unique.
 - Dependencies exist and form no loop.
 - There is a counterargument section when the intake says one is needed. `--no-counter` waives it, in a terminal only: typed inside Claude Code it is not taken as your word.
+- When you answered `none` to the counterargument question, no section of a proposal is marked as one. A table you wrote or edited yourself is not refused for it.
 - Assigned sources are in `.paper/LIBRARY.json`.
 - No heading holds a citation.
 

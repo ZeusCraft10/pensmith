@@ -385,6 +385,11 @@ export default [
       // local node:http server that counts them, to prove each request the
       // chokepoint makes or refuses leaves its line in EGRESS.log.
       'tests/egress-log.test.ts',
+      // Drives the pacing of registry requests on a mocked clock, and the
+      // simulated registries (a MockAgent) the CLI tests of it run against.
+      'tests/http-pacing.test.ts',
+      'tests/lib/registry-sim.ts',
+      'tests/lib/registry-sim-preload.ts',
     ],
     rules: {
       'no-restricted-imports': 'off',

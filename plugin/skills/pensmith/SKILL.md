@@ -47,6 +47,9 @@ the Bash tool, in this exact spelling:
 node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs"
 ```
 
+Give every such Bash call a `timeout` of 600000: a step that asks the
+registries can take minutes, and one that was cut short can be run again.
+
 Below, `pensmith <verb>` means that command, a space, and then the verb with
 its arguments: `pensmith next --json` is that command followed by `next --json`.
 Keep the double quotes: the path may hold spaces. While this skill is active,

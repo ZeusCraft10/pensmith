@@ -40,7 +40,7 @@ import { clarifierRequest, keepStartingAssignment, resolvePaperMeta } from '../i
 import { clarifierSource, type ClarifierRefusalCode } from '../intake-stage.js';
 import { keepOutline, type OutlineFlags } from '../outline-gate.js';
 import { lastCheckedOutline, outlineListFile } from '../outline-read.js';
-import { outlineInputs, outlineRequest, type OutlineChecks, type OutlineRefusalCode } from '../outline-request.js';
+import { outlineInputs, outlineRequest, unwantedCounterargument, type OutlineChecks, type OutlineRefusalCode } from '../outline-request.js';
 import { numberOutline, outlineProblems, ProposedOutlineSchema, type ProposedOutline } from '../outline-store.js';
 import { paperDir, paperOutlineFile, paperProjectFile, researchEvaluationFile, researchScopesFile, sectionDraft, sectionGaps, sectionPlan, sectionVerification } from '../paths.js';
 import { readSectionDraft } from '../router.js';
@@ -513,7 +513,7 @@ const outlineAuthor: Role<ProposedOutline, OutlineContext> = {
   begin: () => Promise.resolve(null),
   undo: () => Promise.resolve(),
 
-  problems: (proposal, context) => outlineProblems(numberOutline(proposal), context.rules),
+  problems: (proposal, context) => [...outlineProblems(numberOutline(proposal), context.rules), ...unwantedCounterargument(proposal.sections, context.rules)],
 
   // The proposal is kept for the person's answer and written as nothing else: no outline, no state, no approval.
   async apply(paperRoot, _request, proposal, context) {

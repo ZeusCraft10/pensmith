@@ -17,14 +17,30 @@ These work on any command where they apply. They can come before or after the co
 | Variable | Purpose |
 |----------|---------|
 | `ANTHROPIC_API_KEY` | Model provider key, used only when `pensmith` runs in a terminal. Needed there for intake questions, research, outlines, plans and drafts. Inside Claude Code it is never used. |
-| `PENSMITH_CONTACT_EMAIL` | Contact address sent only to the registries whose polite-use policies ask for one (Crossref, OpenAlex, Unpaywall and NCBI's PubMed service), in the `User-Agent`, to Crossref and OpenAlex also as a `mailto` parameter, and to Unpaywall as an `email` parameter. No other host gets it ([PRIVACY.md](../../PRIVACY.md) lists where it goes). Unpaywall needs it: without it, Pass 3 finds open-access text through OpenAlex only. |
+| `PENSMITH_CONTACT_EMAIL` | Contact address sent only to the registries whose polite-use policies ask for one (Crossref, OpenAlex, Unpaywall and NCBI's PubMed service), in the `User-Agent`, to Crossref and OpenAlex also as a `mailto` parameter, and to Unpaywall as an `email` parameter. No other host gets it ([PRIVACY.md](../../PRIVACY.md) lists where it goes). Research and verify also wait less with it (see [Busy registries](#busy-registries)). Unpaywall needs it: without it, Pass 3 finds open-access text through OpenAlex only. |
 | `PENSMITH_COST_CAP_USD` | The paper's cost cap in USD, a plain number such as `0.10` (default 5; 0 allows no paid calls, while a call that costs nothing still runs; see [Models and cost](#models-and-cost)). It overrides `cost_cap_usd` in `.paper/config.toml`. A value that is not a plain number refuses every model call, one that costs nothing too. |
-| `PENSMITH_S2_API_KEY` | *Optional.* Semantic Scholar API key. |
+| `PENSMITH_S2_API_KEY` | *Optional.* Semantic Scholar API key. Without one, all callers share one pool, which often refuses a search. |
 | `GPTZERO_API_KEY` | *Optional.* Enables the AI-likelihood score during `pensmith done`, once you consent: asked once per paper, at a terminal (the default is no) or in Claude Code's question dialog (`Do not send` first), or given with `pensmith done --score` in a terminal, and kept in `.paper/config.toml`. Without consent nothing is sent, and the score is shown for your own information, not as a promise about any detector. |
 | `ZOTERO_API_KEY` | *Optional.* Doctor reports whether a Zotero MCP server is configured; research does not read from Zotero yet in this alpha. |
 | `PENSMITH_NO_LLM=1` | Test stub mode: every model call returns placeholder text, which verify, compile and done refuse. A stub run can never be exported. |
 
 [PRIVACY.md](../../PRIVACY.md) lists every host pensmith contacts, when, and what it sends.
+
+## Busy registries
+
+Pensmith asks each registry no faster than its published limit. With a contact address (`PENSMITH_CONTACT_EMAIL`), Crossref allows three requests at a time: ten lookups or three searches a second. Without one it allows one request at a time: five lookups or one search a second.
+
+A registry may still answer "too many requests" (HTTP 429), or 503 with a time to come back. Then every request of that kind waits out one shared pause, and stderr says so. How long a command waits is limited:
+
+- about two minutes for each registry
+- 15 seconds for Semantic Scholar searches without `PENSMITH_S2_API_KEY`
+- five minutes at most for all registries together, where pauses that run at the same time count once.
+
+After that each request is sent once.
+
+A wait of more than 75 seconds is not sat out: the step says when the registry will answer again. OpenAlex does this when its daily allowance for searches is used up. Every user behind one network address shares that allowance, but a lookup by DOI is free and is still sent.
+
+A citation that could not be checked stays UNRESOLVED until you run the step again. A registry that research could not search is named, because its works are missing from the results.
 
 ## Models and cost
 
