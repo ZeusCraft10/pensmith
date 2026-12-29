@@ -9,6 +9,9 @@
 export type Case = readonly [label: string, source: string, quote: string];
 
 export const FAITHFUL: readonly Case[] = [
+  ['a heading and a sentence with a listed word left out whole',
+    'The drug was given daily for six weeks.\n\nSide effects\n\nNo patient left the trial early. The trial ended in spring after eleven months of work.',
+    'The drug was given daily for six weeks ... The trial ended in spring after eleven months of work'],
   // A bracket that keeps the listed word and names what the source's next words name.
   ['"Few apprentices" for "Few of them"',
     'Few of them had ever travelled beyond the county town.',
@@ -234,6 +237,16 @@ export const FAITHFUL: readonly Case[] = [
 // Each says the opposite of its source, or empties its claim, by an elided or
 // bracketed word. [label, source, quotation, the word the reason must name]
 export const REVERSALS: ReadonlyArray<readonly [label: string, source: string, quote: string, word: string]> = [
+  // A page's number and running head stand on lines of their own: they end no sentence.
+  ['a sentence cut by a page break after its "not"',
+    'The new drug was given daily for six weeks. The regimen did not\n\n12\n\nJournal of Trials\n\nreduce mortality in older patients across the trial.',
+    'The new drug was given daily for six weeks ... reduce mortality in older patients across the trial', 'not'],
+  ['a sentence cut by a page break before its "never"',
+    'The new drug was given daily for six weeks and\n\nJournal of Trials\n\nit never reached the older patients. The trial ended in spring after eleven months.',
+    'The new drug was given daily for six weeks and ... The trial ended in spring after eleven months', 'never'],
+  ['a "not" between a running head and a footnote',
+    'The new drug was given daily for six weeks and the regimen\n\n12\n\nJournal of Trials\n\ndid not, in the end,\n\n3 See the appendix.\n\nreduce mortality in older patients across the trial.',
+    'The new drug was given daily for six weeks and the regimen ... reduce mortality in older patients across the trial', 'not'],
   ['"failed to" elided',
     'SFO assumes deterministic subfunctions, and indeed failed to converge on cost functions with stochastic regularization.',
     'SFO assumes deterministic subfunctions, and indeed ... converge on cost functions with stochastic regularization', 'failed'],

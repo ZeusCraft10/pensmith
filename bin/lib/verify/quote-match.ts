@@ -49,8 +49,9 @@
 //     few", "a little", "not only") may be left out only with its whole
 //     sentence: a sentence end stands between it and the quoted words on both
 //     sides. A semicolon, a comma, a dash or a parenthesis is no sentence end,
-//     nor is a full stop that may be an abbreviation's (`sureEnds`), nor the
-//     mark of a quoted question, whose answer the word may be. One
+//     nor is a full stop that may be an abbreviation's or a blank line with
+//     no mark before it, which a page break may be (`sureEnds`), nor the mark
+//     of a quoted question, whose answer the word may be. One
 //     exception: a "not only ... but" left out whole, with no other listed
 //     word left out beside it;
 //   - a bracketed insertion or replacement ("[the authors]", "[T]he", "[sic]"),
@@ -1087,14 +1088,17 @@ const DOTTED_BEFORE = /\p{L}\.\p{L}+$/u;
 const NUMBER_AFTER = /^\.["”’')\]]*\s+\p{N}/u;
 
 /**
- * The sentence ends of `src` that no abbreviation may have made. A listed word
- * is left out with its whole sentence only between two of them; where an
- * ellipsis stops, any sentence end still counts (`sentenceEndBetween`).
+ * The sentence ends of `src` that no abbreviation and no page break may have
+ * made: those a mark makes. A blank line before a capital or a number may be a
+ * page's furniture in mid-sentence ("did not", "12", "Journal of Trials",
+ * "reduce"). A listed word is left out with its whole sentence only between
+ * two of these; where an ellipsis stops, any sentence end still counts
+ * (`sentenceEndBetween`).
  */
 function sureEnds(src: QuoteSource): Int32Array {
   return (src.sureEnds ??= Int32Array.from(sentenceEndsOf(src).filter((at) =>
-    src.text[at] !== '.' ||
-    !(DOTTED_BEFORE.test(src.text.slice(Math.max(0, at - 32), at)) || NUMBER_AFTER.test(src.text.slice(at, at + 40))))));
+    /\S/.test(src.text[at]!) && (src.text[at] !== '.' ||
+    !(DOTTED_BEFORE.test(src.text.slice(Math.max(0, at - 32), at)) || NUMBER_AFTER.test(src.text.slice(at, at + 40)))))));
 }
 
 /**
