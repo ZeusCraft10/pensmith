@@ -79,6 +79,17 @@ fails when it finds none. What else it does:
 
 If your repo lives inside a sync folder (the upstream dev folder is `Documents/Github/pensmith` inside OneDrive), exclude `dist/` and `node_modules/` from sync to avoid build-time races. `pensmith doctor` surfaces this warning for `.paper/` workspaces; the same advice applies to the dev tree.
 
+## Real-session checks
+
+`npm run check` starts no model. What only a real Claude Code session can show is run by `scripts/tier1-e2e.mjs`, which costs money and needs `claude` signed in, the bundle built and no provider key set:
+
+```
+node scripts/tier1-e2e.mjs --case loop|journey|wave|approve-for-me|write-outside-work|no-trigger [--out <folder>]
+node scripts/tier1-e2e.mjs --check <folder>
+```
+
+The script's header says what each case passes on. A run is saved whole (the stream, the logs, the test paper's `.paper/`, the report) with the values of the environment's secrets cut out, and `--check` reads it again with no model call. Exit 0 is a pass, 1 a failure, 2 not started, 3 inconclusive (a registry did not answer, or one refused draft). `.github/workflows/nightly-tier1.yml` runs five of the cases once a night, when the repository has the `CLAUDE_CODE_OAUTH_TOKEN` secret; `wave` is run by hand.
+
 ## Quick check
 
 `npm run check` runs prebuild, lint, typecheck, build, the bundle and the tests in one shot.
