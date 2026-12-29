@@ -214,6 +214,16 @@ const ROWS: Row[] = [
   // a quotation and its citation, and a "no." inside a parenthesis, end none.
   block('an introduction and a source line that cite two works', `As @${K} writes,\n\n`, `\n\n— [@${B}]`,
     [`As @${K} writes,`, `> ${W}`, `— [@${B}]`]),
+  // A sentence that opens with emphasis or a parenthesis is the writer's next
+  // one, or the one that goes: neither takes its neighbour with it.
+  stays('a removed sentence that opens with emphasis', `*According to @${K}, “${W}.”*`),
+  stays('a removed sentence that opens with a parenthesis', `(Smith wrote “${W}” [@${K}].)`),
+  ...['*This* is contested.', '(This is contested.)', '_Nobody_ has settled it.'].map((next): Row => ({
+    name: `the writer's next sentence opens "${next.slice(0, 6)}"`,
+    draft: `${OLD} Smith wrote “${W}” [@${K}]. ${next}\n`,
+    after: `${OLD} ${next}\n`,
+    gone: [`Smith wrote “${W}” [@${K}].`],
+  })),
   stays('a citation after a "no." before a number in words', `“${W},” wrote the authors of report no. Seven [@${K}, p. 1].`),
   stays('a "no." inside a parenthesis', `The bulletin (vol. 3, no. Suppl 2) has it that “${W}” [@${K}].`),
   stays('a sentence after one that ends in "no."', `Smith wrote “${W}” [@${K}, p. 3].`, 'The chair said no.'),
@@ -286,7 +296,8 @@ test('removing a quotation from generated drafts leaves the author\'s own senten
   const OWN = ['The matter is old.', 'This is contested.', 'Nobody has settled it (see below).',
     'Costs rose by 3.5 percent in 2019.', 'Dr. Lee disagreed with the plan.', 'Was it ever so simple?',
     'The committee, i.e. its chair, said no.', 'The survey was “never finished on time by anyone” [@b, p. 2].',
-    'He wrote 12 books!', 'The site (Fig. 2) was closed.', 'Room no. 5 was shut.'];
+    'He wrote 12 books!', 'The site (Fig. 2) was closed.', 'Room no. 5 was shut.',
+    '*Nobody* doubts it.', '(So it seems.)', '**Note** the date.'];
   const UNITS = [`Smith wrote “${W}”.[^1]`, `Smith wrote “${W}”[^1].`, `Smith wrote “${W}.”[^1]`, `“${W}.”[^1]`,
     `Smith wrote “${W}” [@a, p. 3].`, `As @a writes, “${W}”.`, `@a [p. 3] wrote: “${W}.”`, `@a wrote: "${W}!"`,
     `According to @a, “${W}.”`, `According to @a, «${W}?»`, `Smith wrote “${W}”.^[[@a, p. 3].]`,
