@@ -1,9 +1,9 @@
 # `pensmith` — Product Requirements Document
 
-**Intended use:** feed this into GSD via `/gsd:new-project --auto @PRD.md`, then let GSD's planner break it into phases.
+**Intended use:** the specification of the product. The work is planned phase by phase in `docs/plans/` (§19).
 
 **Project type:** greenfield Claude Code plugin + portable Node CLI.
-**Inspiration:** [Get Shit Done](https://github.com/gsd-build/get-shit-done) and [gsd-plugin](https://github.com/jnuyens/gsd-plugin) — same architectural patterns (skills, agents, MCP server, hooks, workflow bodies, HANDOFF.json), academic-paper domain instead of code.
+**Inspiration:** [Get Shit Done](https://github.com/gsd-build/get-shit-done) and [gsd-plugin](https://github.com/jnuyens/gsd-plugin) — the same architectural patterns (skills, agents, hooks), academic-paper domain instead of code. There is no MCP server in v0.x.
 **License:** AGPL-3.0-or-later.
 **Name:** `pensmith`.
 
@@ -17,11 +17,11 @@ A structured research-and-drafting assistant for academic papers. Given an assig
 intake → research → outline → for each section { plan → write → verify } → compile → done (humanize + honesty + export)
 ```
 
-It ships in two tiers from one source of truth:
-- **Tier 1 — Claude Code plugin.** Single slash command `/pensmith`, parallel subagents via the `Task` tool, MCP-backed state, hooks for auto-resume across `/compact`. Best UX.
-- **Tier 2 — Portable Node CLI.** `pensmith <verb>` runs the same workflows against any OpenAI-compatible endpoint (Anthropic, OpenAI, Ollama, vLLM, llama.cpp). Sequential execution, no subagents, no MCP. Same workflow files, same templates.
+It ships in two tiers from one source of truth, the engine:
+- **Tier 1 — Claude Code plugin.** The user types `/pensmith`. The plugin has one skill, a worker agent and hooks. The user's own Claude session and the worker write every outline, plan and draft, so no API key is needed; the engine makes no model call there. Best UX.
+- **Tier 2 — portable Node CLI.** `pensmith` runs the same steps and calls a model itself, with the user's key: the Anthropic SDK, or an OpenAI-compatible adapter (OpenAI, Ollama, vLLM, llama.cpp). No subagents.
 
-Workflow bodies (`workflows/*.md`) and templates (`templates/*.md`) are the shared source of truth — both tiers read them. Workflows must include `<capability_check>` blocks that detect Task / MCP / AskUserQuestion availability and degrade gracefully.
+The engine is the CLI the plugin bundles. It is deterministic: it decides the next step, checks every answer a model gives and writes every file under `.paper/`. The shared source of truth is its step graph (the action stream of `pensmith next --json`), the prompt templates (`templates/prompts/`) and, for Tier 1, `SKILL.md` and its reference files. There are no `workflows/*.md` bodies. `<capability_check>` lives in `SKILL.md`.
 
 ---
 
@@ -89,28 +89,32 @@ Behavior depends on state (like `git status` knowing what to suggest). Section-a
 | Outline approved, sections incomplete | Plans → writes → verifies the next incomplete section (or the next wave of independent sections in Tier 1) |
 | All sections verified, not compiled | Runs compile (smooths transitions, cross-section claim consistency) |
 | Compiled, not exported | Runs done (verify pass + plagiarism + humanize + honesty + export) |
-| After `/compact` | Auto-resumes from HANDOFF.json (also via SessionStart hook) |
+| After `/compact` or a resume | The session-start hook tells Claude where the paper stands and the command for the next step (§7.14) |
 
-This is the only command anyone needs to learn.
+This is the only command anyone needs to learn. The plugin has one skill, `pensmith`; there is no command per verb.
+
+In a terminal a bare `pensmith` (or `pensmith next`) takes step after step until it needs the user; a named verb takes that one step.
 
 ### 5.2 Optional verb shortcuts (for explicit control)
 
+In a terminal each is `pensmith <verb>`. In Claude Code the user says what they want after `/pensmith` or in plain words.
+
 ```
-/pensmith new                start a new paper
-/pensmith next               do the next thing (same as bare /pensmith)
-/pensmith status             where am I, what's done, what's next, per-section status
-/pensmith research           re-run research (with --refresh) or first time
-/pensmith outline            re-run outline; opens approval gate
-/pensmith plan <N>           plan section N (or --revise an existing plan)
-/pensmith write <N>          write section N
-/pensmith verify <N>         verify section N (bounded scope)
-/pensmith compile            assemble sections + smooth transitions
-/pensmith done               final whole-paper verify + humanize + honesty + export
-/pensmith resume             after /compact (mostly auto via hook anyway)
-/pensmith list               list papers in your library (across folders/classes)
-/pensmith open <name>        switch active paper
-/pensmith sketch             thinking-partner mode for finding a thesis
-/pensmith add <doi|pdf|url>  add a source manually
+pensmith new                start a new paper
+pensmith next               do the next thing (same as bare /pensmith)
+pensmith status             where am I, what's done, what's next, per-section status
+pensmith research           re-run research (with --refresh) or first time
+pensmith outline            re-run outline; opens approval gate
+pensmith plan <N>           plan section N (or --revise an existing plan)
+pensmith write <N>          write section N
+pensmith verify <N>         verify section N (bounded scope)
+pensmith compile            assemble sections + smooth transitions
+pensmith done               final whole-paper verify + humanize + honesty + export
+pensmith resume             after /compact (mostly auto via hook anyway)
+pensmith list               list papers in your library (across folders/classes)
+pensmith open <name>        switch active paper
+pensmith sketch             thinking-partner mode for finding a thesis
+pensmith add <doi|pdf|url>  add a source manually
 ```
 
 Most users only ever use the bare command. Section-targeted commands (`plan 3`, `write 3`, `verify 3`) exist for iteration and re-do, not initial run.
@@ -128,7 +132,7 @@ Standalone power-user paths (`/pensmith verify`, `/pensmith humanize`, `/pensmit
 
 ### 5.4 Natural-language skill triggering
 
-Skill descriptions are written so users can talk normally:
+The skill's description is written so users can talk normally. The names in the right column are the steps the one `pensmith` skill takes, not separate skills:
 
 | You say... | Routes to |
 |---|---|
@@ -146,9 +150,9 @@ Skill descriptions are written so users can talk normally:
 
 The slash command is the *fallback* for explicit control, not the primary UX.
 
-### 5.5 Hidden namespace for scripting
+### 5.5 Scripting
 
-The full set still exists as `/pensmith:plan-section`, `/pensmith:write-section`, etc. — they aren't taught in the README but are documented for users building automation or scheduled tasks on top of pensmith. Like `git` plumbing vs. porcelain.
+There is no hidden set of slash commands. Automation and scripts use the CLI (`pensmith plan 3`, `pensmith next --json`). Like `git` plumbing vs. porcelain.
 
 ### 5.6 Inline conversational corrections
 
@@ -186,15 +190,15 @@ Each subsection below describes a workflow stage. Most are invoked transparently
 
 ### 7.1 Intake (`/pensmith new`)
 
-- Accepts assignment prompt as `@file.{pdf,md,txt}`, pasted text, or piped stdin.
-- Asks 4–6 clarifying questions via AskUserQuestion (or stdin in Tier 2):
+- Accepts the assignment as a file (`--from`, or an `assignment.{txt,md,pdf}` found in the folder), pasted text or piped input, and keeps it word for word under `## Assignment` in `PROJECT.md`. Answers are recorded as structured fields in `INTAKE.json`.
+- Asks six questions (topic, discipline, length, citation style, audience, counterargument): in Claude Code's conversation (Tier 1), or at the terminal. Goal, style samples, PII redaction and a starting thesis are options of `pensmith new`. The list below is what intake records or can be told:
   1. **Discipline preset** (see §8) — CS / Bio / History / Lit / Psych / Econ / Other / Custom. Pre-fills sensible defaults for the rest.
   2. **Mode** — `draft` (full paper through compile) or `outline-only` (stops after outline approval; produces sourced outline + annotated bibliography).
   3. **Goal** — `producing a draft` / `learning the topic` / `both` (see §7.13 educator mode).
   4. **Class** for library grouping (optional; defaults to "Unfiled").
   5. **Counterargument & rebuttal section?** — yes/no/auto-by-paper-type (§7.4).
   6. **Style-match to past writing?** — opt-in; if yes, prompt for path to writing samples (§7.17).
-  7. **PII redaction?** — opt-in (§13). If yes, intake redacts names/dates/identifiers before any LLM call leaves the box.
+  7. **PII redaction?** — opt-in (`--pii-redact`), off by default. It is best effort: it redacts the kinds of personal detail it recognises in the assignment and the saved answers before they are stored or sent to a model by pensmith. In Claude Code a file the user attaches is already in the session, so pass pensmith a path to redact.
 - Discipline preset's defaults can be overridden inline ("use MLA instead of APA" in plain English; pensmith parses).
 - Writes `.paper/PROJECT.md` and `.paper/config.toml`.
 - Prints the disclaimer.
@@ -205,11 +209,11 @@ Each subsection below describes a workflow stage. Most are invoked transparently
 - Reads PROJECT.md + config.toml.
 - **Topic disambiguation gate**: spawns a tiny disambiguation subagent that scans the assignment for ambiguous terms (e.g., "transformer" could be ML or EE). If ambiguous, asks the user before searching. Saves wasted research passes.
 - Generates 5–10 focused search queries from the assignment.
-- Spawns one `pensmith-source-researcher` subagent per query (Tier 1) or loops sequentially (Tier 2). Each returns 3–5 candidates.
+- The searches run in the engine. A model writes the search scopes and queries and screens what the search found (the worker agent in Tier 1, a provider call in Tier 2); there is no agent per query.
 - **If user provided BYO PDFs** (§9): also ingests, parses, and merges them into the candidate pool, tagged `bring-your-own`.
 - **If Zotero MCP is detected** (§11): also pulls relevant items from the user's Zotero library, tagged `zotero`.
 - `pensmith-source-evaluator` scores candidates for relevance, recency, policy compliance; dedupes; tiers (peer-reviewed / preprint / book / gov-report / other).
-- **Approval gate**: shows the curated list, lets the user prune/approve/add.
+- **Approval gates**: the user chooses the search scope, then which sources to keep.
 - Writes `.paper/RESEARCH.md` (curated source list with abstracts + why-relevant notes) and `.paper/CITATIONS.bib` (BibTeX seed).
 - Each citation gets a `last_verified` ISO timestamp (§7.12).
 
@@ -249,12 +253,15 @@ This is the equivalent of GSD's `roadmap` step — it produces the section struc
 
 Bounded to a single section. Four passes, all scoped to this section's draft:
 
-**Pass 1 — DOI/identifier integrity (deterministic):**
-- Extract every DOI / arXiv ID / PMID from the section.
-- DOI normalization (`bin/lib/doi.js` — strips prefixes, normalizes case) before lookup.
-- Re-fetch each via Crossref / arXiv / PubMed.
-- 404 → `FABRICATED` (hard fail; blocks compile).
-- Fuzzy-match cited authors/year/title against canonical metadata; mismatch → `MIS-CITED`. *Author/title verification is part of Pass 1, not optional.*
+**Citation grammar.** Drafts cite only through Pandoc citation keys (`[@key]`, `@key`). A citation typed any other way (a DOI, arXiv ID or PMID written out, a numeric marker, an author and a year, a typed reference list, a LaTeX `\cite`) is `RAW_CITATION`, and a broken bracket is `UNPARSEABLE`. Both block. Decided for citations typed as text: every bracket group is read for an author and a year, with MLA author-page forms; numeric markers with a locator, a lead or a list block under every style, and superscripts and `(n)` under numeric styles only; typed notes and lists are read under the headings they appear under.
+
+**Pass 1 — identifier integrity (deterministic):**
+- Every cited work is looked up by its identifier where it is registered: a DOI at Crossref, then DataCite, then doi.org; an arXiv ID at arXiv; a PMID at NCBI E-utilities; an ISBN at Open Library.
+- DOI normalization (`bin/lib/doi.ts` — strips prefixes, normalizes case) before lookup.
+- `FABRICATED` (hard fail; blocks compile) only when the registry definitely has no such record.
+- A registry that cannot be reached gives `UNRESOLVED`, which blocks until a later run gets an answer. It is never `OK` and never `FABRICATED`.
+- Title, authors and year (within one) are compared with the registry's record; a mismatch is `MIS-CITED`. *Author/title verification is part of Pass 1, not optional.*
+- A retracted work is `RETRACTED` (§7.12).
 
 **Pass 2 — Claim support (LLM-judged):**
 - For each in-text citation in this section, find the supported sentence(s).
@@ -262,23 +269,27 @@ Bounded to a single section. Four passes, all scoped to this section's draft:
 - Spawn `pensmith-claim-verifier` per citation, in waves of 5.
 - Verdict ∈ {SUPPORTED, PARTIAL, UNSUPPORTED, UNCLEAR}, with rationale + quoted evidence.
 - Prompt calibrated to err toward UNCLEAR rather than false-confident SUPPORTED.
+- Evidence must appear in the cited source's text; code may only downgrade a verdict.
+- An unsupported claim is repaired automatically, up to two rounds; after that the user acknowledges it claim by claim, bound to a hash of the claim's text. Until then it blocks export; compile is still allowed, and `--yolo` cannot waive it.
+- In Tier 1 this pass does not run until the claim-support work is built: the report says "not judged".
 
-**Pass 3 — Quotation verification:**
-- For every direct quote in this section, fetch OA full text and confirm presence.
-- PASS / NOT_FOUND / FUZZY_MATCH.
-- NOT_FOUND blocks compile.
+**Pass 3 — Quotation verification (deterministic):**
+- Every direct quote is looked for in the cited source's accessible full text. Direct quotes come only from sources with accessible text; a quote whose source has none cannot be checked, is reported as unverified and is named in the export confirmation.
+- `NOT_FOUND` blocks compile.
+- An ellipsis or a bracketed insertion may not remove or stand in for a fixed list of words that reverse a claim.
+- A quote credited through a footnote, a dash line or a comma introduction is checked against that work, and blocks when a citation stands beside it that cannot be attributed. A quote that cites nothing is reported as unattributed.
 
 **Pass 4 — Per-paragraph claim audit:**
 - For each paragraph, list claims it makes and which sources support each.
 - Flag orphan claims (asserted but uncited).
 
-Output `.paper/sections/<N>/VERIFICATION.md` with summary table. Section is marked `verified` only when Passes 1 and 3 are clean (FABRICATED, MIS-CITED, NOT_FOUND must all be 0).
+Output `.paper/sections/<N>/VERIFICATION.md` with summary table. A section is `verified` only when Passes 1 and 3 have no blocking verdict: `FABRICATED`, `MIS-CITED`, `RETRACTED` not acknowledged, `UNRESOLVED`, `RAW_CITATION`, `UNPARSEABLE` and quote `NOT_FOUND`.
 
 ### 7.8 Compile (`/pensmith compile` — equivalent to `/gsd:complete-milestone`)
 
 This is the equivalent of GSD's milestone completion. It assembles the verified sections into a coherent paper.
 
-- Refuses if any section has FABRICATED, MIS-CITED, or quote-NOT_FOUND.
+- Refuses if any section has a blocking verdict (§7.7).
 - Concatenates sections in outline order.
 - **Cross-section smoothing pass**: reads the assembled draft and edits *only* the last paragraph of each section + first paragraph of the next, integrating transitions. Does not touch citations or claims.
 - **Cross-section claim consistency check**: flags contradictions between sections (e.g., section 2 claims X, section 4 claims not-X).
@@ -301,7 +312,7 @@ The umbrella for finishing. Equivalent to GSD's `/gsd:ship`.
 
 ### 7.10 Humanize (folded into `done`)
 
-- Invokes the user's installed `humanizer` skill on `.paper/DRAFT.md`.
+- Invokes the user's installed `humanizer` skill on `.paper/DRAFT.md`, with citations, quotes and other fixed text protected, and verifies the result again. (Built in a later phase; until then `done` exports the compiled draft as it is.)
 - If `humanizer` skill not present, prints a clear note and skips with no error.
 - Output `.paper/FINAL.md`.
 - Calls the honesty score (§7.11) before and after; reports both numbers.
@@ -317,7 +328,7 @@ Note: this score reflects prose patterns. The humanizer improves readability;
 it does not promise to make output undetectable.
 ```
 
-- Default-on. Disable with `--no-score`.
+- Runs only with a configured GPTZero key, after a consent asked once per paper that defaults to no. `--yolo` never gives it. Disable with `--no-score`.
 - Multiple backends supported (GPTZero, Originality, Sapling); user picks via config.
 - Framing is non-negotiable: "improves prose," not "evades detection."
 - Score reported in `.paper/VERIFICATION.md` with timestamp.
@@ -327,7 +338,7 @@ it does not promise to make output undetectable.
 Each citation in CITATIONS.bib gets a `last_verified` ISO timestamp.
 
 - On every `verify <N>` or `done` run, citations older than `recheck_after_days` (default: 30) are auto-rechecked.
-- Retraction Watch flag triggers a hard warning, surfaced for user review.
+- Retraction is read from the registries' own records: Crossref `updated-by`, OpenAlex `is_retracted` and PubMed's publication type. A retracted work is `RETRACTED` and blocks until the user acknowledges it with their own reason; an expression of concern warns.
 - Configurable per-project in config.toml.
 
 ### 7.13 Educator / tutorial mode
@@ -348,10 +359,9 @@ In `producing a draft` mode (default), the explain wrapping is silent unless the
 
 ### 7.14 Resume / pause / status
 
-Same patterns as GSD:
-- PreCompact hook writes HANDOFF.json (schema in `schema/handoff-v1.json`). Section-granular: includes current section number, plan/write/verify position within it.
-- SessionStart auto-invokes resume.
-- PostToolUse writes throttled mid-session checkpoint (≤1/min).
+- Where a paper stands is derived from the files in `.paper/`; a step interrupted part-way is taken again from them.
+- The session-start hook adds context to the session: where the paper stands, and after a compaction, a resume or a branch the command for the next step. It cannot make a skill run. It also writes a small record of the session in pensmith's data folder.
+- There is no PreCompact hook and no PostToolUse checkpoint.
 - `/pensmith status` shows: current paper, current section, per-section status (✓ written/verified, ⌛ in progress, ⌽ pending), running cost meter.
 
 ### 7.15 Add source manually (`/pensmith add`)
@@ -373,7 +383,7 @@ Entry point for users who haven't found their angle yet.
 A free-only plagiarism check runs as part of `done` (after compile, before humanize):
 
 - Extract distinctive phrases (5+ word n-grams that are unusual / low-frequency) from the compiled draft.
-- Search them via free engines (e.g., DuckDuckGo) and surface any verbatim matches.
+- A local check of overlap with the paper's own sources runs first; the web search (DuckDuckGo) is best effort. A search that is blocked or not answered reads "incomplete", never "clean".
 - Limited recall vs. paid services; free, no API key, demonstrably about catching real plagiarism rather than enabling evasion.
 - Output added to `.paper/VERIFICATION.md`.
 - Disable with `--no-plagiarism-check`.
@@ -390,16 +400,19 @@ If user provides a folder of their past writing samples at intake:
 
 ### 7.19 Dry-run + cost estimator + cost cap
 
-- `/pensmith --dry-run` runs the entire workflow without calling external APIs or LLMs. Uses cached fixtures and stub responses.
-- `/pensmith --estimate` runs the workflow planner only, then reports projected token counts and dollar cost (per the configured runtime's pricing) before executing. User can confirm or abort.
-- **Hard runtime cost cap.** Per `cost_cap_usd` in config (default: $5 per session). If a step would exceed it, abort with a confirmation prompt. Running cost meter shown in `/pensmith status`.
+- `pensmith --dry-run` says what the step would do, sends nothing and writes over nothing.
+- `pensmith --estimate` reports projected token counts and dollar cost without executing.
+- **Cost cap.** `cost_cap_usd` in config (default $5) is a cap for each paper on the model calls a terminal makes with the user's provider key. A step it has no room for is refused. Inside Claude Code pensmith makes no provider call and runs no cost pre-flight. Running cost meter shown in `pensmith status`.
 - All three are critical for budget-conscious users.
 
 ### 7.20 `--yolo` flag (autonomous mode, default off)
 
 For power users / batch processing / CI testing:
 
-- `/pensmith done --yolo` skips outline approval gate and export confirmation gate.
+- `--yolo` skips the approval gates: the outline, research's search scope and sources, a citation repair and the export confirmation.
+- It counts only when the user typed it: on a command line in a terminal, or after `/pensmith` in Claude Code. In Claude Code it holds until the user types `/pensmith` without it, or the session starts again, is resumed or cleared, or is branched; it survives a compaction.
+- It never waives a citation verdict, never sends the paper's text to GPTZero and never keeps a retracted source.
+- Approvals are otherwise taken from the user's real answer: in Claude Code's question dialog, or at a terminal's prompt.
 - Default-off. README documents this as deliberately gated behavior.
 
 ### 7.21 Health check (`/pensmith doctor`)
@@ -470,6 +483,10 @@ Edge cases documented in PRIVACY.md: PDF contents stay local; only Crossref/Open
 
 ## 10. Per-project config (`.paper/config.toml`)
 
+`config.toml` and `STATE.json` live inside `.paper/`, each with a `schema_version`. The provider, model, endpoint and key variable of Tier 2 are not in this file: they are in `runtime.json` in pensmith's data folder. The contact email is the environment variable `PENSMITH_CONTACT_EMAIL`.
+
+v0.x reads `[budget]`, `citation_style`, `goal`, `title`, `class` and `pii_redaction` under `[project]`, and the GPTZero consent. The other keys below are the design's and are not read yet.
+
 ```toml
 schema_version = 1                   # MANDATORY — see §14 NFRs
 
@@ -517,23 +534,9 @@ honesty_backend = "gptzero"          # gptzero | originality | sapling
 match_past_writing = false
 samples_dir = ""
 
-[runtime]
-# Tier 2 only; ignored in Claude Code plugin
-provider = "anthropic"               # anthropic | openai | ollama | vllm | openai-compatible
-model = "claude-sonnet-4-6"
-endpoint = ""
-api_key_env = "ANTHROPIC_API_KEY"
-
 [budget]
-cost_cap_usd = 5.00                  # hard runtime cap; abort if a step would exceed
+cost_cap_usd = 5.00                  # per paper; a step it has no room for is refused
 warn_at_usd = 2.00                   # show running total + warning past this point
-
-[network]
-contact_email_env = "PENSMITH_CONTACT_EMAIL"
-http_cache_ttl_seconds = 86400       # 24h for DOI lookups
-http_search_cache_ttl_seconds = 3600 # 1h for search queries
-http_max_retries = 5
-http_backoff_base_ms = 250           # exponential, with jitter
 ```
 
 ---
@@ -552,21 +555,22 @@ Detection cached in `.paper/CAPABILITIES.json` for the run.
 
 ## 12. External dependencies (the source clients)
 
-All free, no keys required for the basics. Polite User-Agent with `PENSMITH_CONTACT_EMAIL`.
+All free, no keys required for the basics. The contact email (`PENSMITH_CONTACT_EMAIL`) is opt-in and is sent only to Crossref, OpenAlex, Unpaywall and NCBI, which ask for one; Unpaywall requires it. arXiv is asked over https, at most once every 3 seconds.
 
 | Source | Endpoint | Use |
 |---|---|---|
 | OpenAlex | `api.openalex.org` | Primary search backend |
-| Crossref | `api.crossref.org` | DOI verification + canonical metadata for fuzzy match |
+| Crossref | `api.crossref.org` | DOI verification + canonical metadata for fuzzy match; retraction notices (§7.12) |
+| DataCite, doi.org | `api.datacite.org`, `doi.org` | DOIs Crossref does not hold |
+| Open Library | `openlibrary.org` | Books cited by ISBN |
 | arXiv | `export.arxiv.org/api` | STEM preprints |
 | PubMed | NCBI E-utilities | Biomedical |
 | Semantic Scholar | `api.semanticscholar.org` | Citation graph (optional, rate-limited) |
 | Unpaywall | `api.unpaywall.org` | OA full-text PDF discovery |
 | GPTZero | `api.gptzero.me` (free tier) | Honesty score (§7.11) |
-| Retraction Watch | `api.labs.crossref.org/retractions` | Recheck flagging (§7.12) |
 | DuckDuckGo HTML | (no formal API) | Free distinctive-phrase plagiarism check (§7.17) |
 
-All HTTP traffic goes through `bin/lib/http.js` which provides: response cache (TTL per source), exponential backoff with jitter, retry on transient errors, polite User-Agent, DOI normalization on the way in.
+All HTTP traffic goes through `bin/lib/http.ts` which provides: response cache (TTL per source), exponential backoff with jitter, retry on transient errors, polite User-Agent. PRIVACY.md lists every host and what is sent.
 
 ---
 
@@ -574,119 +578,43 @@ All HTTP traffic goes through `bin/lib/http.js` which provides: response cache (
 
 ```
 pensmith/
-├── .claude-plugin/{plugin.json, marketplace.json}
-├── .mcp.json
-├── README.md  PRIVACY.md  LICENSE  CHANGELOG.md
-├── package.json  pyproject.toml
-├── bin/
-│   ├── pensmith-cli.js          # Tier 2 CLI
-│   ├── pensmith-tools.js        # state queries + verify-doi subcommand
-│   └── lib/
-│       ├── state.js             # .paper/STATE.md atomic read/write (write-then-rename)
-│       ├── library.js           # ~/.pensmith/library/ (or platform path) index, class grouping
-│       ├── checkpoint.js        # HANDOFF.json
-│       ├── lock.js              # concurrent-run lock file (PID + timestamp)
-│       ├── paths.js             # cross-platform path resolution (XDG / AppData / ~)
-│       ├── http.js              # cached HTTP client with backoff, polite UA, DOI normalization
-│       ├── doi.js               # DOI / arXiv ID / PMID normalization
-│       ├── sources.js           # OpenAlex/Crossref/arXiv/PubMed/Unpaywall clients
-│       ├── pdf-ingest.js        # BYO PDF parsing + metadata extraction
-│       ├── verifier.js          # DOI integrity + claim support + quote verify + per-¶ audit
-│       ├── plagiarism.js        # distinctive-phrase free check
-│       ├── style-match.js       # past-writing voice profile
-│       ├── citations.js         # APA/MLA/Chicago/IEEE/AMA/Vancouver formatters + BibTeX
-│       ├── disciplines.js       # discipline preset definitions
-│       ├── ecosystem.js         # Zotero/Pandoc/humanizer detection (with auth checks)
-│       ├── honesty.js           # GPTZero/Originality/Sapling backends
-│       ├── runtime.js           # OpenAI-compatible client wrapper + per-step token budget
-│       ├── budget.js            # cost meter + cap + abort
-│       ├── pii.js               # PII redaction (intake-time)
-│       ├── session-log.js       # .paper/SESSION.log writer (jsonl)
-│       ├── doctor.js            # /pensmith doctor health checks
-│       ├── estimator.js         # cost estimation, dry-run stub responses
-│       └── migrations/          # schema migrations, one file per (from→to) version
-├── mcp/server.js                # Tier 1 MCP server
-├── hooks/hooks.json
-├── skills/                      # one dir per command — primary `pensmith` skill plus shortcuts
-├── agents/
-│   ├── pensmith-intake.md
-│   ├── pensmith-disambiguator.md
-│   ├── pensmith-source-researcher.md
-│   ├── pensmith-source-evaluator.md
-│   ├── pensmith-pdf-ingestor.md
-│   ├── pensmith-outliner.md
-│   ├── pensmith-section-planner.md
-│   ├── pensmith-section-writer.md
-│   ├── pensmith-doi-verifier.md
-│   ├── pensmith-claim-verifier.md
-│   ├── pensmith-quote-verifier.md
-│   ├── pensmith-paragraph-auditor.md
-│   ├── pensmith-compiler.md
-│   ├── pensmith-style-analyzer.md
-│   ├── pensmith-sketch-partner.md
-│   ├── pensmith-humanizer-wrapper.md
-│   ├── pensmith-honesty-scorer.md
-│   ├── pensmith-plagiarism-scanner.md
-│   └── pensmith-citations-formatter.md
-├── workflows/<one .md per skill>
-├── templates/{PROJECT, RESEARCH, OUTLINE, section-PLAN, section-DRAFT,
-│             section-VERIFICATION, COMPILE-REPORT, FINAL, STYLE, disclaimer}.md
-│            + citation-style templates + discipline preset YAML
-├── references/{source-policies, citation-styles, claim-extraction,
-│              academic-integrity, runtime-contract, command-ux,
-│              ecosystem-composition, section-as-phase}.md
+├── .claude-plugin/marketplace.json   # installs the built plugin/ from the release branch
+├── README.md  PRIVACY.md  LICENSE  CONTRIBUTING.md  README-DEV.md
+├── package.json                      # Node only
+├── bin/          # the engine and CLI (TypeScript): pensmith.ts, cli/ (verbs), lib/
+├── hooks/        # source of the plugin's hooks
+├── plugin/       # the installed payload
+│   ├── .claude-plugin/plugin.json
+│   ├── skills/pensmith/{SKILL.md, reference/}
+│   ├── agents/worker.md
+│   ├── hooks/hooks.json
+│   ├── scripts/  # terminal shims
+│   └── dist/     # built bundles (generated; committed only on the release branch)
+├── templates/    # prompt templates, CSL styles, discipline presets
+├── references/   # locked user-facing copy
+├── docs/         # guide pages, plans, audits
+├── scripts/      # bundle, release, test runner, smoke
 ├── schema/
-│   ├── handoff-v1.json
-│   ├── state-v1.json
-│   ├── config-v1.json
-│   └── section-state-v1.json
 └── tests/
-    ├── fixtures/{assignment-prompts/, pdfs/, known-good-citations.json,
-    │             known-bad-citations.json, known-bad-quotes.json,
-    │             style-samples/, http-cassettes/}
-    ├── verifier.test.js
-    ├── pdf-ingest.test.js
-    ├── plagiarism.test.js
-    ├── style-match.test.js
-    ├── library.test.js
-    ├── doi-normalization.test.js
-    ├── http-cache.test.js
-    ├── lock.test.js
-    ├── budget.test.js
-    ├── paths.test.js
-    ├── migrations.test.js
-    ├── tier-contract.test.js   # runs every workflow body in BOTH Tier 1 + Tier 2 modes
-    └── sources.test.js          # cassette-based; gated on PENSMITH_NETWORK_TESTS for live
 ```
+
+The plugin ships runnable bundles with no install-time build. There is no `bin/` folder in `plugin/` (claude.ai refuses one) and no MCP server. CI runs `claude plugin validate --strict` and a clean install smoke.
 
 The `.paper/` directory layout per project:
 
 ```
 .paper/
-├── PROJECT.md
-├── config.toml
-├── RESEARCH.md
-├── CITATIONS.bib
-├── OUTLINE.md
-├── STATE.md
-├── HANDOFF.json
-├── CAPABILITIES.json
-├── SESSION.log              # jsonl, append-only
-├── DRAFT.md                 # written by compile
-├── FINAL.md                 # written by humanize
-├── COMPILE-REPORT.md
-├── VERIFICATION.md          # whole-paper verify report from `done`
-└── sections/
-    ├── 01-introduction/
-    │   ├── PLAN.md
-    │   ├── DRAFT.md
-    │   └── VERIFICATION.md
-    ├── 02-background/
-    │   ├── PLAN.md
-    │   ├── DRAFT.md
-    │   └── VERIFICATION.md
-    └── 03-methods/
-        └── ...
+├── PROJECT.md   INTAKE.json
+├── config.toml  STATE.json
+├── RESEARCH.md  LIBRARY.json  CITATIONS.bib  CITATIONS.ris
+├── OUTLINE.md   OUTLINE.json
+├── sections/<N>-<slug>/{PLAN.md, DRAFT.md, VERIFICATION.md}
+├── DRAFT.md     COMPILE-REPORT.md   # written by compile
+├── FINAL.md     VERIFICATION.md     # written by done
+├── export/                          # the exported files
+├── gates/       APPROVALS.log       # decisions waiting, and how each was given
+├── ACTIONS.log  EGRESS.log  SESSION.log  COSTS.jsonl
+└── sources/  work/  actions/        # ignored by .paper/.gitignore
 ```
 
 ---
@@ -697,31 +625,31 @@ These are the operational guarantees. Each maps to a specific common pitfall.
 
 - **Section-as-phase is the load-bearing model.** All state is section-scoped via `.paper/sections/<N>/`. Verifier runs bounded per-section. Re-doing one section never disturbs another.
 - **One thing to remember.** `/pensmith` is the only command in the README quick-start. Everything else is fallback.
-- **Two-tier source-of-truth.** Workflow bodies and templates are read by both Claude Code plugin (Tier 1) and portable CLI (Tier 2). Never duplicate logic in SKILL.md when it belongs in the workflow body.
-- **Two-tier contract testing.** `tests/tier-contract.test.js` runs every workflow body in both modes against the same fixtures; outputs must be equivalent (modulo prose). This catches drift between the tiers.
-- **Graceful degradation.** Workflow `<capability_check>` blocks detect `Task` / MCP / AskUserQuestion / Pandoc / Zotero MCP / external humanizer and choose appropriate paths.
+- **Two-tier source-of-truth.** One engine for both tiers: the step graph (action stream), the prompt templates, and `SKILL.md` with its reference files. No logic is duplicated in the skill that belongs in the engine.
+- **Two-tier contract testing.** The tier contract is action-trace equivalence: one paper run through the skill's loop and the terminal's over a scripted model takes the same steps, approvals and registry requests (`tests/tier-contract.test.ts`), beside `claude plugin validate` and checks in a real session.
+- **Graceful degradation.** `<capability_check>` in `SKILL.md` covers what the session lacks; the engine detects Pandoc, Zotero MCP and the humanizer.
 - **Determinism where it counts.** DOI integrity, DOI normalization, distinctive-phrase plagiarism, quote-verify, per-paragraph claim extraction are pure-Bash/Node, not LLM-judged.
-- **DOI / arXiv ID / PMID normalization.** All identifier reads and writes go through `bin/lib/doi.js`. `10.1145/foo`, `https://doi.org/10.1145/foo`, `doi:10.1145/foo` all normalize to the same canonical form.
+- **DOI / arXiv ID / PMID normalization.** All identifier reads and writes go through `bin/lib/doi.ts`. `10.1145/foo`, `https://doi.org/10.1145/foo`, `doi:10.1145/foo` all normalize to the same canonical form.
 - **Author/title verification is part of Pass 1.** DOI existence is necessary but not sufficient; cited authors/year/title must fuzzy-match the canonical metadata or the citation is `MIS-CITED`.
-- **Atomic state writes.** Every state file uses write-then-rename (`STATE.md.tmp` → fsync → rename → `STATE.md`). State transitions are single rename operations.
-- **Concurrent-run lock.** `bin/lib/lock.js` writes a lock file (PID + start timestamp) at session start; new sessions detect the lock and either resume or refuse with a clear message. Stale locks (older than longest-step timeout) auto-clear.
-- **Schema versioning from day one.** Every state file (`STATE.md`, `config.toml`, `HANDOFF.json`, `sections/<N>/*.md`) has a `schema_version` field. Migrations live in `bin/lib/migrations/<from>-to-<to>.js`. Empty in v0.1.0; populated as schemas evolve.
-- **Cross-platform paths.** `bin/lib/paths.js` resolves the data directory: `%APPDATA%\Pensmith\` on Windows, `~/Library/Application Support/Pensmith/` on macOS, `$XDG_DATA_HOME/pensmith` (default `~/.local/share/pensmith`) on Linux.
-- **Hard cost cap.** `cost_cap_usd` (default $5/session) aborts any step that would exceed it. Cost meter visible in `/pensmith status`.
-- **HTTP caching + backoff.** All source-API calls go through `bin/lib/http.js`: response cache (TTL per source — 24h for DOI, 1h for search), exponential backoff with jitter, retry on transient errors, polite User-Agent.
-- **Cassette-based source tests.** `tests/fixtures/http-cassettes/` records real API responses; tests replay them. Live-network tests gated behind `PENSMITH_NETWORK_TESTS=1`.
+- **Atomic state writes.** Every state file uses write-then-rename. State transitions are single rename operations.
+- **Concurrent-run lock.** `bin/lib/lock.ts` lets one run at a time work on a paper; a second one is refused with a message, and a stale lock clears itself.
+- **Schema versioning from day one.** Every state file has a schema version. Migrations live in `bin/lib/migrations/`.
+- **Cross-platform paths.** `bin/lib/paths.ts` resolves the data directory: `%LOCALAPPDATA%\pensmith\` on Windows, `~/Library/Application Support/pensmith/` on macOS, `$XDG_DATA_HOME/pensmith` (default `~/.local/share/pensmith`) on Linux.
+- **Cost cap.** As §7.19: per paper, on the provider-billed calls of a terminal.
+- **HTTP caching + backoff.** All source-API calls go through `bin/lib/http.ts`: response cache (TTL per source — 24h for DOI, 1h for search), exponential backoff with jitter, retry on transient errors, polite User-Agent.
+- **Cassette-based source tests.** `tests/fixtures/cassettes/` records registry responses; tests replay them. Replay is reachable only from the test runner (`PENSMITH_TEST_CASSETTES=1`), never from a user's run: production always talks to the real registries. Live-network tests gated behind `PENSMITH_NETWORK_TESTS=1`.
 - **Replayable session log.** Every workflow step appends an entry to `.paper/SESSION.log` (jsonl): inputs, outputs, token counts, cost. Used for debugging and regression-fixture extraction.
 - **Show-prompts flag.** `--show-prompts` displays exactly what's about to be sent to any external service (LLM, source API, detector) before it leaves the box.
-- **PII redaction option at intake.** `pii_redaction = true` strips names/dates/identifiers from the assignment before any LLM call. Disabled by default (most academic assignments don't contain PII); opt-in for sensitive cases.
+- **PII redaction option at intake.** Opt-in and off by default. It is best effort: it redacts the kinds of names, dates and identifiers it recognises from the assignment and the saved answers, and it is not a promise that no personal detail reaches a model (PRIVACY.md lists what each kind covers).
 - **No paywall bypass.** Full-text via Unpaywall (legitimate OA only) and arXiv/PubMed Central. Paywalled → fall back to abstract-only with note.
 - **All citation IDs are real.** Anywhere the system writes a DOI/arXiv ID/PMID into a file, the verifier MUST be able to re-fetch it.
-- **Verifier blocks compile and export.** No FABRICATED, MIS-CITED, or quote-NOT_FOUND ever escapes a section, let alone reaches a final document.
+- **Verifier blocks compile and export.** No FABRICATED, MIS-CITED, or quote-NOT_FOUND ever escapes a section, let alone reaches a final document; nor do unacknowledged RETRACTED, UNRESOLVED, RAW_CITATION or UNPARSEABLE.
 - **No telemetry.** Documented in PRIVACY.md.
 - **No exported-document trace.** Per §7.9: no metadata stamp, no visible footer, no trace of pensmith in the exported file.
 - **Honest framing.** §7.11 honesty score shows real numbers; nothing in pensmith claims to evade detection.
-- **Approval gates are non-negotiable by default.** Outline approval and export confirmation only skip with `--yolo`.
+- **Approval gates are non-negotiable by default.** Outline approval and export confirmation only skip with `--yolo`, and only one the user typed (§7.20).
 - **Tests cover the verifier.** `tests/fixtures/known-bad-citations.json` has 10+ plausibly-formatted but fabricated DOIs; verifier must flag all 10 as FABRICATED. Same for known-bad-quotes (NOT_FOUND in cited source). Network-required tests gated.
-- **Documentation generated from skill files.** README's command reference auto-generates from skill descriptions on every release; stays in sync.
+- **Documentation generated from the CLI.** The command table (`docs/guide/commands.md`) is generated from each command's own help text; tests fail when it is stale.
 - **`/pensmith doctor` ships in v0.1.0** so users can self-diagnose before reporting issues.
 
 ---
@@ -753,7 +681,7 @@ Pass conditions:
 7. The same workflow runs through Tier 2 against an Ollama model (`pensmith` CLI with `--runtime ollama`) with same correctness guarantees, lower prose quality acceptable.
 8. `/pensmith --dry-run` from a fresh project completes without making any external calls.
 9. `/pensmith --estimate` reports a projected cost before any LLM calls happen.
-10. `tests/tier-contract.test.js` is green: every workflow body produces equivalent outputs in Tier 1 and Tier 2 against fixtures.
+10. `tests/tier-contract.test.ts` is green: Tier 1 and Tier 2 take the same action trace against fixtures (§14).
 11. Re-doing a single section (`/pensmith plan 3 --revise && /pensmith write 3 && /pensmith verify 3`) never modifies any other section's files.
 12. Killing the process mid-section and resuming completes the section correctly from the last checkpoint.
 
@@ -773,21 +701,22 @@ Pass conditions:
 
 ---
 
-## 17. Open questions for GSD's discuss-phase to resolve
+## 17. Open questions
 
-Deliberately left for GSD's per-phase discussion:
+Resolved:
+- MCP server: none in v0.x.
+- Section dependencies: a `depends_on` list per section.
+- Waves: Kahn layering over `depends_on`, at most 5 sections side by side.
+- Citation styles: CSL files with citeproc.
+- Library index: a JSON pointer index with lazy status.
+- Style-match: deterministic stylometrics.
+- Renumbering: stable folder names with letter suffixes.
+- Tier 2 language: Node only.
 
-- Exact prompt wording for `pensmith-claim-verifier`, `pensmith-quote-verifier`, `pensmith-paragraph-auditor`, `pensmith-section-writer`, `pensmith-compiler` (drives recall/precision/quality tradeoffs).
-- Section-dependency declaration syntax in OUTLINE.md (e.g., simple `depends_on: [1, 2]` per section vs. richer dependency graph).
-- Wave scheduling algorithm for parallel section writing in Tier 1 (topological sort by `depends_on`; user-overridable wave assignment).
-- MCP server: `@modelcontextprotocol/sdk` vs. hand-rolled JSON-RPC like gsd-plugin's `mcp/server.cjs`.
-- Tier 2 implementation language: Node-only vs. also Python.
-- Citation-style template format: Pandoc CSL files vs. hand-rolled formatters.
-- PDF parsing library: `pdf-parse` (pure JS) vs. shell-out to `pymupdf`.
-- Style-match implementation: featurize via LLM pass vs. embed and use vector similarity.
-- Library index storage: JSON vs. SQLite vs. per-paper sidecar files aggregated at read time.
-- Compile-time cross-section claim consistency: how aggressive to be on flagging contradictions; default heuristics.
-- Section renumbering when inserting/dropping sections mid-project (e.g., after "add a section about X"): keep numbers stable or renumber? (Recommendation: stable. Use folder names like `03-methods/` and add `03b-validity-threats/` rather than renumbering.)
+Still open, decided in the phase that builds it:
+- prompt wording for the verifier and the drafter, tuned against an eval set (Phase 3);
+- the PDF extraction library (pdf.js in a worker is the Phase 3 plan);
+- how hard compile flags contradictions between sections.
 
 ---
 
@@ -799,21 +728,12 @@ Deliberately left for GSD's per-phase discussion:
 
 ## 19. How to use this PRD
 
-```bash
-# In a fresh empty directory:
-claude --dangerously-skip-permissions
-# Inside Claude Code:
-/gsd:new-project --auto @PRD.md
-```
+The work is planned phase by phase in `docs/plans/` and committed directly: one implementer per task, a test that fails first and drives real behaviour, a review of each task, and `npm run check` and `claude plugin validate --strict` run and read before anything is called done. v0.1.0 and v0.2.0 were built with GSD; `.planning/` is that history and is frozen.
 
-GSD will: read this document → run automatic intake → produce REQUIREMENTS.md and ROADMAP.md → break it into 7–10 phases → ask you to approve. Then `/gsd:plan-phase 1`, `/gsd:execute-phase 1`, `/gsd:verify-work 1`, repeat.
+Things that hold in every phase:
 
-Things to remind GSD of explicitly when it asks:
-
-1. **Section-as-phase is the load-bearing model.** §4 spells this out. Every architectural choice — state layout, verifier scope, resume granularity, parallelization, inline corrections — flows from it. If a phase plan loses this, push back hard.
-2. **Study the reference repos before writing code.** Tell GSD to clone `gsd-build/get-shit-done` and `jnuyens/gsd-plugin` to `/tmp/refs/` and read their skill, agent, MCP, hooks, and workflow patterns first. Adapt, don't copy.
-3. **The two-tier requirement is non-negotiable.** Both Claude Code plugin and portable CLI must work. Workflow bodies must include `<capability_check>` blocks. The `tier-contract.test.js` gates this.
-4. **The single-command UX is non-negotiable.** §5 is the contract. The README's quick start teaches `/pensmith` and only `/pensmith`.
-5. **The verifier acceptance test gates v0.1.0.** Don't ship if `tests/fixtures/known-bad-citations.json` doesn't 10/10 flag as FABRICATED, or if `tests/fixtures/known-bad-quotes.json` doesn't 10/10 flag as NOT_FOUND.
-6. **The pitfall-mitigation NFRs in §14 are not optional.** Cost cap, HTTP cache, atomic writes, concurrent-run lock, DOI normalization, schema versioning, cross-platform paths, replayable session log, two-tier contract tests — these are foundation, not polish. They get their own phase early in the roadmap.
-7. **Inline corrections (§5.6) get their own phase**, but are mostly enabled by the section-isolation directory structure. Implementation should be small if §4 is honored.
+1. **Section-as-phase is the load-bearing model.** §4 spells this out. Every architectural choice — state layout, verifier scope, resume granularity, parallelization, inline corrections — flows from it.
+2. **The two-tier requirement is non-negotiable.** Both the Claude Code plugin and the portable CLI must work from one engine. The tier-contract test gates this.
+3. **The single-command UX is non-negotiable.** §5 is the contract. The README's quick start teaches `/pensmith` and only `/pensmith`.
+4. **The verifier acceptance test gates a release.** Don't ship if `tests/fixtures/known-bad-citations.json` doesn't 10/10 flag as FABRICATED, or if `tests/fixtures/known-bad-quotes.json` doesn't 10/10 flag as NOT_FOUND.
+5. **The pitfall-mitigation NFRs in §14 are not optional.** Cost cap, HTTP cache, atomic writes, concurrent-run lock, DOI normalization, schema versioning, cross-platform paths, replayable session log, two-tier contract tests.
