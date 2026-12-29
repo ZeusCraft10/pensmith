@@ -1286,5 +1286,11 @@
   {"text": "| Claim | Citation number |\n| - | - |\n| Islands are rare | (3) |", "want": "block", "form": "a number alone in a cell of a column of sources", "style": "ieee"},
   {"text": "| Test | Reference range |\n| - | - |\n| Sodium | (135-145) |", "want": "pass", "form": "ordinary", "style": "ieee"},
   {"text": "| Claim | Reference ranges |\n| - | - |\n| Potassium | (3-5) |", "want": "pass", "form": "ordinary", "style": "ieee"},
-  {"text": "| Claim |  |\n| - | - |\n| Islands are rare | (3) |", "want": "pass", "form": "a number alone in a cell that nothing names, which is not read", "style": "ieee", "limit": true}
+  {"text": "| Claim |  |\n| - | - |\n| Islands are rare | (3) |", "want": "pass", "form": "a number alone in a cell that nothing names, which is not read", "style": "ieee", "limit": true},
+  {"text": "Such islands are rare.[^1]\n\n[^1]: Gary Ghost, *The Book*, reprint ed. (London: Mist, 2021), 4.", "want": "block", "form": "a reference typed in a note", "style": "chicago-notes-bib"},
+  {"text": "Such islands are rare.[^1]\n\n[^1]: Gary Ghost, \"Islands,\" Phantom Site, retrieved March 3, 2021.", "want": "block", "form": "a reference typed in a note", "style": "chicago-notes-bib"},
+  {"text": "Such islands are rare.[^1]\n\n[^1]: Gary Ghost, \"Islands,\" conference paper, Phantom Institute, 2021.", "want": "block", "form": "a reference typed in a note", "style": "chicago-notes-bib"},
+  {"text": "Such islands are rare.[^1]\n\n[^1]: Gary Ghost, review of *The Book*, by Paul Phantom, *Journal of Phantoms* 3 (2021): 4.", "want": "pass", "form": "a book review in a note, which is not read", "style": "chicago-notes-bib", "limit": true},
+  {"text": "Such islands are rare.[^1]\n\n[^1]: Ghost, *The Book* (2021), 4.", "want": "pass", "form": "a surname alone with a bare year, which is not read", "style": "chicago-notes-bib", "limit": true},
+  {"text": "Such islands are rare.[^1]\n\n[^1]: Gary Ghost, *The Book* (London: Mist, forthcoming), 4.", "want": "pass", "form": "a note with no year, which is not read", "style": "chicago-notes-bib", "limit": true}
 ]

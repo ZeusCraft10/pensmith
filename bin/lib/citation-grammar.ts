@@ -3975,7 +3975,7 @@ const NOTE_YEAR = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])/
 const IMPRINT_WORDS: ReadonlySet<string> = new Set([
   ...'a an and by de der die das du e ed eds edn for in la le n no of on p pp press rd rev repr st nd th the to trans und van vol von y'.split(' '),
   // A place's name, and what says what kind of work it is or when it was read.
-  ...'am im sur upon zu accessed at diss dissertation doctoral edited last manuscript master modified paper presented thesis translated unpublished updated with working'.split(' '),
+  ...'am im sur upon zu accessed at conference diss dissertation doctoral edited last manuscript master modified paper presented reprint reprinted retrieved thesis translated unpublished updated with working'.split(' '),
 ]);
 const TITLES_IN_TAIL = new RegExp(NOTE_TITLE, 'gu');
 // What stands right before an entry's year: a bracket, a comma, a colon, a
