@@ -141,6 +141,18 @@ test('a session that starts again clears it, and a compaction keeps it', () => {
   }
 });
 
+test('a session branched from one with a typed --yolo does not have it', () => {
+  const root = project();
+  const from = sessionWithHooks();
+  typed(root, from, '--yolo');
+  // The same data folder, and a session id of its own: the branch.
+  const id = 'f0a1b2c3-0000-4000-8000-123456789abc';
+  const branch: HooksSession = { ...from, session: id, env: { ...from.env, CLAUDE_CODE_SESSION_ID: id }, record: join(from.sessions, `${id}.json`) };
+  sessionStart(root, branch, 'sessionstart-fork.json');
+  assert.equal(recordOf(branch)?.['yolo'], false);
+  assert.equal(recordOf(from)?.['yolo'], true, 'the session branched from keeps what was typed in it');
+});
+
 /** Hold the lock the hooks write the record of `s` under, as another writer of it would. */
 function holdRecord(s: HooksSession): Promise<() => Promise<void>> {
   const { HOME, XDG_DATA_HOME, LOCALAPPDATA } = s.env;

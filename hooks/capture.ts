@@ -28,7 +28,7 @@
 // never loads the network code. A shell command can write that record too:
 // what stands in the way of that is the user's own permission prompt.
 
-import { QuestionSchema } from '../bin/lib/actions/types.js';
+import { gateWords, QuestionSchema } from '../bin/lib/actions/types.js';
 import { DIALOG_ANSWER_CHARS, dialogAnswer, questionSha256, readGateByRef, refIn, type GateRecord } from '../bin/lib/gates.js';
 import { isSessionId, paperOfHookFolder } from '../bin/lib/paths.js';
 import { callerOf } from './guard-rules.js';
@@ -86,6 +86,11 @@ type Input = {
 type Fields = Record<string, unknown>;
 
 const fields = (v: unknown): Fields | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Fields : null);
+
+/** Print what a hook of the event `hookEventName` adds to Claude's context. */
+function addContext(hookEventName: string, additionalContext: string): void {
+  process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext } })}\n`);
+}
 
 /** The questions of a call or of its result, as objects. */
 function questionsOf(holder: unknown): Fields[] {
@@ -165,7 +170,7 @@ async function beforeTheDialog(input: Input, sessionId: string, toolUseId: strin
  * itself added the option to it, which Claude Code asks the user about.
  */
 const takeItIn = (ref: string): string =>
-  `pensmith has recorded the user's answer. The command that takes it in is \`gate answer ${ref}\`, with nothing after the reference: the answer is not part of the command.`;
+  `pensmith has recorded the user's answer. The command that takes it in is \`${gateWords(ref)}\`, with nothing after the reference: the answer is not part of the command.`;
 
 /** The dialog is over: keep what the user chose, when everything about the call is as it was noted. */
 async function afterTheDialog(input: Input, sessionId: string, toolUseId: string, ref: string): Promise<void> {
@@ -175,9 +180,8 @@ async function afterTheDialog(input: Input, sessionId: string, toolUseId: string
   const record = callerOf(input) === 'main' ? decisionFor(ref, input.cwd) : null;
   const issued = record?.issued;
   const answers = fields(response?.['answers']);
-  let keptRef: string | null = null;
+  let taken = false;
   await mergeSessionRecord(sessionId, (r) => {
-    keptRef = null;
     const earlier = r.answers.filter((a) => a.ref !== ref);
     const none = { ...r, dialog_capture: true, answers: earlier };
     if (record === null || issued === undefined || asked === undefined || shown === undefined || more.length > 0 || others.length > 0) return none;
@@ -188,14 +192,11 @@ async function afterTheDialog(input: Input, sessionId: string, toolUseId: string
     const answer = answers?.[issued.question];
     if (typeof answer !== 'string' || answer === '' || answer.length > DIALOG_ANSWER_CHARS || dialogAnswer(record, answer) === null) return none;
     const kept = { tool_use_id: toolUseId, ref, question_sha256: noted.question_sha256, answer, answered_at: new Date().toISOString() };
-    keptRef = record.ref;
+    taken = true;
     return { ...none, answers: [...earlier, kept].slice(-ANSWERS_KEPT) };
   });
   // Said only once the record is written: a write that failed throws above, and nothing was kept.
-  if (keptRef !== null) {
-    const frame = { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: takeItIn(keptRef) } };
-    process.stdout.write(`${JSON.stringify(frame)}\n`);
-  }
+  if (taken) addContext('PostToolUse', takeItIn(ref));
 }
 
 /**
@@ -214,8 +215,7 @@ async function onExpansion(input: Input): Promise<void> {
   } catch (err) {
     // A flag that was not saved approves nothing. One that was not taken back must not stay.
     if (!yolo && (await removeUnclearedRecord(sessionId))) {
-      const frame = { hookSpecificOutput: { hookEventName: 'UserPromptExpansion', additionalContext: YOLO_MAY_STAND } };
-      process.stdout.write(`${JSON.stringify(frame)}\n`);
+      addContext('UserPromptExpansion', YOLO_MAY_STAND);
     }
     throw err;
   }

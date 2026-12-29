@@ -186,10 +186,21 @@ export const ActionSchema = z.discriminatedUnion('type', [
  * engine's ids, references, numbers and verbs are all of this shape; an
  * argument that is not could not be printed without quotes a session might
  * drop or add, so an envelope holding one fails its schema and is not handed out.
+ * The one quoted word is ANSWER_PLACE, at the end of a gate whose answer is relayed.
  */
 const THEN_WORDS = /^[a-z][a-z-]*(?: [A-Za-z0-9][A-Za-z0-9._-]*)*$/;
 
 const thenField = { then: z.string().regex(THEN_WORDS) };
+
+/** What stands for the user's answer in a command they have yet to fill. It is never an answer (bin/cli/gate.ts). */
+export const THEIR_ANSWER = 'THEIR ANSWER';
+
+/**
+ * The end of a `then` where no hook recorded the answer: the option has to be in
+ * the command, and a command shown without a place for it was run without it.
+ * The quotes keep a label with spaces one argument.
+ */
+const ANSWER_PLACE = ` '${THEIR_ANSWER}'`;
 
 const PrintedAgentActionSchema = AgentActionSchema.extend(thenField);
 
@@ -197,11 +208,17 @@ const PrintedAgentActionSchema = AgentActionSchema.extend(thenField);
 export const PrintedActionSchema = z.discriminatedUnion('type', [
   RunActionSchema.extend(thenField),
   PrintedAgentActionSchema,
-  GateActionSchema.extend(thenField),
+  // Which end a gate's words may have goes by its capture, so they are held below.
+  GateActionSchema.extend({ then: z.string() }),
   AckActionSchema.extend(thenField),
   ConverseActionSchema.extend(thenField),
   StopActionSchema,
-]);
+]).superRefine((action, ctx) => {
+  if (action.type !== 'gate') return;
+  const place = action.capture === 'model_attested' ? ANSWER_PLACE : '';
+  if (action.then.endsWith(place) && THEN_WORDS.test(action.then.slice(0, action.then.length - place.length))) return;
+  ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['then'], message: 'not the words that end a gate of this capture' });
+});
 
 /** What `next --json` prints: one action, and where and how it was issued. */
 export const EnvelopeSchema = z.object({
@@ -229,6 +246,9 @@ export type PrintedAgentAction = z.infer<typeof PrintedAgentActionSchema>;
 export type PrintedAction = z.infer<typeof PrintedActionSchema>;
 export type Envelope = z.infer<typeof EnvelopeSchema>;
 
+/** The words after `pensmith` that take in the answer to the question `ref`, with no option. */
+export const gateWords = (ref: string): string => `gate answer ${ref}`;
+
 /** The words after `pensmith` that end the step of `action`, from the fields that are there. */
 function wordsThatEnd(action: Exclude<Action, StopAction>): string {
   switch (action.type) {
@@ -239,8 +259,8 @@ function wordsThatEnd(action: Exclude<Action, StopAction>): string {
       return `submit ${action.id}`;
     case 'gate':
     case 'ack':
-      // Never the option: the dialog's hook records it, and where none does, the skill's reference says how it is added.
-      return `gate answer ${action.ref}`;
+      // No option where the dialog's hook records it, or a person at a terminal types it.
+      return `${gateWords(action.ref)}${action.type === 'gate' && action.capture === 'model_attested' ? ANSWER_PLACE : ''}`;
   }
 }
 

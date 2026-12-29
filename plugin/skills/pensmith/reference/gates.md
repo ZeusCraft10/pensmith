@@ -31,11 +31,9 @@ decision is. The user answers it. You never do, and silence is not an answer.
 
 ## Where no hook recorded the answer
 
-Only where `capture` is `model_attested`: the option the user chose (their own
-words, if they chose another answer) goes after the words of `then`, as one
-argument in single quotes whatever it holds, as in `<then> 'Keep recommended'`.
-The labels have spaces, and without the quotes the command takes the first word
-and refuses it. An apostrophe inside the quotes is written `'\''`.
+Only where `capture` is `model_attested`, whose `then` keeps a place for the
+option the user chose, as SKILL.md says. Where they chose another answer, their
+own words go there. An apostrophe inside the quotes is written `'\''`.
 
 With an option in it, the command is not one of the commands that run without
 asking: Claude Code asks the user to allow it, and shows it to them with the

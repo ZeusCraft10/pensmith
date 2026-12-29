@@ -139,12 +139,13 @@ pensmith's own text, and the only thing it asks of you is to be shown.
 Run `pensmith next --json`. It prints one action, with a `type`. The table and
 the section below for that type say what you do first. Every action but a `stop`
 ends with one command: run `pensmith` with the words of the action's `then`,
-copied exactly: no quotes round them, nothing added and nothing changed. Any
-other spelling makes Claude Code ask the user for permission. Run it once, not
-twice, then ask for the next action. Keep going until a `stop`, a question only
-the user can answer, or an agent started in the background (end the turn there).
-Say in a sentence what each step did as you go. The envelope's `parallel` list
-holds more `agent` actions to start beside `action`, as the `agent` section says.
+copied exactly: no quotes round them, nothing added and nothing changed but a
+`gate`'s `'THEIR ANSWER'`. Any other spelling makes Claude Code ask the user for
+permission. Run it once, not twice, then ask for the next action. Keep going
+until a `stop`, a question only the user can answer, or an agent started in the
+background (end the turn there). Say in a sentence what each step did as you go.
+The envelope's `parallel` list holds more `agent` actions to start beside
+`action`, as the `agent` section says.
 
 | Action | What you do first |
 | --- | --- |
@@ -163,10 +164,10 @@ hands in an answer that is already written, with the same bound as for an
 the user answered. Read the exit status (see "Exit codes"), tell the user what
 the step did, and ask for the next action.
 
-Run it in this spelling and as the action gave it: the guard hook approves the
-step the last `next --json` printed, `outline` and `research` among them. If
-Claude Code asks the user about it all the same, wait for their answer. If they
-refuse, the step did not run: tell them so and end the turn.
+In that spelling the guard hook approves the step the last `next --json`
+printed, `outline` and `research` among them. If Claude Code asks the user about
+it all the same, wait for their answer. If they refuse, the step did not run:
+tell them so and end the turn.
 
 ### For an `agent` action
 
@@ -238,18 +239,17 @@ A decision only the user can make is waiting.
    open and end the turn. A new `/pensmith` is a new start, so a `gate` action
    is put to the dialog again, also when it was dismissed earlier in this
    session.
-4. Run the words of `then`. The user's answer is not part of the command:
-   pensmith's hook has already recorded it. The one exception is an action whose
-   `capture` is `model_attested`, for which `reference/gates.md` says what to
-   add: no `hook` recorded it, so the option they chose goes after those words.
+4. Run the words of `then`. The user's answer is not part of the command: pensmith's hook
+   recorded it. The one exception is a `then` that ends in `'THEIR ANSWER'` (the action's
+   `capture` is `model_attested`: no `hook` recorded it): put the option they chose there, inside
+   the single quotes, as its label words it. Claude Code then asks the user to allow the command.
 5. If the command exited 2 and printed `The decision is still waiting`,
    nothing was recorded. Tell the user the sentence it printed, ask the same
    question once more and run it again. If that exits 2 as well, tell them what
-   it printed and stop. Where it printed `no option given` or
-   `not an option here`, the option did not reach pensmith, and
-   `reference/gates.md` says what to do. Any other exit 2 is no reason to ask
-   again: it is what their answer did (they said no), or the question no longer
-   stands. Tell them what it printed and ask for the next action.
+   it printed and stop. Where it printed `no option given` or `not an option here`,
+   `reference/gates.md` says what to do. Any other exit 2 is no reason to ask again: it is what their
+   answer did (they said no), or the question no longer stands. Tell them what it printed and ask for
+   the next action.
 6. If the command took the answer (it printed that it recorded it, whatever it
    exited with) and the next action is the same question again (the same `id`)
    with no agent between, the user's answer settled nothing, as when they
@@ -429,8 +429,8 @@ Read the exit status of every pensmith command.
   way, and taken in only once they approve it), choosing sources, or approving a
   citation repair. The command printed it as one line of JSON, which you can
   ignore: ask for the next action, which is a `gate` action, or a stop that
-  sends the user to a terminal. Where no hook records the dialog, answering asks the user to allow the command
-  (`reference/gates.md`). Never choose for the user, and never use
+  sends the user to a terminal. Where no hook records the dialog, answering asks
+  the user to allow the command. Never choose for the user, and never use
   `--yolo` to get past a gate. For the export confirmation, the line's
   `warnings` and the counts under its `issues` (a quotation no source text could
   check, the Pandoc notice, an advisory check that did not finish) are also in

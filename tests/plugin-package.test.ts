@@ -273,7 +273,7 @@ interface HookRow {
   onFailure?: 'block' | 'continue';
 }
 const HOOKS: HookRow[] = [
-  { event: 'SessionStart', matcher: 'startup|resume|clear|compact', script: 'dist/hook.mjs' },
+  { event: 'SessionStart', matcher: 'startup|resume|clear|compact|fork', script: 'dist/hook.mjs' },
   { event: 'PreToolUse', matcher: 'Write|Edit|MultiEdit|NotebookEdit', script: 'dist/guard.mjs', onFailure: 'block' },
   { event: 'PreToolUse', matcher: 'Read', script: 'dist/guard.mjs', onFailure: 'block' },
   // Approves the loop's own commands and refuses none: a guard that cannot start must not stop the user's shell.

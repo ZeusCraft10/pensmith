@@ -213,25 +213,27 @@ export function actionTable(body: string = readSkill().body): Record<string, str
 
 const GATES_PATH = fileURLToPath(new URL('../../plugin/skills/pensmith/reference/gates.md', import.meta.url));
 
+/** The text of reference/gates.md. */
+export const readGates = (): string => readFileSync(GATES_PATH, 'utf8');
+
 /** The heading of reference/gates.md under which the label of an option is spelled. */
 export const LABEL_HEADING = 'Where no hook recorded the answer';
+
+/** The place for the user's answer, as a `then` ends in it and as SKILL.md names it. */
+export const ANSWER_PLACE = "'THEIR ANSWER'";
 
 /**
  * The command line, as text, that the skill writes to answer the question
  * `ref` with the option `label` where no hook recorded the answer: the words
- * of the action's `then` and after them the example of reference/gates.md (one
- * option, in single quotes) with the label put in, and an apostrophe in it
- * spelled as that file spells it. Both are read from the file's own code
- * spans, so a file that stops saying how fails the tests that build the
- * command from it.
+ * of the action's `then`, with the label put in its place inside the single
+ * quotes as SKILL.md says, and an apostrophe in it spelled as
+ * reference/gates.md spells it. Both are read from the files' own code spans,
+ * so a file that stops saying how fails the tests that build the command.
  */
 export function gateAnswerText(ref: string, label: string): string {
-  const spans = codeSpans(section(readFileSync(GATES_PATH, 'utf8'), LABEL_HEADING), 'gates.md');
-  const example = spans.find((s) => /^<then> '[^']+'$/.test(s));
-  assert.ok(example, 'gates.md shows the option after the words of `then` as one argument in single quotes, as `<then> \'Keep recommended\'`');
-  assert.ok(spans.includes("'\\''"), "gates.md spells an apostrophe inside the quotes as `'\\''`");
-  const words = example.replace('<then>', () => `gate answer ${ref}`).replace(/'[^']+'$/, () => `'${label.split("'").join("'\\''")}'`);
-  return `${SHORTHAND} ${words}`;
+  assert.ok(codeSpans(readSkill().body, 'SKILL.md').includes(ANSWER_PLACE), `SKILL.md names ${ANSWER_PLACE}, the place for the user's answer in a \`then\``);
+  assert.ok(codeSpans(section(readGates(), LABEL_HEADING), 'gates.md').includes("'\\''"), "gates.md spells an apostrophe inside the quotes as `'\\''`");
+  return `${SHORTHAND} gate answer ${ref} ${ANSWER_PLACE.replace('THEIR ANSWER', () => label.split("'").join("'\\''"))}`;
 }
 
 /** The arguments a POSIX shell makes of `text` (what follows the command's name), by running it as the argument words of `printf`. */

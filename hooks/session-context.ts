@@ -14,8 +14,9 @@
 // sections the paper has.
 //
 // The skill spells the command that follows an action, and holds the rules
-// for approvals. After a compaction or a resume the skill's text may be gone
-// from the conversation, so the command for the next action is given too.
+// for approvals. After a compaction, a resume or a branch the skill's text may
+// be gone from the conversation, so the command for the next action is given
+// too.
 
 import path from 'node:path';
 import { lastRecord, openActionRecords } from '../bin/lib/actions/records.js';
@@ -120,6 +121,10 @@ function openWork(paperRoot: string): string | null {
 const WAIT_FOR_NOTICE =
   'An agent started earlier in this session may still be running, so wait for its notice before starting one for the same `id` again.';
 
+/** A branch made with `/branch` stays in the process that runs the agents and hears from them; `--fork-session` starts another. */
+const AGENTS_OF_A_BRANCH =
+  'An agent started for it before a `/branch` in this window goes on, and its notice comes here, so start none for the same `id` before that. One started in another window is not heard from here.';
+
 /** The roles whose failed work stops the stream until the user asks to try again, by the router's verb. */
 const ROLE_OF_VERB = { outline: 'outline-author', plan: 'section-planner', write: 'section-drafter' } as const;
 
@@ -160,8 +165,8 @@ async function whereItStands(projectDir: string, source: string): Promise<string
     if (decision !== null) return decision;
     const work = openWork(projectDir);
     // A compaction forgets which agents were started and stops none. A resume needs no wait: a background agent ends
-    // with the process that ran it, and waiting for its notice would stall the session.
-    if (work !== null) return source === 'compact' ? `${work} ${WAIT_FOR_NOTICE}` : work;
+    // with the process that ran it, and waiting for its notice would stall the session. A branch (`fork`) can be either.
+    if (work !== null) return source === 'compact' ? `${work} ${WAIT_FOR_NOTICE}` : source === 'fork' ? `${work} ${AGENTS_OF_A_BRANCH}` : work;
     const next = await nextStepWithin(projectDir, ROUTER_TIMEOUT_MS);
     return next === null ? unknown : (insteadOf(projectDir, next) ?? describeNextStep(next, dialogCaptureRunning()));
   } catch {
@@ -193,7 +198,8 @@ export async function buildSessionContext(projectDir: string, source: string, pl
   } catch {
     // Logging is best-effort here; never let it block session start.
   }
-  const command = source === 'compact' || source === 'resume' ? nextActionCommand(pluginRoot) : null;
+  // The sources that go on with a conversation already held: `fork` is a session branched from another.
+  const command = ['compact', 'resume', 'fork'].includes(source) ? nextActionCommand(pluginRoot) : null;
   return [
     'This project contains a pensmith academic-paper workspace (.paper/).',
     stands,

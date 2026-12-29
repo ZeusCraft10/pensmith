@@ -41,6 +41,7 @@
 // or a model wrote is read only from the files that action shows.
 
 import { defineCommand } from 'citty';
+import { THEIR_ANSWER } from '../lib/actions/types.js';
 import { capturedByOf } from '../lib/approvals.js';
 import { deepEqual } from '../lib/deep-equal.js';
 import { answerGate, askedUnasked, DIALOG_ANSWER_CHARS, dialogAnswer, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, questionSha256, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
@@ -114,6 +115,11 @@ function fromTheDialog(record: GateRecord, typed: string): Taken {
  * where the dialog's answers are recorded, from that record.
  */
 function answerHere(record: GateRecord, typed: string, typedYolo: boolean): Taken {
+  // The other decisions refuse the placeholder as an option they do not offer; a retracted source's refusals from the
+  // dialog say neither that nor that it waits, which is what a caller goes by to write the command again.
+  if (record.gate === 'ack' && typed.trim() === THEIR_ANSWER) {
+    return { refused: `not an option here: ${THEIR_ANSWER} stands in a command for the user's answer and is none. ${NOT_ASKED_AGAIN}` };
+  }
   // Inside Claude Code the session holds this command line, so what it says is Claude's word for the user's answer.
   const inside = insideClaudeCode() ? insideCapture(record) : null;
   // A --yolo the user typed there settles what it approves, unless they answered

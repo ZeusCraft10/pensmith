@@ -22,6 +22,8 @@ import { approvalLines } from './lib/approvals-log.js';
 import { claudeCodeClis, type CliStreams } from './lib/cli-env.js';
 import { answered, ask, chooseInDialog, type Dialog } from './lib/dialog.js';
 import { FAKE_TERMINAL_ALL } from './lib/fake-terminal.js';
+import { hookPayload } from './lib/hook-payload.js';
+import { runToolHook } from './lib/hook.js';
 import { sessionWithHooks, type HooksSession } from './lib/hooks-session.js';
 import { NO_ANSWER, playTier1 } from './lib/tier1-sim.js';
 import { candidatesWaiting, compiledUncitedPaper, outlineWaiting, paper, PLANTED, sectionFolder, TABLE_MD } from './lib/paper-stages.js';
@@ -164,6 +166,23 @@ test('an answer given in another session is not this session\'s, and one given t
   // Resumed or compacted, the session is the same one, and its answer stands.
   const r = s.cli(root, ['gate', 'answer', record.ref]);
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+});
+
+test('an answer the user gave before the session was branched is not taken in the branch', async () => {
+  const s = session();
+  const { root, record } = await outlineWaiting();
+  const gate = s.gate(root);
+  chooseInDialog(gate.ask, 'Approve', s.dialog(root));
+  // The branch has a session id of its own, and the start hook writes it a record of its own.
+  const id = 'f0a1b2c3-0000-4000-8000-123456789abc';
+  const input = hookPayload('sessionstart-fork.json', { project: root, sessionId: id });
+  const started = runToolHook({ built: 'dist/hook.mjs' }, JSON.stringify(input), { env: { ...s.hooks.env, CLAUDE_CODE_SESSION_ID: id } });
+  assert.equal(started.status, 0, started.stderr);
+  const inBranch = (args: string[]): CliStreams => s.cli(root, args, { CLAUDE_CODE_SESSION_ID: id });
+  refused(root, inBranch(['gate', 'answer', record.ref]), /has not been handed to this session/);
+  // Once the branch is handed the question, the answer given before is still not one of its own.
+  assert.equal(inBranch(['next', '--json']).status, 0);
+  refused(root, inBranch(['gate', 'answer', record.ref]), /no answer .* dialog/);
 });
 
 test('a question handed out while hooks recorded is never taken as relayed afterwards: not with the record gone, and not with one that cannot be read', async () => {

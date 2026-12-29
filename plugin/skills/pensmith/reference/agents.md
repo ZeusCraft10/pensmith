@@ -40,5 +40,5 @@ same wave that are ready for the same kind of work, at most five actions in all.
 
 - Start one agent for each action, in one message, and end the turn.
 - Hand in each answer when its own notice arrives, in any order.
-- After a compaction or a resume an agent may still be running. Never start a
+- After a compaction or a `/branch` an agent may still be running. Never start a
   second one for the same `id` and attempt.

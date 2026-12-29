@@ -2,8 +2,8 @@
 // hooks/session-start.ts — the plugin's SessionStart hook (bundled to
 // plugin/dist/hook.mjs).
 //
-// Claude Code runs this at session start, resume, /clear and compaction in
-// every project where the plugin is enabled. In every one it writes the
+// Claude Code runs this at session start, resume, /clear, compaction and a
+// branch (`fork`) in every project where the plugin is enabled. In every one it writes the
 // session's record in pensmith's data folder (session-record.ts), so that the
 // CLI can tell that the hooks are running, and removes old records. Outside a
 // paper workspace it prints nothing (but for a typed --yolo it could not clear)

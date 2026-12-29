@@ -136,7 +136,7 @@ function issue(root: string, extra: readonly string[] = [], env: Env = {}): Enve
   const envelope = EnvelopeSchema.parse(printed);
   assert.deepEqual(envelope, printed, 'the schema describes every field printed');
   assert.deepEqual([envelope.protocol, envelope.parallel], [1, []]);
-  assert.equal((envelope.action as { then?: string }).then ?? null, wordsFor(envelope.action), 'then says what the action\'s other fields say');
+  assert.equal('then' in envelope.action ? envelope.action.then : null, wordsFor(envelope.action), 'then says what the action\'s other fields say');
   assert.equal(realpathSync(envelope.paper), realpathSync(root), 'the paper is this folder');
   for (const s of stringsIn(envelope)) assert.doesNotMatch(s, /pensmith |node /, `no string holds a command: ${JSON.stringify(s)}`);
   const afterFirst = paperFiles(root);
@@ -256,21 +256,27 @@ test('every action but a stop carries `then`, the words after pensmith that end 
   const types = new Set<string>();
   const verbs = new Set<string>();
   let beside = 0;
+  let relayed = 0;
   for await (const { name, envelope } of issuedEverywhere()) {
     beside += envelope.parallel.length;
     for (const action of [envelope.action, ...envelope.parallel]) {
-      const then = (action as { then?: string }).then ?? null;
+      const then = 'then' in action ? action.then : null;
       assert.equal(then, wordsFor(action), `${name}: ${JSON.stringify(action)}`);
       if (then === null) continue;
       types.add(action.type);
       if (action.type === 'run') verbs.add(action.verb);
       assert.doesNotMatch(then, /pensmith|node/, `${name}: the words name no program`);
-      if (process.platform !== 'win32') assert.deepEqual(shellSplit(then), then.split(' '), `${name}: a shell reads other arguments than ${then}`);
+      // The one `then` with quotes in it: the place for the user's answer, which a shell reads as one argument.
+      const placed = then.endsWith(" 'THEIR ANSWER'");
+      if (placed) relayed += 1;
+      const words = placed ? [...then.slice(0, -" 'THEIR ANSWER'".length).split(' '), 'THEIR ANSWER'] : then.split(' ');
+      if (process.platform !== 'win32') assert.deepEqual(shellSplit(then), words, `${name}: a shell reads other arguments than ${then}`);
     }
   }
   assert.deepEqual([...types].sort(), ['ack', 'agent', 'converse', 'gate', 'run'], 'each kind of action that ends in a command was seen');
   assert.ok(['gate', 'submit', 'verify'].every((v) => verbs.has(v)), `the run actions seen: ${[...verbs].join(', ')}`);
   assert.equal(beside, 2, 'and the actions that run beside the first');
+  assert.ok(relayed > 0, 'a question whose answer no hook records was seen');
 });
 
 // ---- the targeted requests ----
@@ -1232,6 +1238,9 @@ test('the exported schema takes each action type of the stream and refuses a com
     { type: 'converse', then: 'submit intake-1', id: 'intake-1', topic: 'intake', questions: [{ id: 'assignment', text: 'What is the assignment?', kind: 'text' }], answers_file: '/abs/project/.paper/work/paper/t/ANSWERS.json' },
     { type: 'stop', reason: 'failed', code: 'attempts_used', message: 'The step failed twice.', report: null, user_can: [{ say: 'try again', verb: 'next', args: ['--json', '--retry'], where: 'here' }] },
   ];
+  // The one ending with quotes: a question whose answer no hook records keeps a place for the option the user chose.
+  const relayed = { ...gate, capture: 'model_attested', then: "gate answer 1a2b 'THEIR ANSWER'" };
+  good.push(relayed, { ...gate, capture: 'command_line' });
   for (const action of good) assert.ok(EnvelopeSchema.safeParse(envelope(action)).success, JSON.stringify(action));
   assert.ok(EnvelopeSchema.safeParse(envelope(good[0], { parallel: [agent] })).success, 'further agent actions may run beside the first');
 
@@ -1250,6 +1259,17 @@ test('the exported schema takes each action type of the stream and refuses a com
       envelope({ type: 'run', then: words, verb: 'verify', args: ['3'], why: 'x' })),
     envelope({ type: 'stop', then: 'status', reason: 'done', code: 'x', message: 'x', report: null, user_can: [] }),
     envelope(good[0], { parallel: [{ ...agent, then: undefined }] }),
+    // The place for the answer stands where the answer is relayed and nowhere else, and there it is not left out.
+    envelope({ ...relayed, then: 'gate answer 1a2b' }),
+    envelope({ ...relayed, capture: 'hook' }),
+    envelope({ ...relayed, capture: 'command_line' }),
+    ...[
+      "gate answer 1a2b 'their answer'", "gate answer 1a2b THEIR ANSWER'", "gate answer 1a2b 'THEIR ANSWER' ",
+      "gate answer 1a2b  'THEIR ANSWER'", "gate answer 1a2b 'THEIR ANSWER' 'THEIR ANSWER'", "gate answer 1a2b 'approve'",
+      "gate answer 'THEIR ANSWER' 1a2b",
+    ].map((words) => envelope({ ...relayed, then: words })),
+    ...(good.filter((a) => (a as { type: string }).type !== 'stop' && a !== relayed) as { then: string }[])
+      .map((action) => envelope({ ...action, then: `${action.then} 'THEIR ANSWER'` })),
   ];
   for (const e of bad) assert.ok(!EnvelopeSchema.safeParse(e).success, JSON.stringify(e));
 });

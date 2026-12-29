@@ -53,9 +53,9 @@ export async function mergeSessionRecord(id: string, change: (record: SessionRec
 
 /**
  * The session's start hook ran, for `source` (startup, resume, clear,
- * compact): the hooks are running, as this version of the plugin has them. A
+ * compact, fork): the hooks are running, as this version of the plugin has them. A
  * typed --yolo lasts through a compaction, which goes on with the same work,
- * and through nothing else: a flag typed before a resume or a clear, or in
+ * and through nothing else: a flag typed before a resume, a clear or a branch, or in
  * a way this version does not know, must not approve anything now.
  */
 export function recordSessionStart(id: string, source: string): Promise<void> {

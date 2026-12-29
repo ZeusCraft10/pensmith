@@ -1,7 +1,7 @@
 // tests/hooks/session-start.test.ts
 //
 // The plugin's session-start hook. It runs at session start (startup, resume,
-// clear, compact) in every project where the plugin is enabled, so:
+// clear, compact, fork) in every project where the plugin is enabled, so:
 //   - in every one it writes the session's record in pensmith's data folder,
 //     and nothing else outside a paper workspace: it prints nothing and
 //     creates nothing in the project;
@@ -12,8 +12,8 @@
 //     makes, not from a second state file;
 //   - it must say only what the action stream hands out, and send Claude to
 //     the skill: the plugin puts no `pensmith` command on the Bash tool's
-//     PATH. After a compaction or a resume it gives the skill's command for
-//     the next action;
+//     PATH. After a compaction, a resume or a branch it gives the skill's
+//     command for the next action;
 //   - the context must stay small however many sections the paper has.
 //
 // Each case runs the real hook entry as a subprocess with hook JSON on stdin.
@@ -354,6 +354,8 @@ const SOURCES: ReadonlyArray<readonly [string, string]> = [
   ['startup', 'sessionstart-startup.ui.json'],
   ['resume', 'sessionstart-resume.ui.json'],
   ['compact', 'sessionstart-compact.ui.json'],
+  ['fork', 'sessionstart-fork.json'],
+  ['fork', 'sessionstart-fork.ui.json'],
 ];
 
 test('every source writes the session record, also in a folder with no paper, where it prints nothing', () => {
@@ -465,18 +467,23 @@ test('with open work for a model, only a session that may still have an agent ru
   const mayRun = /An agent started earlier in this session may still be running, so wait for its notice before starting one for the same `id` again\./;
   // Compaction keeps the session and its agents. A resume has lost them: Claude
   // Code's docs say a background agent ends with the process that ran it. A new start and /clear have none.
-  const bySource: Array<[string, boolean]> = [['startup', false], ['resume', false], ['clear', false], ['compact', true]];
+  // A branch hears from an agent only when it was made in the window the agent
+  // was started in, so it is told of both cases in words of its own.
+  const branched = /An agent started for it before a `\/branch` in this window goes on, and its notice comes here, so start none for the same `id` before that\. One started in another window is not heard from here\./;
+  const bySource: Array<[string, boolean]> = [['startup', false], ['resume', false], ['clear', false], ['compact', true], ['fork', false]];
   for (const [source, told] of bySource) {
     const r = s.run({ ...hookPayload('sessionstart-compact.json', { project: root, sessionId: s.id }), source }, root);
     assert.equal(r.status, 0, `${source}: ${r.stderr}`);
     const ctx = parseContext(r.stdout);
     assert.match(ctx, /Work for a model is open/, source);
     assert.equal(mayRun.test(ctx), told, `${source}: ${ctx}`);
+    assert.equal(branched.test(ctx), source === 'fork', `${source}: ${ctx}`);
     assert.ok(Buffer.byteLength(ctx, 'utf8') < 1500, `${source}: context is ${Buffer.byteLength(ctx, 'utf8')} bytes`);
   }
   // With nothing open there is no agent to wait for.
   const idle = await paperWorkspace(1);
   assert.doesNotMatch(parseContext(s.hook('sessionstart-compact.json', idle).stdout), /may still be running/);
+  assert.doesNotMatch(parseContext(s.hook('sessionstart-fork.ui.json', idle).stdout), /\/branch/);
 });
 
 test('after a compaction the context names the open action and a command that, run as printed, gives that action; no nonce or work folder is printed', async () => {
@@ -488,7 +495,7 @@ test('after a compaction the context names the open action and a command that, r
   const { nonce } = howToAnswer(action);
   const token = basename(dirname(action.brief));
 
-  for (const fixture of ['sessionstart-compact.json', 'sessionstart-resume.json']) {
+  for (const fixture of ['sessionstart-compact.json', 'sessionstart-resume.json', 'sessionstart-fork.json', 'sessionstart-fork.ui.json']) {
     const ctx = s.context(fixture, root);
     assert.match(ctx, /Work for a model is open: the draft of section 1 \(arrays\) \(an `agent` action, role section-drafter\)/, ctx);
     assert.match(ctx, /Do not act from memory/, ctx);
@@ -507,6 +514,13 @@ test('after a compaction the context names the open action and a command that, r
     assert.match(ctx, /use the pensmith skill/, ctx);
     assert.match(ctx, /Work for a model is open/, ctx);
   }
+});
+
+test('a branch goes on with the same conversation, so with no work handed out it is told what a resume is told', async () => {
+  const s = session();
+  const root = await newPaper();
+  const resumed = s.context('sessionstart-resume.json', root);
+  for (const fixture of ['sessionstart-fork.json', 'sessionstart-fork.ui.json']) assert.equal(s.context(fixture, root), resumed, fixture);
 });
 
 test('the context says what the stream hands out: a failed draft, a table to take in, a waiting decision', async () => {

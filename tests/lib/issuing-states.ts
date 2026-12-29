@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { EnvelopeSchema, type Envelope } from '../../bin/lib/actions/types.js';
 import { claudeCodeClis, type Cli } from './cli-env.js';
 import { sessionWithHooks } from './hooks-session.js';
+import { asAgent } from './next-action.js';
 import { emptyFolder, exportWaiting, JOURNEY, outlineWaiting } from './paper-stages.js';
 import { paperIn, THREE } from './planned-paper.js';
 import { retractedSection } from './retracted-section.js';
@@ -72,8 +73,7 @@ const STATES: readonly IssuingState[] = [
       root: await JOURNEY.find((s) => s.name === 'a section planned')!.build(),
       first: (cli, root) => {
         const { action } = envelopeOf(cli, root);
-        assert.equal(action.type, 'agent', JSON.stringify(action));
-        writeFileSync((action as Extract<typeof action, { type: 'agent' }>).output, '{}');
+        writeFileSync(asAgent(action).output, '{}');
       },
     }),
   },

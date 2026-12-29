@@ -68,19 +68,20 @@ import { claudeCodeClis, type CliStreams } from './cli-env.js';
 import { chooseInDialog } from './dialog.js';
 import type { HooksSession } from './hooks-session.js';
 import { mainWriteDecision, workerGuardDecision, type ToolDecision } from './hook.js';
-import { shellSplit, throughTheShell } from './skill.js';
+import { ANSWER_PLACE, shellSplit, throughTheShell } from './skill.js';
 import { answer, answerConverse, howToAnswer } from './worker-answer.js';
 
 /**
  * The arguments the skill runs after `action`: the words of its `then`, copied
  * as they are, or none for a stop. `label` is the user's answer to a question,
- * which goes after them only where the session's word is all there is to go on
- * (`capture` is `model_attested`).
+ * which goes where the `then` keeps a place for it, and only there.
  */
 export function followUp(action: PrintedAction, label?: string): string[] | null {
   if (action.type === 'stop') return null;
-  const words = action.then.split(' ');
-  return action.type === 'gate' && action.capture === 'model_attested' && label !== undefined ? [...words, label] : words;
+  const place = ` ${ANSWER_PLACE}`;
+  if (!action.then.endsWith(place)) return action.then.split(' ');
+  // With no answer to put there, a shell hands the engine the words that hold the place, which it refuses.
+  return [...action.then.slice(0, -place.length).split(' '), label ?? ANSWER_PLACE.slice(1, -1)];
 }
 
 /** The model's part: the `result` the worker writes for `action`, given the prompt its brief holds (the two texts a terminal sends its provider). */
@@ -193,7 +194,7 @@ export function playTier1(root: string, { model, answer: pick, say, until, sessi
     const args = followUp(action, label);
     assert.ok(args && action.type !== 'stop', `a ${action.type} action is followed by no command`);
     // The words are copied into a shell as they are, so it has to read them as the same arguments.
-    if (process.platform !== 'win32') assert.deepEqual(shellSplit(action.then), action.then.split(' '), `a shell reads other arguments than ${action.then}`);
+    if (process.platform !== 'win32') assert.deepEqual(shellSplit(action.then), followUp(action), `a shell reads other arguments than ${action.then}`);
     // The answer to a question is written as the skill says to write it, as a line of text, and split by a shell, which is how the engine receives it.
     assert.deepEqual(throughTheShell(args), args, `the line the skill writes for ${args.join(' ')} reaches the engine as other arguments`);
     return run(entry, args);
