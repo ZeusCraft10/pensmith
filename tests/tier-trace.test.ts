@@ -512,7 +512,10 @@ for (const goal of ['draft', 'learning'] as const) {
     // goes on to the outline, which this model does not write, so that run fails there.
     const terminal = scriptedCli(RESEARCH_GENERATOR, { PENSMITH_DRY_RUN: undefined });
     const r = terminal(tier2, ['--yolo']);
-    if (goal === 'learning') assert.equal(r.status, 0, r.stdout + r.stderr);
+    if (goal === 'learning') {
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.equal(r.stdout.split('Learning mode').length - 1, 1, `the end state of a learning paper is said once\n${r.stdout}`);
+    }
 
     // Tier 1: the skill's loop, for a user who typed `/pensmith --yolo`.
     const session = sessionWithHooks();

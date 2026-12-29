@@ -1402,6 +1402,39 @@ As built (P2-M2):
 - **Steps:** make `next` and bare `pensmith` in a terminal loop over `resolve` and consume each action; delete what is left of the per-verb model code and `structured-call.ts`; rewrite the tier contract around the simulator and the runner; remove the temporary stop code and its test.
 - **Exit:** tests pass; `tests/one-path.test.ts` asserts the exception list is exactly the two judges.
 
+**As built** (2026-12-29). The loop is `bin/cli/loop.ts`, and `bin/lib/actions/one-step.ts` is how it tells a verb to take one action only. Tests: `tests/terminal-loop.test.ts`, `tests/tier-contract.test.ts`, `tests/tier-trace.test.ts`, `tests/one-path.test.ts`.
+
+*What a terminal does now*
+
+- Bare `pensmith` and `pensmith next` take step after step: a `run` is dispatched as its verb with the flags typed (`--yolo`, `--estimate`, `--show-prompts`), an `agent` goes through the verb that does that work (which issues it, asks the model and hands the answer in through `submit`'s door), a `converse` or `gate` is the terminal's own prompt, and a `stop` is said, followed by `status`. Every action leaves its lines in `ACTIONS.log` with `tier: 2`, and prints one `pensmith: → <step> — <why>` line on stderr.
+- **One step still:** every verb typed by name, `plan 2`, `write 1`, `verify 1`, `compile`, `done` and `resume` among them. A typed verb does what it did before, its own follow-ons included (`write` with no number drafts its waves side by side; `research` runs on to its screening). `plan` and `verify` typed without a number follow the stream in both tiers.
+- **For a script of the user's own:** one call of `pensmith` can now take many steps and spend what they cost, up to the cost cap. A loop that called it once per step should call it once and act on the exit status (the last step's: 0, 1, 2, or 3 for a question that waits). To take one step, name the verb. README says so.
+- **The loop ends.** An action that comes round again right after it was taken, or with the paper's files as they were before (times aside), is not taken again: the run says so and exits with the step's status, or 2. There is also a bound of 500 steps. A step that fails or is refused ends the run; a blocking `verify` does not, and the stream says what comes next. A step that did not do its work (offline, or a placeholder under `PENSMITH_NO_LLM`) ends it.
+- **One run at a time.** A second bare run on the same paper does nothing and exits 2. The lock is in pensmith's data folder. A run killed outright (not Ctrl-C) leaves it until it goes stale, 45 seconds.
+- A failed action is `failed` for a bare `pensmith`, `next`, `status` and `resume` until `pensmith next --retry`, which a terminal now accepts. A waiting decision comes first everywhere. The learning goal's end state is printed once.
+- `resume` takes the one step the stream gives, not the router's.
+- `status` during intake names the step the intake is at, the router's reason for `new` is then "its intake is under way", and with `.paper/PROJECT.md` a link out or a pipe `status` refuses it by name (the three places of the join of T14 and T15). `status` shows `submit <id>` for an answer that is written and not yet taken.
+- The dry run of a bare run describes the first step and says that the run goes on after it.
+- The `parallel` entries of an action are taken one after the other. A wave's own concurrency stays with `pensmith write`; README says so.
+- Inside Claude Code nothing of this runs: bare `pensmith` and `next` refuse as before.
+
+*Traces and tests*
+
+- `tests/tier-trace.test.ts` has no `agent` filter and no `TIER_1_ONLY`. Two kinds of difference are named in the test: the `run submit` line Claude Code writes for each further answer of a hand-out of several, which a terminal never needs, and the order between the sections of a wave, so those lines are compared as sets, with each section's lines in order.
+- `tests/tier-contract.test.ts` gains the named test, with and without `--yolo`: the simulator of the skill and the terminal's loop over one scripted model, from a folder with an assignment to the export. It compares the traces, the approvals, the registry requests and the paper.
+- **Where each earlier case of `tier-contract` went:** each is where it was, and none was removed. They are: intake, research, outline, plan-section, write-section and verify-section (each with its "verb file exists" case); write-wave (file, two-section, three-section with `--max-parallel`); revise (file, patch); compile (file, two runs); done (file, trace-free export); list, open, sketch and add; the two cases of the verb list, verb-shortcut, no unplanned verb, `CITATIONS.ris`, and the sources registry. The plan's "replaces the comparison of the CLI with itself" is met by the new test: the compile, list and write-wave cases still run the CLI twice, as checks that two runs agree, and their titles no longer call the runs the two tiers.
+- `tests/journey.test.ts` reads the last step line to tell how a run ended. The plan said nothing else in it changes, but a run now takes several steps, so it also collects every step line, with repeats in a row counted once, to check the steps the journey takes.
+- `structured-call.ts` is gone with its `wrapper` entry; the two judges are the only exceptions.
+
+*Rulings and limits*
+
+- **A hand-written `OUTLINE.md` table** is still taken in by a terminal's `outline` without a question; only inside Claude Code is it a `gate` first. Unchanged behaviour of the verb.
+- **A user who types `pensmith gate answer <ref>` for the research scope** continues the search and the screening inside that command, which writes no `run research` line. The loop's own answers at a prompt are not affected. The trace tests use `--yolo` for research for this reason.
+- **`pensmith new --answers` typed by a user** now records `accepted converse` lines, as the same answers handed in through `submit` do.
+- A gate's verb is printed by its step alone (`done`, not `done --format md`).
+- **Commit trailer:** the session's model is Claude Sonnet 5.6, so the commits name it, not the model the task text names.
+- **Left.** T22's headless cases run against this; T23 carries the README's account of a bare run into the PRD (the single-command UX). `run` lines written by a verb a user types by name are still not logged.
+
 ### P2-T19 — Pre-approve the loop's engine commands (S) — confirmed by the owner (A2)
 
 **Goal:** the loop does not ask for permission at every turn, and nothing else is approved for it.

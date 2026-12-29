@@ -587,7 +587,7 @@ test('tier-contract: write-wave — verb file exists (D-24)', () => {
   );
 });
 
-test('tier-contract: write-wave parity — both tiers schedule all sections to terminal state (D-02, D-24)', () => {
+test('tier-contract: write-wave parity — serial and side-by-side waves schedule all sections to terminal state (D-02, D-24)', () => {
   // --- Tier 2 (forced serial): the registry case's cliArgs (--max-parallel 1) ---
   const t2Root = seedWaveFixture();
   const t2 = runCliCaptureBoth(WRITE_WAVE_CASE.cliArgs, t2Root);
@@ -872,7 +872,7 @@ test('tier-contract: compile — verb file exists (D-24)', () => {
   assert.ok(compileVerbExists, `MISSING: ${COMPILE_CASE.verbFile} — compile must ship its registry entry in-plan`);
 });
 
-test('tier-contract: compile parity — both tier paths produce equivalent DRAFT.md + same Transitions Changed (D-24)', () => {
+test('tier-contract: compile parity — two runs produce equivalent DRAFT.md + same Transitions Changed (D-24)', () => {
   const t1Root = seedCompileFixture();
   const t1 = runCliInDir(COMPILE_CASE.cliArgs, t1Root);
   assert.equal(t1.exitCode, 0, `compile Tier 1: exit 0 expected; got ${t1.exitCode}. stdout: ${t1.stdout.slice(0, 400)} stderr: ${t1.stderr.slice(0, 400)}`);
@@ -1142,7 +1142,7 @@ for (const verb of PROMOTED_VERBS) {
   });
 }
 
-test('tier-contract: list parity — both tier paths produce equivalent grouped listing (D-24)', () => {
+test('tier-contract: list parity — two runs produce equivalent grouped listing (D-24)', () => {
   // list is pure-local + deterministic: two runs of the SAME bin/cli/list.ts path
   // (the single path both tiers share — no pensmith_list MCP tool) against the
   // SAME seeded registry must produce equivalent stdout (±20%, TIER-07).

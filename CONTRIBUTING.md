@@ -263,9 +263,10 @@ mistaken for a pass.
 ## The journey test
 
 `tests/journey.test.ts` runs the whole pipeline from an empty folder holding
-`assignment.txt`, through bare `pensmith` only: before each step a
-`pensmith --dry-run` must leave `.paper/` unchanged, and each question the
-CLI stops for (exit 3) is answered as a user accepting its suggestion. The
+`assignment.txt`, through bare `pensmith` only, which takes step after step
+until it has a question: before each run a `pensmith --dry-run` must leave
+`.paper/` unchanged, and each question the CLI stops for (exit 3) is answered
+as a user accepting its suggestion. The
 model is scripted (`tests/lib/journey-generator.ts`, loaded into the CLI
 process with `node --import`, so every call still goes through
 `complete()`), and every registry answer is a real recording. It checks the
