@@ -3919,22 +3919,25 @@ const SOURCE_HEADING_NAMES = ['sources', 'citations', 'literatur', 'quellen', 'l
 // reference with the signs of one (noteEntries).
 const NOTES_HEADING_NAMES = ['notes', 'endnotes', 'end notes', 'primary sources'].join('|');
 const MAYBE_REFERENCE_HEADING_NAMES = `${SOURCE_HEADING_NAMES}|${NOTES_HEADING_NAMES}`;
-// A section's number before the name (`6.`, `2.1`, `VI.`), and what Pandoc
-// does not print after it (`{-}`, `{.unnumbered}`, `{#refs}`).
-const HEADING_NUMBER = String.raw`(?:\d{1,3}(?:\.\d{1,3}){0,3}\.?|[ivxl]{1,6}\.)[ \t]+`;
+// A section's number before the name (`6.`, `6)`, `2.1`, `VI.`, an
+// appendix's `A.1`), and what Pandoc does not print after it (`{-}`,
+// `{.unnumbered}`, `{#refs}`).
+const HEADING_NUMBER = String.raw`(?:(?:\d{1,3}(?:\.\d{1,3}){0,3}|[a-z](?:\.\d{1,3}){1,3})[.)]?|[ivxl]{1,6}[.)])[ \t]+`;
 const HEADING_ATTRIBUTES = String.raw`(?:[ \t]*\{[^{}\n]{0,80}\})?`;
-const EMPHASIS_MARK = String.raw`(?:\*\*|__|\*|_)`;
+const EMPHASIS_MARK = String.raw`(?:\*\*\*|___|\*\*|__|\*|_)`;
 /**
  * A line that is a heading named one of `names`, as Pandoc prints it: after
- * `#` marks, in bold or emphasis, with a number (only there: a bare `3.
- * References` opens a list item), a colon, or the words that qualify a list
- * (Key, Selected, List of, and Further Reading, the style it follows).
+ * `#` marks, in bold or emphasis, with a number (only there or before the
+ * bold: a bare `3. References` opens a list item), a colon or a stop inside
+ * the emphasis, or the words that qualify a list (Key, Selected, List of, and
+ * Further Reading, the style or the order it follows).
  */
 const headingLine = (names: string): string =>
-  String.raw`^ {0,3}(?:#{1,6}[ \t]+${EMPHASIS_MARK}?(?:${HEADING_NUMBER})?${EMPHASIS_MARK}?|\*\*|__|[*_])?`
+  String.raw`^ {0,3}(?:#{1,6}[ \t]+${EMPHASIS_MARK}?(?:${HEADING_NUMBER})?${EMPHASIS_MARK}?`
+  + String.raw`|(?:${HEADING_NUMBER}|[-+][ \t]+(?=[*_]))?${EMPHASIS_MARK}(?:${HEADING_NUMBER})?)?`
   + String.raw`(?:(?:key|selected|list[ \t]+of)[ \t]+)?(?:${names})(?:[ \t]+and[ \t]+further[ \t]+reading)?`
-  + String.raw`(?:[ \t]+\((?:APA|MLA|Chicago|IEEE|AMA|Vancouver|Harvard)[^()\n]{0,20}\))?`
-  + String.raw`:?${EMPHASIS_MARK}?:?${HEADING_ATTRIBUTES}(?:[ \t]+#+)?${HEADING_ATTRIBUTES}[ \t]*$`;
+  + String.raw`(?:[ \t]+\((?:APA|MLA|Chicago|IEEE|AMA|Vancouver|Harvard|in[ \t]+order[ \t]+of)[^()\n]{0,30}\))?`
+  + String.raw`(?:\.(?=[*_]))?(?:[ \t]?:)?${EMPHASIS_MARK}?:?${HEADING_ATTRIBUTES}(?:[ \t]+#+)?${HEADING_ATTRIBUTES}[ \t]*$`;
 const REFERENCE_HEADING = new RegExp(headingLine(`${REFERENCE_HEADING_NAMES}|${MAYBE_REFERENCE_HEADING_NAMES}`), 'gimu');
 const REFERENCE_HEADING_ONLY = new RegExp(headingLine(REFERENCE_HEADING_NAMES), 'iu');
 const MAYBE_REFERENCE_HEADING = new RegExp(headingLine(MAYBE_REFERENCE_HEADING_NAMES), 'iu');
@@ -5036,7 +5039,7 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'pmid', re: /\bPMID:?\s*\d{1,9}\b/giu },
       { kind: 'pmid', re: /\b(?:PMCID:?\s*)?PMC\d{4,9}\b/giu },
       // A heading that may name something else is reported with its entries.
-      { kind: 'reference', re: REFERENCE_HEADING, insideCitation: 'author-year', accept: surelyReferenceHeading, heading: true },
+      { kind: 'reference', re: REFERENCE_HEADING, insideCitation: 'author-year', heading: true },
       { kind: 'reference', re: new RegExp(APA_ENTRY, 'gu'), insideCitation: 'author-year', accept: placeIsAuthor },
       { kind: 'reference', re: VANCOUVER_ENTRY, insideCitation: 'skip', mathlike: true },
       { kind: 'reference', re: VOLUME_ISSUE_PAGES, insideCitation: 'skip', mathlike: true, accept: volumeIssueInEntry },
@@ -5495,14 +5498,25 @@ export function isReferenceHeading(text: string): boolean {
  */
 function opensBlock(md: string, at: number, line: string): boolean {
   if (line.trimStart().startsWith('#')) return true;
-  const before = md.slice(0, at).replace(/\n$/, '');
-  return before.trim() === '' || BLANK_TEXT.test(before.slice(before.lastIndexOf('\n') + 1).replace(/\r$/, ''));
+  // Read back to the line before only, so a run of headings is not copied for each.
+  let above = lineBefore(md, at);
+  if (above !== null && !BLANK_TEXT.test(above.text)) return false;
+  // A heading's name under a list's mark is one item of a list of names
+  // where another item stands above it. Pandoc's printed text parts the items
+  // of a list with blank lines, so the draft is read the same way.
+  if (!LIST_MARKED_NAME.test(line)) return true;
+  while (above !== null && BLANK_TEXT.test(above.text)) above = lineBefore(md, above.start);
+  return above === null || !LIST_ITEM_LINE.test(above.text);
 }
 
-/** Whether the line from `start` to `end`, a match of REFERENCE_HEADING, surely heads a reference list. */
-function surelyReferenceHeading(md: string, start: number, end: number): boolean {
-  const line = md.slice(start, end);
-  return opensBlock(md, start, line) && !MAYBE_REFERENCE_HEADING.test(line);
+// A heading's line that a number or a bullet opens.
+const LIST_MARKED_NAME = /^ {0,3}(?:\d|[a-z]\.\d|[ivxl]{1,6}[.)]|[-+][ \t])/i;
+
+/** The line of `text` before the one that starts at `at`, and where it starts; null at the start. */
+function lineBefore(text: string, at: number): { start: number; text: string } | null {
+  if (at === 0) return null;
+  const start = at === 1 ? 0 : text.lastIndexOf('\n', at - 2) + 1;
+  return { start, text: text.slice(start, at - 1).replace(/\r$/, '') };
 }
 
 /** The `@key` of each item `c` cites (with a `-` that suppresses the author), as spans of the text. */
@@ -5792,15 +5806,27 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     return out;
   };
   const numbered = r.style !== undefined && NUMERIC_STYLES.has(r.style);
+  // A heading is read with the marks of its emphasis, which Pandoc's printed
+  // text drops: a number, a stop or a list's mark stands before or after a
+  // name only in bold.
+  const view = r.marked(0, text.length);
+  const headingLines = [...view.text.matchAll(REFERENCE_HEADING)].map((m) => {
+    const line = m[0].trimEnd();
+    return { start: view.at(m.index), end: view.at(m.index + line.length - 1) + 1, line };
+  }).filter((h) => r.mayHead(h.start));
   for (const p of patterns.raw) {
     if (p.numberedStylesOnly && !numbered) continue;
-    for (const m of text.matchAll(p.re)) {
+    // The heading's own row: one that surely heads a list is reported.
+    const matches = p.heading
+      ? headingLines.filter((h) => opensBlock(text, h.start, h.line) && !MAYBE_REFERENCE_HEADING.test(h.line))
+        .map((h) => ({ index: h.start, raw: text.slice(h.start, h.end) }))
+      : [...text.matchAll(p.re)].map((m) => ({ index: m.index, raw: m[0] }));
+    for (const m of matches) {
       const within = r.inCitation(m.index);
       if (within && p.insideCitation === 'skip') continue;
-      if (p.heading && !r.mayHead(m.index)) continue;
-      if (p.accept && !p.accept(text, m.index, m.index + m[0].length, r)) continue;
+      if (p.accept && !p.accept(text, m.index, m.index + m.raw.length, r)) continue;
       const kind = within && p.insideCitation === 'author-year' ? 'author-year' : p.kind;
-      add(kind, m.index, matchedText(p.kind, m[0]), p.mathlike ? { mathlike: true } : {});
+      add(kind, m.index, matchedText(p.kind, m.raw), p.mathlike ? { mathlike: true } : {});
     }
   }
   // The entries under a reference list's heading, up to the next heading. A
@@ -5808,9 +5834,9 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   // entry follows it: a list item, or a line shaped like an entry, which an
   // entry's pattern may already have found. A heading that surely heads one
   // was reported with the patterns above.
-  const headings = [...text.matchAll(REFERENCE_HEADING)]
-    .filter((m) => r.mayHead(m.index) && opensBlock(text, m.index, m[0]))
-    .map((m) => ({ start: m.index, raw: m[0].trimEnd(), sure: !MAYBE_REFERENCE_HEADING.test(m[0]), notes: NOTES_HEADING.test(m[0]) }));
+  const headings = headingLines
+    .filter((h) => opensBlock(text, h.start, h.line))
+    .map((h) => ({ start: h.start, raw: text.slice(h.start, h.end), sure: !MAYBE_REFERENCE_HEADING.test(h.line), notes: NOTES_HEADING.test(h.line) }));
   // For each heading, the next one that ends what stands under it, found from
   // the end, so that a run of headings is not searched again from each.
   const next: Array<(typeof headings)[number] | undefined> = [];
