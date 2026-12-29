@@ -7206,7 +7206,7 @@ function paragraphBreakAfter(breaks: readonly number[], at: number, length: numb
  */
 function introducedBy(md: string, at: number, cites: readonly Citation[], breaks: readonly number[], noting: Noting): Citation | undefined {
   const before = md.slice(0, at).trimEnd();
-  if (!withoutEndMarks(before, noting).endsWith(':')) return undefined;
+  if (!/[:,]$/.test(withoutEndMarks(before, noting))) return undefined;
   const from = paragraphStart(breaks, before.length);
   return cites.filter((c) => c.start >= from && c.end <= before.length).at(-1);
 }
@@ -7246,6 +7246,9 @@ function blockAttribution(
   if (opening && !(intro && bare && goesOn(md, bare))) return opening;
   return intro ?? null;
 }
+
+// What may stand before a quotation that opens its paragraph: emphasis, or a list item's marker.
+const OPENS_PARAGRAPH = new RegExp(String.raw`^[ \t\n]*(?:(?:[-*+]|\(?(?:${ORDINAL})[.)])[ \t]+)?[*_~]*$`);
 
 // A parenthesis short enough to be a page note or an aside (`(p. 4)`,
 // `(emphasis added)`), one that holds no clause of its own. The reader skips
@@ -7341,7 +7344,9 @@ function inlineAttribution(
     if (following && ambiguousCredit(md, credited, following, start, quotes, cites)) return { citation: credited, rival: following };
     return { citation: credited };
   }
-  return { citation: following ?? credited ?? null };
+  // One that opens its paragraph takes the introduction before it.
+  const opens = OPENS_PARAGRAPH.test(md.slice(paragraphStart(breaks, start), start));
+  return { citation: following ?? credited ?? (opens ? introducedBy(md, paragraphStart(breaks, start), cites, breaks, noting) ?? null : null) };
 }
 
 /**

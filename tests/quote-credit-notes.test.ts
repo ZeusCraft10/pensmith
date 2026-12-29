@@ -178,3 +178,24 @@ test('a dash line inside a block quotation credits it, and a bare dash is no quo
     assert.deepEqual(credited(`> ${ISLANDS_SAYS}\n> ${line}\n\n[^1]: @islands.`), [['islands', ISLANDS_SAYS]], line);
   }
 });
+
+test('an introduction that ends in a comma and holds a citation credits the quotation', () => {
+  for (const md of [
+    `In their words [@islands, p. 3],\n\n${block}`,
+    `In their words,[^1]\n\n${block}\n\n[^1]: @islands.`,
+    `As @islands puts it,\n\n${block}`,
+    `In their words [@islands, p. 3],\n\n"${INVENTED}."`,
+    `In their words [@islands, p. 3]:\n\n"${INVENTED}."`,
+    `The authors write:[^1]\n\n[^1]: @islands.\n\n"${INVENTED}"`,
+  ]) {
+    assert.deepEqual(credited(md), [['islands', INVENTED]], md);
+  }
+  // With no citation in it, an introduction credits nothing.
+  assert.deepEqual(credited(`Put simply,\n\n${block}\n\n`), [['', INVENTED]]);
+});
+
+test('an invented quotation under a dash line or a comma introduction is blocked by verify', () => {
+  const v = verify(`In their words [@islands, p. 3],\n\n> First ${INVENTED}\n\nMore follows.\n\n> Second ${INVENTED}\n\n--- [@islands, p. 3]`);
+  assert.deepEqual(rows(v), [['islands', 'NOT_FOUND'], ['islands', 'NOT_FOUND']], v.out);
+  assert.equal(v.status, 2, v.out);
+});
