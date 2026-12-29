@@ -6342,7 +6342,22 @@ export interface Quote {
   rivalFromNote?: true;
   /** It cites nothing, and a note that cites nothing follows it: it is listed at any length. */
   noted?: true;
+  /**
+   * It is credited to nobody although a citation stands beside it, where a
+   * reader would take that work as its source: where the citation stands.
+   * Such a quotation blocks (creditBeside).
+   */
+  beside?: Beside;
 }
+
+/** Where a citation stands beside a quotation that no rule credits. */
+export type Beside =
+  /** In the sentence before a block quotation, or before a quotation that is a whole sentence. */
+  | 'sentence before it'
+  /** On a source line after it: `See [@key, p. 3].`, `(source: [@key])`, or a dash line under a quoted paragraph. */
+  | 'source line after it'
+  /** In a note whose definition the note reader does not read. */
+  | 'note';
 
 /** Where a note is referred to in the text: a footnote's mark or a whole inline note. */
 interface NoteMark {
@@ -7687,6 +7702,96 @@ function withoutBareDash(inner: string): string {
   return line && !/[\p{L}\p{N}]/u.test(quoteText(line[0])) ? inner.slice(0, line.index) : inner;
 }
 
+// What opens a line that only names a source.
+const SOURCE_LINE_LEAD = /\(?[ \t]*(?:see(?:[ \t]+also)?|source:?|cf\.?|from|quoted[ \t]+(?:in|from)|(?:as[ \t]+)?cited[ \t]+in)[ \t]+/iy;
+// What may follow the citation of such a line.
+const SOURCE_LINE_END = /[\s)\].,;:*_~]*?(?:\n|$)/y;
+// A note's mark in a sentence, its text blanked, and nothing that is a word.
+const BLANKED_MARKS = /\[\^[^\]\s]*\]|\^\[[x\s]*\]/g;
+const NO_WORD = /^[^\p{L}\p{N}]*$/u;
+// A block quotation that opens with a list item's marker.
+const SET_OFF_LIST = new RegExp(String.raw`^(?:[-*+]|\(?(?:${ORDINAL})[.)])[ \t]`);
+// A paragraph that introduces nothing: a heading, a block quotation.
+const HEADING_OR_QUOTE = /^[ \t]*[#>]/;
+
+/**
+ * Whether a citation stands beside a quotation of the text that nothing
+ * credits, where a reader would take it as the source; where it stands, or
+ * null. The positions are these and no others:
+ *
+ * - a block quotation, or a quotation that is a whole sentence, after a
+ *   sentence that cites a work: the sentence before it in its paragraph, or,
+ *   where it opens its paragraph, the last one of the paragraph before (not
+ *   past a heading or a block quotation);
+ * - a source line after it: a line that is nothing but a lead such as `See`
+ *   or `Source:` and a citation, opening the paragraph after a block
+ *   quotation or after a quotation that ends its paragraph, or following a
+ *   quotation that ends its sentence (there with a locator, or in a note);
+ *   and a dash line under a quotation that is a whole paragraph;
+ * - a note, in its sentence, whose definition the note reader does not read.
+ *
+ * A note's first citation counts as one typed at its mark.
+ */
+function creditBeside(
+  md: string,
+  quote: Quote,
+  breaks: readonly number[],
+  cites: readonly Citation[],
+  quotes: readonly Quote[],
+  noting: Noting,
+): Beside | null {
+  const { start, end } = quote;
+  const inline = quote.kind === 'inline';
+  if (noting && inSorted(noting.notes.lineBound, start)) return null;
+  const [s, e] = inline ? sentenceSpan(md, start, end, cites, breaks, quotes) : [start, end];
+  if (inline && marksIn(noting, s, e).some((m) => noting!.notes.marks.get(m)!.note === null)) return 'note';
+  // Whether a sentence's words are the quotation alone.
+  const bare = (from: number, to: number): boolean => NO_WORD.test(md.slice(from, to).replace(BLANKED_MARKS, '').replace(/^\s*(?:[-*+]|\d+[.)])[ \t]/, ''));
+  // A stop inside the closing mark (`"..."` in American punctuation) ends the
+  // writer's sentence too, although sentenceSpan runs on past it.
+  const stopped = inline && /[.!?\u2026]/.test(lastQuoted(md, start, end));
+  const endsSentence = !inline || stopped || bare(end, e);
+  const alone = !inline || (bare(s, start) && endsSentence);
+  const paragraph = paragraphStart(breaks, start);
+  const opens = !inline || OPENS_PARAGRAPH.test(md.slice(paragraph, start));
+  // A citation in the sentence before. A list set off in a block is no
+  // passage that the sentence before it quotes.
+  if (alone && !(!inline && SET_OFF_LIST.test(quote.text))) {
+    const before = md.slice(0, inline && !opens ? s : start).trimEnd();
+    const words = withoutEndMarks(before, noting);
+    const from = paragraphStart(breaks, before.length);
+    if (words.length > from && !(opens && HEADING_OR_QUOTE.test(md.slice(from)))) {
+      const [sentence] = sentenceSpan(md, words.length - 1, words.length, cites, breaks, quotes);
+      if (cites.some((c) => c.start >= sentence && c.end <= before.length)) return 'sentence before it';
+    }
+  }
+  // A source line after it.
+  const past = stopped ? end : e;
+  const next = past + (/^[\s.!?]*/.exec(md.slice(past))?.[0].length ?? 0);
+  const newParagraph = paragraphBreakAfter(breaks, end, md.length) <= next;
+  const sourceLine = (locator: boolean): boolean => {
+    SOURCE_LINE_LEAD.lastIndex = next;
+    const lead = SOURCE_LINE_LEAD.exec(md);
+    if (!lead) return false;
+    const at = next + lead[0].length;
+    const cite = citationAt(md, cites, at);
+    if (!cite) return false;
+    SOURCE_LINE_END.lastIndex = cite.end;
+    const noted = noting?.cited.note.has(cite) ?? false;
+    // A locator typed after a bare key stands outside the citation.
+    const page = /[ \t]*,?[ \t]*(?:pp?\.[ \t]*)\d[\d–-]*/y;
+    page.lastIndex = cite.end;
+    const paged = page.exec(md) !== null;
+    if (paged) SOURCE_LINE_END.lastIndex = page.lastIndex;
+    return (!locator || noted || paged || cite.items.some((i) => i.locator !== undefined)) && SOURCE_LINE_END.exec(md) !== null;
+  };
+  if (endsSentence && sourceLine(!newParagraph)) return 'source line after it';
+  DASH_LINE.lastIndex = next;
+  if (inline && alone && opens && newParagraph && DASH_LINE.test(md)
+    && cites.some((c) => c.start >= next && c.start < paragraphBreakAfter(breaks, next, md.length))) return 'source line after it';
+  return null;
+}
+
 /**
  * The quotations of `md`, reading nothing in `skip` as prose; `mathEnds` are
  * the offsets just past each span of math that ends a word, `tables` the
@@ -7898,10 +8003,12 @@ function quotesIn(
       const among = SECOND_READINGS.has(quote) ? all : early;
       Object.assign(quote, inlineAttribution(text, quote.start, quote.end, sources, paragraphs, among, notesOfText));
     }
-    if (!notesOfText) return;
-    const own = quote.citation ? notesOfText.cited.note.get(quote.citation) : undefined;
+    const own = quote.citation ? notesOfText?.cited.note.get(quote.citation) : undefined;
     if (own) quote.noteCitation = own;
-    if (!quote.citation && followedByNote(text, quote, paragraphs, sources, early, notesOfText)) quote.noted = true;
+    if (quote.citation || inNote(quote)) return;
+    if (notesOfText && followedByNote(text, quote, paragraphs, sources, early, notesOfText)) quote.noted = true;
+    const beside = creditBeside(text, quote, paragraphs, sources, early, notesOfText);
+    if (beside) quote.beside = beside;
   }
   return out.sort((a, b) => a.start - b.start);
 }

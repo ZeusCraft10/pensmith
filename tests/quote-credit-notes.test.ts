@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import { verifySection, VISIBLE_ISLANDS_BIB, WROCHNA_NOTE_BIB, type VerifiedSection } from './lib/verify-cli.js';
 import { findQuotes } from '../bin/lib/citation-grammar.js';
 import { extractQuotes } from '../bin/lib/quote-extractor.js';
+import { draftProblems } from '../bin/lib/drafter-input.js';
 
 const BIB = VISIBLE_ISLANDS_BIB('islands') + WROCHNA_NOTE_BIB;
 
@@ -198,4 +199,70 @@ test('an invented quotation under a dash line or a comma introduction is blocked
   const v = verify(`In their words [@islands, p. 3],\n\n> First ${INVENTED}\n\nMore follows.\n\n> Second ${INVENTED}\n\n--- [@islands, p. 3]`);
   assert.deepEqual(rows(v), [['islands', 'NOT_FOUND'], ['islands', 'NOT_FOUND']], v.out);
   assert.equal(v.status, 2, v.out);
+});
+
+// Where a citation stands beside a quotation that no rule credits, the
+// quotation blocks. Each draft with the position it shows, then the same draft
+// with the escape the reason names.
+const BESIDE: Array<[string, string, string]> = [
+  ['the sentence before a block quotation',
+    `@islands is blunt about it. The point is put plainly.\n\nThe claim is strong [@islands].\n\n${block}`,
+    `The claim is strong [@islands].\n\n${block} [@islands, p. 1]`],
+  ['a source line under a block quotation',
+    `The point is put plainly.\n\n${block}\n\nSee [@islands, p. 1].`,
+    `The point is put plainly.\n\n${block}\n\nThe next section weighs it.\n\nSee [@islands, p. 1].`],
+  ['the sentence before a quotation that is a sentence',
+    `The claim is strong [@islands]. "${INVENTED}."`,
+    `The claim is strong [@islands]. One participant put it plainly. "${INVENTED}."`],
+  ['the sentence before a quotation whose stop is inside its marks',
+    `The claim is strong [@islands]. "${INVENTED}." Nothing more is said.`,
+    `The claim is strong [@islands]. One participant put it plainly. "${INVENTED}." Nothing more is said.`],
+  ['the paragraph before a quotation that is a paragraph',
+    `The claim is strong [@islands].\n\n"${INVENTED}."`,
+    `The claim is strong [@islands].\n\n"${INVENTED}" [@islands, p. 1].`],
+  ['the sentence after a quotation',
+    `They say "${INVENTED}". See [@islands, p. 1].`,
+    `They say "${INVENTED}" [@islands, p. 1].`],
+  ['a dash line under a quotation that is a paragraph',
+    `"${INVENTED}"\n\n— [@islands]`,
+    `"${INVENTED}" [@islands]`],
+];
+
+test('a quotation with a citation beside it that no rule credits blocks, and says where to put it', () => {
+  for (const [what, draft, escaped] of BESIDE) {
+    const v = verify(draft);
+    assert.equal(v.status, 2, `${what}: ${v.out}`);
+    const row = v.record.citations.find((c) => c.verdict === 'UNPARSEABLE');
+    assert.ok(row, `${what}: ${v.out}`);
+    assert.match(row.reason, /\[@key, p\. N\]/, what);
+    assert.equal(draftProblems({ draft, gaps: [] } as never, ['islands']).filter((p) => p.includes('[@key, p. N]')).length, 1, what);
+    assert.ok(!findQuotes(escaped).some((q) => q.beside), `${what}: the escape`);
+    assert.deepEqual(draftProblems({ draft: escaped, gaps: [] } as never, ['islands']), [], `${what}: the escape`);
+  }
+});
+
+test('a note whose definition the reader does not read blocks a quotation it marks', () => {
+  const draft = `They say "${INVENTED}"[^1] [@islands].\n\nThey add "Second ${INVENTED}"[^2].\n\n- An item.\n\n    [^2]: @islands.`;
+  const v = verify(draft);
+  assert.equal(v.status, 2, v.out);
+  assert.ok(v.record.citations.some((c) => c.verdict === 'UNPARSEABLE' && /note/.test(c.reason)), v.out);
+});
+
+test('a citation that does not stand beside a quotation blocks nothing', () => {
+  for (const md of [
+    // A citation in an earlier sentence, and one in a later one.
+    `The claim is strong [@islands]. They then write that "${INVENTED}" in passing.`,
+    `They write that "${INVENTED}" in passing. The claim is strong [@islands].`,
+    `"${INVENTED}." Later work extends it [@islands].`,
+    // A block quotation after a sentence that cites nothing.
+    `The claim is strong [@islands]. One participant put it plainly.\n\n${block}\n\nSimilar findings appear elsewhere [@islands].`,
+    // A heading between.
+    `The claim is strong [@islands].\n\n## Interviews\n\n${block}`,
+    // A list set off as a block.
+    'The claim is strong [@islands].\n\n> - Group A was recruited in spring.\n> - Group B was recruited later.',
+    // A paragraph that only begins like a source line.
+    `Put simply.\n\n${block}\n\nFrom [@islands] we know that much.`,
+  ]) {
+    assert.deepEqual(findQuotes(md).filter((q) => q.beside), [], md);
+  }
 });

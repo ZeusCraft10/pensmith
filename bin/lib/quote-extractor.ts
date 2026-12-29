@@ -22,7 +22,7 @@
 // checked against anything: it is reported as unattributed, which leaves the
 // section unverifiable, and every verb that reads it warns.
 
-import { findCitations, findQuotes, isSignalPrefix, MIN_WORDS, wordCount, type Citation } from './citation-grammar.js';
+import { findCitations, findQuotes, isSignalPrefix, MIN_WORDS, wordCount, type Beside, type Citation } from './citation-grammar.js';
 import { checkedWordCount, MIN_SHORT_WORDS } from './verify/quote-match.js';
 
 export interface ExtractedQuote {
@@ -55,6 +55,37 @@ function sourceKeys(citation: Citation): string[] {
   return [...new Set((sources.length > 0 ? sources : citation.items).map((i) => i.key))];
 }
 
+/** A quotation that blocks for a citation beside it that no rule makes its source. */
+export interface UncreditedQuote {
+  /** The quoted words. */
+  text: string;
+  /** What is wrong and where to put the citation. */
+  reason: string;
+}
+
+const BESIDE_REASON: Readonly<Record<Beside, string>> = {
+  'sentence before it': 'the sentence before it cites a work',
+  'source line after it': 'a source line after it cites a work',
+  note: 'its note is defined where pensmith does not read a note (write the definition at the start of a line, after a blank line)',
+};
+
+/**
+ * The quotations of `draftMd` that cite nothing while a citation stands beside
+ * them (creditBeside in citation-grammar.ts). Each blocks: it was checked
+ * against no work, although a reader would take one as its source.
+ */
+export function uncreditedQuotes(draftMd: string, cites: readonly Citation[] = findCitations(draftMd)): UncreditedQuote[] {
+  return findQuotes(draftMd, cites).flatMap((q) =>
+    (q.beside && checkedWordCount(q.text) >= MIN_SHORT_WORDS
+      ? [{
+        text: q.text,
+        reason: `a quotation that no rule gives a source: ${BESIDE_REASON[q.beside]}, so it was checked against none — ` +
+          'cite its source right after the quotation, as "…" [@key, p. N] (a block quotation: at the end of its last line); ' +
+          'if it is from no cited work, put a sentence of your own between the two',
+      }]
+      : []));
+}
+
 /**
  * Extract the quotations Pass 3 checks from a DRAFT.md: one entry per
  * (quotation, cited key) pair, plus one unattributed entry for each long
@@ -63,6 +94,8 @@ function sourceKeys(citation: Citation): string[] {
 export function extractQuotes(draftMd: string, cites: readonly Citation[] = findCitations(draftMd)): ExtractedQuote[] {
   const out: ExtractedQuote[] = [];
   for (const q of findQuotes(draftMd, cites)) {
+    // One that blocks for the citation beside it has its own row (uncreditedQuotes).
+    if (q.beside && checkedWordCount(q.text) >= MIN_SHORT_WORDS) continue;
     if (!q.citation) {
       // A note after it was typed for it, so a shorter one is listed too.
       if (wordCount(q.text) >= MIN_WORDS || (q.noted && checkedWordCount(q.text) >= MIN_SHORT_WORDS)) out.push({ text: q.text, citekey: '', kind: q.kind, unattributed: true });

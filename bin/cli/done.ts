@@ -30,7 +30,7 @@ import { join } from 'node:path';
 import { runPass4, renderPass4Section, type Pass4Result } from '../lib/verify/pass4.js';
 import { runPass3 } from '../lib/verify/pass3.js';
 import { parseBibForPass1, readBibText, type Bib } from '../lib/verify/pass1.js';
-import { extractQuotes } from '../lib/quote-extractor.js';
+import { extractQuotes, uncreditedQuotes } from '../lib/quote-extractor.js';
 import { unjudgedClaimRows, type Pass2Result, type Pass2Verdict } from '../lib/verify/pass2.js';
 import { PLAGIARISM_SKIPS, QUOTATIONS_ONLY_NOTE, runPlagiarism, renderPlagiarismSection, searchedNothingForQuotations, type PlagiarismResult } from '../lib/plagiarism.js';
 import { decideGptzeroConsent, HONESTY_SKIPS, scoreHonesty, renderHonestyReport, renderHonestySkipped, type HonestySkip } from '../lib/honesty.js';
@@ -483,7 +483,8 @@ export function readSectionPass2Issues(paperRoot: string): Pass2Result[] {
 
 /** The citations of `md` that are not Pandoc citations: raw identifiers and broken brackets. */
 function nonPandocCitations(md: string, cites: readonly Citation[]): string[] {
-  return [...findRawCitations(md, cites), ...findUnparseableCitations(md, cites)].map((c) => c.raw);
+  return [...findRawCitations(md, cites), ...findUnparseableCitations(md, cites)].map((c) => c.raw)
+    .concat(uncreditedQuotes(md, cites).map((q) => q.text));
 }
 
 /** The entries of `after` left once each entry of `before` has matched one of them: what `after` adds. */

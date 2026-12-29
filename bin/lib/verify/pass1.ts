@@ -36,6 +36,7 @@
 // scores (0..1) for the record that was compared. `authorJW` is null (`n/a` in
 // a row) when no author was compared with anyone.
 
+import { uncreditedQuotes } from '../quote-extractor.js';
 import { parseBibByCitekey, parseBibFieldsByCitekey } from '../citations.js';
 import { existsSync } from 'node:fs';
 import { readFileGuardedSync } from '../atomic-write.js';
@@ -913,6 +914,10 @@ export async function runPass1(
       // A character reference in the address made Pandoc's text: it may hold a control character, which a row never prints.
       report({ kind, raw: raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ') }, where, (printed) => named.some((n) => printed.includes(n)));
     }
+  }
+  for (const q of new Map(uncreditedQuotes(draftMd, cites).map((u) => [u.text, u])).values()) {
+    const shown = q.text.length > 80 ? `${q.text.slice(0, 80).trimEnd()}…` : q.text;
+    results.push({ citekey: oneLine(`“${shown}”`), verdict: 'UNPARSEABLE', titleJW: 0, authorJW: 0, reason: q.reason });
   }
   for (const u of findUnparseableCitations(draftMd, cites)) {
     results.push({
