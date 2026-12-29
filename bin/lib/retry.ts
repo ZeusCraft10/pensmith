@@ -131,7 +131,7 @@ export function parseRetryAfter(headerValue: string | undefined, now: number): n
   return delta;
 }
 
-const sleep = (ms: number): Promise<void> =>
+export const sleep = (ms: number): Promise<void> =>
   new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
   });

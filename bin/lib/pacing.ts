@@ -16,10 +16,11 @@
 //
 // All of it lasts one process: a command starts with nothing remembered.
 
-import { parseRetryAfter } from './retry.js';
+import { Semaphore } from './budget.js';
+import { parseRetryAfter, sleep } from './retry.js';
 
 /** A lookup of one work by its identifier, or a search (a query or a filter). */
-export type RequestKind = 'lookup' | 'search';
+type RequestKind = 'lookup' | 'search';
 
 interface Limit {
   /** Requests that may start within `perMs`. 1 means evenly spaced, with no burst. */
@@ -33,9 +34,8 @@ interface Registry {
   /** The registry as a message names it. */
   name: string;
   lookup: Limit;
+  /** The same object as `lookup` where both kinds draw on one limit; otherwise each kind has its own. */
   search: Limit;
-  /** One limit that both kinds draw on; otherwise each kind has its own. */
-  shared?: true;
   /** The limits when the request carries the user's contact address. */
   polite?: { lookup: Limit; search: Limit };
 }
@@ -46,7 +46,7 @@ const each = (perSecond: number, concurrency?: number): Limit => ({
   ...(concurrency !== undefined ? { concurrency } : {}),
 });
 
-const one = (name: string, limit: Limit): Registry => ({ name, lookup: limit, search: limit, shared: true });
+const one = (name: string, limit: Limit): Registry => ({ name, lookup: limit, search: limit });
 
 const FIVE_MINUTES_MS = 5 * 60_000;
 
@@ -81,15 +81,13 @@ const REGISTRIES: Readonly<Record<string, Registry>> = {
 };
 
 /** The longest one pause may be, and the longest Retry-After that is waited for. */
-export const MAX_PAUSE_MS = 30_000;
+const MAX_PAUSE_MS = 30_000;
 /** The pauses one registry gets in one command; past this, each request is sent once. */
-export const PAUSE_BUDGET_MS = 60_000;
+const PAUSE_BUDGET_MS = 60_000;
 /** A pause longer than this is said on stderr, so that a waiting command does not look hung. */
 const ANNOUNCE_ABOVE_MS = 2_000;
 /** The widest spacing an answer's headers can ask for: below one request in ten seconds no published limit goes. */
 const MAX_HEADER_GAP_MS = 10_000;
-
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A registry's answer to earlier requests is that it will not take this one yet. No request was made. */
 export class RegistryPausedError extends Error {
@@ -104,7 +102,7 @@ export class RegistryPausedError extends Error {
 class Lane {
   private readonly starts: number[] = [];
   private active = 0;
-  private turn: Promise<void> = Promise.resolve();
+  private readonly turn = new Semaphore(1);
   private freed: (() => void) | null = null;
   /** What answers' headers have lowered the table to. */
   private gapMs = 0;
@@ -132,11 +130,7 @@ class Lane {
    * says it may no longer go (a pause began while it queued).
    */
   async enter(limit: Limit, open: () => boolean): Promise<(() => void) | null> {
-    const before = this.turn;
-    let done!: () => void;
-    this.turn = new Promise<void>((resolve) => { done = resolve; });
-    await before;
-    try {
+    return this.turn.withLock(async () => {
       for (;;) {
         if (!open()) return null;
         if (this.active >= Math.min(limit.concurrency ?? Infinity, this.slots)) {
@@ -149,17 +143,12 @@ class Lane {
       }
       this.starts.push(Date.now());
       this.active += 1;
-    } finally {
-      done();
-    }
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.active -= 1;
-      this.freed?.();
-      this.freed = null;
-    };
+      return () => {
+        this.active -= 1;
+        this.freed?.();
+        this.freed = null;
+      };
+    });
   }
 }
 
@@ -179,8 +168,9 @@ interface Gate {
 
 const lanes = new Map<string, Lane>();
 const gates = new Map<string, Gate>();
+interface Budget { ms: number; over: boolean }
 /** Pause time each registry has had in this command, and whether it is used up. */
-const spent = new Map<string, { ms: number; over: boolean }>();
+const spent = new Map<string, Budget>();
 
 /** Test-only: forget everything this process has learned and counted. */
 export function _resetPacingForTest(): void {
@@ -223,12 +213,12 @@ export interface Slot {
   /** The request is over, however it ended. */
   release(): void;
   /**
-   * The registry answered. For a 429, what to do next: 'retry' (the pause is
-   * set; ask again and wait it out), 'stand' (the pauses are used up: this
-   * answer is the request's), or an error that says until when nothing of this
-   * kind is sent. 'ok' for every other status.
+   * The registry answered. True for a 429 once the pauses are used up: this
+   * answer is the request's. False otherwise (after a 429 the pause is set, so
+   * ask again and wait it out). Throws, with the time it will answer, when
+   * nothing of this kind is to be sent.
    */
-  answered(status: number, headers: Readonly<Record<string, string>>, body: string): 'ok' | 'retry' | 'stand' | RegistryPausedError;
+  answered(status: number, headers: Readonly<Record<string, string>>, body: string): boolean;
 }
 
 /**
@@ -248,7 +238,7 @@ export function pacingFor(url: string, polite: boolean): { acquire(): Promise<Sl
   const kind = kindOf(parsed);
   const limit = ((polite && registry.polite) || registry)[kind];
 
-  const laneKey = registry.shared ? host : `${host} ${kind}`;
+  const laneKey = registry.lookup === registry.search ? host : `${host} ${kind}`;
   let lane = lanes.get(laneKey);
   if (!lane) lanes.set(laneKey, (lane = new Lane()));
   const gateKey = `${registry.name} ${kind}`;
@@ -259,7 +249,7 @@ export function pacingFor(url: string, polite: boolean): { acquire(): Promise<Sl
   return { acquire: () => turn(registry.name, lane!, limit, gate!, budget!) };
 }
 
-async function turn(name: string, lane: Lane, limit: Limit, gate: Gate, budget: { ms: number; over: boolean }): Promise<Slot> {
+async function turn(name: string, lane: Lane, limit: Limit, gate: Gate, budget: Budget): Promise<Slot> {
   for (;;) {
     if (Date.now() < gate.blockedUntil) throw new RegistryPausedError(gate.why);
     const pause = gate.pausedUntil - Date.now();
@@ -281,7 +271,7 @@ async function turn(name: string, lane: Lane, limit: Limit, gate: Gate, budget: 
         );
         if (status !== 429) {
           if (sentAfter === gate.pauses) gate.step = 0;
-          return 'ok';
+          return false;
         }
         return refused(name, gate, budget, sentAfter, headers['retry-after'], body);
       },
@@ -293,15 +283,15 @@ async function turn(name: string, lane: Lane, limit: Limit, gate: Gate, budget: 
 function refused(
   name: string,
   gate: Gate,
-  budget: { ms: number; over: boolean },
+  budget: Budget,
   sentAfter: number,
   retryAfter: string | undefined,
   body: string,
-): 'retry' | 'stand' | RegistryPausedError {
+): boolean {
   const now = Date.now();
   const asked = retryAfter === undefined || !/^\s*(?:\d+\s*$|[A-Z][a-z]{2},)/.test(retryAfter) ? null : parseRetryAfter(retryAfter, now);
   // OpenAlex's free daily allowance: a 429 whose reason says so.
-  const daily = /"daily_budget"|\bdaily_budget\b/.test(body.slice(0, 4096));
+  const daily = /\bdaily_budget\b/.test(body.slice(0, 4096));
   if ((asked !== null && asked > MAX_PAUSE_MS) || (daily && asked === null)) {
     // Without a time, the allowance is good for the rest of this command.
     const wait = asked ?? 24 * 3_600_000;
@@ -309,15 +299,15 @@ function refused(
     gate.why = daily
       ? `${name}'s free allowance for today is used up on this network; it refills ${asked === null ? 'within a day' : `in ${about(asked)}`}`
       : `it asks for a longer wait and will answer again in ${about(wait)}`;
-    return new RegistryPausedError(gate.why);
+    throw new RegistryPausedError(gate.why);
   }
   // A request sent before the latest pause began is part of the same refusal.
-  if (sentAfter !== gate.pauses) return budget.over ? 'stand' : 'retry';
-  if (budget.over) return 'stand';
+  if (budget.over) return true;
+  if (sentAfter !== gate.pauses) return false;
   const base = asked ?? Math.min(MAX_PAUSE_MS, 1000 * 2 ** Math.min(gate.step, 10));
   if (budget.ms + base > PAUSE_BUDGET_MS) {
     budget.over = true;
-    return 'stand';
+    return true;
   }
   // A little jitter on a pause pensmith chose, so that two commands do not return together.
   const pause = asked ?? Math.min(MAX_PAUSE_MS, Math.round(base * (1 + Math.random() * 0.2)));
@@ -328,5 +318,5 @@ function refused(
   if (pause > ANNOUNCE_ABOVE_MS) {
     process.stderr.write(`pensmith: ${name} asked for fewer requests (HTTP 429); waiting ${Math.round(pause / 1000)} s before asking it again.\n`);
   }
-  return 'retry';
+  return false;
 }

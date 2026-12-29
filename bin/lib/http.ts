@@ -59,7 +59,7 @@
 // limit of the host it goes to, for its kind (lookup or search), and after a
 // 429 a pause that every request of that registry and kind waits out.
 // Everything else (a model's POST, a PDF on a publisher's host, a web search)
-// takes a token from a bucket for its source: RPS_BY_SOURCE.
+// takes a token from a bucket for its source, five a second (BUCKET_RPS).
 // Either is taken AFTER the cache short-circuit and INSIDE the retry's `fn`,
 // so a retry pays again.
 //
@@ -83,7 +83,7 @@ import path from 'node:path';
 import { packageRoot, pensmithHttpCacheDir } from './paths.js';
 import { VERSION } from './version.generated.js';
 import { atomicWriteFile, readdirGuarded, readFileGuarded, readFileGuardedSync } from './atomic-write.js';
-import { retry, parseRetryAfter } from './retry.js';
+import { retry, parseRetryAfter, sleep } from './retry.js';
 import { _resetPacingForTest, pacingFor, RegistryPausedError, type Slot } from './pacing.js';
 import { isOfflineMode, isCassetteMode, OfflineEgressError } from './network-mode.js';
 import { EgressLogError, recordEgress, type EgressPurpose } from './egress-log.js';
@@ -798,10 +798,15 @@ function asksForContact(url: string): boolean {
   }
 }
 
+/** The contact address a request to `url` carries: undefined for a host that asks for none, '' when none is set. */
+function contactFor(url: string): string | undefined {
+  return asksForContact(url) ? (process.env.PENSMITH_CONTACT_EMAIL?.trim() ?? '') : undefined;
+}
+
 /** The User-Agent for a request to `url`: with the contact address only for a host that asks for one. */
 function userAgent(url: string): string {
-  if (!asksForContact(url)) return `pensmith/${VERSION}`;
-  const email = process.env.PENSMITH_CONTACT_EMAIL?.trim();
+  const email = contactFor(url);
+  if (email === undefined) return `pensmith/${VERSION}`;
   if (!email) {
     warnNoEmailOnce();
     return `pensmith/${VERSION} (no-contact)`;
@@ -967,19 +972,9 @@ const NEGATIVE_RESPONSE_TTL_MS = ONE_HOUR_MS;
 // ============================================================
 //   Per-source TokenBucket (ARCH-13): requests no registry limit covers
 // ============================================================
-const RPS_BY_SOURCE: Record<HttpSource, number> = {
-  crossref: 5,
-  datacite: 10,
-  // The agency metadata hosts doi.org redirects to that publish no limit.
-  doi: 5,
-  openalex: 10,
-  unpaywall: 10,
-  arxiv: 1 / 3,
-  pubmed: 3,
-  openlibrary: 1,
-  semanticscholar: 1,
-  generic: 5,
-};
+// Left to these buckets: POSTs, and GETs to hosts pacing.ts does not list (the
+// agencies doi.org redirects to, publishers, web pages). One bucket per source.
+const BUCKET_RPS = 5;
 
 // HARD-06 (T-15-06): FIFO-fair TokenBucket.
 //
@@ -1060,10 +1055,7 @@ const BUCKETS: Partial<Record<HttpSource, TokenBucket>> = {};
 function bucketFor(src: HttpSource): TokenBucket {
   let b = BUCKETS[src];
   if (!b) {
-    const rps = RPS_BY_SOURCE[src];
-    // At least one token of capacity: a source slower than one request a
-    // second (arXiv) would otherwise never hold a whole token.
-    b = new TokenBucket(Math.max(1, rps), rps);
+    b = new TokenBucket(BUCKET_RPS, BUCKET_RPS);
     BUCKETS[src] = b;
   }
   return b;
@@ -1553,11 +1545,9 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
   // A registry is paced by its published limits (pacing.ts), keyed by the host
   // this URL names, so a redirect a caller follows counts against its target.
   // A POST keeps its own rules.
-  const pacing = IDEMPOTENT_METHODS.has(method)
-    ? pacingFor(url, asksForContact(url) && Boolean(process.env.PENSMITH_CONTACT_EMAIL?.trim()))
-    : null;
-  // What the pacing said to do about the last 429 ('ok' for any other answer).
-  let verdict: ReturnType<Slot['answered']> = 'ok';
+  const pacing = IDEMPOTENT_METHODS.has(method) ? pacingFor(url, Boolean(contactFor(url))) : null;
+  // True once a registry's pauses are used up and its 429 is this request's answer.
+  let stands = false;
   const dispatch = async (): Promise<HttpResponse> => {
     if (!pacing) {
       await bucketFor(source).acquire();
@@ -1572,8 +1562,7 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
     }
     try {
       const r = await callOnce();
-      verdict = slot.answered(r.status, r.headers, r.body);
-      if (verdict instanceof RegistryPausedError) throw verdict;
+      stands = slot.answered(r.status, r.headers, r.body);
       return r;
     } finally {
       slot.release();
@@ -1592,20 +1581,20 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
       // next attempt.
       const delay = serverRetryDelay;
       serverRetryDelay = 0;
-      await new Promise<void>((r) => setTimeout(r, delay));
+      await sleep(delay);
     }
     const r = await dispatch();
     if (RETRYABLE_STATUSES.has(r.status)) {
+      // The wait after a registry's 429 is its pause, which the next attempt sits out.
       const paced = pacing !== null && r.status === 429;
       const ra = r.headers['retry-after'];
       serverRetryDelay = paced ? 0 : cappedRetryAfterMs(typeof ra === 'string' ? ra : undefined, Date.now());
       const err = new Error(`HTTP ${r.status}`) as Error & {
         status?: number;
         response?: HttpResponse;
-        final?: boolean;
+        delayMs?: number;
       };
-      // The registry's pauses are used up: this answer stands.
-      if (paced && verdict === 'stand') err.final = true;
+      if (paced) err.delayMs = 0;
       err.status = r.status;
       err.response = r;
       throw err;
@@ -1618,9 +1607,8 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
         maxAttempts: 5,
         baseMs: 200,
         capMs: 30_000,
-        retryOn: (err) => !(err as { final?: boolean }).final && isRetryable(err, method),
-        // The wait after a registry's 429 is its pause, which the next attempt sits out.
-        delayFor: (err) => (pacing !== null && (err as { status?: number }).status === 429 ? 0 : undefined),
+        retryOn: (err) => !stands && isRetryable(err, method),
+        delayFor: (err) => (err as { delayMs?: number }).delayMs,
       });
 
   // --- 5. Cache write (GET, success or definite 404, text only) ---

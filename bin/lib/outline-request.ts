@@ -15,7 +15,7 @@
 
 import { existsSync } from 'node:fs';
 import { escapeTemplateTokens } from './intake-parse.js';
-import { readIntake, type IntakeRead } from './intake-record.js';
+import { readIntake, type Counterargument, type IntakeRead } from './intake-record.js';
 import { readLibrarySync, type Library } from './library.js';
 import { readOutline } from './outline-read.js';
 import { styleForChecks } from './citation-style.js';
@@ -37,17 +37,19 @@ export interface OutlineRefusal {
 /** The checks an outline of this paper must pass, and why none can be made (the library cannot be read). */
 export type OutlineChecks = OutlineRules & {
   problems: string[];
-  /** True when the user answered that the paper wants no counterargument section. */
-  counterargumentUnwanted: boolean;
+  /** What the outline is to do about a counterargument section: the user's answer, as `--no-counter` leaves it. */
+  counterargument: Counterargument;
 };
 
 /** The checks an outline of this paper must pass, given its library (null: unreadable) and its intake. */
 export function outlineRules(library: Library | null, intake: IntakeRead | null, noCounter: boolean, style?: string): OutlineChecks {
+  const answer = intake?.intake?.counterargument ?? 'optional';
+  const counterargument = noCounter && answer === 'required' ? 'optional' : answer;
   return {
     style,
     libraryKeys: library ? new Set(library.entries.map((e) => e.id)) : null,
-    counterargumentRequired: !noCounter && intake?.intake?.counterargument === 'required',
-    counterargumentUnwanted: intake?.intake?.counterargument === 'none',
+    counterargumentRequired: counterargument === 'required',
+    counterargument,
     problems: library ? [] : ['.paper/LIBRARY.json cannot be read, so the assigned sources cannot be checked'],
   };
 }
@@ -83,7 +85,7 @@ export function outlineInputs(paperRoot: string): string[] {
  * edited is theirs, and a title alone says nothing.
  */
 export function unwantedCounterargument(sections: ReadonlyArray<{ counterargument: boolean }>, rules: OutlineChecks): string[] {
-  if (!rules.counterargumentUnwanted) return [];
+  if (rules.counterargument !== 'none') return [];
   return sections.flatMap((s, i) => (s.counterargument
     ? [`section ${i + 1}: it is marked as the counterargument section, and the user asked for none; leave the section out, or give it another purpose, and mark no section`]
     : []));
@@ -119,7 +121,7 @@ export function outlineRequest(paperRoot: string, force: boolean, noCounter: boo
     topic: escapeTemplateTokens(intake?.topic || '(no topic recorded; run `pensmith new`)'),
     discipline: escapeTemplateTokens(intake?.discipline ?? 'other'),
     length: String(intake?.intake?.length_words ?? 2000),
-    counterargument: rules.counterargumentUnwanted ? 'none' : rules.counterargumentRequired ? 'required' : 'optional',
+    counterargument: rules.counterargument,
     candidateSources: renderLibraryContext(library),
   });
   return { rules, system, user: intake?.assignment || intake?.topic || 'Propose an outline for the paper.' };

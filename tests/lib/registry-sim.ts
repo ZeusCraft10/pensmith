@@ -5,7 +5,12 @@
 //
 // The answers go through the real transport (bin/lib/http.ts): an undici
 // MockAgent that refuses every connection it was not told to answer stands in
-// for the network, after `latencyMs`.
+// for the network, after `latencyMs`. The committed recordings cannot serve
+// here: a replayed answer is never paced, and none of them is a 429.
+//
+// The searches, the PubMed and arXiv records and the latency are for timing a
+// whole paper's research, verify and done by hand; no test in the suite asks
+// them.
 //
 // Not a test file (the runner collects only *.test.ts).
 
