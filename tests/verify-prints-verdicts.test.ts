@@ -54,6 +54,16 @@ test('a citation typed as text is counted and never repeated', () => {
   assert.doesNotMatch(text.out.split('\n').slice(1).join('\n'), /Smith|second marker/, 'what the draft says is not repeated');
 });
 
+test('a quotation beside a citation that no rule credits is counted as a quotation, not as a typed citation', () => {
+  const v = verifySection(`# Introduction\n\nReefs decline [@islands]. "${FABRICATED_QUOTE}."\n`, VISIBLE_ISLANDS_BIB('islands'));
+  assert.equal(v.status, 2, v.out);
+  assert.deepEqual(verdictLines(v.out), ['pensmith verify: section 1: a quotation that was checked against no source is UNPARSEABLE']);
+  assert.deepEqual(
+    blockingVerdictLines(1, [{ citekey: '“one”', verdict: 'UNPARSEABLE' }, { citekey: '[@]', verdict: 'UNPARSEABLE' }, { citekey: '“two”', verdict: 'UNPARSEABLE' }], []),
+    ['section 1: 2 quotations that were checked against no source are UNPARSEABLE', 'section 1: a passage typed as a citation is UNPARSEABLE'],
+  );
+});
+
 test('a quotation that is not in its source says whose it is, and does not repeat it', () => {
   const v = verifySection(`The authors claim that "${FABRICATED_QUOTE}" [@islands, p. 3].\n`, VISIBLE_ISLANDS_BIB('islands'), { PENSMITH_OFFLINE: '0' });
   assert.equal(v.status, 2, v.out);

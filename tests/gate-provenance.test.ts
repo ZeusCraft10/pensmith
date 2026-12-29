@@ -22,9 +22,13 @@ import { approvalLines } from './lib/approvals-log.js';
 import { claudeCodeClis, type CliStreams } from './lib/cli-env.js';
 import { answered, ask, chooseInDialog, type Dialog } from './lib/dialog.js';
 import { FAKE_TERMINAL_ALL } from './lib/fake-terminal.js';
+import { hookPayload } from './lib/hook-payload.js';
+import { runToolHook } from './lib/hook.js';
 import { sessionWithHooks, type HooksSession } from './lib/hooks-session.js';
 import { NO_ANSWER, playTier1 } from './lib/tier1-sim.js';
-import { candidatesWaiting, compiledUncitedPaper, outlineWaiting, paper, PLANTED, sectionFolder, TABLE_MD } from './lib/paper-stages.js';
+import { flaggedPaper, swapAnswer } from './lib/repair-script.js';
+import { answer } from './lib/worker-answer.js';
+import { candidatesWaiting, compiledUncitedPaper, outlineWaiting, paper, PLANTED, scopesWaiting, sectionFolder, TABLE_MD } from './lib/paper-stages.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -55,7 +59,7 @@ function session(record?: Record<string, unknown> | null): Session {
 }
 
 const approved = (root: string): boolean => existsSync(join(root, '.paper', 'OUTLINE.json'));
-const gateRecord = (root: string, id = 'outline'): { answer?: { options: string[]; captured_by?: string }; issued_to?: { hooks: boolean } } =>
+const gateRecord = (root: string, id = 'outline'): { ref: string; answer?: { options: string[]; captured_by?: string }; issued_to?: { hooks: boolean } } =>
   JSON.parse(readFileSync(join(root, '.paper', 'gates', `${id}.json`), 'utf8'));
 
 /** `gate answer` was refused (exit 2), and nothing was approved by it. */
@@ -164,6 +168,23 @@ test('an answer given in another session is not this session\'s, and one given t
   // Resumed or compacted, the session is the same one, and its answer stands.
   const r = s.cli(root, ['gate', 'answer', record.ref]);
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+});
+
+test('an answer the user gave before the session was branched is not taken in the branch', async () => {
+  const s = session();
+  const { root, record } = await outlineWaiting();
+  const gate = s.gate(root);
+  chooseInDialog(gate.ask, 'Approve', s.dialog(root));
+  // The branch has a session id of its own, and the start hook writes it a record of its own.
+  const id = 'f0a1b2c3-0000-4000-8000-123456789abc';
+  const input = hookPayload('sessionstart-fork.json', { project: root, sessionId: id });
+  const started = runToolHook({ built: 'dist/hook.mjs' }, JSON.stringify(input), { env: { ...s.hooks.env, CLAUDE_CODE_SESSION_ID: id } });
+  assert.equal(started.status, 0, started.stderr);
+  const inBranch = (args: string[]): CliStreams => s.cli(root, args, { CLAUDE_CODE_SESSION_ID: id });
+  refused(root, inBranch(['gate', 'answer', record.ref]), /has not been handed to this session/);
+  // Once the branch is handed the question, the answer given before is still not one of its own.
+  assert.equal(inBranch(['next', '--json']).status, 0);
+  refused(root, inBranch(['gate', 'answer', record.ref]), /no answer .* dialog/);
 });
 
 test('a question handed out while hooks recorded is never taken as relayed afterwards: not with the record gone, and not with one that cannot be read', async () => {
@@ -319,6 +340,54 @@ test('research\'s list of sources takes what the user typed where it names candi
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
   assert.deepEqual(approvalLines(root).map((l) => [l['options'], l['captured_by']]), [[['a1', 'c3'], 'hook']]);
   assert.match(s.cli(root, ['status']).stdout, /^ {4}sources: approved by you in the dialog$/m);
+});
+
+/** The user types `/pensmith --yolo` in `s`: the session's record keeps the flag beside the answers it holds. */
+function typeYolo(s: Session): void {
+  s.hooks.keep({ ...(JSON.parse(readFileSync(s.hooks.record, 'utf8')) as Record<string, unknown>), yolo: true });
+}
+
+test('what the user answered in the dialog counts over a --yolo typed after it, whichever step is run: the outline, the scope, the sources and a citation repair', async () => {
+  const outline = session();
+  const proposed = await outlineWaiting();
+  chooseInDialog(outline.gate(proposed.root).ask, 'Revise', outline.dialog(proposed.root));
+
+  const sources = session();
+  const found = await candidatesWaiting(['a1', 'b2', 'c3'], 'A source');
+  await keepByStep(sources, found.root);
+  chooseInDialog(sources.gate(found.root).ask, 'a1,c3', sources.dialog(found.root));
+
+  const scope = session();
+  const scoped = await scopesWaiting(['Tidal flows', 'Barrage policy']);
+  chooseInDialog(scope.gate(scoped.root).ask, 'Barrage policy', scope.dialog(scoped.root));
+
+  const repair = session();
+  const flagged = flaggedPaper();
+  const work = repair.next(flagged);
+  assert.ok(work.type === 'agent', JSON.stringify(work));
+  answer(work, swapAnswer('b2021'));
+  assert.equal(repair.cli(flagged, ['submit', work.id]).status, 0);
+  chooseInDialog(repair.gate(flagged).ask, 'Reject', repair.dialog(flagged));
+
+  const cases: Array<[Session, string, string, string[], string[][]]> = [
+    [outline, proposed.root, 'outline', ['outline'], []],
+    [sources, found.root, 'research-candidates', ['research'], [['a1', 'c3']]],
+    [scope, scoped.root, 'research-scope', ['research'], [['scope 2']]],
+    [repair, flagged, 'revise-1', ['plan', '1', '--revise'], []],
+  ];
+  for (const [s, root, id, step, kept] of cases) {
+    typeYolo(s);
+    const { ref } = gateRecord(root, id);
+    const passedOver = s.cli(root, step);
+    assert.equal(passedOver.status, 3, `${step.join(' ')}\n${passedOver.stdout}\n${passedOver.stderr}`);
+    assert.deepEqual(approvalLines(root), [], `${id}: --yolo approved nothing`);
+    assert.equal(gateRecord(root, id).ref, ref, `${id}: the question the user answered is still the one that waits`);
+    // The answer they gave is what is taken in.
+    s.cli(root, ['gate', 'answer', ref]);
+    assert.deepEqual(approvalLines(root).map((l) => l['options']), kept, id);
+    assert.ok(!existsSync(join(root, '.paper', 'gates', `${id}.json`)), `${id} is settled`);
+  }
+  assert.ok(!approved(proposed.root));
 });
 
 test('the export is confirmed in the dialog where hooks record it, and is kept for a terminal where they do not', async () => {

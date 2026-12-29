@@ -20,12 +20,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _setGeneratorForTest, type Generator } from '../bin/lib/anthropic.js';
 import { initState } from '../bin/lib/state.js';
+import { GATE_LABELS, GATE_NAMES, openGate, questionSha256, recordIssuedQuestion, type GateName } from '../bin/lib/gates.js';
 import { EXPORT_CONFIRM_QUESTION } from '../bin/cli/done.js';
 import { writeVerificationFixture } from './lib/verification-fixture.js';
 import { approvalLines } from './lib/approvals-log.js';
 import { isolatedCliEnv } from './lib/cli-env.js';
 import { FAKE_TERMINAL, FAKE_TERMINAL_ALL } from './lib/fake-terminal.js';
 import { compiledUncitedPaper } from './lib/paper-stages.js';
+import { sessionWithHooks } from './lib/hooks-session.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -1091,4 +1093,54 @@ test('status refuses a compiled draft linked out of the paper where an export wa
   assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
   assert.equal(r.stdout, '');
   assert.match(r.stderr, /symbolic link that leads out of \.paper/);
+});
+
+// What each decision offers on its command line; the sources' is the one that takes several.
+const OFFERED: Readonly<Record<GateName, readonly string[]>> = {
+  outline: ['approve', 'revise'],
+  'research-scope': ['scope 1', 'scope 2'],
+  'research-candidates': ['wu2017', 'roe2019'],
+  revise: ['approve', 'reject'],
+  export: ['export', 'cancel'],
+  'gptzero-consent': ['skip', 'send'],
+  ack: ['decline', 'later'],
+};
+
+test('the place for the user\'s answer in a command is never an answer: every decision refuses it with exit 2 and keeps waiting', async () => {
+  const ways = [
+    'in a terminal',
+    'inside Claude Code with no record of the session',
+    'in a session whose hooks record the dialog, before the user answered there',
+    'in a session whose hooks record the dialog, after the user answered there',
+  ] as const;
+  for (const gate of GATE_NAMES) {
+    for (const way of ways) {
+      const what = `${gate}, ${way}`;
+      const root = mkdtempSync(join(tmpdir(), 'pensmith-gate-placeholder-'));
+      const record = await openGate(root, {
+        gate, summary: 'Which?', options: [...OFFERED[gate]], multiple: gate === 'research-candidates', default: [], binding: {}, payload: {},
+        shown: { pending: gate, extra: {} },
+      });
+      let env: Record<string, string> = way === ways[0] ? {} : { CLAUDECODE: '1' };
+      if (way === ways[2] || way === ways[3]) {
+        const session = sessionWithHooks();
+        env = session.env;
+        const issued = { question: `Which? [ref: ${record.ref}]`, header: 'Choice', options: GATE_LABELS[gate].map((label) => ({ label, description: '' })), show: [] };
+        await recordIssuedQuestion(root, record, issued, { session_id: session.session, hooks: true }, null);
+        if (way === ways[3]) {
+          session.keep({
+            dialog_capture: true,
+            answers: [{ tool_use_id: 't1', ref: record.ref, question_sha256: questionSha256(issued), answer: GATE_LABELS[gate][0], answered_at: new Date().toISOString() }],
+          });
+        }
+      }
+      const r = cli(root, ['gate', 'answer', record.ref, 'THEIR ANSWER'], env);
+      assert.equal(r.status, 2, `${what}\n${r.stdout}${r.stderr}`);
+      // The words the skill goes by to ask again, or to write the command again with the label.
+      assert.match(r.stderr, /The decision is still waiting|not an option here/, `${what}\n${r.stderr}`);
+      const kept = JSON.parse(readFileSync(join(root, '.paper', 'gates', `${record.id}.json`), 'utf8')) as Record<string, unknown>;
+      assert.equal(kept['answer'], undefined, `${what}: nothing is recorded`);
+      assert.deepEqual(approvalLines(root), [], what);
+    }
+  }
 });

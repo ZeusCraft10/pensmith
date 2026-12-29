@@ -83,7 +83,7 @@ export async function paperIn(
 }
 
 /** What a paper's intake says of the counterargument section the outline must have. */
-export type CounterargumentRule = 'required' | 'optional';
+export type CounterargumentRule = 'required' | 'optional' | 'none';
 
 /**
  * A researched paper with no outline in `root`: its state with no sections,

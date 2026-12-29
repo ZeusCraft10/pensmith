@@ -7,9 +7,12 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
+import { mkdirSync, rmSync, utimesSync } from 'node:fs';
+import path from 'node:path';
 import type { GenerateRequest } from '../../bin/lib/generator.js';
+import { stubFor } from '../../bin/lib/lock.js';
 import { fencedBlocks } from './fence.js';
-import { installScriptedModel, requestText, stepOf, worksShown, type Step } from './scripted-model.js';
+import { installScriptedModel, requestText, worksShown, type Step } from './scripted-model.js';
 
 /** The two works the journey's paper is about, as the source evaluator is shown them. */
 export const VISIBLE = { title: /visible islands/i, doi: '10.1556/012.2022.01524' };
@@ -19,9 +22,9 @@ export const COVERING = { title: /covering islands/i, doi: '10.1007/978-3-642-34
 export const QUOTE = 'In this paper, we study a relaxed version of this question by replacing holes with visible islands';
 
 /** The citekey of the shown work whose title matches `title`. */
-function keyOf(req: GenerateRequest, title: RegExp): string {
+function keyOf(req: Pick<GenerateRequest, 'system' | 'messages'>, title: RegExp): string {
   for (const [key, t] of worksShown(req)) if (title.test(t)) return key;
-  throw new Error(`journey: no work titled ${title} was shown to the ${stepOf(req)} step`);
+  throw new Error(`journey: no work titled ${title} was shown to the step that asked`);
 }
 
 /** The journey's sections, in order: each one's slug, title and the one work it draws on. */
@@ -45,14 +48,15 @@ export const DRAFTS: Record<(typeof SECTIONS)[number]['slug'], (key: string) => 
 };
 
 /** The journey section a plan or write request is for, by the title its user turn names. */
-function sectionNamed(req: GenerateRequest): (typeof SECTIONS)[number] {
+function sectionNamed(req: Pick<GenerateRequest, 'system' | 'messages'>): (typeof SECTIONS)[number] {
   const text = requestText(req, { system: false });
   const sec = SECTIONS.find((s) => text.includes(`"${s.title}"`));
   if (!sec) throw new Error(`journey: the request names no journey section: ${text.slice(0, 200)}`);
   return sec;
 }
 
-function answer(req: GenerateRequest, step: Step): unknown {
+/** The answer to the request `req` of `step`: a terminal's generator gives it, and so does a test's worker inside Claude Code. */
+export function answer(req: Pick<GenerateRequest, 'system' | 'messages'>, step: Step): unknown {
   switch (step) {
     case 'intake':
       return {
@@ -109,11 +113,38 @@ function answer(req: GenerateRequest, step: Step): unknown {
     case 'write': {
       const sec = sectionNamed(req);
       const key = keyOf(req, sec.work.title);
+      // A drafter that cites a work it was never shown, however often it is asked: no answer of it is taken.
+      if (process.env['PENSMITH_JOURNEY_BAD_DRAFT'] === '1') return { draft: 'A claim of nobody [@nobody2099].\n', gaps: [] };
       return { draft: DRAFTS[sec.slug](key), gaps: [] };
+    }
+    case 'revise': {
+      // A repair that swaps the flagged work for the other one, whichever that is.
+      const flagged = /- Citekey: (\S+)/.exec(requestText(req))?.[1] ?? '';
+      const other = [...worksShown(req).keys()].find((key) => key !== flagged) ?? null;
+      return {
+        action: 'swap', flagged_citekey: flagged, replacement_citekey: other,
+        rationale: 'the other assigned work', patch: { before_excerpt: flagged, after_excerpt: other ?? '' },
+      };
     }
     default:
       return undefined;
   }
 }
 
-installScriptedModel(answer);
+/**
+ * With PENSMITH_JOURNEY_TAKEOVER=1 the research call stands for a run that was
+ * suspended: while it is out, another run takes the paper's lock over (the
+ * folder is made again, as a taker makes it), and the answer comes too late.
+ */
+async function takenOver(): Promise<void> {
+  const lock = `${await stubFor(path.join(process.cwd(), '.pensmith-loop'))}.lock`;
+  rmSync(lock, { recursive: true, force: true });
+  mkdirSync(lock);
+  utimesSync(lock, new Date(0), new Date(0));
+  await new Promise((done) => setTimeout(done, 60_000));
+}
+
+installScriptedModel(async (req, step) => {
+  if (step === 'research' && process.env['PENSMITH_JOURNEY_TAKEOVER'] === '1') await takenOver();
+  return answer(req, step);
+});

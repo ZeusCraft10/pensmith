@@ -20,7 +20,7 @@
 //
 // D-13 LOCKED: pass1-fuzzy-judge + pass3-quote-checker are DORMANT in Phase 3.
 // The files exist and are hash-pinned (so the calibration artifact does not
-// drift before Phase 8), but workflows/verify.md MUST NOT invoke
+// drift before Phase 8), but the verify path MUST NOT invoke
 // loadPrompt('pass1-fuzzy-judge') or loadPrompt('pass3-quote-checker') at
 // runtime. The Phase-3 verify path is 100% deterministic; these pins are
 // safety nets for the Phase-8 tie-break path.
@@ -70,7 +70,7 @@ export const EXPECTED_PROMPT_HASHES: Record<string, string> = {
   'intake-clarifier':    '4e754d9f7aa557b5914867568a4b6e1be502d4165e4a616b972ec0066a7d75e7',  // structured questions (intake-record.ts ClarifierSchema)
   'topic-disambiguator': '165e533fa1119ffca44a4876212679207d65501d7b71d0b9ed9de123df84b96e',  // D-12 LOCKED (research split #1)
   'source-evaluator':    '4d7cf1446b8bfe28db0cb1b2369873909a172a8c53106a28e85021b1f5ee332c',  // structured verdicts by candidate id (research-orchestrator.ts EvaluationSchema)
-  'outline-author':      '471deef8e5481c914219688fdcf9a65bfe0395974ad79dc0a0df7edf5b9bec7b',  // structured outline (outline-store.ts ProposedOutlineSchema)
+  'outline-author':      'f47446649002f650ec61695fd3a979c65ea7e9b24cb4fa3312a8b33ada0151bf',  // structured outline (outline-store.ts ProposedOutlineSchema)
   'section-planner':     '0211fe329464f43336d1210fadec5b64a49000247d0b4594fef533b3c91d21ba',  // structured plan (plan-store.ts SectionPlanSchema)
   'section-drafter':     'b981a4bf1ee104e5d8daea7de371db18ab8d6a14c00ff06418742ae9f1cca07b',  // structured draft (drafter-input.ts SectionDraftSchema)
   'pass1-fuzzy-judge':   'da4956f0bbc24197739f8bfa75dcf4c29c6dac905dd33ba7c5ea94c48902149e',  // D-12 LOCKED + D-13 DORMANT in Phase 3

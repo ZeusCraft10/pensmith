@@ -31,15 +31,18 @@
 import { existsSync } from 'node:fs';
 import { defineCommand } from 'citty';
 import { loadState, StateNotFoundError } from '../lib/state.js';
-import { readOutline, type OutlineRead } from '../lib/outline-read.js';
+import { checkedList, readOutline, type OutlineRead } from '../lib/outline-read.js';
+import { gapsOnRecord, relativeToPaper } from '../lib/actions/roles.js';
+import { printableLine } from '../lib/printable.js';
 import type { State } from '../lib/schemas/state.js';
 import { decisionFlags, readSectionState, sectionDraftIsAuthors, sectionVerb, type SectionStateRead } from '../lib/router.js';
-import { paperIntakeFile, paperIntakePendingFile, paperPassedOver, paperProjectFile, passedOverWords, sectionPlan, projectRoot } from '../lib/paths.js';
-import { resolveNext, routeNext } from './goal.js';
+import { paperIntakeFile, paperIntakePendingFile, paperPassedOver, paperProjectFile, passedOverWords, sectionPlan, projectRoot, sectionGaps } from '../lib/paths.js';
+import { resolveNext } from './goal.js';
+import { agentRuns } from '../lib/actions/trace.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { PaperLinkError } from '../lib/atomic-write.js';
-import { insideClaudeCode } from '../lib/host.js';
-import { gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
+import { insideClaudeCode, yoloEstablished } from '../lib/host.js';
+import { askedUnasked, gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
 import { isTableDecision } from '../lib/outline-gate.js';
 import { approvedOutline, approvedResearch, approvedSources, capturedByOf, readApprovals, type ApprovalLine } from '../lib/approvals.js';
 import { gateAppliesNow, researchBinding } from '../lib/gate-binding.js';
@@ -50,7 +53,7 @@ import path from 'node:path';
 import { readLibrarySync } from '../lib/library.js';
 import { isEngineSlug, workWhere } from '../lib/actions/attention.js';
 import { allActionRecords } from '../lib/actions/store.js';
-import { actionStep, actionWords } from '../lib/actions/resolve.js';
+import { actionStep, actionWords, stepOfResolved, wordsWithRetry, type NextAction } from '../lib/actions/resolve.js';
 import { typedStep } from '../lib/dry-run.js';
 
 /** How an answer was given, as status says it. */
@@ -83,12 +86,16 @@ function waitingWords(g: GateRecord): string {
       return `a citation repair in section ${String(g.args['n'])} waits for your approval`;
     case 'export':
       return 'the export waits for your confirmation';
+    case 'gptzero-consent':
+      return 'whether to send the text to GPTZero waits for you';
+    case 'ack':
+      return `your answer about a retracted source in section ${String(g.args['n'])} is kept`;
   }
 }
 
 /** The lines for the decisions kept for the user; none when there are none. In a terminal each says how it is answered. */
 function waitingLines(paperRoot: string, terminal: boolean): string[] {
-  const gates = listGates(paperRoot);
+  const gates = listGates(paperRoot).filter(askedUnasked);
   if (gates.length === 0) return [];
   return ['  decisions waiting:', ...gates.map((g) => {
     const what = g.answer ? `answered (${ORIGIN_WORDS[capturedByOf(g)]}), and the step it decides is not finished` : waitingWords(g);
@@ -111,6 +118,15 @@ function openWorkLines(paperRoot: string): string[] {
   const open = allActionRecords(paperRoot).filter((r) => r.status === 'open').sort((a, b) => a.issued_at.localeCompare(b.issued_at));
   if (open.length === 0) return [];
   return ['  open work:', ...open.map((r) => `    ${r.role} for ${workWhere(r.section)}, attempt ${r.attempt} of ${r.max_attempts}`)];
+}
+
+/** How much of Claude Code's agent the paper has used, and whether a typed --yolo is skipping its approvals; none of either to say, no line. */
+function workLines(paperRoot: string): string[] {
+  const runs = agentRuns(paperRoot);
+  return [
+    ...(runs > 0 ? [`  agent runs: ${runs} in Claude Code (pensmith sends no tokens there)`] : []),
+    ...(yoloEstablished() ? ['  --yolo: you typed it, so the approval gates are skipped until you type /pensmith without it'] : []),
+  ];
 }
 
 /**
@@ -140,6 +156,9 @@ function heldTest(paperRoot: string, gate: ApprovalLine['gate']): (line: Approva
       return (line) => asExported(line) && line.time <= exported.exported_at;
     }
     case 'revise':
+    // Neither is an approval of the paper's content that a later change could be held against.
+    case 'gptzero-consent':
+    case 'ack':
       return () => false;
   }
 }
@@ -158,6 +177,21 @@ function approvalLines(paperRoot: string): string[] {
     return held ? [`    ${what}: ${ORIGIN_WORDS[held.captured_by]}`] : [];
   });
   return shown.length === 0 ? [] : ['  approvals (how each was given):', ...shown];
+}
+
+/**
+ * The line under section `n` for the claims its draft left out: how many and
+ * where they are listed, never a word of them. A folder name status does not
+ * repeat (inside Claude Code) is not spelled out.
+ */
+function gapLines(paperRoot: string, n: number, slug: string, inside: boolean): string[] {
+  const gaps = gapsOnRecord(paperRoot, n, slug);
+  if (gaps === null) return [];
+  const file = inside && !isEngineSlug(slug)
+    ? "GAPS.md in its section's folder"
+    : relativeToPaper(paperRoot, sectionGaps(n, slug, paperRoot));
+  const what = gaps.count === null ? 'claims' : `${gaps.count} claim${gaps.count === 1 ? '' : 's'}`;
+  return [`      ${what} left out for want of a source: ${gaps.count === null ? `see ${file}` : file}`];
 }
 
 /** Section `n`'s line inside Claude Code: its slug only when the engine could have made it, and a status only when pensmith knows it. */
@@ -184,10 +218,27 @@ function outlineProblemInside(outline: Exclude<OutlineRead, { ok: true }>): stri
   }
 }
 
+/** The step an intake under way is at, as the action stream gives it. */
+function intakeStep(action: NextAction): string {
+  switch (action.type) {
+    case 'converse':
+      return action.questions[0]?.id === 'assignment'
+        ? 'the assignment is still to be given'
+        : `${action.questions.length} questions about the paper are waiting for your answers`;
+    case 'pending_agent':
+    case 'agent':
+      return "the clarifier's suggested answers are still to be written";
+    case 'run':
+      return action.verb === 'submit' ? "the clarifier's answer is written and not taken in yet" : action.why;
+    default:
+      return actionWords(action);
+  }
+}
+
 export const statusCommand = defineCommand({
   meta: {
     name: 'status',
-    description: 'Show the state of the paper in the current folder: phase, per-section status, and the next action.',
+    description: 'Show the state of the nearest paper at or above the current folder: phase, per-section status, and the next action.',
   },
   async run() {
     const paperRoot = projectRoot();
@@ -210,9 +261,11 @@ export const statusCommand = defineCommand({
             ? 'was started and has no answers yet'
             : null;
         if (started !== null) {
+          // Which step of intake it is, from the stream; a file intake cannot use is refused here by name, as `next --json` refuses it.
+          const at = intakeStep((await resolveNext(paperRoot, { quiet: true })).action);
           process.stdout.write(inside
-            ? `pensmith status: the paper in ${paperRoot} ${started}; type /pensmith there to answer its questions.\n`
-            : `pensmith status: the paper in ${paperRoot} ${started} — run \`pensmith new\` in ${paperRoot} to answer its questions.\n`);
+            ? `pensmith status: the paper in ${paperRoot} ${started}: ${at}. Type /pensmith there to go on.\n`
+            : `pensmith status: the paper in ${paperRoot} ${started}: ${at} — run \`pensmith new\` in ${paperRoot} to answer its questions.\n`);
           process.exitCode = EXIT_REFUSED;
           return { ok: false, reason: 'intake-pending' };
         }
@@ -238,7 +291,10 @@ export const statusCommand = defineCommand({
     const outline = readOutline(paperRoot);
     const sections = outline.ok ? outline.outline.sections : [];
     const paperId = inside && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(state.paperId) ? '(an id status does not repeat here)' : state.paperId;
-    const lines: string[] = ['pensmith status:', `  paper: ${paperId}`, '  sections:'];
+    // A paper's id is a UUID, so its title comes first once an outline gives one. The title is a model's or the
+    // user's words: a terminal gets it on one line with no control character, and a session with a shell does not.
+    const title = inside ? '' : printableLine(checkedList(outline)?.paper_title ?? '');
+    const lines: string[] = ['pensmith status:', `  paper: ${title === '' ? paperId : `${title} (${paperId})`}`, '  sections:'];
 
     if (!outline.ok && outline.problem !== 'missing') {
       lines.push(`    (${inside ? outlineProblemInside(outline) : outline.detail})`);
@@ -252,7 +308,7 @@ export const statusCommand = defineCommand({
         // nothing on stderr: its line there quotes the file.
         const r = readSectionState(sectionPlan(n, slug, paperRoot), inside);
         if (inside) {
-          lines.push(sectionLineInside(n, slug, r));
+          lines.push(sectionLineInside(n, slug, r), ...gapLines(paperRoot, n, slug, inside));
           continue;
         }
         const cell = r.absent
@@ -260,10 +316,10 @@ export const statusCommand = defineCommand({
           : r.corrupt
             ? 'corrupt/unreadable PLAN.md — needs attention'
             : r.status;
-        lines.push(`    §${n} ${slug}: ${cell}`);
+        lines.push(`    §${n} ${slug}: ${cell}`, ...gapLines(paperRoot, n, slug, inside));
       }
     }
-    lines.push(...waitingLines(paperRoot, !inside), ...openWorkLines(paperRoot), ...approvalLines(paperRoot));
+    lines.push(...waitingLines(paperRoot, !inside), ...openWorkLines(paperRoot), ...approvalLines(paperRoot), ...workLines(paperRoot));
 
     if (inside) {
       // The step `next --json` hands out, in the stream's words.
@@ -273,27 +329,39 @@ export const statusCommand = defineCommand({
       return { ok: true, next: action.type === 'run' ? action.verb : action.type === 'pending_agent' ? 'agent' : action.type };
     }
 
-    // resolveNextAction NEVER throws (C4/C5-HIGH); surface the next action.
-    // Goal-aware tier: pass the goal→stopAfterResearch mapping so the surfaced
-    // "next" line reflects the learning hard-stop. status is a READ-ONLY view —
-    // it does NOT render TUTORIAL.md (rendering belongs to the action-taking
-    // callers next/resume/bare; status only reports).
-    const decision = await routeNext(paperRoot);
-    // A section the router sends to `write --force` for a DRAFT.md it finds missing may have a folder there, which the
-    // router reads as no draft and the real write refuses, so status refuses it as `next --json` does, not offers the
-    // write. An unforced write was reached through the router's own read of the draft, which refused it already.
-    if (decision.verb === 'write' && decision.force === true) sectionDraftIsAuthors(paperRoot, decision.n, decision.slug);
-    const next =
-      decision.verb === 'status'
-        ? `status (${decision.reason})`
-        : 'n' in decision
-          ? [`${decision.verb} §${decision.n}`, ...decisionFlags(decision)].join(' ')
-          : decision.verb;
+    // The step the terminal's loop would take, from the same resolver as
+    // `next --json`, with the goal's stop after research applied. status is a
+    // READ-ONLY view: it does NOT render TUTORIAL.md.
+    const resolved = await resolveNext(paperRoot);
+    const { action, decision } = resolved;
+    const step = stepOfResolved(resolved);
+    // The router's own decision, in its words, while it is what comes next; a question, failed work or a
+    // step of the stream's own is said as the stream says it.
+    // A written answer waiting to be handed in is taken by the router's own step too (`write 1` takes it), so it is named by that.
+    const routed = decision !== null && (action.type === 'stop' ? action.reason !== 'failed' : step?.verb === decision.verb || step?.verb === 'submit');
+    let next: string;
+    let why: string | undefined;
+    if (routed) {
+      // A section the router sends to `write --force` for a DRAFT.md it finds missing may have a folder there, which the
+      // router reads as no draft and the real write refuses, so status refuses it as `next --json` does, not offers the
+      // write. An unforced write was reached through the router's own read of the draft, which refused it already.
+      if (decision.verb === 'write' && decision.force === true) sectionDraftIsAuthors(paperRoot, decision.n, decision.slug);
+      next =
+        decision.verb === 'status'
+          ? `status (${decision.reason})`
+          : 'n' in decision
+            ? [`${decision.verb} §${decision.n}`, ...decisionFlags(decision)].join(' ')
+            : decision.verb;
+      why = decision.why;
+    } else {
+      next = step === null ? actionStep(action) : [step.verb, ...step.args].join(' ').replace(/^(plan|write|verify) (\d+)/, '$1 §$2');
+      why = wordsWithRetry(action);
+    }
     lines.push(`  next: ${next}`);
-    if (decision.why) lines.push(`  why: ${decision.why}`);
+    if (why) lines.push(`  why: ${why}`);
 
     process.stdout.write(lines.join('\n') + '\n');
-    return { ok: true, next: decision.verb };
+    return { ok: true, next: step?.verb ?? action.type };
   },
 });
 

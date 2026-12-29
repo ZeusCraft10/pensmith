@@ -288,7 +288,13 @@ export function blockingVerdictLines(
     else groups.set(signature, { count: 1, say });
   };
   for (const r of citations.filter((c) => isBlockingVerdict(c.verdict))) {
-    if (TEXT_VERDICTS.has(r.verdict)) {
+    if (r.verdict === 'UNPARSEABLE' && r.citekey.startsWith('“')) {
+      // A quotation beside a citation that no rule credits, or one only Pandoc reads.
+      add('uncredited quotation', (n) => {
+        const [what] = counted(n, 'quotation');
+        return `${where}: ${what} that ${n === 1 ? 'was' : 'were'} checked against no source ${n === 1 ? 'is' : 'are'} ${r.verdict}`;
+      });
+    } else if (TEXT_VERDICTS.has(r.verdict)) {
       add(`text ${r.verdict}`, (n) => {
         const [what, be] = counted(n, 'passage');
         return `${where}: ${what} typed as a citation ${be} ${r.verdict}`;

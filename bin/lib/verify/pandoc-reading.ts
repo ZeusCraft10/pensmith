@@ -36,7 +36,7 @@
 import { tmpdir } from 'node:os';
 import { lastLines, PANDOC_READER, PandocError, runPandoc } from '../pandoc.js';
 import {
-  citedKeys, findCitations, findQuotes, inSorted, lineAt, mergeRanges, nonProseRanges, OBJECT_MARK, quotationHolds, quotationsInPlainMarks, upperBound, withoutStandIns,
+  citedKeys, findCitations, findQuotes, inSorted, lineAt, markShape, mergeRanges, nonProseRanges, OBJECT_MARK, quotationHolds, quotationsInPlainMarks, upperBound, withoutStandIns,
   type Citation, type PlainQuotation, type PrintedProse, type Quote,
 } from '../citation-grammar.js';
 import { decodeEntities } from '../csl-html.js';
@@ -70,6 +70,11 @@ export interface PandocQuote {
    * the printed text shows (printedProse's `inPlain`).
    */
   plain?: true;
+  /**
+   * It stands between typographic marks that no reader takes for a pair
+   * (betweenOtherMarks).
+   */
+  unpaired?: true;
 }
 
 /** A formula of TeX math as Pandoc reads it: passed to TeX as written in a pdf or .tex export. */
@@ -277,7 +282,8 @@ function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]
   };
   put(doc);
   const plain = quotationsInPlainMarks(prose.text, blockEdges, notes, prose.citationTexts, prose.quotations);
-  if (plain.length === 0) return { prose, plain: [], inPlain: new Set() };
+  const other = betweenOtherMarks(prose, plain, blockEdges, notes);
+  if (plain.length === 0 && other.length === 0) return { prose, plain: [], inPlain: new Set() };
   prose.plainQuotations = plain.flatMap((q) => q.parts).sort((a, b) => a[0] - b[0]);
   const words = printedWords(prose);
   const context = contextReader(prose, words, [...blockEdges].sort((a, b) => a - b));
@@ -289,7 +295,73 @@ function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]
   for (const [node, [start, end]] of quotedSpans) {
     if (outer.some((q) => holdsQuoted(prose, q, start, end))) inPlain.add(node);
   }
-  return { prose, plain: quotes, inPlain };
+  const unpaired = other.map((q): PandocQuote => {
+    const quote: PandocQuote = { ...plainQuote(prose, words, context, q), unpaired: true };
+    delete quote.plain;
+    return quote;
+  });
+  return { prose, plain: [...quotes, ...unpaired], inPlain };
+}
+
+// The typographic marks, double and single, whatever language pairs them.
+// Straight ones are not here: Pandoc curls them, and one it leaves straight
+// was escaped to be printed as an apostrophe or an inch.
+const MARK_FAMILIES = [/[“”„‟«»‹›「」『』〝〞〟＂❝❞]/gu, /[‘’‚‛❛❜]/gu] as const;
+
+/** The first of the ascending `list` past `at`, or Infinity. */
+const nextPast = (list: readonly number[], at: number): number => list[upperBound(list, at)] ?? Infinity;
+
+/**
+ * The spans of the printed prose between two typographic marks of a kind, one
+ * standing where a quotation opens and the next where one closes, that neither
+ * Pandoc nor the grammar's readers take for a quotation: a mismatched pair
+ * (`”…“`, `❝…❞`), which a reader of the page takes for one all the same.
+ * Each is compared with the grammar's quotations like any other, so it blocks
+ * only where none covers its words. An apostrophe, an inch mark and a lone
+ * mark stand nowhere both ways.
+ */
+function betweenOtherMarks(
+  prose: PrintedProse,
+  plain: readonly PlainQuotation[],
+  blockEdges: ReadonlySet<number>,
+  notes: ReadonlyMap<number, number>,
+): PlainQuotation[] {
+  const { text } = prose;
+  const quoted = mergeRanges(prose.quotations);
+  const read = mergeRanges(plain.flatMap((q) => q.parts));
+  const taken = (i: number): boolean => inSorted(quoted, i) || inSorted(read, i);
+  // A span ends in the block, the note and the citation's own text it starts in.
+  const edges = [...blockEdges, ...notes.values(), ...prose.citationTexts.flat()].sort((a, b) => a - b);
+  const noteSpans = [...notes].sort(([a], [b]) => a - b);
+  const noteStarts = noteSpans.map(([n]) => n);
+  // Most spans stand in no citation's own text, and then none is searched for.
+  const citationHull = mergeRanges(prose.citationTexts);
+  const out: PlainQuotation[] = [];
+  for (const family of MARK_FAMILIES) {
+    const marks = [...text.matchAll(family)].flatMap((m) => {
+      const i = m.index;
+      return taken(i) ? [] : [{ i, ...markShape(text, i, m[0] === '’') }];
+    });
+    const closers = marks.filter((m) => m.closes).map((m) => m.i);
+    let from = 0;
+    for (const { i, opens } of marks) {
+      if (!opens || i < from) continue;
+      const close = nextPast(closers, i);
+      if (close >= nextPast(edges, i)) continue;
+      // Its words are read around each note that opens inside it.
+      const parts: Array<[number, number]> = [];
+      let start = i;
+      for (let k = upperBound(noteStarts, i); k < noteStarts.length && noteStarts[k]! < close; k += 1) {
+        const [a, b] = noteSpans[k]!;
+        parts.push([start, a]);
+        start = b;
+      }
+      parts.push([start, close + 1]);
+      out.push({ parts, words: [i + 1, close], within: inSorted(citationHull, i) ? prose.citationTexts.find(([a, b]) => i >= a && i < b) : undefined });
+      from = close + 1;
+    }
+  }
+  return out;
 }
 
 /**
@@ -976,23 +1048,27 @@ export function compareReadings(
   const known = new Set(citedKeys(grammar.cites));
   const pandocOnlyKeys = [...new Set(reading.keys.filter((k) => !known.has(k)))];
   // One row for each text quoted, with every line it is quoted on.
-  const byKey = new Map<string, { block: boolean; printsMark: boolean; lines: Set<number> }>();
+  const byKey = new Map<string, { block: boolean; printsMark: boolean; unpaired: boolean; lines: Set<number> }>();
   for (const { q, line, printsMark } of uncoveredQuotes(md, reading.quotes, grammar)) {
     const shown = q.text.length > KEY_CHARS ? `${q.text.slice(0, KEY_CHARS).trimEnd()}…` : q.text;
     const citekey = oneLine(`“${shown}”`);
-    const entry = byKey.get(citekey) ?? { block: q.block, printsMark, lines: new Set<number>() };
+    const entry = byKey.get(citekey) ?? { block: q.block, printsMark, unpaired: q.unpaired ?? false, lines: new Set<number>() };
     if (line !== null) entry.lines.add(line);
     byKey.set(citekey, entry);
   }
-  const rows: Pass1Result[] = [...byKey].map(([citekey, { block, printsMark, lines }]) => ({
+  const rows: Pass1Result[] = [...byKey].map(([citekey, { block, printsMark, unpaired, lines }]) => ({
     citekey, verdict: 'UNPARSEABLE', titleJW: 0, authorJW: 0,
-    reason: printsMark
+    reason: unpaired
+      ? `Pandoc prints words between quotation marks${onLines([...lines].sort((a, b) => a - b))} that the verifier does not read as a pair, ` +
+        'so they were not checked against a source — if they quote one, write them in “…” or "…" with its [@key] citation right after; ' +
+        'if they quote none, take the marks out'
+      : printsMark
       ? `Pandoc prints a footnote mark in this quotation${onLines([...lines].sort((a, b) => a - b))} as typed, and the verifier read a note there, ` +
         'so its words were not checked as they print — write the note at the start of a line of its own, after a blank line ' +
         '(`[^1]: The note.`), or take the mark out of the quotation'
       : `Pandoc prints a ${block ? 'block quotation' : 'quotation'}${onLines([...lines].sort((a, b) => a - b))} that the verifier did not read as one, ` +
       'so it was not checked against its source — if it quotes a source, write it in double quotes (or as a `>` block quote) ' +
-      'with its [@key] citation right after it; if its single marks are apostrophes (’90s, ’em), type them as ’ or \\\'',
+      'with its [@key] citation right after it; if its single marks are apostrophes (’90s, ’em), type each as ’',
   }));
   return { status: 'checked', pandocOnlyKeys, rows };
 }

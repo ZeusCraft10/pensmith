@@ -135,7 +135,7 @@ const FS_READ_SYNTAX = [FS_READ_IMPORT, ...Object.values(FS_CALLS)];
 const FS_READ_PROPERTIES = FS_READ_NAMES.map((property) => ({ property, message: FS_READ_MESSAGE }));
 
 // A model's text reaches a paper by one path, runAgentAction (bin/lib/actions/run-agent.ts),
-// so production code does not call complete(), completeChecked() or a generator's
+// so production code does not call complete() or a generator's
 // generate() on its own. The call sites that have not moved onto the path are
 // listed in scripts/model-call-sites.mjs, and the block below the production one
 // leaves those files out of this rule alone. The rule reaches a call by its name
@@ -385,6 +385,11 @@ export default [
       // local node:http server that counts them, to prove each request the
       // chokepoint makes or refuses leaves its line in EGRESS.log.
       'tests/egress-log.test.ts',
+      // Drives the pacing of registry requests on a mocked clock, and the
+      // simulated registries (a MockAgent) the CLI tests of it run against.
+      'tests/http-pacing.test.ts',
+      'tests/lib/registry-sim.ts',
+      'tests/lib/registry-sim-preload.ts',
     ],
     rules: {
       'no-restricted-imports': 'off',

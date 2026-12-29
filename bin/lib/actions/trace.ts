@@ -39,8 +39,9 @@
 // whatever it holds. Every verb takes such a folder for the paper, so one
 // that holds only another tool's files gets the log too.
 
-import { atomicAppendFile, errnoOf, PaperLinkError } from '../atomic-write.js';
+import { atomicAppendFile, errnoOf, PaperLinkError, readFileOrNullSync } from '../atomic-write.js';
 import { loadProviderCapabilities } from '../capabilities.js';
+import { EXIT_ERROR } from '../exit-codes.js';
 import { insideClaudeCode } from '../host.js';
 import { isFolder, paperActionsLog, paperDir } from '../paths.js';
 import type { Action, Envelope } from './types.js';
@@ -48,6 +49,7 @@ import type { Action, Envelope } from './types.js';
 /** An action's line could not be written, so the action was not handed out. */
 export class ActionLogError extends Error {
   readonly code = 'PENSMITH_ACTIONS_LOG';
+  readonly exitCode = EXIT_ERROR;
   constructor(cause: unknown) {
     super(`its line could not be written to .paper/ACTIONS.log (${errnoOf(cause) ?? 'the file cannot be written'})`, { cause });
     this.name = 'ActionLogError';
@@ -80,6 +82,33 @@ async function keyInEnv(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * How many times Claude Code's agent was asked for this paper, as its
+ * ACTIONS.log has it: each attempt handed out inside Claude Code counts once,
+ * however often it was printed before its answer closed it. It is Tier 1's
+ * measure of work, where pensmith sends no tokens to count.
+ */
+export function agentRuns(paperRoot: string): number {
+  const open = new Set<string>();
+  let runs = 0;
+  for (const text of (readFileOrNullSync(paperActionsLog(paperRoot), 'utf8') ?? '').split('\n')) {
+    let line: Record<string, unknown>;
+    try {
+      line = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (line?.['type'] !== 'agent') continue;
+    const attempt = `${String(line['id'])} ${String(line['attempt'])}`;
+    if (line['event'] !== 'issued') open.delete(attempt);
+    else if (line['tier'] === 1 && !open.has(attempt)) {
+      open.add(attempt);
+      runs++;
+    }
+  }
+  return runs;
 }
 
 /** Append one line to the paper's ACTIONS.log. */
@@ -135,15 +164,24 @@ export async function recordAnswered(paperRoot: string, answered: { id: string; 
  * Throws ActionLogError when the paper has a `.paper/` folder and the line
  * cannot be written there (PaperLinkError when that is because of a link).
  */
-export async function recordIssued(paperRoot: string, envelope: Pick<Envelope, 'tier' | 'action'>, section: string | null): Promise<void> {
+export async function recordIssued(paperRoot: string, envelope: { tier: Envelope['tier']; action: Action }, section: string | null): Promise<void> {
+  await appendIssued(paperRoot, envelope.tier, described(envelope.action), section);
+}
+
+async function appendIssued(paperRoot: string, tier: Envelope['tier'], action: Record<string, unknown>, section: string | null): Promise<void> {
   if (!isFolder(paperDir(paperRoot))) return;
   const line = {
     time: new Date().toISOString(),
     event: 'issued',
-    tier: envelope.tier,
+    tier,
     key_in_env: await keyInEnv(),
-    ...described(envelope.action),
+    ...action,
     section,
   };
   await appendLine(paperRoot, line);
+}
+
+/** The line of the question of gate `gate`, asked by a step of a terminal's loop at its own prompt. */
+export async function recordIssuedGate(paperRoot: string, gate: string): Promise<void> {
+  await appendIssued(paperRoot, 2, { type: 'gate', id: gate }, null);
 }

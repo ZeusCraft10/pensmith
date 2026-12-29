@@ -133,7 +133,8 @@ export interface ResearchOrchestratorOptions {
  * This function:
  *   1. Selects the searchable adapter set (adapters with a search(),
  *      excludes unpaywall by name — its search() always returns []).
- *   2. For each query in the chosen scope, calls adapter.search(query, {limit:10}).
+ *   2. Each adapter calls search(query, {limit:10}) for the chosen scope's queries,
+ *      one after another; the adapters run at the same time.
  *   3. Notes each search that gets no answer: a WARN names the registry, and
  *      when no registry answered any search, RegistriesUnreachableError.
  *   4. Validates each result through SourceCandidateSchema.safeParse (T-11-10).
@@ -212,43 +213,41 @@ export async function runResearchOrchestrator(
       e[0] !== 'unpaywall' && 'search' in e[1] && (e[1] as SearchableAdapter).searchable?.() !== false,
   );
 
-  // Fan-out: for each query, call each adapter in parallel, collect results.
-  // A search with no answer is noted, never read as "found none".
+  // Fan-out: every registry works through the queries on its own, all at once,
+  // so that one registry's pauses hold no other. Its own searches go one after
+  // another (bin/lib/pacing.ts paces them). A search with no answer is noted,
+  // never read as "found none".
+  const asked = await Promise.all(
+    searchableEntries.map(async ([adapterName, adapter]) => {
+      // Async, so that a search that throws instead of rejecting is noted too.
+      const search = async (query: string): Promise<SourceCandidate[]> => adapter.search(query, { limit: 10 });
+      const answers: PromiseSettledResult<SourceCandidate[]>[] = [];
+      for (const query of queries) answers.push(...await Promise.allSettled([search(query)]));
+      return { adapterName, answers };
+    }),
+  );
+
+  // Read back query by query, and within a query in the registry order,
+  // whatever answered first: what is merged, which record leads and the order
+  // of the warnings depend on it.
   const allRaw: SourceCandidate[] = [];
   let anyAnswered = false;
   const failed = new Map<string, { registry: string; details: string[]; searches: number }>();
 
-  for (const query of queries) {
-    const perQueryResults = await Promise.allSettled(
-      searchableEntries.map(async ([adapterName, adapter]) => {
-        try {
-          const results = await adapter.search(query, { limit: 10 });
-          anyAnswered = true;
-          return { adapterName, results };
-        } catch (err) {
-          const f = searchFailure(adapterName, err);
-          const seen = failed.get(adapterName) ?? { registry: f.registry, details: [], searches: 0 };
-          seen.searches += 1;
-          if (!seen.details.includes(f.detail)) seen.details.push(f.detail);
-          failed.set(adapterName, seen);
-          return { adapterName, results: [] };
-        }
-      }),
-    );
-
-    for (const settled of perQueryResults) {
-      if (settled.status === 'rejected') {
-        // Promise.allSettled should not reject since we catch inside,
-        // but handle defensively.
-        process.stderr.write(
-          `pensmith research: WARN — unexpected rejection during adapter fan-out: ` +
-          `${String(settled.reason)}\n`,
-        );
+  for (let q = 0; q < queries.length; q++) {
+    for (const { adapterName, answers } of asked) {
+      const answer = answers[q]!;
+      if (answer.status === 'rejected') {
+        const f = searchFailure(adapterName, answer.reason);
+        const seen = failed.get(adapterName) ?? { registry: f.registry, details: [], searches: 0 };
+        seen.searches += 1;
+        if (!seen.details.includes(f.detail)) seen.details.push(f.detail);
+        failed.set(adapterName, seen);
         continue;
       }
-      const { adapterName, results } = settled.value;
+      anyAnswered = true;
       // Validate each result through SourceCandidateSchema.safeParse (T-11-10).
-      for (const item of results) {
+      for (const item of answer.value) {
         const parsed = SourceCandidateSchema.safeParse(item);
         if (parsed.success) {
           allRaw.push(parsed.data);

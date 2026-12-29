@@ -2,15 +2,14 @@
 //
 // WR-03: single source of truth for the verb list. Imported by:
 //   - bin/pensmith.ts                (citty subCommands keys)
-//   - scripts/verb-table.ts          (the README command table, one row per verb)
+//   - scripts/verb-table.ts          (the command table of docs/guide/commands.md, one row per verb)
 //   - tests/cli-verbs.test.ts        (assertion against runtime introspection)
 //
 // The first sixteen are REQUIREMENTS.md UX-02 (PRD §5.2). `ack` is the
 // seventeenth: the only way to let a RETRACTED citation the paper must cite
 // pass, with the author's reason (bin/cli/ack.ts). `gate` is the eighteenth:
 // it takes back the person's answer to a decision a step stopped for when
-// there was no terminal to ask in (bin/cli/gate.ts). Keep the list in step
-// with the workflows/*.md filenames.
+// there was no terminal to ask in (bin/cli/gate.ts).
 
 import { lookalikeFlag } from './cli-flags.js';
 import { levenshtein } from './fuzzy.js';
@@ -98,7 +97,7 @@ export function canonicalVerb(word: string): Ux02Verb | null {
 
 /**
  * Plumbing: commands the loop runs between the engine and a model, which no
- * person types and no README lists. `submit` hands the engine the answer a
+ * person types and the command table does not list. `submit` hands the engine the answer a
  * worker wrote for an action (bin/cli/submit.ts). They are kept apart from
  * the eighteen verbs so that the verb list stays what a person can ask for:
  * the dispatcher registers both lists, and its usage shows only the verbs.

@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isolatedCliEnv } from './lib/cli-env.js';
+import { shellSplit } from './lib/skill.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -67,7 +68,8 @@ test('sketch without a terminal reports its questions (exit 3), crashes on none,
   const p = lastJson(r.stdout);
   assert.equal(p['gate'], 'sketch');
   assert.equal((p['questions'] as unknown[]).length, 4);
-  assert.match(String(p['how_to_answer']), /pensmith new --thesis/);
+  // The skill never runs `new`: the user starts the paper, in a terminal of their own.
+  assert.match(String(p['how_to_answer']), /the user runs `pensmith new --thesis '<their thesis>'` in their own terminal/);
   assert.doesNotMatch(r.stdout + r.stderr, /--yolo/);
   assert.deepEqual(readdirSync(dir), [], 'sketch creates nothing before the user confirms');
 });
@@ -80,6 +82,15 @@ test('sketch --thesis without a terminal asks for the go-ahead as a decision (ex
   assert.equal(p['gate'], 'sketch');
   assert.deepEqual(p['options'], ['proceed', 'cancel']);
   assert.equal(p['thesis'], 'Tidal barrages reshape estuaries');
-  assert.match(String(p['how_to_answer']), /pensmith new --thesis/);
+  assert.match(String(p['how_to_answer']), /the user runs `pensmith new --thesis 'Tidal barrages reshape estuaries'` in their own terminal/);
   assert.deepEqual(readdirSync(dir), [], 'a piped "y" is not the user\'s go-ahead');
+});
+
+test('the command sketch prints for a thesis runs as printed: a shell runs nothing the thesis holds', { skip: process.platform === 'win32' && 'needs a POSIX shell' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pensmith-noterm-sketch-'));
+  const thesis = 'Doctors\' "costs" of $(echo care) and `echo more` rose by $HOME';
+  const p = lastJson(cli(dir, ['sketch', '--thesis', thesis]).stdout);
+  const command = /the user runs `pensmith new --thesis ([\s\S]*)` in their own terminal/.exec(String(p['how_to_answer']))?.[1];
+  assert.ok(command);
+  assert.deepEqual(shellSplit(command), [thesis]);
 });

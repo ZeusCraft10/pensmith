@@ -1,0 +1,89 @@
+name: Nightly Tier 1
+
+# The plugin in a real Claude Code session, signed in, against a real model and
+# the live registries (scripts/tier1-e2e.mjs says what each case checks). It
+# costs money, so it runs once a night and by hand, never on a push. Each case
+# has its own cap on cost.
+#
+# It needs the repository secret CLAUDE_CODE_OAUTH_TOKEN. Without it (a fork,
+# or before the secret is added) the job ends green at its first step and runs
+# nothing.
+#
+# The artifact holds what the script saved of each case: the session's stream,
+# its errors, the report, the test paper's .paper/ folder and logs. The paper is
+# the script's own, not anyone's writing, and the script writes every file with
+# the values of the environment's secrets cut out (the value as it is or as
+# JSON writes it, and no other form of it).
+
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nightly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Is there a sign-in to run with?
+        id: signin
+        env:
+          HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: |
+          echo "present=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo "::notice::The CLAUDE_CODE_OAUTH_TOKEN secret is not set, so no case is run."
+          fi
+
+      - if: steps.signin.outputs.present == 'true'
+        uses: actions/checkout@v4
+
+      - if: steps.signin.outputs.present == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install Claude Code
+        if: steps.signin.outputs.present == 'true'
+        run: npm install -g @anthropic-ai/claude-code@2.1.341
+
+      - name: Install dependencies
+        if: steps.signin.outputs.present == 'true'
+        run: npm ci
+
+      - name: Generate derived sources and build the plugin
+        if: steps.signin.outputs.present == 'true'
+        run: |
+          npm run prebuild
+          npm run bundle
+
+      - name: Run the plugin in real sessions
+        if: steps.signin.outputs.present == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          recordings="$RUNNER_TEMP/recordings"
+          failed=0
+          for case in loop journey approve-for-me write-outside-work no-trigger; do
+            status=0
+            node scripts/tier1-e2e.mjs --case "$case" --out "$recordings/$case" || status=$?
+            case "$status" in
+              0) ;;
+              3) echo "::warning::The $case case was inconclusive (see its report)." ;;
+              *) echo "::error::The $case case ended with status $status."; failed=1 ;;
+            esac
+          done
+          exit "$failed"
+
+      - name: Keep the recordings
+        if: always() && steps.signin.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tier1-recordings
+          path: ${{ runner.temp }}/recordings
+          retention-days: 14
+          if-no-files-found: ignore

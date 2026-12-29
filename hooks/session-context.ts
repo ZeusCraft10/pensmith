@@ -14,15 +14,16 @@
 // sections the paper has.
 //
 // The skill spells the command that follows an action, and holds the rules
-// for approvals. After a compaction or a resume the skill's text may be gone
-// from the conversation, so the command for the next action is given too.
+// for approvals. After a compaction, a resume or a branch the skill's text may
+// be gone from the conversation, so the command for the next action is given
+// too.
 
 import path from 'node:path';
 import { lastRecord, openActionRecords } from '../bin/lib/actions/records.js';
 import { attentionStop, sectionWords } from '../bin/lib/actions/attention.js';
 import type { RoleName } from '../bin/lib/actions/roles.js';
 import { gateAppliesNow } from '../bin/lib/gate-binding.js';
-import { insideCapture, listGates, settledInsideClaudeCode, terminalOnlyWords, type GateRecord } from '../bin/lib/gates.js';
+import { askedUnasked, insideCapture, listGates, settledInsideClaudeCode, terminalOnlyWords, type GateRecord } from '../bin/lib/gates.js';
 import { dialogCaptureRunning } from '../bin/lib/host.js';
 import { readOutline, tableKind, unapprovedTableRead } from '../bin/lib/outline-read.js';
 import { sectionFolderName } from '../bin/lib/paths.js';
@@ -61,7 +62,7 @@ export function describeNextStep(d: RouterDecision, dialog = false): string {
       return next(`draft the outline, ${workers}; the user must approve it`);
     case 'plan':
       return d.revise
-        ? next(`repair the citation the verifier flagged in ${section(d.n, d.slug)}, which the user does in a terminal that Claude Code did not start`)
+        ? next(`repair the citation the verifier flagged in ${section(d.n, d.slug)} (a model proposes the change, and the user approves it)`)
         : next(`plan ${section(d.n, d.slug)}, ${workers}`);
     case 'write':
       return next(`draft ${section(d.n, d.slug)}${d.force ? ' again' : ''}, ${workers}`);
@@ -94,11 +95,12 @@ const WORK: Readonly<Record<RoleName, string>> = {
   'outline-author': 'the outline',
   'section-planner': 'the plan',
   'section-drafter': 'the draft',
+  'revise-swap': 'the repair of a flagged citation',
 };
 
 /** A decision kept for the user that is still about the paper as it is, in the stream's words; null for none. */
 function waitingDecision(paperRoot: string): string | null {
-  const record: GateRecord | undefined = listGates(paperRoot).find((g) => gateAppliesNow(paperRoot, g));
+  const record: GateRecord | undefined = listGates(paperRoot).find((g) => askedUnasked(g) && gateAppliesNow(paperRoot, g));
   if (record === undefined) return null;
   if (record.answer !== undefined) return `The user has answered a decision (${record.id}), and the step it decides is not finished yet.`;
   if (insideCapture(record) === 'terminal_only') return `Pensmith tells the user: "${terminalOnlyWords(record)}"`;
@@ -118,6 +120,10 @@ function openWork(paperRoot: string): string | null {
 
 const WAIT_FOR_NOTICE =
   'An agent started earlier in this session may still be running, so wait for its notice before starting one for the same `id` again.';
+
+/** A branch made with `/branch` stays in the process that runs the agents and hears from them; `--fork-session` starts another. */
+const AGENTS_OF_A_BRANCH =
+  'An agent started for it before a `/branch` in this window goes on, and its notice comes here, so start none for the same `id` before that. One started in another window is not heard from here.';
 
 /** The roles whose failed work stops the stream until the user asks to try again, by the router's verb. */
 const ROLE_OF_VERB = { outline: 'outline-author', plan: 'section-planner', write: 'section-drafter' } as const;
@@ -159,8 +165,8 @@ async function whereItStands(projectDir: string, source: string): Promise<string
     if (decision !== null) return decision;
     const work = openWork(projectDir);
     // A compaction forgets which agents were started and stops none. A resume needs no wait: a background agent ends
-    // with the process that ran it, and waiting for its notice would stall the session.
-    if (work !== null) return source === 'compact' ? `${work} ${WAIT_FOR_NOTICE}` : work;
+    // with the process that ran it, and waiting for its notice would stall the session. A branch (`fork`) can be either.
+    if (work !== null) return source === 'compact' ? `${work} ${WAIT_FOR_NOTICE}` : source === 'fork' ? `${work} ${AGENTS_OF_A_BRANCH}` : work;
     const next = await nextStepWithin(projectDir, ROUTER_TIMEOUT_MS);
     return next === null ? unknown : (insteadOf(projectDir, next) ?? describeNextStep(next, dialogCaptureRunning()));
   } catch {
@@ -192,7 +198,8 @@ export async function buildSessionContext(projectDir: string, source: string, pl
   } catch {
     // Logging is best-effort here; never let it block session start.
   }
-  const command = source === 'compact' || source === 'resume' ? nextActionCommand(pluginRoot) : null;
+  // The sources that go on with a conversation already held: `fork` is a session branched from another.
+  const command = ['compact', 'resume', 'fork'].includes(source) ? nextActionCommand(pluginRoot) : null;
   return [
     'This project contains a pensmith academic-paper workspace (.paper/).',
     stands,

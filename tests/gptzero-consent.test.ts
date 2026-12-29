@@ -67,7 +67,8 @@ test('without a terminal and without consent, nothing goes to GPTZero, and the r
   const r = done(root, ['--yolo']);
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /GPTZero.*consent/i);
-  assert.match(r.out, /--score/);
+  assert.match(r.out, /asks for it when you finish the paper at a terminal/, 'how consent is given, with no command named');
+  assert.doesNotMatch(r.out, /--score/);
   assert.doesNotMatch(report(root), /no GPTZero API key/, 'the key is set; the reason is consent');
   assert.match(report(root), /consent/i);
   assert.doesNotMatch(report(root), /% AI-generated/, 'no score: nothing was sent');
@@ -140,7 +141,7 @@ test('without a terminal, `done --score` while the export confirmation is kept g
   const root = await compiledPaper();
   const first = done(root, []);
   assert.equal(first.status, 3, first.out);
-  assert.match(first.out, /pensmith done --score/, 'done says how to consent');
+  assert.match(first.out, /asks for it when you finish the paper at a terminal/, 'done says how consent is given, with no command named');
   assert.doesNotMatch(first.out, /% AI-generated/);
 
   const consented = done(root, ['--score']);

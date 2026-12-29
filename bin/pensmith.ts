@@ -76,19 +76,19 @@ import type { ArgumentChecks } from './lib/section-slug.js';
 import { setMirrorPromptsToStderr } from './lib/session-log.js';
 import { setEgressVerb } from './lib/egress-log.js';
 import { projectEstimate } from './lib/estimator.js';
-import { decisionArgs, decisionCommand, type RouterDecision } from './lib/router.js';
+import { decisionCommand, type RouterDecision } from './lib/router.js';
 import { migrateLegacyLayout } from './lib/migrations/layout.js';
 import { isDryRun, PaperLinkError } from './lib/atomic-write.js';
-import { renderLearningEndState, resolveNext, routeNext } from './cli/goal.js';
+import { resolveNext } from './cli/goal.js';
 import { EXIT_ERROR, EXIT_OK, EXIT_REFUSED } from './lib/exit-codes.js';
-import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from './lib/host.js';
+import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP, yoloEstablished, YOLO_NOT_CONFIRMED } from './lib/host.js';
 import { OFFLINE_SKIP_NOTE, isOfflineMode, offlineForDryRun } from './lib/network-mode.js';
 import { resolveCostCap } from './lib/budget.js';
 import { reportFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
 import { paperPassedOver, passedOverWords, projectRoot } from './lib/paths.js';
 import { YOLO_HELP_ALL_COMMANDS } from './lib/gates.js';
-import { actionFor, actionWords, checkedWork, parallelWork, stepOfResolved, type Resolved } from './lib/actions/resolve.js';
+import { actionWords, parallelWork, stepOfResolved, wordsWithRetry, type Resolved } from './lib/actions/resolve.js';
 
 // CommandDef<any> is intentional here: each real verb declares its own
 // strongly-typed ArgsDef (e.g., doctor declares { json: BooleanArgDef }),
@@ -132,6 +132,8 @@ const ARGUMENT_CHECKS: Partial<Record<Ux02Verb, () => Promise<ArgumentChecks>>> 
   plan: () => import('./cli/plan.js').then((m) => m.argumentChecks),
   write: () => import('./cli/write.js').then((m) => m.argumentChecks),
   verify: () => import('./cli/verify.js').then((m) => m.argumentChecks),
+  done: () => import('./cli/done.js').then((m) => m.argumentChecks),
+  ack: () => import('./cli/ack.js').then((m) => m.argumentChecks),
 };
 
 export const REAL_VERB_LOADERS: Partial<Record<Ux02Verb, () => Promise<AnyCommandDef>>> = {
@@ -167,7 +169,7 @@ async function argsDefOf(cmd: AnyCommandDef): Promise<ArgsDef> {
 }
 
 /** The arguments `verb` declares, as citty parses them. */
-async function verbArgsDef(verb: Ux02Verb): Promise<ArgsDef> {
+export async function verbArgsDef(verb: Ux02Verb): Promise<ArgsDef> {
   return argsDefOf(await loadVerbCommand(verb));
 }
 
@@ -409,7 +411,7 @@ export const command = defineCommand({
     // (scripts/prebuild.mjs writes bin/lib/version.generated.ts). NEVER
     // inline a literal here — it will drift from npm's view of the package.
     version: VERSION,
-    description: 'Pensmith — Tier 2 portable CLI. Section-as-phase academic writing.',
+    description: 'Pensmith — Tier 2 portable CLI. Section-as-phase academic writing. With no command, takes the steps of the nearest paper at or above the current folder until it needs you.',
   },
   args: ROOT_ARGS,
   // NO run() — bare routing happens in the pre-dispatch wrapper below (H2).
@@ -453,6 +455,8 @@ const NO_COST_VERBS: ReadonlySet<Ux02Verb> = new Set<Ux02Verb>([...LOOK_ONLY_VER
 export function shouldRunYoloCapPreflight(argv: string[], versionAsked: boolean = hasFlag(argv, 'version')): boolean {
   if (!hasFlag(argv, 'yolo')) return false;
   if (hasFlag(argv, 'estimate') || hasFlag(argv, 'dry-run') || isDryRun()) return false;
+  // Inside Claude Code pensmith calls no model, so there is nothing to cap.
+  if (insideClaudeCode()) return false;
   // Stub mode and offline make no paid call, so there is nothing to cap.
   if (isNoLlmMode() || isOfflineMode()) return false;
   if (wantsHelp(argv) || versionAsked) return false;
@@ -582,12 +586,22 @@ function refuseSectionVerbInside(verb: Ux02Verb, resolved: Resolved): number | n
  * section only when the router's next step is that verb. Otherwise say what the
  * next step is instead of running a command the user did not ask for.
  */
-function refuseSectionVerb(verb: Ux02Verb, decision: RouterDecision): number {
-  const at = 'n' in decision && 'slug' in decision ? ` (section ${decision.n} ${decision.slug})` : '';
-  const why = decision.why ? `, because ${decision.why}` : '';
+function refuseSectionVerb(verb: Ux02Verb, resolved: Resolved): number {
+  const { decision, action } = resolved;
+  const step = stepOfResolved(resolved);
+  // The router's own decision, while it is what comes next; a question, failed work or a step of the stream's own is said in the stream's words.
+  const routed = decision !== null && (step === null ? action.type === 'stop' && action.reason !== 'failed' : decision.verb === step.verb || step.verb === 'submit');
+  let next: string;
+  if (routed) {
+    const at = 'n' in decision && 'slug' in decision ? ` (section ${decision.n} ${decision.slug})` : '';
+    next = `the next step is \`${decisionCommand(decision)}\`${at}${decision.why ? `, because ${decision.why}` : ''}`;
+  } else if (step !== null) {
+    next = `the next step is \`pensmith ${[step.verb, ...step.args].join(' ')}\`. ${actionWords(action)}`;
+  } else {
+    next = wordsWithRetry(action);
+  }
   process.stderr.write(
-    `pensmith ${verb}: no section is ready to ${verb} right now — the next step is ` +
-    `\`${decisionCommand(decision)}\`${at}${why}. Pass a section number ` +
+    `pensmith ${verb}: no section is ready to ${verb} right now — ${next.replace(/\.$/, '')}. Pass a section number ` +
     `(e.g. \`pensmith ${verb} 2\`) to ${verb} a specific section.\n`,
   );
   return EXIT_REFUSED;
@@ -639,26 +653,34 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: rea
     return EXIT_OK;
   }
 
+  // `next --retry` starts a terminal's run at the failed work, and a flag that goes with --json is refused.
+  let request: { kind: 'retry' } | null = null;
+  if (verb === 'next' && tier === 2) {
+    const { terminalRequest } = await import('./cli/next.js');
+    const asked = terminalRequest(parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef(verb)) as Record<string, unknown>);
+    if (asked !== null && 'problem' in asked) {
+      process.stdout.write(refusedAtArguments(verb, typedWords, `pensmith next: ${asked.problem}.`));
+      return EXIT_OK;
+    }
+    request = asked;
+  }
   // In a terminal the router says on stderr what it could not read, as it does for the run itself.
-  let resolved = await resolveNext(paperRoot, { quiet: tier === 1 });
+  const resolved = await resolveNext(paperRoot, { quiet: tier === 1, ...(request === null ? {} : { request }) });
   // A section verb typed without its number describes that verb's step only.
   if (bareSectionVerb && tier === 1) {
     const refused = refuseSectionVerbInside(verb, resolved);
     if (refused !== null) return refused;
-  } else if (bareSectionVerb) {
-    // In a terminal it runs the router's step, as the run itself does: a
-    // decision waiting for the user is asked at the prompt of the command
-    // that owns it, when that command runs. One this verb asks is described
-    // as that question; another waits for its own command.
-    const decision = resolved.decision ?? (await routeNext(paperRoot));
-    if (decision.verb !== verb) return refuseSectionVerb(verb, decision);
-    if (resolved.decision === null && stepOfResolved(resolved)?.verb !== verb) resolved = await checkedWork(paperRoot, actionFor(paperRoot, decision));
+  } else if (bareSectionVerb && stepOfResolved(resolved)?.verb !== verb) {
+    return refuseSectionVerb(verb, resolved);
   }
   // What `next --json` would list beside a model's work, found without issuing any of it.
   const beside = tier === 1 && resolved.action.type === 'pending_agent'
     ? (await parallelWork(paperRoot, resolved.action)).map((work) => work.section!.n)
     : [];
-  const next = describeNext(resolved, tier, beside);
+  const described = describeNext(resolved, tier, beside);
+  // Bare `pensmith` and `next` are a terminal's loop: what is described is the first step it takes, not all it does.
+  const loops = tier === 2 && !bareSectionVerb && verb !== 'resume' && described.step !== null;
+  const next = loops ? { ...described, lead: `${described.lead} It is the first step: the run goes on after it until it needs you.` } : described;
   // The account of what a step reads and writes is kept for the verbs a person can type.
   const stepVerb = next.step === null ? null : canonicalVerb(next.step.verb);
   if (next.step === null || stepVerb === null || stepVerb === 'next' || stepVerb === 'resume') {
@@ -924,6 +946,20 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   // Below a paper the search passed over, before anything is read, written or described.
   if (await refuseBelowPassedOver(argv, positionals)) return;
 
+  // Inside Claude Code a --yolo on a command line is Claude's, and says nothing
+  // about the user: without the session's record that they typed it, the
+  // command is refused before anything is read or written, and a dry run says so.
+  if (hasFlag(argv, 'yolo') && !wantsHelp(argv) && !yoloEstablished(true)) {
+    if (hasFlag(argv, 'dry-run') || isDryRun()) {
+      const { refusedAtArguments } = await import('./lib/dry-run.js');
+      process.stdout.write(refusedAtArguments(firstVerb(argv), typedWords, `${YOLO_NOT_CONFIRMED}.`));
+      return;
+    }
+    process.stderr.write(`${YOLO_NOT_CONFIRMED}. Nothing was done.\n(For Claude: do not add --yolo to a command; run it without it.)\n`);
+    process.exitCode = EXIT_REFUSED;
+    return;
+  }
+
   // (a) --show-prompts → mirror prompts to stderr (BEFORE any LLM call).
   if (hasFlag(argv, 'show-prompts')) setMirrorPromptsToStderr(true);
 
@@ -977,6 +1013,10 @@ async function dispatchArgv(argv: string[]): Promise<void> {
 
   // (d) --estimate → print the projection table and exit 0 WITHOUT a verb.
   if (hasFlag(argv, 'estimate')) {
+    if (insideClaudeCode()) {
+      process.stdout.write('pensmith estimate: inside Claude Code pensmith sends no tokens to a model, so there is no cost of its own to project: your own Claude session does the writing.\n');
+      return;
+    }
     const est = await estimateFor(argv);
     const out: string[] = ['pensmith estimate (token + USD projection, estimated ±50%):'];
     for (const r of est.rows) {
@@ -1038,59 +1078,41 @@ async function dispatchArgv(argv: string[]): Promise<void> {
     return;
   }
 
-  // Either a bare invocation OR a section-scoped verb invoked without its
-  // section number (UX-01). Resolve via resolveNextAction (NEVER throws,
-  // C4/C5-HIGH) and dispatch via the shared helper, forwarding the parsed
-  // global flags (C3-HIGH-2). Do NOT also call runCommand (citty would throw
-  // 'No command specified' on bare, or reject the missing required positional).
+  if (verb === null) {
+    const { runLoop } = await import('./cli/loop.js');
+    await runLoop({ prefix: 'pensmith', flags: { yolo: hasFlag(argv, 'yolo'), estimate: hasFlag(argv, 'estimate'), showPrompts: hasFlag(argv, 'show-prompts') } });
+    return;
+  }
 
-  // Goal-aware tier: map goal → the router's goal-AGNOSTIC stopAfterResearch.
+  // A section-scoped verb invoked without its section number (UX-01) takes the
+  // step the action stream would hand out, when that step is this verb's. Do
+  // NOT also call runCommand (citty would reject the missing positional).
   const paperRoot = projectRoot();
+  const flags = { yolo: hasFlag(argv, 'yolo'), estimate: hasFlag(argv, 'estimate'), showPrompts: hasFlag(argv, 'show-prompts') };
 
-  // Inside Claude Code (where only a section verb reaches here) the step is
-  // the one the action stream would hand out, and a refusal says it in the
-  // stream's words. The router's decision it rests on is the one to run, when
-  // no decision of the user's came first.
-  let inside: Resolved | null = null;
-  if (verb !== null && insideClaudeCode()) {
-    inside = await resolveNext(paperRoot, { quiet: true });
-    const refused = refuseSectionVerbInside(verb, inside);
+  // Inside Claude Code a refusal says the step in the stream's words.
+  const inside = insideClaudeCode();
+  const resolved = await resolveNext(paperRoot, inside ? { quiet: true } : { yolo: flags.yolo });
+  if (inside) {
+    const refused = refuseSectionVerbInside(verb, resolved);
     if (refused !== null) {
       process.exitCode = refused;
       return;
     }
   }
-  const decision = inside?.decision ?? (await routeNext(paperRoot));
 
-  // Audit #10: a section-scoped verb (plan/verify) typed WITHOUT its section
-  // number must default to the next section that needs THAT verb — it must NEVER
-  // silently run whatever DIFFERENT verb the router happens to pick. `verb` is
-  // non-null ONLY on the section-verb-without-number path here (an explicit verb
-  // with its number returned via runCommand above; a bare invocation has
-  // verb === null and is unaffected). When the router's next action is not the
-  // requested verb, no section is ready for it — tell the user the real next step
-  // instead of running a command they did not ask for.
-  if (verb !== null && decision.verb !== verb) {
-    process.exitCode = refuseSectionVerb(verb, decision);
+  // Audit #10: it must NEVER silently run whatever DIFFERENT verb comes next.
+  // When the next step is not this verb's, no section is ready for it: say
+  // what comes next instead of running a command that was not asked for.
+  const step = stepOfResolved(resolved);
+  if (step?.verb !== verb) {
+    process.exitCode = refuseSectionVerb(verb, resolved);
     return;
   }
 
-  // Learning hard-stop: render the per-claim learning end-state to TUTORIAL.md
-  // INSTEAD OF dispatching the status verb's generic "ready to export" message.
-  if (decision.verb === 'status' && decision.code === 'stopped_after_research') {
-    await renderLearningEndState(paperRoot);
-    return;
-  }
-
-  process.stderr.write(`${nextStepLine('pensmith', decision)}\n`);
-  await dispatchVerb(decision.verb, {
-    args: decisionArgs(decision),
-    globalFlags: {
-      yolo: hasFlag(argv, 'yolo'),
-      estimate: hasFlag(argv, 'estimate'),
-      showPrompts: hasFlag(argv, 'show-prompts'),
-    },
-  });
+  if (resolved.decision !== null) process.stderr.write(`${nextStepLine('pensmith', resolved.decision)}\n`);
+  const { runStep } = await import('./cli/loop.js');
+  process.exitCode = (await runStep(step, flags, false)).code;
 }
 
 /**

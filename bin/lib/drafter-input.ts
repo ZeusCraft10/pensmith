@@ -18,6 +18,7 @@
 // would refuse as a trace. write.ts
 // sends a failing draft back once, then refuses.
 
+import { uncreditedQuotes } from './quote-extractor.js';
 import { z } from 'zod/v4';
 import {
   citedKeys,
@@ -290,6 +291,10 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[], st
     problems.push(u.inner === undefined
       ? `"${u.raw.slice(0, QUOTED)}" is not a citation that can be read; write [@citekey] with a key from the list`
       : `"${u.raw.slice(0, QUOTED)}" holds a second key, @${u.inner}, inside one citation; cite several sources at once as [@a; @b], with a semicolon between them`);
+  }
+  // A quotation beside a citation that is not its source by any rule: verify blocks it.
+  for (const q of uncreditedQuotes(d.draft, cites)) {
+    problems.push(`it quotes "${q.text.slice(0, QUOTED)}": ${q.reason}`);
   }
   // The marks the export refuses whoever wrote them (pensmith-marks.ts): the
   // tool's name, the marker round the source data, a path in the paper folder.

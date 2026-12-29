@@ -31,6 +31,7 @@ import { builtPluginFile, PLUGIN_DIR } from '../lib/built-plugin.js';
 import { claudeCodeClis } from '../lib/cli-env.js';
 import { runToolHook, toolDecision, type HookRun } from '../lib/hook.js';
 import { hookPayload, type HookPayload } from '../lib/hook-payload.js';
+import { issuedEverywhere } from '../lib/issuing-states.js';
 import { makePipe, POSIX } from '../lib/named-pipe.js';
 import { JOURNEY, paper } from '../lib/paper-stages.js';
 import { allowedRules, PLUGIN_ROOT_VARIABLE, ruleTakesArguments, ruleWords, SKILL_COMMAND } from '../lib/skill.js';
@@ -92,6 +93,31 @@ test('next --json, status, submit and gate answer with no option are approved in
     `submit ${actionId('outline-author', null, '0123abcd')}`,
     `gate answer ${REF}`, 'gate answer revise-2-0123456789ab', 'gate answer outline-0123456789ab',
   ]) approved(project, `${engine()} ${words}`);
+});
+
+test('what an action says to run is approved as the skill spells it, in the state in which the action is printed', async () => {
+  const seen = new Set<string>();
+  let relayed = 0;
+  for await (const { name, root, envelope } of issuedEverywhere()) {
+    for (const action of [envelope.action, ...envelope.parallel]) {
+      if (action.type === 'stop') continue;
+      seen.add(action.type);
+      assert.equal(typeof action.then, 'string', `${name}: the action carries no words to run`);
+      // Where no hook records the answer, the command holds the option the user chose: their own prompt decides it, as it did.
+      if (action.type === 'gate' && action.capture === 'model_attested') {
+        for (const label of ['THEIR ANSWER', ...action.ask.options.map((o) => o.label)]) {
+          assert.equal(answer(root, `${engine()} ${action.then.replace('THEIR ANSWER', label)}`), 'none', `${name}: ${label}`);
+        }
+        relayed += 1;
+        continue;
+      }
+      assert.equal(answer(root, `${engine()} ${action.then}`), 'allow', `${name}: ${action.then}`);
+      // The same words with a quote round the last one are another command, and the user's own prompt decides it.
+      assert.equal(answer(root, `${engine()} ${action.then.replace(/(\S+)$/, '"$1"')}`), 'none', `${name}: quoted, ${action.then}`);
+    }
+  }
+  assert.deepEqual([...seen].sort(), ['ack', 'agent', 'converse', 'gate', 'run']);
+  assert.ok(relayed > 0, 'a question whose answer no hook records was seen');
 });
 
 test('every other pensmith command is left to the user, and so is an approved one with anything more', () => {
@@ -440,7 +466,7 @@ test('the approval repeats nothing the call or the log holds', () => {
 });
 
 test('the README says what happens to Bash commands where `node` is missing', () => {
-  for (const name of ['README.md', 'plugin/README.md']) {
+  for (const name of ['README.md', 'docs/guide/claude-code.md', 'plugin/README.md']) {
     const text = readFileSync(fileURLToPath(new URL(`../../${name}`, import.meta.url)), 'utf8');
     assert.match(text, /Bash commands (still run|are not blocked)/, name);
   }

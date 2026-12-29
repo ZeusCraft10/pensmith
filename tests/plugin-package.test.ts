@@ -56,6 +56,11 @@ const HAND_WRITTEN = [
   'scripts/pensmith',
   'scripts/pensmith.cmd',
   'skills/pensmith/SKILL.md',
+  'skills/pensmith/reference/agents.md',
+  'skills/pensmith/reference/gates.md',
+  'skills/pensmith/reference/revise.md',
+  'skills/pensmith/reference/sketch.md',
+  'skills/pensmith/reference/troubleshooting.md',
 ];
 const readJson = <T>(p: string): T => JSON.parse(readFileSync(p, 'utf8')) as T;
 
@@ -234,7 +239,10 @@ test('the skill description is short, user-facing and scoped to academic-paper w
 test('the skill body drives the CLI, its exit codes and the pending-decision protocol honestly', () => {
   const { body } = readSkill();
   const verbs = skillVerbs(body);
-  for (const verb of ['status', 'next', 'submit', 'gate']) assert.ok(verbs.has(verb), `the loop runs the ${verb} verb`);
+  for (const verb of ['status', 'next']) assert.ok(verbs.has(verb), `the loop runs the ${verb} verb`);
+  // The loop's other commands are the words each action carries.
+  assert.match(body, /words of the action's `then`/);
+  for (const verb of ['submit', 'gate']) assert.ok(body.includes(`\`${verb}\``), `the skill says when the ${verb} verb is run`);
   assert.match(body, /--json/);
   assert.match(body, /exit (code )?3/i);
   assert.match(body, /AskUserQuestion/);
@@ -265,13 +273,15 @@ interface HookRow {
   onFailure?: 'block' | 'continue';
 }
 const HOOKS: HookRow[] = [
-  { event: 'SessionStart', matcher: 'startup|resume|clear|compact', script: 'dist/hook.mjs' },
+  { event: 'SessionStart', matcher: 'startup|resume|clear|compact|fork', script: 'dist/hook.mjs' },
   { event: 'PreToolUse', matcher: 'Write|Edit|MultiEdit|NotebookEdit', script: 'dist/guard.mjs', onFailure: 'block' },
   { event: 'PreToolUse', matcher: 'Read', script: 'dist/guard.mjs', onFailure: 'block' },
   // Approves the loop's own commands and refuses none: a guard that cannot start must not stop the user's shell.
   { event: 'PreToolUse', matcher: 'Bash', script: 'dist/guard.mjs', onFailure: 'continue' },
   // The question dialog, before it is shown and after: the hook that records the user's own answer.
   { event: 'PreToolUse', matcher: 'AskUserQuestion', script: 'dist/capture.mjs' },
+  // A slash command the user typed, for a typed --yolo. No matcher: the hook reads the command's name itself.
+  { event: 'UserPromptExpansion', matcher: '', script: 'dist/capture.mjs' },
   { event: 'PostToolUse', matcher: 'AskUserQuestion', script: 'dist/capture.mjs' },
 ];
 
@@ -307,7 +317,8 @@ test('hooks.json registers exactly the hooks in the table, each one command in t
   const registered: Array<Record<string, unknown>> = [];
   for (const [event, groups] of Object.entries(file.hooks)) {
     for (const group of groups) {
-      assert.deepEqual(Object.keys(group).sort(), ['hooks', 'matcher'], `${event}: a matcher and its hooks, nothing else`);
+      // The expansion of a slash command takes no matcher: its hook hears every one and reads the name.
+      assert.deepEqual(Object.keys(group).sort(), event === 'UserPromptExpansion' ? ['hooks'] : ['hooks', 'matcher'], `${event}: a matcher and its hooks, nothing else`);
       assert.equal(group.hooks.length, 1, `${event} ${group.matcher}: one command`);
       const h = group.hooks[0]!;
       assert.equal(h['type'], 'command');
@@ -316,7 +327,7 @@ test('hooks.json registers exactly the hooks in the table, each one command in t
         assert.ok(PORTABLE_HOOK_FIELDS.includes(key), `hooks.json uses "${key}", which older Claude Code drops`);
       }
       assert.equal(typeof h['timeout'], 'number', `${event} ${group.matcher}: a timeout`);
-      registered.push({ event, matcher: group.matcher, command: h['command'], onFailure: h['onFailure'] });
+      registered.push({ event, matcher: group.matcher ?? '', command: h['command'], onFailure: h['onFailure'] });
     }
   }
   assert.deepEqual(
@@ -495,7 +506,9 @@ test('the skill runs the CLI by its path in one spelling, and allowed-tools appr
   assert.deepEqual(spans.filter((s) => /^node\b/.test(s) && s !== SKILL_COMMAND && !s.startsWith(`${SKILL_COMMAND} `)), []);
   const count = (part: string): number => body.split(part).length - 1;
   assert.equal(count(SKILL_COMMAND), 1, 'the command is written out once in the body (and in each rule of allowed-tools)');
-  assert.equal(count(PLUGIN_ROOT_VARIABLE), count(SKILL_COMMAND), 'the plugin root is named outside the command');
+  // The one other use of the variable is the path of a reference file, which Claude reads and never runs.
+  const links = body.match(/\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/pensmith\/reference\/[\w-]+\.md/g) ?? [];
+  assert.equal(count(PLUGIN_ROOT_VARIABLE), count(SKILL_COMMAND) + links.length, 'the plugin root is named outside the command and the reference files\' paths');
   assert.equal(count('pensmith.mjs'), count(SKILL_COMMAND), 'the bundle is named outside the command');
   // Only the ${...} form is replaced, and the Bash tool's environment has no such variable.
   assert.doesNotMatch(body, /\$CLAUDE_PLUGIN_ROOT\b/);
@@ -905,10 +918,13 @@ test('the skill\'s commands run the installed CLI once the install path is subst
   // verb runs, so each one is run, four at a time.
   // The verbs the skill names are the ones the session runs and the ones it names for the user's terminal (`pensmith new` it says it never runs;
   // `done`, `plan N --revise|--force` and `write N --force` are the user's to type). A verb that enters the skill fails here until it is classed.
-  const RUN_BY_SESSION = ['doctor', 'gate', 'next', 'status', 'submit'];
+  const RUN_BY_SESSION = ['doctor', 'next', 'status'];
+  // Run by the session too, in the words an action carries: the skill spells neither as a command.
+  const FROM_AN_ACTION = ['gate', 'submit'];
   const TERMINAL_ONLY = ['done', 'new', 'plan', 'write'];
   const verbs = [...skillVerbs()];
-  assert.deepEqual([...verbs].sort(), [...RUN_BY_SESSION, ...TERMINAL_ONLY].sort(), 'the verbs the skill names, by who runs them (`submit` is the loop\'s hand-in of an agent\'s answer, a verb the usage does not list)');
+  assert.deepEqual([...verbs].sort(), [...RUN_BY_SESSION, ...TERMINAL_ONLY].sort(), 'the verbs the skill spells as commands, by who runs them');
+  verbs.push(...FROM_AN_ACTION);
   for (let i = 0; i < verbs.length; i += 4) {
     await Promise.all(verbs.slice(i, i + 4).map(async (verb) => {
       const help = await run(`${verb} --help`);

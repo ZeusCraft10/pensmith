@@ -12,7 +12,7 @@
 // reads it has a shell, and what a model wrote must not reach it as text to
 // act on.
 //
-//   {"accepted": true, "gaps": 2}                              exit 0  the answer is in the paper
+//   {"accepted": true, "gaps": 2, "gaps_file": "/abs/…/GAPS.md"}  exit 0  the answer is in the paper
 //   {"accepted": true, "already": true}                        exit 0  it was accepted before; nothing was done
 //   {"accepted": false, "problems": 3, "next": "repair"}       exit 0  refused; a further attempt is issued
 //   {"accepted": false, "problems": 1, "next": "stop",

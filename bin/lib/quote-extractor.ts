@@ -22,7 +22,7 @@
 // checked against anything: it is reported as unattributed, which leaves the
 // section unverifiable, and every verb that reads it warns.
 
-import { findCitations, findQuotes, isSignalPrefix, MIN_WORDS, wordCount, type Citation } from './citation-grammar.js';
+import { findCitations, findQuotes, isSignalPrefix, MIN_WORDS, wordCount, type Beside, type Citation, type Quote } from './citation-grammar.js';
 import { checkedWordCount, MIN_SHORT_WORDS } from './verify/quote-match.js';
 
 export interface ExtractedQuote {
@@ -41,6 +41,12 @@ export interface ExtractedQuote {
    * checked against none of them.
    */
   ambiguousWith?: readonly string[];
+  /** `ambiguousWith` is the work of a note right after the quotation. */
+  fromNote?: true;
+  /** `ambiguousWith` is the work of the source line under a block quotation. */
+  fromLine?: true;
+  /** `citekey` is the work of a note after the quotation, not one typed in the draft's text. */
+  viaNote?: true;
 }
 
 /**
@@ -53,6 +59,47 @@ function sourceKeys(citation: Citation): string[] {
   return [...new Set((sources.length > 0 ? sources : citation.items).map((i) => i.key))];
 }
 
+/** A quotation that blocks for a citation beside it that no rule makes its source. */
+export interface UncreditedQuote {
+  /** The quoted words. */
+  text: string;
+  /** What is wrong and where to put the citation. */
+  reason: string;
+}
+
+// Where the citation stands, and what sets a quotation that is from no cited work apart from it.
+const APART = 'put a sentence of your own between the two';
+const BESIDE_REASON: Readonly<Record<Beside, readonly [string, string]>> = {
+  'sentence before it': ['the sentence before it cites a work', APART],
+  'source line after it': ['a source line after it cites a work', APART],
+  note: [
+    'its note is defined where pensmith does not read a note (write the definition at the start of a line, after a blank line)',
+    'move the note\'s mark to the sentence that work supports',
+  ],
+};
+
+/** Whether `q` blocks for the citation beside it: it has a row of its own (uncreditedQuotes) and no other. */
+function blocksForBeside(q: Quote): q is Quote & { beside: Beside } {
+  return q.beside !== undefined && checkedWordCount(q.text) >= MIN_SHORT_WORDS;
+}
+
+/**
+ * The quotations of `draftMd` that cite nothing while a citation stands beside
+ * them (creditBeside in citation-grammar.ts). Each blocks: it was checked
+ * against no work, although a reader would take one as its source.
+ */
+export function uncreditedQuotes(draftMd: string, cites: readonly Citation[] = findCitations(draftMd)): UncreditedQuote[] {
+  return findQuotes(draftMd, cites).flatMap((q) =>
+    (blocksForBeside(q)
+      ? [{
+        text: q.text,
+        reason: `a quotation that no rule gives a source: ${BESIDE_REASON[q.beside][0]}, so it was checked against none — ` +
+          'cite its source right after the quotation, as "…" [@key, p. N] (a block quotation: at the end of its last line); ' +
+          `if it is from no cited work, ${BESIDE_REASON[q.beside][1]}`,
+      }]
+      : []));
+}
+
 /**
  * Extract the quotations Pass 3 checks from a DRAFT.md: one entry per
  * (quotation, cited key) pair, plus one unattributed entry for each long
@@ -61,15 +108,21 @@ function sourceKeys(citation: Citation): string[] {
 export function extractQuotes(draftMd: string, cites: readonly Citation[] = findCitations(draftMd)): ExtractedQuote[] {
   const out: ExtractedQuote[] = [];
   for (const q of findQuotes(draftMd, cites)) {
+    if (blocksForBeside(q)) continue;
     if (!q.citation) {
-      if (wordCount(q.text) >= MIN_WORDS) out.push({ text: q.text, citekey: '', kind: q.kind, unattributed: true });
+      // A note after it was typed for it, so a shorter one is listed too.
+      if (wordCount(q.text) >= MIN_WORDS || (q.noted && checkedWordCount(q.text) >= MIN_SHORT_WORDS)) out.push({ text: q.text, citekey: '', kind: q.kind, unattributed: true });
       continue;
     }
     if (checkedWordCount(q.text) < MIN_SHORT_WORDS) continue;
     const keys = sourceKeys(q.citation);
     const ambiguousWith = q.rival ? sourceKeys(q.rival).filter((k) => !keys.includes(k)) : [];
     for (const citekey of keys) {
-      out.push({ text: q.text, citekey, kind: q.kind, unattributed: false, ...(ambiguousWith.length > 0 ? { ambiguousWith } : {}) });
+      out.push({
+        text: q.text, citekey, kind: q.kind, unattributed: false,
+        ...(q.noteCitation ? { viaNote: true as const } : {}),
+        ...(ambiguousWith.length > 0 ? { ambiguousWith, ...(q.rivalFromNote ? { fromNote: true as const } : {}), ...(q.rivalFromLine ? { fromLine: true as const } : {}) } : {}),
+      });
     }
   }
   return out;

@@ -193,3 +193,30 @@ test('pensmith plan --revise --yolo: a swap never puts a fabricated work\'s quot
   assert.doesNotMatch(after, /smith2024attention/);
   assert.equal(swap('verify', '1').status, 0);
 });
+
+// A quotation credited through a note: the citation the swap would rename
+// stands in the note, away from the words it covers.
+for (const [what, draft] of [
+  ['a footnote', `One report calls the approach "${QUOTE}"[^1].\n\n[^1]: @ghost2099, p. 3.\n`],
+  ['a footnote defined above', `[^1]: [@ghost2099, p. 3].\n\nOne report calls the approach "${QUOTE}"[^1].\n`],
+  ['an inline note', `One report calls the approach "${QUOTE}".^[@ghost2099, p. 3.]\n`],
+  ['a block quotation\'s footnote', `One report is blunt:\n\n> ${QUOTE}[^1]\n\n[^1]: @ghost2099.\n`],
+] as const) {
+  test(`a quotation credited through ${what} is never swapped to another work`, async () => {
+    const root = seed(draft, [renderPass1VerdictRow('ghost2099', 'FABRICATED', 0, 0, 'DOI did not resolve')]);
+    const { res, shown } = await revise(root, proposal('swap', 'ghost2099', 'higgs-mass'), { yolo: true });
+    assert.equal(res.accepted, false, res.message);
+    assert.equal(shown.length, 0);
+    assert.equal(draftOf(root), draft);
+    assert.match(res.rejectedReason ?? '', /quot/i, res.rejectedReason);
+  });
+
+  test(`a remove takes a quotation credited through ${what} out with its note`, async () => {
+    const root = seed(`${draft}\nBroadcasting is a rule [@higgs-mass].\n`, [renderPass1VerdictRow('ghost2099', 'FABRICATED', 0, 0, 'DOI did not resolve')]);
+    const { res } = await revise(root, proposal('remove', 'ghost2099', null));
+    assert.equal(res.accepted, true, `${res.message} ${res.rejectedReason ?? ''}`);
+    const left = draftOf(root);
+    assert.doesNotMatch(left, /ghost2099|decisive and lasting|\[\^1\]/, left);
+    assert.match(left, /Broadcasting is a rule \[@higgs-mass\]\./, left);
+  });
+}

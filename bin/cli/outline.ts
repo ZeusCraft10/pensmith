@@ -34,16 +34,17 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFile, readFileGuardedSync, removePath } from '../lib/atomic-write.js';
 import { paperDir, paperOutlineFile, projectRoot } from '../lib/paths.js';
-import { canAskForApproval, closeGate, readGate, stopForAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
+import { canAskForApproval, closeGate, readGate, stopForAnswer, yoloSettles, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { approvedOutline, capturedByOf, recordApproval } from '../lib/approvals.js';
 import { modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
-import { insideClaudeCode, refuseInsideClaudeCode, typedByUser } from '../lib/host.js';
+import { insideClaudeCode, refuseInsideClaudeCode, typedByUser, yoloEstablished } from '../lib/host.js';
 import { markPlaceholder, isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { APPROVE, checkTable, dropNote, isTableDecision, keepOutline, keptOutline, OUTLINE_PENDING, outlineGateApplies, type KeptOutline, type OutlineFlags, type TableCheck } from '../lib/outline-gate.js';
 import { hasOutline, outlineRequest, outlineRulesAt, type OutlineChecks } from '../lib/outline-request.js';
 import { readOutline } from '../lib/outline-read.js';
 import { outlineProblems, writeOutline, type Outline } from '../lib/outline-store.js';
+import { takesOneStep } from '../lib/actions/one-step.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
 
 /** Ask the person at the terminal whether to accept the outline. */
@@ -160,10 +161,8 @@ export const outlineCommand = defineCommand({
     // A proposal kept for approval is applied with the waiver it was made
     // under, read from the gate record (pending.args) below.
     const { flags, waiverIgnored } = flagsOf(args);
-    // A --yolo on the command line is the user's own only in a terminal. Inside
-    // Claude Code the session holds the command line, and what it types is not
-    // the user's word: the decision stays kept for their answer.
-    const yolo = typedByUser(args.yolo === true);
+    // In a terminal the flag on this command line; inside Claude Code the one the user typed to /pensmith.
+    const yolo = yoloEstablished(args.yolo === true);
 
     // A decision kept for the user's approval, still about the intake and the
     // outline it was made for: apply their answer, approve it (--yolo), ask at
@@ -255,6 +254,8 @@ export const outlineCommand = defineCommand({
         const kept = readGate(root, 'outline');
         const keptProposal = kept === null ? null : keptOutline(root, kept);
         if (kept === null || keptProposal === null) throw new Error('the outline proposal was accepted, and the decision it opens cannot be read');
+        // In a terminal's loop the proposal is one step, and the question about it the next.
+        if (takesOneStep(args)) return { ok: true, path: outlinePath, mode: 'proposed' };
         return settle(root, kept, keptProposal, flags, yolo);
       }
       case 'failed':
@@ -295,17 +296,18 @@ async function takeInTable(root: string, flags: OutlineFlags, outlinePath: strin
 /**
  * Apply the decision `pending` keeps, which is still about the paper as it is
  * (`kept` is what an approval would write): its answer when it has one;
- * otherwise `--yolo` approves it, a person at a terminal is asked, and with
+ * otherwise `--yolo` approves it (yoloSettles), a person at a terminal is asked, and with
  * neither it is printed again and the command stops for the answer (exit 3).
  */
 async function settle(root: string, pending: GateRecord, kept: KeptOutline, flags: OutlineFlags, yolo: boolean): Promise<Record<string, unknown>> {
-  if (!pending.answer && !yolo && !canAskForApproval(process.stdout)) return showPending(pending, kept.md);
+  const skip = yoloSettles(pending, yolo);
+  if (!pending.answer && !skip && !canAskForApproval(process.stdout)) return showPending(pending, kept.md);
   let approved: boolean;
   let capturedBy: CapturedBy;
   if (pending.answer) {
     approved = pending.answer.options[0] === APPROVE;
     capturedBy = capturedByOf(pending);
-  } else if (yolo) {
+  } else if (skip) {
     const dropped = dropNote(root, kept.outline);
     if (dropped) process.stderr.write(`pensmith outline: WARN — ${dropped}\n`);
     approved = true;
@@ -327,7 +329,9 @@ async function settle(root: string, pending: GateRecord, kept: KeptOutline, flag
  * `how` says how the answer was given, and the ref of the kept decision it
  * answers: that decision is closed whatever the answer, and an approval
  * leaves its line in APPROVALS.log before anything is written (the decision
- * stays kept when that line cannot be written).
+ * stays kept when that line cannot be written). An approved one is closed
+ * only once the outline is written: a run killed in between applies it again,
+ * where a proposal removed first would be asked of the model again.
  */
 async function decide(
   root: string,
@@ -340,8 +344,8 @@ async function decide(
   const problems = [...rules.problems, ...outlineProblems(kept.outline, rules)];
   if (kept.outline.sections.length === 0) problems.push(kept.table ? 'the table has no sections' : 'the outline has no sections');
   if (approved && problems.length === 0) await recordApproval(root, { gate: 'outline', ref: how.ref, options: [APPROVE], capturedBy: how.capturedBy, of: approvedOutline(kept.outline.sections) });
-  await closeGate(root, 'outline');
   if (!approved) {
+    await closeGate(root, 'outline');
     process.stdout.write(kept.table
       ? 'pensmith outline: table not taken in — OUTLINE.md is not the paper\'s outline. Change the table and run `pensmith outline` again.\n'
       : replacing
@@ -350,8 +354,12 @@ async function decide(
     process.exitCode = EXIT_REFUSED;
     return { ok: false, mode: 'rejected' };
   }
-  if (problems.length > 0) return refuse(problems, 'Nothing was written. Run `pensmith outline` again.');
+  if (problems.length > 0) {
+    await closeGate(root, 'outline');
+    return refuse(problems, 'Nothing was written. Run `pensmith outline` again.');
+  }
   const count = await save(root, kept.outline, kept.table ? kept.md : undefined);
+  await closeGate(root, 'outline');
   if (kept.table) process.stdout.write(`pensmith outline: took in the ${count} section(s) of OUTLINE.md as the paper's outline.\n`);
   else process.stdout.write(`pensmith outline: wrote OUTLINE.md and OUTLINE.json to ${paperDir(root)} (${count} section(s)).\n`);
   return { ok: true, path: path.join(paperDir(root), 'OUTLINE.md'), mode: 'real', sections: count };

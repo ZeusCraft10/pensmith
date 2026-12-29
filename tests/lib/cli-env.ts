@@ -4,6 +4,7 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
+import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -48,6 +49,13 @@ export const TIERS = [['in a terminal', {}], ['inside Claude Code', INSIDE_CLAUD
 
 /** A spawned CLI's exit status and output. */
 export interface CliStreams { status: number | null; stdout: string; stderr: string }
+
+/** The decision an exit 3 leaves: the last JSON line the command printed. */
+export function pendingDecision(r: CliStreams): Record<string, unknown> {
+  const line = r.stdout.trim().split('\n').reverse().find((l) => l.startsWith('{'));
+  assert.ok(line, `a pending decision is printed\n${r.stdout}${r.stderr}`);
+  return JSON.parse(line) as Record<string, unknown>;
+}
 
 /** A way to run a CLI in `cwd`; a run's own `env` is added to the environment. */
 export type Cli = (cwd: string, args: readonly string[], env?: Record<string, string>) => CliStreams;

@@ -140,31 +140,33 @@ test('in a terminal a judge\'s model request is in the log; inside Claude Code t
 });
 
 test('a line names the step that ran, not the `next` that chose it', () => {
-  const paper = writtenSection(citingDraft(['numpy-braced']), corpusEntries(['numpy-braced']));
-  // With its state file the folder is a paper the loop can route.
-  writeFileSync(
-    join(paper.root, '.paper', 'STATE.json'),
-    JSON.stringify({ $schemaVersion: 2, paperId: 'egress-fixture', createdAt: new Date().toISOString(), sections: [{ n: 1, slug: 'intro' }] }),
-  );
-  const file = egressLogOf(paper.root);
+  // `next` and bare `pensmith` are the same loop, and one run takes several steps.
+  for (const argv of [['next'], []]) {
+    const paper = writtenSection(citingDraft(['numpy-braced']), corpusEntries(['numpy-braced']));
+    // With its state file the folder is a paper the loop can route.
+    writeFileSync(
+      join(paper.root, '.paper', 'STATE.json'),
+      JSON.stringify({ $schemaVersion: 2, paperId: 'egress-fixture', createdAt: new Date().toISOString(), sections: [{ n: 1, slug: 'intro' }] }),
+    );
+    const file = egressLogOf(paper.root);
 
-  const first = cli(paper.root, ['next']);
-  assert.equal(first.status, 0, first.out);
-  assert.match(first.out, /→ pensmith research/, first.out);
-  const searched = egressLines(file);
-  assert.ok(searched.length > 0, first.out);
-  for (const line of searched) assert.deepEqual([line.purpose, line.verb], ['registry', 'research'], JSON.stringify(line));
-  // The topic has no recorded search: a request with no recording is refused, and the line says so.
-  assert.ok(searched.some((l) => l.outcome === 'refused' && l.mode === 'cassette'), egressText(file));
-
-  // Bare `pensmith` is the same loop: its next step is the section's verification.
-  const second = cli(paper.root, []);
-  assert.equal(second.status, 0, second.out);
-  assert.match(second.out, /→ pensmith verify 1/, second.out);
-  const checked = egressLines(file).slice(searched.length);
-  assert.ok(checked.length > 0, second.out);
-  for (const line of checked) assert.deepEqual([line.purpose, line.verb], ['registry', 'verify'], JSON.stringify(line));
-  assertNoContent(file);
+    // Research, the section's verification, compile and the export, up to the question that stops it.
+    const run = cli(paper.root, argv);
+    assert.equal(run.status, 3, run.out);
+    assert.match(run.out, /→ pensmith research/, run.out);
+    assert.match(run.out, /→ pensmith verify 1/, run.out);
+    const lines = egressLines(file);
+    const verbs = [...new Set(lines.map((l) => l.verb))];
+    assert.deepEqual(verbs.slice(0, 2), ['research', 'verify'], `${run.out}\n${egressText(file)}`);
+    for (const line of lines) {
+      // The export's plagiarism probe is a web search; everything else here is a registry. No model is asked.
+      assert.equal(line.purpose, line.host === 'html.duckduckgo.com' ? 'search' : 'registry', JSON.stringify(line));
+      assert.ok(['research', 'verify', 'compile', 'done'].includes(String(line.verb)), JSON.stringify(line));
+    }
+    // The topic has no recorded search: a request with no recording is refused, and the line says so.
+    assert.ok(lines.some((l) => l.verb === 'research' && l.outcome === 'refused' && l.mode === 'cassette'), egressText(file));
+    assertNoContent(file);
+  }
 });
 
 test('the text of a source, a web search and the detector are each logged for what they are', async () => {

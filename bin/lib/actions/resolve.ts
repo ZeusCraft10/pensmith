@@ -23,6 +23,8 @@
 //   answered, not yet applied         → run gate answer <ref>, which finishes the step
 //   a --yolo the user typed approves  → run gate answer <ref>
 //   otherwise                         → gate: the question, built in show.ts
+//                                       (`ack`, about a retracted source, is
+//                                       asked only when the user asks for it)
 //
 // Inside Claude Code an answer that nothing can show was the user's is taken
 // only where a relayed one may be (gates.ts). The export is not such a
@@ -38,6 +40,7 @@
 //
 //   an open action whose answer is written     → run submit <id>
 //   an open action with no answer yet          → that action again
+//   an open repair of a paper changed since    → passed over, and closed: what the router says
 //   one submit could only refuse as it stands  → last, after the rest of its wave
 //   router plan n or write n, whose last
 //     action of that role failed               → stop failed, until --retry
@@ -47,10 +50,12 @@
 //   router new, questions kept, some open      → converse (the questions)
 //   router outline, none to take in            → agent outline-author
 //   router plan n                              → agent section-planner
+//   router plan n --revise                     → agent revise-swap
 //   router write n                             → agent section-drafter
 //   --replan n                                 → agent section-planner, forced
 //   --redo n                                   → agent section-drafter, forced
-//   --retry                                    → the failed action's work, from attempt 1
+//   --retry                                    → the failed action's work, or the repair
+//                                                 that changed nothing, from attempt 1
 //
 // Inside Claude Code the worker writes its answer through the file tools, and
 // work the plugin's guard would not let it write gives a stop that sends the
@@ -72,30 +77,28 @@
 //
 // Starting a paper is the one step that begins with no paper, and the stream
 // hands it out as questions for the user (`converse`) and the clarifier's work
-// (`agent`), told apart by what intake has kept (converse.ts). The other
-// steps that need a model (the repair of a flagged citation, and the request
-// to keep a retracted source) are not issued by the action stream yet. Each
-// gives a stop with the code `role_not_migrated` that names the step for a
-// terminal, and each loses that case when the stream learns to issue it.
+// (`agent`), told apart by what intake has kept (converse.ts). The repair of a
+// flagged citation is a model's work like a plan: its accepted answer is kept
+// for the user's approval (the `revise` decision), and applying it asks no
+// model.
 //
 // No text of the router's `why` is passed on: it names commands and can quote
 // a file, a model or a registry. An action's words are written here from the
 // verb and the section.
 
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { deepEqual } from '../deep-equal.js';
-import { gateAppliesNow } from '../gate-binding.js';
-import { gateStep, insideCapture, listGates, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
-import { claudeSessionId, insideClaudeCode } from '../host.js';
+import { ackBinding, gateAppliesNow } from '../gate-binding.js';
+import { askedUnasked, gateStep, insideCapture, listGates, newGateRecord, readGate, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
+import { claudeSessionId, insideClaudeCode, yoloEstablished } from '../host.js';
 import { checkTable, type TableProblemKind } from '../outline-gate.js';
 import { intakeStage } from '../intake-stage.js';
 import { lastCheckedOutline, readOutline, tableKind, unapprovedTableRead, type OutlineRead } from '../outline-read.js';
-import { paperDir, sectionFolderName, sectionPlan, sectionVerification, workFolderNames } from '../paths.js';
+import { paperApprovalsLog, paperDir, sectionAcknowledgements, sectionFolderName, sectionPlan, sectionVerification, workFolderNames } from '../paths.js';
 import { MODEL_ROLES, modelRoleOf, researchStep } from '../research-store.js';
 import {
-  decisionFlags,
   needsRealPlan,
   PAST_OUTLINE,
   readSectionState,
@@ -109,8 +112,9 @@ import {
 } from '../router.js';
 import type { PlanFrontmatter } from '../schemas/plan-frontmatter.js';
 import { buildWaveGraph, MAX_PARALLEL } from '../scheduler.js';
+import { retractedCitation } from '../retracted-citation.js';
+import { readAcknowledgements } from '../verify/acknowledgements.js';
 import { resolveSectionSlug } from '../section-slug.js';
-import type { Ux02Verb } from '../verbs.js';
 import { loadSectionPlan } from '../write-orchestrator.js';
 import { attentionStop, continueOn, inTerminal, retry, sectionWords, whereAmI, workWhere } from './attention.js';
 import { assertAnswersCanBeTaken, converseFor, guardRefusesAnswers } from './converse.js';
@@ -129,9 +133,11 @@ import {
   outputFile,
   recordFile,
   requestOf,
+  stillAsAsked,
+  supersede,
   type ActionRecord,
 } from './store.js';
-import type { Action, GateAction, RunAction, StopAction, UserCan } from './types.js';
+import type { AckAction, Action, GateAction, RunAction, StopAction, UserCan } from './types.js';
 
 /**
  * Every verb a `run` action can carry: the engine steps that need no model
@@ -218,6 +224,11 @@ export interface Resolved {
    * and issuing the work (issueResolved) closes it.
    */
   refused?: PendingAgent;
+  /**
+   * Open work the paper no longer calls for (Role.asAskedOnly), which was
+   * passed over: closeOutdated closes it when the step is handed out or taken.
+   */
+  outdated?: RoleRecord[];
 }
 
 /** A step as the engine names one: a verb and its arguments, never a command line. */
@@ -255,20 +266,6 @@ export function stepOfResolved(resolved: Pick<Resolved, 'action' | 'question'>):
 
 function run(verb: RunVerb, args: string[], why: string): RunAction {
   return { type: 'run', verb, args, why };
-}
-
-/** The stop for a step the action stream does not issue yet; `message` says which step and where it runs meanwhile. */
-function notMigrated(message: string, userCan: UserCan[]): StopAction {
-  return { type: 'stop', reason: 'needs_terminal', code: 'role_not_migrated', message, report: null, user_can: userCan };
-}
-
-/** The stop for `step`, which needs a model: named as a sentence opens ("Drafting section 2"). */
-function needsModel(step: string, verb: Ux02Verb, args: string[]): StopAction {
-  return notMigrated(
-    `${step} needs a model, and the action stream cannot hand out this step yet. ` +
-      'Until it can, this step is run in a terminal with a model configured.',
-    [inTerminal(verb, args)],
-  );
 }
 
 // ---- a model's work ----
@@ -417,8 +414,12 @@ const give = (paperRoot: string, work: PendingAgent): Resolved => afterTable(pap
  * So it comes last: after the other open actions, and after the sections of
  * its wave that are not issued yet. Then it is given as it is, for `submit` or
  * the step itself to say what is wrong. Null when no action is open.
+ *
+ * A role's work that stands only as it was asked (Role.asAskedOnly) is passed
+ * over once the paper changed under it, and put in `outdated`: a repair is not
+ * wanted because it was once, so what comes next is the router's to say.
  */
-async function openAction(paperRoot: string): Promise<Resolved | null> {
+async function openAction(paperRoot: string, outdated: RoleRecord[]): Promise<Resolved | null> {
   const records = openActionRecords(paperRoot);
   if (records.length === 0) return null;
   // The outline is read once for all of them, and the records are looked at until a current one has its answer.
@@ -428,6 +429,11 @@ async function openAction(paperRoot: string): Promise<Resolved | null> {
   for (const record of records) {
     const one = current(paperRoot, record, outline);
     if (one === null) continue;
+    const role = roleOf(one.role);
+    if (role.asAskedOnly === true && !(await stillAsAsked(paperRoot, one, role))) {
+      outdated.push(one);
+      continue;
+    }
     const held = heldAnswer(paperRoot, one);
     if (held === 'written') return handIn(paperRoot, one);
     if (held === 'stuck') stuck.push(one);
@@ -476,11 +482,17 @@ function notInOutline(paperRoot: string, n: number): StopAction {
  */
 async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<Resolved> {
   const decision = await routerDecision(paperRoot, opts);
-  // The router's own step first, when its last action failed. A citation repair is not a model's work of the stream's.
+  // The router's own step first, when its last action failed.
   if (decision.verb === 'outline') {
     // Asked for as it was: under the same --force and --no-counter, or a record made for one flag would be taken for another's.
     const last = failedWork(paperRoot, 'outline-author', null);
     if (last) return { action: pendingFrom(last), section: null, decision };
+  } else if (decision.verb === 'status' && decision.reason === 'attention' && decision.code === 'revise_left_draft_unchanged' && decision.section) {
+    // A refused or rejected repair reaches here as an attention decision, not as `plan --revise`, and is
+    // proposed again only now that the user asks.
+    const { n, slug } = decision.section;
+    const section = { n, slug, folder: sectionFolderName(n, slug, paperRoot) };
+    return afterTable(paperRoot, { action: pendingAgent('revise-swap', section, false), section: section.folder, decision });
   } else if (decision.verb === 'research') {
     // Research's two model steps, whichever of them it is at.
     const role = modelRoleOf(researchStep(paperRoot).step);
@@ -535,16 +547,60 @@ async function targeted(paperRoot: string, request: TargetedRequest, opts: Resol
       return withoutDecision(pendingAgent('section-planner', section, true), section.folder);
     }
     case 'ack':
-      return withoutDecision(
-        notMigrated(
-          'Keeping a retracted source is recorded with your own reason, and the action stream cannot ask for one yet. ' +
-            'Until it can, the source is acknowledged in a terminal.',
-          [inTerminal('ack', [String(request.n), request.key])],
-        ),
-      );
+      return ackStep(paperRoot, request.n, request.key);
     case 'retry':
       return retried(paperRoot, opts);
   }
+}
+
+/**
+ * The question about keeping the retracted source cited as `key` in section
+ * `n`, which only the user's own answer in the dialog settles. It is asked
+ * only of a citation whose recorded verdict is RETRACTED. Where no dialog of
+ * this session can take the answer, the step is a terminal's. A question
+ * already kept for this citation, about the paper as it is, is the one asked
+ * again; a new one is written down only once it is handed out (next --json).
+ */
+async function ackStep(paperRoot: string, n: number, key: string): Promise<Resolved> {
+  const section = outlineSection(paperRoot, n);
+  if (section === null) return withoutDecision(notInOutline(paperRoot, n));
+  const found = await retractedCitation(paperRoot, n, section.slug, key);
+  if ('refused' in found || found.verdict !== 'RETRACTED') {
+    return withoutDecision({
+      type: 'stop',
+      reason: 'blocked',
+      code: 'nothing_to_acknowledge',
+      message: `The verifier's recorded verdicts have no retracted citation of that key in ${sectionWords(n, section.slug)} that can be kept, so there is nothing to ask. ` +
+        'Verify the section again if its sources changed since.',
+      report: null,
+      user_can: [continueOn(), whereAmI()],
+    }, section.folder);
+  }
+  const held = readGate(paperRoot, 'ack', n);
+  const applies = held !== null && held.args['citekey'] === key && gateAppliesNow(paperRoot, held);
+  const record = applies ? held : newGateRecord({
+    gate: 'ack',
+    n,
+    args: { n, slug: section.slug, citekey: key },
+    summary: `Keep the retracted source cited as ${key} in section ${n}?`,
+    options: ['decline', 'later'],
+    default: ['later'],
+    binding: ackBinding(paperRoot, n, section.slug),
+    payload: { section: n, key, notice: [found.title, found.notice].filter((s) => s !== '').join('\n') },
+    shown: { pending: 'retraction-reason', extra: { section: n, citekey: key } },
+  });
+  const asked = insideClaudeCode() && insideCapture(record) === 'hook' ? gateActionFor(paperRoot, record, 1, false) : null;
+  return asked ?? withoutDecision({
+    type: 'stop',
+    reason: 'needs_terminal',
+    code: 'gate_needs_terminal',
+    message: insideClaudeCode()
+      ? `Keeping a retracted source in ${sectionWords(n, section.slug)} takes your own reason, and nothing in this session can show that one came from you, ` +
+        'so none is taken here: give it with --reason in a terminal that Claude Code did not start.'
+      : `Keeping a retracted source in ${sectionWords(n, section.slug)} takes your own reason: give it with --reason, in this terminal.`,
+    report: null,
+    user_can: [inTerminal('ack', [String(n), key], 'keep it in a terminal, with your reason'), whereAmI()],
+  }, section.folder);
 }
 
 // ---- the table in OUTLINE.md ----
@@ -666,7 +722,7 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
       return workOrFailure(paperRoot, decision, 'outline-author', null, false);
     }
     case 'plan':
-      if (decision.revise) return resolved(needsModel(`Repairing the flagged citations of ${at}`, 'plan', [String(decision.n), ...decisionFlags(decision)]));
+      if (decision.revise) return workOrFailure(paperRoot, decision, 'revise-swap', { n: decision.n, slug: decision.slug, folder: folder! }, false);
       return workOrFailure(paperRoot, decision, 'section-planner', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true);
     case 'write':
       return workOrFailure(paperRoot, decision, 'section-drafter', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true);
@@ -767,6 +823,11 @@ export function actionWords(action: NextAction): string {
   }
 }
 
+/** What a terminal says of a step that is not the router's: the stream's words, and for work that failed how to ask again. */
+export function wordsWithRetry(action: NextAction): string {
+  return action.type === 'stop' && action.reason === 'failed' ? `${actionWords(action)} Run \`pensmith next --retry\` to try again.` : actionWords(action);
+}
+
 /**
  * The next step in a few words, as `status` names it inside Claude Code: no
  * command, no text of the paper's. A dry run names a waiting decision in the
@@ -795,7 +856,7 @@ export function actionStep(action: NextAction): string {
 /** The folder name of the section `record` is about; null for a decision about the paper as a whole. */
 function gateSection(paperRoot: string, record: GateRecord): string | null {
   const { n, slug } = record.args;
-  return record.gate === 'revise' && typeof n === 'number' && typeof slug === 'string' ? sectionFolderName(n, slug, paperRoot) : null;
+  return (record.gate === 'revise' || record.gate === 'ack') && typeof n === 'number' && typeof slug === 'string' ? sectionFolderName(n, slug, paperRoot) : null;
 }
 
 /**
@@ -826,11 +887,40 @@ function shownFile(record: GateRecord, ask: Omit<IssuedQuestion, 'show'>, sectio
 function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo: boolean): Resolved | null {
   const section = gateSection(paperRoot, record);
   const finish = (why: string): Resolved => ({ action: run('gate', ['answer', record.ref], why), section, decision: null });
+  // A reason cannot be recorded in a file that does not read or take a write: said before it is
+  // asked for, and instead of handing out a step that would refuse every time.
+  if (record.gate === 'ack') {
+    const file = sectionAcknowledgements(Number(record.args['n']), String(record.args['slug']), paperRoot);
+    // A link or a folder where the reason or its approval would be written is
+    // refused by every write, so it is named here too.
+    const unwritable = [file, paperApprovalsLog(paperRoot)].find((f) => {
+      const entry = lstatSync(f, { throwIfNoEntry: false });
+      return entry !== undefined && !entry.isFile();
+    });
+    const problem = unwritable !== undefined
+      ? `${unwritable} is a link, a folder or a device, not a file that can be written`
+      : readAcknowledgements(file).unreadable ? `${file} could not be read` : null;
+    if (problem !== null) {
+      return {
+        action: {
+          type: 'stop',
+          reason: 'blocked',
+          code: unwritable !== undefined ? 'acknowledgement_unwritable' : 'acknowledgements_unreadable',
+          message: `${problem}, so no retracted source can be kept in that section.${record.answer === undefined ? '' : ' Your reason is kept.'} ` +
+            'Fix or remove it, then go on.',
+          report: null,
+          user_can: [continueOn(), whereAmI()],
+        },
+        section,
+        decision: null,
+      };
+    }
+  }
   if (record.answer !== undefined) {
     return finish(`Your answer to a decision (${record.id}) is recorded, and the step it decides has not been finished with it.`);
   }
   if (yolo && yoloAnswer(record) !== null) {
-    return finish(`A --yolo you typed for this run settles this decision (${record.id}): what was kept for it is applied as it is.`);
+    return finish(`A --yolo you typed settles this decision (${record.id}): what was kept for it is applied as it is.`);
   }
   const built = questionFor(record);
   if (built === null) return null;
@@ -854,16 +944,29 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
   }
   const { ask } = built;
   const show = built.show === null ? [] : [shownFile(record, ask, section)];
-  const action: GateAction = {
-    type: 'gate',
+  const asked = {
     id: record.id,
     ref: record.ref,
-    ask: { ...ask, multiSelect: false },
+    ask: { ...ask, multiSelect: false as const },
     show: show.map((below) => join(paperDir(paperRoot), ...below.split('/'))),
-    // In a terminal the answer is given to `gate answer` on its command line, at its prompt or not.
-    capture: inside ?? 'command_line',
-    yolo: yoloAnswer(record) !== null ? 'may_approve' : 'never',
   };
+  const action: GateAction | AckAction = record.gate === 'ack'
+    ? {
+      // Issued only inside Claude Code, where the dialog's hook takes the answer (ackStep).
+      type: 'ack',
+      ...asked,
+      capture: 'hook',
+      yolo: 'never',
+      kind: 'retracted',
+      subject: { section: Number(record.args['n']), key: String(record.args['citekey']) },
+    }
+    : {
+      type: 'gate',
+      ...asked,
+      // In a terminal the answer is given to `gate answer` on its command line, at its prompt or not.
+      capture: inside ?? 'command_line',
+      yolo: yoloAnswer(record) !== null ? 'may_approve' : 'never',
+    };
   return {
     action,
     section,
@@ -881,7 +984,7 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
 function waitingDecision(paperRoot: string, yolo: boolean): Resolved | null {
   const tier = insideClaudeCode() ? 1 : 2;
   for (const record of listGates(paperRoot)) {
-    if (!gateAppliesNow(paperRoot, record)) continue;
+    if (!askedUnasked(record) || !gateAppliesNow(paperRoot, record)) continue;
     const resolved = gateActionFor(paperRoot, record, tier, yolo);
     if (resolved !== null) return resolved;
   }
@@ -902,12 +1005,21 @@ function routerDecision(paperRoot: string, opts: ResolveActionOptions): Promise<
  */
 export async function resolveAction(paperRoot: string, opts: ResolveActionOptions = {}): Promise<Resolved> {
   if (opts.request) return checkedWork(paperRoot, await targeted(paperRoot, opts.request, opts));
-  const waiting = waitingDecision(paperRoot, opts.yolo === true);
+  const waiting = waitingDecision(paperRoot, yoloEstablished(opts.yolo === true));
   if (waiting !== null) return waiting;
-  const open = await openAction(paperRoot);
-  if (open !== null) return checkedWork(paperRoot, open);
-  const decision = await routerDecision(paperRoot, opts);
-  return checkedWork(paperRoot, (PAST_OUTLINE.has(decision.verb) ? unapprovedTable(paperRoot) : null) ?? actionFor(paperRoot, decision));
+  const outdated: RoleRecord[] = [];
+  let next = await openAction(paperRoot, outdated);
+  if (next === null) {
+    const decision = await routerDecision(paperRoot, opts);
+    next = (PAST_OUTLINE.has(decision.verb) ? unapprovedTable(paperRoot) : null) ?? actionFor(paperRoot, decision);
+  }
+  const checked = await checkedWork(paperRoot, next);
+  return outdated.length === 0 ? checked : { ...checked, outdated };
+}
+
+/** Close the open work `resolved` passed over, so that nothing lists it as open and no answer to it is waited for. */
+export async function closeOutdated(paperRoot: string, resolved: Pick<Resolved, 'outdated'>): Promise<void> {
+  for (const record of resolved.outdated ?? []) await supersede(paperRoot, record, roleOf(record.role));
 }
 
 /**
@@ -1060,7 +1172,8 @@ function refusedWork(role: Role, request: RoleRequest, code: string): StopAction
  * issue changed is put back. Without that the section would stay `writing`,
  * listed as open work, behind a stop that no step can clear.
  */
-export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 'action' | 'refused'>): Promise<Action> {
+export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 'action' | 'refused' | 'outdated'>, yolo = false): Promise<Action> {
+  await closeOutdated(paperRoot, resolved);
   const { action, refused } = resolved;
   // Questions are handed out only where their answers could be taken, as a brief is written only where it can be.
   if (action.type === 'converse') await assertAnswersCanBeTaken(paperRoot, action.answers_file);
@@ -1073,6 +1186,7 @@ export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 
     section: work.section === null ? null : { n: work.section.n, slug: work.section.slug },
     force: work.force,
     noCounter: work.noCounter === true,
+    yolo,
   });
   return issued.ok ? issued.action : refusedWork(roleOf(work.role), work, issued.code);
 }

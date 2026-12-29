@@ -298,6 +298,44 @@ test('`--no-counter` survives the action: the outline author asked for under it 
   assert.equal(record['no_counter'], true);
 });
 
+// ---- a user who wants no counterargument section ----
+
+const WITH_OBJECTIONS = { ...PROPOSAL, sections: PROPOSAL.sections.map((s, i) => (i === 1 ? { ...s, counterargument: true } : s)) };
+
+test('a user who answered `none` is passed on as `none`, and a proposal that marks a counterargument section is sent back to the author', async () => {
+  const root = await researchedPaper(['numpy-braced', 'encode-doi'], 'none');
+  const first = asAgent(next(root));
+  assert.match(readFileSync(first.brief, 'utf8'), /^- Counterargument and rebuttal section: none$/m);
+  writeAnswer(first, WITH_OBJECTIONS);
+  const refused = cli(root, ['submit', first.id], INSIDE_CLAUDE_CODE);
+  assert.equal(refused.status, 0, refused.stdout + refused.stderr);
+  assert.deepEqual(JSON.parse(refused.stdout), { accepted: false, problems: 1, next: 'repair' });
+  assert.ok(!gateExists(root), 'nothing is kept for a proposal that was refused');
+  const again = asAgent(next(root));
+  assert.equal(again.id, first.id);
+  assert.match(readFileSync(again.brief, 'utf8'), /section 2: .*asked for none/);
+  writeAnswer(again, PROPOSAL);
+  const second = cli(root, ['submit', again.id], INSIDE_CLAUDE_CODE);
+  assert.deepEqual(JSON.parse(second.stdout), { accepted: true, sections: 2 });
+});
+
+test('`--no-counter` does not turn a `none` into `optional`', async () => {
+  const root = await researchedPaper(['numpy-braced', 'encode-doi'], 'none');
+  const calls = callsFile('outline');
+  const r = cli(root, ['outline', '--no-counter'], { PENSMITH_TEST_OUTLINE_CALLS: calls });
+  assert.equal(r.status, 3, r.stdout + r.stderr);
+  assert.match(loggedCalls(calls)[0]!.system, /^- Counterargument and rebuttal section: none$/m);
+});
+
+test('a table the user wrote is theirs: an objections section in it is taken in though they answered `none`', async () => {
+  const root = await researchedPaper(['numpy-braced', 'encode-doi'], 'none');
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), TABLE_MD.replace('Comparing Genomes', 'Objections and Replies'));
+  assert.match(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), /Objections and Replies/);
+  const r = cli(root, ['outline']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /took in the 2 section\(s\)/);
+});
+
 // ---- the table in OUTLINE.md ----
 
 /** A researched paper whose OUTLINE.md holds a two-section table (written by hand: there is no OUTLINE.json). */
@@ -470,8 +508,10 @@ test('a `--yolo` on the command line inside Claude Code does not approve the kep
   const root = await researchedPaper();
   proposed(root);
   const ref = gateOf(root).ref;
+  // With no record that the user typed it, the command is refused.
   const r = cli(root, ['outline', '--yolo'], INSIDE_CLAUDE_CODE);
-  assert.equal(r.status, 3, r.stdout + r.stderr);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /could not confirm that you typed --yolo/);
   assert.ok(gateExists(root), 'the decision is still kept');
   assert.equal(gateOf(root).ref, ref);
   assert.equal(gateOf(root).answer, undefined);
