@@ -730,12 +730,12 @@ test('authors: a consortium the title prints whole as a name, in ordinary capita
   }
 });
 
-test('authors: the verifier page lists exactly the small words that do not vote on a title\'s case, and none of them votes', () => {
-  const readme = readFileSync(new URL('../docs/guide/verifier.md', import.meta.url), 'utf8');
+test('authors: the verifier rules page lists exactly the small words that do not vote on a title\'s case, and none of them votes', () => {
+  const readme = readFileSync(new URL('../docs/guide/verifier-rules.md', import.meta.url), 'utf8');
   const listed = /These small words count neither way, since Title Case may leave them in lower case too: ([^.]+)\./.exec(readme)?.[1];
-  assert.ok(listed, 'the verifier page must list the small words that count neither way');
+  assert.ok(listed, 'the verifier rules page must list the small words that count neither way');
   const words = listed.split(/,\s+|\s+and\s+(?=\S+$)/);
-  assert.deepEqual([...words].sort(), [...WORDS_THAT_DO_NOT_VOTE].sort(), 'the verifier page must list exactly the words the code leaves out of the vote');
+  assert.deepEqual([...words].sort(), [...WORDS_THAT_DO_NOT_VOTE].sort(), 'the verifier rules page must list exactly the words the code leaves out of the vote');
   // A word that voted lower case would make the title sentence case, where
   // the name's own two capitals pass it; one that does not vote leaves the
   // title in Title Case, where they do not.

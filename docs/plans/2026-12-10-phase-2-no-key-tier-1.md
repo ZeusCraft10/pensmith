@@ -1624,6 +1624,11 @@ A permission denial followed by a recovery is a warning in the report, not a fai
   - Ruling: the commits name the session's model (Claude Sonnet 5.6) in the trailer.
   - PRD: the audit §5 edits that are built or decided are made. Left as they were, because no owner decision covers them and they are not built: role-default models, a pure-JS docx writer (§15 #1 with no Pandoc), name redaction as its own opt-in, frozen cited sentences in compile smoothing, page-locator checks in Pass 3, the zero-trace scope wording, the §15 #7 Ollama wording and the BYO-passages correction in §9. §10 names which keys are read and keeps the design's others.
   - Left for the controller: `CLAUDE.md`'s status and repository layout; the registry-pacing task's change to the `PENSMITH_CONTACT_EMAIL` row goes to `docs/guide/configuration.md`, where the row now stands; the export-question task's wording of warnings.
+- **As built (the guide pages, second pass):**
+  - `docs/guide/verifier.md` is the page a writer reads, about 2,100 words. Every exact rule is in `docs/guide/verifier-rules.md`, under the same headings. What `pensmith add` takes and refuses is in `docs/guide/adding-sources.md`.
+  - `how-it-works.md`, `adding-sources.md`, `export.md`, `configuration.md` and both verifier pages have no sentence over 40 words, but for the list of words that do not vote on a title's case. `tests/docs.test.ts` holds that and the writer's page's length. `claude-code.md` is unchanged.
+  - The warning about an unset contact address points at `configuration.md#environment-variables`, and a test requires every address of this repository in `references/`, `templates/` and `bin/` to name a file and a heading that exist.
+  - Corrected while splitting: the web-link rule (`how-it-works.md` states when a two-part name is prose: `Europa.eu/Report` is a link), and a note about an open owner question was taken out of the verifier page.
 
 ---
 

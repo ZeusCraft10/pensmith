@@ -123,7 +123,9 @@ One run takes step after step until it needs you: a question, a flagged citation
 ## Guide
 
 - [How pensmith works](docs/guide/how-it-works.md): the steps, the outline, sources, and where a paper is kept.
-- [The citation verifier](docs/guide/verifier.md): what is checked, what is blocked, how to clear a false alarm and what is not read.
+- [The citation verifier](docs/guide/verifier.md): what is checked, what is blocked, what to do about it and how to clear a false alarm.
+- [The verifier's exact rules](docs/guide/verifier-rules.md): a reference for every rule of the checks.
+- [Adding sources yourself](docs/guide/adding-sources.md): what `pensmith add` takes and what it refuses.
 - [Compile and export](docs/guide/export.md): what `done` checks and writes.
 - [Pensmith in Claude Code](docs/guide/claude-code.md): approvals, hooks, permission prompts, `--yolo` and troubleshooting.
 - [Settings, models and cost](docs/guide/configuration.md): flags, environment variables, the cost cap, Style Match and privacy.

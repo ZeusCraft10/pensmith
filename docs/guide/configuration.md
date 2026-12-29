@@ -8,8 +8,8 @@ These work on any command where they apply. They can come before or after the co
 - `--offline`: make no network request. A lookup reports that it was skipped, and a citation that needs one stays UNRESOLVED.
 - `--estimate`: print the projected token use and cost of what the command would still run, priced with the configured model, and run nothing. Inside Claude Code pensmith sends no tokens to a model, so it says that instead; `pensmith status` shows how many times Claude Code's agent was asked for the paper.
 - `--show-prompts`: echo every model prompt to stderr.
-- `--yolo`: skip the approval gates. It approves the outline, takes research's first search scope and keeps the sources its evaluator kept, applies a proposed citation repair to the draft (`pensmith plan N --revise`) and confirms the export. `pensmith sketch` goes on to intake with its thesis, and `pensmith add` does not ask about a remap. It never waives a citation verdict, never sends your paper to GPTZero, never keeps a retracted source, and in a terminal it refuses to start when the estimated cost of what it would run is more than half of the cost cap.
-  - **In Claude Code** you turn it on by typing `/pensmith --yolo`, with the flag first among what you type after the command (`/pensmith --yolo A short paper on ...`). The plugin's hook sees what you typed and keeps a yes or no in the session's file; nothing else counts, not the word inside your text, and not a `--yolo` on a command Claude runs, which is refused with "could not confirm that you typed --yolo" when you typed none. It lasts until you type `/pensmith` without it or the session starts again (startup, `/clear`, a resume or a branch); a compaction keeps it. While it is on, Claude says so at the start of its turns, the waiting approvals come to it as steps to run and are recorded as `--yolo` in `.paper/APPROVALS.log`, and an answer you already gave a question in the dialog still counts over the flag. If pensmith cannot clear the flag (its file is locked or the disk is full) it removes the session's file instead, and if it cannot do that either it says that a typed `--yolo` may still be in force. With the plugin's hooks turned off the flag cannot be recorded, so Claude Code's approvals are asked as usual; turning the hooks off in the middle of a session leaves a flag recorded before that in force.
+- `--yolo`: skip the approval gates. It approves the outline, takes research's first search scope and keeps the sources its evaluator kept, applies a proposed citation repair to the draft (`pensmith plan N --revise`) and confirms the export. `pensmith sketch` goes on to intake with its thesis, and `pensmith add` does not ask about a remap. It never waives a citation verdict, never sends your paper to GPTZero and never keeps a retracted source. In a terminal it refuses to start when the estimated cost of what it would run is more than half of the cost cap.
+  - **In Claude Code** you turn it on by typing `/pensmith --yolo`, with the flag first among what you type after the command (`/pensmith --yolo A short paper on ...`). The plugin's hook sees what you typed and keeps a yes or no in the session's file. Nothing else counts, not the word inside your text, and not a `--yolo` on a command Claude runs. Such a command is refused with "could not confirm that you typed --yolo" when you typed none. It lasts until you type `/pensmith` without it or the session starts again (startup, `/clear`, a resume or a branch); a compaction keeps it. While it is on, Claude says so at the start of its turns. The waiting approvals come to it as steps to run, and are recorded as `--yolo` in `.paper/APPROVALS.log`. An answer you already gave a question in the dialog still counts over the flag. If pensmith cannot clear the flag (its file is locked or the disk is full) it removes the session's file instead, and if it cannot do that either it says that a typed `--yolo` may still be in force. With the plugin's hooks turned off the flag cannot be recorded, so Claude Code's approvals are asked as usual; turning the hooks off in the middle of a session leaves a flag recorded before that in force.
 - `pensmith done --score` / `--no-score`: give consent to send the paper text to GPTZero for the AI-likelihood score (kept for this paper), or skip the score for this run. `--score` is for a terminal: inside Claude Code it is refused, and pensmith asks you in the question dialog instead.
 
 ## Environment variables
@@ -57,11 +57,30 @@ To choose other models, write a `runtime.json` in pensmith's data folder (`~/.lo
 
 Anthropic answers are streamed, so a long draft does not time out, and busy (429/529) answers are retried. An OpenAI-compatible server is sent one request per step (again only after a 429, or a failure that shows the request never reached it) and given up to 10 minutes to answer.
 
-A request that may have reached the model but got no answer (the connection broke after it was sent, no answer came in time, or the server answered with a 5xx other than 529, as a gateway does for the server behind it) is never sent again, and is written to `.paper/COSTS.jsonl` at its estimate, marked `"estimated": true`, as is an answer that carries no token counts.
+A request may have reached the model and got no answer:
 
-A request whose failure shows that it never left (the name did not resolve, the host or the network was unreachable, the connection or the TLS handshake failed, or the proxy refused the tunnel) is not charged; an address that refused the tunnel or its certificate is not asked again by the retries of that call, so run the step again once that is put right.
+- the connection broke after it was sent
+- no answer came in time
+- the server answered with a 5xx other than 529, as a gateway does for the server behind it.
 
-A stream that stops partway (the connection closes or resets, or goes quiet, after the answer began, the body ends before its last event, or the answer is larger than the 32 MiB pensmith reads) is never sent again and is charged what it had used by then, at its estimate where it had counted nothing, and, if the model was still thinking and had reported no output, at least the output the step expects.
+Such a request is never sent again. It is written to `.paper/COSTS.jsonl` at its estimate, marked `"estimated": true`. So is an answer that carries no token counts.
+
+A failure can show that a request never left:
+
+- the name did not resolve
+- the host or the network was unreachable
+- the connection or the TLS handshake failed
+- the proxy refused the tunnel.
+
+Such a request is not charged. An address that refused the tunnel or its certificate is not asked again by the retries of that call, so run the step again once that is put right.
+
+A stream can stop partway:
+
+- the connection closes or resets, or goes quiet, after the answer began
+- the body ends before its last event
+- the answer is larger than the 32 MiB pensmith reads.
+
+Such a request is never sent again. It is charged what it had used by then, or its estimate where it had counted nothing. If the model was still thinking and had reported no output, it is charged at least the output the step expects.
 
 A step's output limit is lowered to the model's own where that is smaller (16,384 tokens for `gpt-4o` and `gpt-4o-mini`); a `maxTokens` you set is sent as set. An answer cut off at its output limit, or declined by the model, is never saved: the step fails, says why, and can be run again.
 
@@ -69,11 +88,37 @@ A step's output limit is lowered to the model's own where that is smaller (16,38
 
 Each call's cost is written to `.paper/COSTS.jsonl`, priced from the tokens the provider reports. Before every call pensmith checks that what the paper has spent so far plus the call's estimate stays within the cost cap: `PENSMITH_COST_CAP_USD` if set, else `cost_cap_usd` under `[budget]` in `.paper/config.toml`, else $5. A call that would pass it is refused before anything is sent, with exit status 2.
 
-A `.paper/config.toml` that cannot be parsed refuses every model call too, naming the line and column, rather than falling back to $5, and so does a `cost_cap_usd`, `warn_at_usd` or `PENSMITH_COST_CAP_USD` that is not a plain number of dollars (such as `"$0.10"`, `"1,50"` or `-1`), quoting the value. So does a cap or a warning level written where pensmith does not read it, with one line that names the key: `cost_cap_usd` or `warn_at_usd` at the top level or in a table other than `[budget]`, a `[Budget]` spelled otherwise, a `budget` that is not a table, a key under `[budget]` that is neither of the two, and any other key whose name starts with `cost_cap` or `warn_at`; `PENSMITH_COST_CAP_USD` overrides a valid file, and does not hide a misplaced one.
+These refuse every model call too, rather than falling back to $5:
 
-A `runtime.json` that cannot be used refuses every model call the same way, with one line that names the file and what is wrong (it is not valid JSON, with the line and column where they can be told; it does not fit the settings above; or a newer pensmith wrote it, so upgrade pensmith or restore a file this version can read), and `pensmith doctor` shows it as a failed check; a missing file means the defaults. `pensmith done` also refuses a `.paper/config.toml` it cannot parse, whether or not it goes on to ask a model, with exit 2 and before it exports or asks anything, `--yolo` or not, because the citation style is read from it (with `--yolo` the cost cap's check reads the same file first and refuses with the line about the cap).
+- A `.paper/config.toml` that cannot be parsed. The line and column are named.
+- A `cost_cap_usd`, `warn_at_usd` or `PENSMITH_COST_CAP_USD` that is not a plain number of dollars, such as `"$0.10"`, `"1,50"` or `-1`. The value is quoted.
+- A cap or a warning level written where pensmith does not read it. One line names the key.
 
-A cap of 0 allows no paid calls. A call that costs nothing, such as one to a local model whose `pricePerMtok` in `runtime.json` is 0, adds nothing to the total and runs under any cap that can be read; while the cap cannot be read, it is refused like every other call. Each call running holds its output limit against the cap; a call that would pass it while others run waits, is checked again as each of them finishes, and is refused if the paper then has no room (calls made behind a waiting one are checked in turn). The call let in beside the running ones, like a lone call, is checked at its usual cost and not at its limit, so a wave of sections, too, can end up to one call's output limit, less its usual cost, past the cap and no further; the next call is then refused.
+A key is written where pensmith does not read it when it is one of these:
+
+- `cost_cap_usd` or `warn_at_usd` at the top level or in a table other than `[budget]`
+- a `[Budget]` spelled otherwise, or a `budget` that is not a table
+- a key under `[budget]` that is neither of the two
+- any other key whose name starts with `cost_cap` or `warn_at`.
+
+`PENSMITH_COST_CAP_USD` overrides a valid file, and does not hide a misplaced one.
+
+A `runtime.json` that cannot be used refuses every model call the same way, with one line that names the file and what is wrong:
+
+- It is not valid JSON. The line and column are given where they can be told.
+- It does not fit the settings above.
+- A newer pensmith wrote it: upgrade pensmith, or restore a file this version can read.
+
+`pensmith doctor` shows such a file as a failed check. A missing file means the defaults. `pensmith done` also refuses a `.paper/config.toml` it cannot parse, because the citation style is read from it. It does so whether or not it goes on to ask a model, with exit 2 and before it exports or asks anything, `--yolo` or not. With `--yolo` the cost cap's check reads the same file first and refuses with the line about the cap.
+
+A cap of 0 allows no paid calls. A call that costs nothing, such as one to a local model whose `pricePerMtok` in `runtime.json` is 0, adds nothing to the total. It runs under any cap that can be read. While the cap cannot be read, it is refused like every other call.
+
+Calls that run at the same time share the cap:
+
+- Each call running holds its output limit against the cap.
+- A call that would pass it while others run waits, and is checked again as each of them finishes. It is refused if the paper then has no room. Calls made behind a waiting one are checked in turn.
+- The call let in beside the running ones, like a lone call, is checked at its usual cost and not at its limit.
+- So a wave of sections, too, can end up to one call's output limit, less its usual cost, past the cap and no further. The next call is then refused.
 
 `warn_at_usd` in the same table prints the running total once spending passes it. A model pensmith has no price for is costed at the highest rate it lists, with a warning.
 
@@ -85,7 +130,7 @@ warn_at_usd = 2.00
 
 ## Style Match
 
-Style Match is an **opt-in** feature. Point Pensmith at a folder of your own past writing (`--style-samples <dir>`) and it builds a private, per-paper statistical profile of how you write — typical sentence length, vocabulary density, paragraph shape, common sentence openers — and uses it to help new sections **match your own established voice**.
+Style Match is an **opt-in** feature. Point Pensmith at a folder of your own past writing (`--style-samples <dir>`). It builds a private, per-paper statistical profile of how you write: typical sentence length, vocabulary density, paragraph shape and common sentence openers. It uses that to help new sections **match your own established voice**.
 
 It is dual-use, and we are direct about that:
 
@@ -97,5 +142,5 @@ To keep this honest at the tool level, Pensmith surfaces a transparency notice w
 
 ## Personal details and secrets
 
-- **Text you give pensmith goes to the model provider.** Intake's opt-in `--pii-redact` redacts email addresses, phone numbers, US social security numbers, labelled ID numbers, personal names, full dates, IP addresses and IBAN bank account numbers in the assignment and the saved intake answers, and reports what it redacted by kind and count, never by value; anything else is stored and sent as written. It is best effort, not a promise that no personal detail is sent: a detail written in another shape, or run together with other digits, can be missed. The session log redacts keys and the same kinds of personal detail. See [PRIVACY.md](../../PRIVACY.md) for what each kind covers and what it does not.
+- **Text you give pensmith goes to the model provider**. Intake's opt-in `--pii-redact` redacts these in the assignment and the saved intake answers: email addresses, phone numbers, US social security numbers, labelled ID numbers, personal names, full dates, IP addresses and IBAN bank account numbers. It reports what it redacted by kind and count, never by value. Anything else is stored and sent as written. It is best effort, not a promise that no personal detail is sent: a detail written in another shape, or run together with other digits, can be missed. The session log redacts keys and the same kinds of personal detail. See [PRIVACY.md](../../PRIVACY.md) for what each kind covers and what it does not.
 - **Secrets are never logged**, only whether they are set.

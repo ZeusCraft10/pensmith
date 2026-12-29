@@ -188,7 +188,7 @@ test('references/http-warnings.md hash-pin (IN-03 / D-24)', () => {
   const hash = createHash('sha256').update(bytes).digest('hex');
   // PINNED-HASH below: regenerate by running `node -e "console.log(require('node:crypto').createHash('sha256').update(require('node:fs').readFileSync('references/http-warnings.md')).digest('hex'))"`
   // after every intentional edit. The PR diff makes the change visible.
-  const PINNED = 'd4bd6d2eca6448afef9a73874ba05721da32c2ad716dad53061678d6c8e0d07b';
+  const PINNED = '856ca3c08254c9bb25df566858c1aa39a901b6fc577248788d35f7321b1f0529';
   assert.equal(hash, PINNED, `references/http-warnings.md drifted from locked copy. Update PINNED to ${hash} if the edit was intentional.`);
 });
 

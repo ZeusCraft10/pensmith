@@ -55,6 +55,64 @@ test('the command table of the guide matches the CLI verb definitions', async ()
   assert.equal(table, await renderVerbTable(), 'the command table is stale: run `npm run docs:verbs`');
 });
 
+/** Every file under `dir`, as repository-relative paths. */
+const filesUnder = (dir: string): string[] =>
+  readdirSync(path.join(repoRoot, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? filesUnder(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
+
+test('an address of this repository in a text the CLI ships names a heading that exists', () => {
+  // A warning that sends the reader to a section that has moved points nowhere.
+  const address = /https:\/\/github\.com\/ZeusCraft10\/pensmith(?![\w-])[^\s)"'`>\]]*/g;
+  let anchored = 0;
+  const broken: string[] = [];
+  for (const file of ['references', 'templates', 'bin'].flatMap(filesUnder)) {
+    for (const [found] of read(file).matchAll(address)) {
+      const link = found.replace(/[.,;:]+$/, '');
+      const [base = '', anchor] = link.split('#');
+      const inRepo = `${base}/`.startsWith(REPO_BLOB);
+      const target = inRepo ? base.slice(REPO_BLOB.length) : 'README.md';
+      if (inRepo && !existsSync(path.join(repoRoot, target))) broken.push(`${file}: ${link} (no such file)`);
+      if (anchor === undefined) continue;
+      anchored += 1;
+      if (existsSync(path.join(repoRoot, target)) && !anchorsIn(read(target)).has(anchor)) broken.push(`${file}: ${link} (no such heading)`);
+    }
+  }
+  assert.deepEqual(broken, []);
+  assert.ok(anchored > 0, 'the warning about the contact address points at a heading');
+});
+
+test('the warning about the contact address points at the heading that holds the setting', () => {
+  const link = /See (\S+)/.exec(read('references/http-warnings.md'))?.[1] ?? '';
+  assert.ok(link.startsWith(`${REPO_BLOB}docs/guide/configuration.md#`), `the warning names a heading of the settings page: ${link}`);
+  const md = page('configuration.md');
+  const heading = md.split('\n').find((l) => l.startsWith('## ') && anchorOf(l.slice(3)) === link.split('#')[1]);
+  assert.ok(heading, `the settings page has the heading of ${link}`);
+  assert.match(section(md, heading.slice(3)), /^\| `PENSMITH_CONTACT_EMAIL`/m);
+});
+
+/** The sentences of a page's prose: code blocks, tables and headings left out, each list item and paragraph on its own. */
+function sentencesOf(md: string): string[] {
+  const blocks: string[] = [''];
+  for (const line of md.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*$/gm, '').split('\n').map((l) => l.trim())) {
+    if (line === '' || line.startsWith('|') || line.startsWith('#') || line.startsWith('<!--')) blocks.push('');
+    else if (/^(?:[-*+]|\d+\.)\s/.test(line)) blocks.push(line.replace(/^\S+\s+/, ''));
+    else blocks[blocks.length - 1] += ` ${line}`;
+  }
+  return blocks.flatMap((b) => b.trim().split(/(?<=[.!?]) (?=[A-Z`])/)).filter((s) => s.length > 0);
+}
+
+const wordsOf = (s: string): number => s.split(/\s+/).filter(Boolean).length;
+
+test('the verifier page a writer reads is short, and no guide page has a sentence too long to follow', () => {
+  const words = wordsOf(page('verifier.md'));
+  assert.ok(words <= 2600, `docs/guide/verifier.md is ${words} words; an exact rule belongs in verifier-rules.md`);
+  assert.ok(linksIn(page('verifier.md')).some((l) => l.startsWith('verifier-rules.md#')), 'and it links the exact rules');
+  // The one sentence that is a list of words, which tests/work-match.test.ts holds to the code.
+  const wordList = /^These small words count neither way/;
+  const long = ['verifier.md', 'verifier-rules.md', 'how-it-works.md', 'adding-sources.md', 'export.md', 'configuration.md']
+    .flatMap((name) => sentencesOf(page(name)).filter((s) => wordsOf(s) > 40 && !wordList.test(s)).map((s) => `${name}: (${wordsOf(s)}) ${s.slice(0, 80)}`));
+  assert.deepEqual(long, []);
+});
+
 test('README states the alpha status, the version and the Phase-1 API-key need', () => {
   assert.match(readme, /alpha/i);
   assert.ok(readme.includes(version), `README must name the current version ${version}`);
