@@ -2913,7 +2913,13 @@ export function clusterWithoutKey(c: Citation, key: string): string {
 // Sentences
 // ---------------------------------------------------------------------------
 
-// A full stop after one of these is not the end of a sentence.
+// A full stop after one of these is not the end of a sentence. "no." and "nos."
+// stand for "number" only before one, so a draft's stop after them ends the
+// sentence where what follows can open one and is no number (endsDraftSentence).
+const NUMBER_ABBREVIATION = /(?<![\p{L}.])nos?$/iu;
+// A word that starts with a capital and goes on in lower case, a citation key,
+// or quoted words: no number (`A-12`, `IV` and a quoted `B-12` are).
+const NOT_A_NUMBER = /^(?:\p{Lu}\p{Ll}|@|(?:["“‘«„]|``)\p{L}\p{Ll})/u;
 const ABBREVIATIONS: ReadonlySet<string> = new Set([
   'al', 'e.g', 'i.e', 'cf', 'vs', 'viz', 'dr', 'mr', 'mrs', 'ms', 'prof', 'st', 'jr', 'sr',
   'fig', 'figs', 'no', 'nos', 'vol', 'vols', 'p', 'pp', 'ch', 'chap', 'sec', 'eq', 'approx', 'ca',
@@ -2960,10 +2966,14 @@ const DRAFT_WORD_LOOKBACK = WORD_LOOKBACK * 8;
  * The stop and the word before it are read as Pandoc prints them (printedAt,
  * printedBetween), so a stop or an initial typed as a character reference
  * (`et al&period;`, `U&period;S.`) is the abbreviation it prints. `floor` is
- * the offset the word cannot start before.
+ * the offset the word cannot start before, and `next` where what follows the
+ * stop and its space starts.
  */
-function endsDraftSentence(md: string, floor: number, at: number): boolean {
-  return printedAt(md, at).char !== '.' || !isAbbreviation(printedBetween(md, Math.max(floor, at - DRAFT_WORD_LOOKBACK), at));
+function endsDraftSentence(md: string, floor: number, at: number, next: number): boolean {
+  if (printedAt(md, at).char !== '.') return true;
+  const before = printedBetween(md, Math.max(floor, at - DRAFT_WORD_LOOKBACK), at);
+  return !isAbbreviation(before)
+    || (NUMBER_ABBREVIATION.test(before) && NOT_A_NUMBER.test(printedBetween(md, next, next + DRAFT_WORD_LOOKBACK)));
 }
 
 /**
@@ -3195,7 +3205,7 @@ function* sentenceStops(md: string, from: number, to: number): Generator<Sentenc
       if (start === 'runs-on') continue;
       unsure = start === 'unsure';
     }
-    if (endsDraftSentence(md, from, m.index)) yield { at: m.index, boundary, unsure };
+    if (endsDraftSentence(md, from, m.index, next)) yield { at: m.index, boundary, unsure };
   }
 }
 
@@ -3208,6 +3218,19 @@ function paragraphStops(md: string, from: number, to: number): readonly Sentence
   const stops = [...sentenceStops(md, from, to)];
   lastStops = { md, from, to, stops };
   return stops;
+}
+
+/**
+ * Where the writer's sentence ends at the close of the quotation at
+ * [start, end): past its closing marks and notes, where the quoted words end in
+ * a stop and a sure start of a sentence follows; otherwise null. sentenceSpan,
+ * which ends no sentence inside the span it is asked about, runs on past such a
+ * stop, as in American punctuation.
+ */
+export function stopClosingQuotation(md: string, start: number, end: number, breaks: readonly number[]): number | null {
+  const stop = paragraphStops(md, paragraphStart(breaks, start), nextBlankLine(md, end))
+    .find((s) => s.at >= start && s.at < end && s.boundary >= end);
+  return stop && !stop.unsure ? stop.boundary : null;
 }
 
 /** Where the inline quotations of a list begin and end, to tell whether a stop lies inside one's words. */
@@ -3263,6 +3286,14 @@ const ITEM_START = new RegExp(String.raw`^[ \t]*(?:>[ \t]*)*${LIST_ITEM_MARKER}[
 
 // The same, at one place: whether a paragraph opens with a list item.
 const ITEM_FIRST = new RegExp(ITEM_START.source, 'muy');
+
+/** `at`, or past the list item's marker that starts there, where its paragraph is a list. */
+export function afterItemMarker(md: string, at: number, breaks: readonly number[]): number {
+  ITEM_FIRST.lastIndex = paragraphStart(breaks, at);
+  if (!ITEM_FIRST.test(md)) return at;
+  ITEM_FIRST.lastIndex = at;
+  return ITEM_FIRST.test(md) ? ITEM_FIRST.lastIndex : at;
+}
 
 // Where each blank line of the last draft asked about starts, so that the end
 // of a paragraph of thousands of quotations is not searched for from each.

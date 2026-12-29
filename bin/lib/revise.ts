@@ -70,6 +70,8 @@ import {
   paragraphBreaks,
   renameCitedKey,
   sentenceSpan,
+  afterItemMarker,
+  stopClosingQuotation,
   type Citation,
   type NoteBody,
   type Quote,
@@ -434,6 +436,9 @@ const TRAILER_MARK = /\[\^[^\]\s]+\]/y;
 const CLOSING_STOP = /[ \t]*[.!?…]+/y;
 // The quoted words end in a stop of their own, inside the closing mark.
 const STOP_INSIDE = /[.!?…][*_~)\]"'”’»]+$/;
+const OPENING_BRACKET = /^\s*\[/;
+// Words that follow in the same item: on the line, or on one that opens none.
+const ITEM_GOES_ON = /^[ \t]*(?:\r?\n(?![ \t]*(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*)?\S/;
 // What follows ends the paragraph or opens a sentence.
 const SENTENCE_FOLLOWS = /^(?:\s*$|[ \t]*\r?\n[ \t]*\r?\n|\s+[*_~]*["“‘'\p{Lu}\p{N}[@])/u;
 
@@ -526,7 +531,7 @@ function sourceLineSpan(md: string, q: Quote, c: Citation, cites: readonly Citat
  * sentence before the introduction stays, but for a bracket before a colon. A
  * footnote left with no mark goes too.
  */
-function withoutQuotations(
+export function withoutQuotations(
   md: string,
   key: string,
   misquoted: { start: string; foundIn: readonly string[] } | undefined,
@@ -556,7 +561,18 @@ function withoutQuotations(
     };
     if (q.kind === 'inline') {
       const own = sentenceSpan(md, q.start, q.end, cites, breaks, quotes);
-      own[1] = endOfTrailer(md, q, cites, notes) ?? own[1];
+      // With no mark or citation to take along, a stop inside the closing mark
+      // ends the sentence; a bracket after it is not left behind on its own.
+      const closed = stopClosingQuotation(md, q.start, q.end, breaks);
+      own[1] = endOfTrailer(md, q, cites, notes)
+        ?? (closed !== null && !OPENING_BRACKET.test(md.slice(closed, closed + 80)) ? closed : own[1]);
+      // A list item's marker stays for what is left of the item.
+      const line = md.lastIndexOf('\n', own[0]) + 1;
+      const words = afterItemMarker(md, line, breaks);
+      if (words > line && words >= own[0] && md[own[1] - 1] !== '\n' && ITEM_GOES_ON.test(md.slice(own[1]))) {
+        own[0] = words;
+        own[1] += /^\s*/.exec(md.slice(own[1]))![0].length;
+      }
       if (c.start >= own[0] && c.end <= own[1]) {
         spans.push(own);
       } else if (c.end <= own[0] && /\n[ \t\r]*\n/.test(md.slice(introEnd, q.start))) {

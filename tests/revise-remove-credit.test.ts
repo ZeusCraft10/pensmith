@@ -11,6 +11,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { findCitations } from '../bin/lib/citation-grammar.js';
+import { withoutQuotations } from '../bin/lib/revise.js';
 import { renderPass1VerdictRow, renderPass3VerdictRow } from '../bin/lib/verify/verdict-rows.js';
 import { draftOf, revise, seed } from './lib/revise-fixture.js';
 
@@ -49,6 +51,14 @@ const block = (name: string, before: string, after: string, gone: string[], def 
   draft: `${OLD}\n\n${before}> ${W}${after}\n\n${NEXT}\n${def === '' ? '' : `\n${def}`}`,
   after: `${OLD}\n\n${NEXT}\n`,
   gone: def === '' ? gone : [...gone, def.trimEnd()],
+});
+
+/** A sentence that goes whole, between two of the author's that stay. */
+const stays = (name: string, gone: string, old = OLD): Row => ({
+  name,
+  draft: `${old} ${gone} ${NEXT}\n`,
+  after: `${old} ${NEXT}\n`,
+  gone: [gone],
 });
 
 const sourceLine = (name: string, line: string, def = ''): Row =>
@@ -168,6 +178,48 @@ const ROWS: Row[] = [
     gone: [],
     foundInOther: true,
   },
+  // A stop inside the closing mark ends the writer's sentence, as American
+  // punctuation sets it: the sentence after the quotation is not part of it.
+  stays('a stop inside the marks, then the next sentence', `According to @${K}, “${W}.”`),
+  stays('a narrative key with a locator before straight marks', `@${K} [p. 3] wrote: "${W}."`),
+  ...['!', '?', '…', '...'].map((stop) => stays(`${stop} inside the marks`, `According to @${K}, “${W}${stop}”`)),
+  stays('single marks', `According to @${K}, ‘${W}.’`),
+  stays('guillemets', `According to @${K}, «${W}.»`),
+  stays('TeX marks', `According to @${K}, \`\`${W}.''`),
+  stays('emphasis after the closing mark', `According to @${K}, *“${W}.”*`),
+  stays('a bracket after the closing mark', `As @${K} writes (“${W}.”)`),
+  {
+    name: 'a list item whose quotation ends in a stop',
+    draft: `- According to @${K}, “${W}.” ${NEXT}\n- ${OLD}\n`,
+    after: `- ${NEXT}\n- ${OLD}\n`,
+    gone: [`According to @${K}, “${W}.”`],
+  },
+  {
+    name: 'the first sentence of a list item, on a line of its own',
+    draft: `1. According to @${K}, “${W}.”\n   ${NEXT}\n`,
+    after: `1. ${NEXT}\n`,
+    gone: [`According to @${K}, “${W}.”`],
+  },
+  {
+    name: 'a list item that goes whole takes its marker',
+    draft: `- According to @${K}, “${W}.”\n- ${OLD}\n`,
+    after: `- ${OLD}\n`,
+    gone: [`- According to @${K}, “${W}.”`],
+  },
+  stays('a question the sentence goes on after', `“${W}!” was what @${K} wrote.`),
+  stays('a question and its asker', `“${W}?” asks @${K}, and rightly.`),
+  stays('a citation in brackets after a stop inside the marks, mid paragraph', `“${W}.” [@${K}, p. 3]`),
+  stays('a credit in the sentence after the quotation', `The report says, “${W}.” The finding stands [@${K}].`),
+  // "no." is an abbreviation only before a number.
+  stays('a sentence after one that ends in "no."', `Smith wrote “${W}” [@${K}, p. 3].`, 'The chair said no.'),
+  {
+    name: 'a note after a sentence that ends in "no."',
+    draft: `The chair said no. Smith wrote “${W}”.[^1]\n\n${NOTE}`,
+    after: 'The chair said no.\n',
+    gone: [`Smith wrote “${W}”.[^1]`, NOTE.trimEnd()],
+  },
+  ...['no. 5', 'No. IV', 'no. A-12', 'nos. 3 and 4', 'no. “B-12”'].map((n) =>
+    stays(`"${n}" is one sentence with what is around it`, `In room ${n} Smith wrote “${W}” [@${K}].`)),
 ];
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
@@ -213,3 +265,44 @@ for (const row of ROWS) {
     for (const passage of row.gone) assert.ok(shown[0]!.p.patch.before_excerpt.includes(oneLine(passage)), `shown: ${passage}`);
   });
 }
+
+test('the sentence shown for a citation that changes starts after a "no." that ends one', async () => {
+  const root = seed(`The chair said no. Smith wrote “${W}” [@${K}; @${B}].\n`, misquoted(true));
+  const { res, shown } = await revise(root, REMOVE);
+  assert.equal(res.accepted, true, res.message);
+  assert.equal(shown[0]!.p.patch.before_excerpt, `Smith wrote “${W}” [@${K}; @${B}].`);
+  assert.equal(shown[0]!.p.patch.after_excerpt, `Smith wrote “${W}” [@${B}].`);
+});
+
+// The author's own sentences in, the same sentences out: drafts built from them
+// with one quotation between, each compared with the same draft written without
+// it. The seed is fixed, so a failure repeats.
+test('removing a quotation from generated drafts leaves the author\'s own sentences as they were', () => {
+  const OWN = ['The matter is old.', 'This is contested.', 'Nobody has settled it (see below).',
+    'Costs rose by 3.5 percent in 2019.', 'Dr. Lee disagreed with the plan.', 'Was it ever so simple?',
+    'The committee, i.e. its chair, said no.', 'The survey was “never finished on time by anyone” [@b, p. 2].',
+    'He wrote 12 books!', 'The site (Fig. 2) was closed.', 'Room no. 5 was shut.'];
+  const UNITS = [`Smith wrote “${W}”.[^1]`, `Smith wrote “${W}”[^1].`, `Smith wrote “${W}.”[^1]`, `“${W}.”[^1]`,
+    `Smith wrote “${W}” [@a, p. 3].`, `As @a writes, “${W}”.`, `@a [p. 3] wrote: “${W}.”`, `@a wrote: "${W}!"`,
+    `According to @a, “${W}.”`, `According to @a, «${W}?»`, `Smith wrote “${W}”.^[[@a, p. 3].]`,
+    `“${W}?” asks @a, and rightly.`];
+  let seedState = 7;
+  const rnd = (n: number): number => {
+    // In 32 bits: the product is past what a double holds exactly.
+    seedState = (Math.imul(seedState, 1103515245) + 12345) >>> 0;
+    return Math.floor(seedState / 65536) % n;
+  };
+  const some = (): string[] => Array.from({ length: rnd(3) }, () => OWN[rnd(OWN.length)]!);
+  for (let i = 0; i < 300; i += 1) {
+    const before = some();
+    const after = some();
+    const unit = UNITS[rnd(UNITS.length)]!;
+    const def = unit.includes('[^1]') ? '\n[^1]: [@a, p. 3].\n' : '';
+    const draft = `${[...before, unit, ...after].join(' ')}\n${def}`;
+    const own = [...before, ...after].join(' ');
+    for (const misquote of [{ start: W.slice(0, 30), foundIn: [] }, undefined]) {
+      const { text } = withoutQuotations(draft, 'a', misquote, findCitations(draft));
+      assert.equal(text.trim(), own, draft);
+    }
+  }
+});
