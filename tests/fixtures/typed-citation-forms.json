@@ -1485,5 +1485,10 @@
   {"text": "The first report by Smith et al. (1) Later studies (2) confirmed it.", "want": "block", "form": "a superscript or a number in parentheses as a marker", "style": "ieee"},
   {"text": "(1) speed (2) range", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"},
   {"text": "We measured the following: (1) speed (2) range.", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"},
-  {"text": "Rates were low. (1) Patients (2) Sites", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"}
+  {"text": "Rates were low. (1) Patients (2) Sites", "want": "pass", "form": "ordinary text in a numeric style", "style": "ieee"},
+  {"text": "* **References**\n\nSmith, John. (2020). Ghost Title. Phantom Press.", "want": "block", "form": "a heading or a label over typed entries"},
+  {"text": "* **References**\n\n* **Notes**", "want": "pass", "form": "ordinary text under a heading or a label"},
+  {"text": "* **References**\n\nWe list them at the end.", "want": "pass", "form": "ordinary text under a heading or a label"},
+  {"text": "- **Our references**\n\nThe list below was compiled in 2020 by the team.", "want": "pass", "form": "ordinary text under a heading or a label"},
+  {"text": "* **Our bibliography**\n\n* **Index, 2020 edition**", "want": "pass", "form": "ordinary text under a heading or a label"}
 ]

@@ -3939,7 +3939,7 @@ const EMPHASIS_MARK = String.raw`(?:\*\*\*|___|\*\*|__|\*|_)`;
  */
 const headingLine = (names: string): string =>
   String.raw`^ {0,3}(?:#{1,6}[ \t]+${EMPHASIS_MARK}?(?:${HEADING_NUMBER})?${EMPHASIS_MARK}?`
-  + String.raw`|(?:${HEADING_NUMBER}|[-+][ \t]+(?=[*_]))?${EMPHASIS_MARK}(?:${HEADING_NUMBER})?)?`
+  + String.raw`|(?:${HEADING_NUMBER}|[-+*][ \t]+(?=[*_]))?${EMPHASIS_MARK}(?:${HEADING_NUMBER})?)?`
   + String.raw`(?:(?:key|selected|list[ \t]+of)[ \t]+)?(?:${names})(?:[ \t]+and[ \t]+further[ \t]+reading)?`
   + String.raw`(?:[ \t]+\((?:APA|MLA|Chicago|IEEE|AMA|Vancouver|Harvard|in[ \t]+order[ \t]+of)[^()\n]{0,30}\))?`
   + String.raw`(?:\.(?=[*_]))?(?:[ \t]?:)?${EMPHASIS_MARK}?:?${HEADING_ATTRIBUTES}(?:[ \t]+#+)?${HEADING_ATTRIBUTES}[ \t]*$`;
@@ -5539,7 +5539,7 @@ function opensBlock(md: string, at: number, line: string): boolean {
 }
 
 // A list's mark before a heading's name.
-const LIST_MARK_BEFORE_NAME = /^ {0,3}(?:(?:\d{1,3}|[ivxl]{1,6}|[a-z])[.)]|[-+])[ \t]/i;
+const LIST_MARK_BEFORE_NAME = /^ {0,3}(?:(?:\d{1,3}|[ivxl]{1,6}|[a-z])[.)]|[-+*])[ \t]/i;
 // The next line with anything on it, and the lines that go on with it.
 const NEXT_WORDS = /\S[^\n]*(?:\n(?![ \t\r]*(?:\n|$)|[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t])[^\n]*){0,5}/g;
 // How an entry that wraps over lines may open: with names, or a title in quotes.
@@ -5549,6 +5549,7 @@ const OPENS_AN_ENTRY = new RegExp(String.raw`^(?:${NOTE_NAMES}[.,]|${SURNAME_ANY
  * Whether the heading's line `line`, which ends at `end`, can head anything: a
  * name under a list's mark is one item of a list of names unless an entry
  * follows it, a line that holds a year or a wrapped one that does.
+ * `-`, `+` and `*` are one mark: Pandoc prints each as `-`.
  */
 function namesAList(md: string, end: number, line: string): boolean {
   if (!LIST_MARK_BEFORE_NAME.test(line)) return true;
@@ -5559,7 +5560,7 @@ function namesAList(md: string, end: number, line: string): boolean {
 }
 
 // A heading's line that a number or a bullet opens.
-const LIST_MARKED_NAME = /^ {0,3}(?:\d|[a-z]\.\d|[ivxl]{1,6}[.)]|[-+][ \t])/i;
+const LIST_MARKED_NAME = /^ {0,3}(?:\d|[a-z]\.\d|[ivxl]{1,6}[.)]|[-+*][ \t])/i;
 
 /** The line of `text` before the one that starts at `at`, and where it starts; null at the start. */
 function lineBefore(text: string, at: number): { start: number; text: string } | null {
