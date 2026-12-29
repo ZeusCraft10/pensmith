@@ -195,9 +195,6 @@ export function dialogCaptureRunning(): boolean {
   return record === null ? somethingKept(id) : record.dialog_capture;
 }
 
-/** Why a step that would ask a model does not, inside Claude Code: the first sentence of each such refusal. */
-const NO_MODEL_INSIDE = 'inside Claude Code pensmith does not call a model, with or without an API key.';
-
 /**
  * What a step says inside Claude Code in place of calling a model: why it
  * stopped, what the user types, and the command Claude runs. `claudeDoes`
@@ -205,7 +202,7 @@ const NO_MODEL_INSIDE = 'inside Claude Code pensmith does not call a model, with
  */
 export function insideClaudeCodeRefusal(claudeDoes: string): string {
   return (
-    `${NO_MODEL_INSIDE}\n` +
+    'inside Claude Code pensmith does not call a model, with or without an API key.\n' +
     `Type /pensmith and Claude ${claudeDoes} in your own session.\n` +
     '(For Claude: run `next --json` and follow the action it prints.)'
   );

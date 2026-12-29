@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promptSha256, readBrief } from '../bin/lib/actions/brief.js';
 import { readActionRecord } from '../bin/lib/actions/store.js';
-import { EnvelopeSchema, type Action, type AgentAction, type GateAction, type RunAction, type StopAction } from '../bin/lib/actions/types.js';
+import type { Action, RunAction } from '../bin/lib/actions/types.js';
 import { readGate } from '../bin/lib/gates.js';
 import { fileSha256 } from '../bin/lib/verify/verification-record.js';
 import { claudeCodeClis, scriptedCli, type CliStreams } from './lib/cli-env.js';
@@ -20,6 +20,7 @@ import { approvalTuples } from './lib/approvals-log.js';
 import { actionLines } from './lib/files.js';
 import { runToolHook, toolDecision, workerGuardDecision } from './lib/hook.js';
 import { hookPayload } from './lib/hook-payload.js';
+import { asAgent, asGate, asStop, nextAction } from './lib/next-action.js';
 import { PLUGIN_ROOT_VARIABLE, SKILL_COMMAND } from './lib/skill.js';
 import { sessionWithHooks } from './lib/hooks-session.js';
 import { sectionFolder } from './lib/paper-stages.js';
@@ -40,24 +41,19 @@ function bashDecision(project: string, words: readonly string[]): string {
   return toolDecision(runToolHook({ built: 'dist/guard.mjs' }, JSON.stringify(payload), { pluginRoot: PLUGIN_ROOT })).decision;
 }
 
-type Run = (...args: string[]) => CliStreams;
+type Run = ((...args: string[]) => CliStreams) & { next: (...flags: string[]) => Action };
+
 
 /** The paper's engine as the skill runs it, in a session of its own when `env` names one. */
 function claude(root: string, env: Record<string, string> = {}): Run {
-  const clis = claudeCodeClis(env);
-  return (...args) => clis.source(root, args);
-}
-
-function next(run: Run, ...args: string[]): Action {
-  const r = run('next', '--json', ...args);
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  return EnvelopeSchema.parse(JSON.parse(r.stdout)).action;
+  const cli = claudeCodeClis(env).source;
+  const ask = nextAction(cli);
+  return Object.assign((...args: string[]) => cli(root, args), { next: (...flags: string[]) => ask(root, flags, env) });
 }
 
 /** The worker's part: the guard lets it write the answer the brief names, and it is handed in. */
 function handIn(root: string, run: Run, action: Action, result: unknown): { r: CliStreams; out: Record<string, unknown> } {
-  assert.equal(action.type, 'agent', JSON.stringify(action));
-  const agent = action as AgentAction;
+  const agent = asAgent(action);
   assert.equal(workerGuardDecision(root, 'write', howToAnswer(agent).output), 'allow', 'the worker may write its answer');
   answer(agent, result);
   const r = run('submit', agent.id);
@@ -65,19 +61,15 @@ function handIn(root: string, run: Run, action: Action, result: unknown): { r: C
   return { r, out: r.stdout === '' ? {} : printed(r) };
 }
 
-const userCan = (stop: Action): string[] => {
-  assert.equal(stop.type, 'stop', JSON.stringify(stop));
-  return (stop as StopAction).user_can.map((c) => [c.verb, ...c.args].join(' '));
-};
+const userCan = (stop: Action): string[] => asStop(stop).user_can.map((c) => [c.verb, ...c.args].join(' '));
 
 test('a failed section with a repairable citation gives a revise-swap action, then the revise-1 gate bound to the draft and verification hashes', () => {
   const root = flagged();
   const run = claude(root);
   const before = draftOf(root);
 
-  const work = next(run);
-  assert.equal(work.type, 'agent', JSON.stringify(work));
-  const agent = work as AgentAction;
+  const work = run.next();
+  const agent = asAgent(work);
   assert.equal(agent.role, 'revise-swap');
   assert.equal(agent.section?.n, 1);
   assert.equal(agent.max_attempts, 1, 'one proposal is asked for');
@@ -99,7 +91,7 @@ test('a failed section with a repairable citation gives a revise-swap action, th
     verification_sha256: fileSha256(join(sdir, 'VERIFICATION.md')),
   });
 
-  const gate = next(run) as GateAction;
+  const gate = asGate(run.next());
   assert.equal(gate.type, 'gate', JSON.stringify(gate));
   assert.equal(gate.id, 'revise-1');
   const asked = gate.show.map((f) => readFileSync(f, 'utf8')).join('\n');
@@ -124,7 +116,7 @@ test('a RETRACTED citation gives the swap first; after a swap that could not rep
   const refusedRoot = flagged('RETRACTED');
   const run = claude(refusedRoot);
   const before = draftOf(refusedRoot);
-  const work = next(run);
+  const work = run.next();
   assert.equal(work.type === 'agent' && work.role, 'revise-swap', JSON.stringify(work));
   const { r, out } = handIn(refusedRoot, run, work, swapAnswer('other1999'));
   assert.equal(r.status, 1, r.stdout + r.stderr);
@@ -133,30 +125,30 @@ test('a RETRACTED citation gives the swap first; after a swap that could not rep
   assert.equal(draftOf(refusedRoot), before);
   assert.equal(readGate(refusedRoot, 'revise', 1), null, 'a refused answer opens no question');
   assert.doesNotMatch(readFileSync(join(sectionFolder(refusedRoot, 1), 'VERIFICATION.md'), 'utf8'), /RETRY_EXHAUSTED/);
-  const stop = next(run);
+  const stop = run.next();
   assert.ok(ackFor(userCan(stop)), JSON.stringify(stop));
-  assert.equal(next(run).type, 'stop', 'the repair is not asked for again unasked');
+  assert.equal(run.next().type, 'stop', 'the repair is not asked for again unasked');
   // It is asked for again when the user asks.
-  const again = next(run, '--retry');
+  const again = run.next('--retry');
   assert.equal(again.type === 'agent' && again.role, 'revise-swap', JSON.stringify(again));
 
   // Rejected by the user.
   const rejectedRoot = flagged('RETRACTED');
   const other = claude(rejectedRoot);
-  handIn(rejectedRoot, other, next(other), swapAnswer('b2021'));
-  const gate = next(other) as GateAction;
+  handIn(rejectedRoot, other, other.next(), swapAnswer('b2021'));
+  const gate = asGate(other.next());
   assert.equal(gate.type, 'gate', JSON.stringify(gate));
   const no = other('gate', 'answer', gate.ref, 'Reject');
   assert.notEqual(no.status, 1, no.stdout + no.stderr);
   assert.equal(draftOf(rejectedRoot), 'Section 1 rests on prior work [@a2020].\n');
-  assert.ok(ackFor(userCan(next(other))));
+  assert.ok(ackFor(userCan(other.next())));
 });
 
 test('an answer for a draft or a report that changed after it was asked for is superseded and opens no question', () => {
   for (const file of ['DRAFT.md', 'VERIFICATION.md', 'PLAN.md'] as const) {
     const root = flagged();
     const run = claude(root);
-    const work = next(run);
+    const work = run.next();
     const target = join(sectionFolder(root, 1), file);
     const text = readFileSync(target, 'utf8');
     writeFileSync(target, file === 'PLAN.md' ? text.replace('[a2020, b2021]', '[a2020, b2021, c2022]') : `${text}\nMore.\n`);
@@ -172,19 +164,19 @@ test('attempts are 1, or 3 under an established --yolo', () => {
   const plain = sessionWithHooks();
   const root = flagged();
   assert.equal(claude(root, plain.env)('next', '--json', '--yolo').status, 2);
-  const unasked = next(claude(root, plain.env));
+  const unasked = claude(root, plain.env).next();
   assert.equal(unasked.type === 'agent' && unasked.max_attempts, 1, JSON.stringify(unasked));
 
   const typed = sessionWithHooks({ record: { dialog_capture: true, yolo: true } });
   const yoloRoot = flagged();
   const run = claude(yoloRoot, typed.env);
-  let action = next(run) as AgentAction;
+  let action = asAgent(run.next());
   assert.equal(action.max_attempts, 3, JSON.stringify(action));
   for (let attempt = 1; attempt <= 3; attempt++) {
     assert.equal(action.attempt, attempt);
     const { out } = handIn(yoloRoot, run, action, swapAnswer('other1999'));
     assert.equal(out['next'], attempt < 3 ? 'repair' : 'stop', JSON.stringify(out));
-    if (attempt < 3) action = next(run) as AgentAction;
+    if (attempt < 3) action = asAgent(run.next());
   }
   assert.doesNotMatch(readFileSync(join(sectionFolder(yoloRoot, 1), 'VERIFICATION.md'), 'utf8'), /RETRY_EXHAUSTED/, 'submit writes no verdict');
 });
@@ -208,8 +200,8 @@ test('with a kept swap proposal, --yolo applies it with no further model call, i
   const session = sessionWithHooks({ record: { dialog_capture: true, yolo: true } });
   const inside = flagged();
   const run = claude(inside, session.env);
-  handIn(inside, run, next(run), swapAnswer('b2021'));
-  const step = next(run) as RunAction;
+  handIn(inside, run, run.next(), swapAnswer('b2021'));
+  const step = run.next() as RunAction;
   assert.equal(step.type, 'run', JSON.stringify(step));
   assert.equal(step.verb, 'gate');
   assert.equal(bashDecision(inside, [step.verb, ...step.args]), 'allow', 'the plugin approves the step the engine just issued');
@@ -222,12 +214,12 @@ test('with a kept swap proposal, --yolo applies it with no further model call, i
 test('an applied swap leaves the section needing verification, and the next step is verify', () => {
   const root = flagged();
   const run = claude(root);
-  handIn(root, run, next(run), swapAnswer(null));
-  const gate = next(run) as GateAction;
+  handIn(root, run, run.next(), swapAnswer(null));
+  const gate = asGate(run.next());
   assert.equal(run('gate', 'answer', gate.ref, 'Apply').status, 0);
   assert.equal(draftOf(root), 'Section 1 rests on prior work.\n');
   assert.match(readFileSync(join(sectionFolder(root, 1), 'PLAN.md'), 'utf8'), /^verified_against_draft_hash: null$/m);
-  const step = next(run) as RunAction;
+  const step = run.next() as RunAction;
   assert.equal(step.type, 'run', JSON.stringify(step));
   assert.deepEqual([step.verb, step.args], ['verify', ['1']]);
   assert.ok(!existsSync(join(root, '.paper', 'FINAL.md')));

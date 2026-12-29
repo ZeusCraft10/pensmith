@@ -197,7 +197,10 @@ export interface ReviseResult {
   pendingChange?: string;
   /** True when the user rejected the change at the approval gate. */
   rejected?: boolean;
-  /** True when the answer was for a change proposed for an earlier DRAFT.md or VERIFICATION.md. */
+  /**
+   * True when no outcome of a repair is to be recorded: the answer was for a change proposed for an earlier
+   * DRAFT.md or VERIFICATION.md, or the proposal was not taken in.
+   */
   answerStale?: boolean;
 }
 
@@ -932,6 +935,11 @@ export function checkRepair(repair: Repair, json: unknown): { ok: true; proposal
   return 'refused' in prepared ? { ok: false, reason: prepared.refused } : { ok: true, proposal: checked.proposal, prepared };
 }
 
+/** The proposal `record` keeps (keepRepair's payload), checked again for `repair`. */
+function checkKept(repair: Repair, record: GateRecord): ReturnType<typeof checkRepair> {
+  return checkRepair(repair, (record.payload as { proposal?: unknown } | null)?.proposal);
+}
+
 /** Keep a checked proposal for the user's approval. It writes nothing of the section. */
 export function keepRepair(
   paperRoot: string,
@@ -1124,9 +1132,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   const kept = readGate(opts.paperRoot, 'revise', opts.n);
   if (kept) {
     // The binding first: a change proposed for another draft is not prepared at all.
-    const checked = gateStillApplies(kept, binding)
-      ? checkRepair(repair, (kept.payload as { proposal?: unknown } | null)?.proposal)
-      : null;
+    const checked = gateStillApplies(kept, binding) ? checkKept(repair, kept) : null;
     if (checked?.ok) return settleKept(kept, checked.proposal, checked.prepared);
     // An unanswered change that no longer applies is dropped for a new
     // proposal. Inside Claude Code none is made here, so it is left as it is.
@@ -1155,7 +1161,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     if (asked.kind === 'not_asked') {
       return { ...base, rejectedReason: asked.message, answerStale: true, message: `${base.message} ${asked.message}`.trim() };
     }
-    const checked = checkRepair(repair, (asked.record.payload as { proposal?: unknown } | null)?.proposal);
+    const checked = checkKept(repair, asked.record);
     return checked.ok ? settleKept(asked.record, checked.proposal, checked.prepared) : unusable(checked.reason);
   }
 

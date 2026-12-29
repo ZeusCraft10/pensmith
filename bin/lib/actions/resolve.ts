@@ -464,13 +464,14 @@ function notInOutline(paperRoot: string, n: number): StopAction {
  */
 async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<Resolved> {
   const decision = await routerDecision(paperRoot, opts);
-  // The router's own step first, when its last action failed. A citation repair is not a model's work of the stream's.
+  // The router's own step first, when its last action failed.
   if (decision.verb === 'outline') {
     // Asked for as it was: under the same --force and --no-counter, or a record made for one flag would be taken for another's.
     const last = failedWork(paperRoot, 'outline-author', null);
     if (last) return { action: pendingFrom(last), section: null, decision };
   } else if (decision.verb === 'status' && decision.reason === 'attention' && decision.code === 'revise_left_draft_unchanged' && decision.section) {
-    // The repair was refused or rejected, and is proposed again only now that the user asks.
+    // A refused or rejected repair reaches here as an attention decision, not as `plan --revise`, and is
+    // proposed again only now that the user asks.
     const { n, slug } = decision.section;
     const section = { n, slug, folder: sectionFolderName(n, slug, paperRoot) };
     return afterTable(paperRoot, { action: pendingAgent('revise-swap', section, false), section: section.folder, decision });

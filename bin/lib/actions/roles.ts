@@ -133,7 +133,7 @@ export interface Role<T = unknown, C = unknown> {
   terminal(request: RoleRequest): { verb: Ux02Verb; args: string[] };
   /** How a runner in a terminal sends the prompt (run-agent.ts). */
   call(request: RoleRequest): RoleCall;
-  /** How many answers one action takes before it has failed, at most. */
+  /** How many answers one action takes before it has failed, at most. A role with `attempts` is issued that number instead. */
   maxAttempts: number;
   /** For a role whose number depends on whether a --yolo the user typed is in force: how many an action issued now takes. */
   attempts?(yolo: boolean): number;
@@ -728,9 +728,6 @@ const intakeClarifier: Role<ClarifierAnswer, ClarifierContext> = {
 
 // ---- revise-swap ----
 
-/** What a repair's check and its `apply` need: the section's flagged citation as its files hold it. */
-type RepairContext = Repair;
-
 /** What the action stream says of each reason there is no repair to propose. */
 const REPAIR_REFUSALS: Record<NoRepairCode, Refusal> = {
   not_verified: {
@@ -755,7 +752,7 @@ const REPAIR_REFUSALS: Record<NoRepairCode, Refusal> = {
   },
 };
 
-const reviseSwap: Role<ReviseSwapProposal, RepairContext> = {
+const reviseSwap: Role<ReviseSwapProposal, Repair> = {
   name: 'revise-swap',
   scope: 'section',
   noun: 'repair',
@@ -765,7 +762,8 @@ const reviseSwap: Role<ReviseSwapProposal, RepairContext> = {
   },
   terminal: (request) => ({ verb: 'plan', args: [String(sectionOf(request).n), '--revise'] }),
   call: (request) => ({ role: 'revise', scope: 'task', scopeId: `revise-${sectionOf(request).n}` }),
-  // One proposal; a --yolo, which no one reads it under, asks again when one cannot be used.
+  // The most an action takes, not the usual number: `attempts` issues one proposal, and this many under a
+  // --yolo, which asks again when one cannot be used because no one reads it.
   maxAttempts: reviseAttempts(true),
   attempts: reviseAttempts,
   schema: ReviseSwapSchema,
