@@ -225,6 +225,52 @@ export function mergeRanges(rs: ReadonlyArray<readonly [number, number]>): Range
   return out;
 }
 
+// How many spans a block of a SpanList holds before it is split.
+const SPAN_BLOCK = 512;
+
+/**
+ * Spans sorted by start, none overlapping another, that grow as they are read:
+ * held in blocks, so that a span put in before the others moves no more than
+ * one block of them. Rows are found scan by scan and not in the order of the
+ * text, and one array would move half of itself for each.
+ */
+class SpanList {
+  private readonly blocks: Range[][] = [];
+
+  constructor(spans: ReadonlyArray<Range> = []) {
+    for (let i = 0; i < spans.length; i += SPAN_BLOCK) this.blocks.push(spans.slice(i, i + SPAN_BLOCK));
+  }
+
+  /** The index of the first block with a span that ends after `i`. */
+  private blockAfter(i: number): number {
+    let lo = 0;
+    let hi = this.blocks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.blocks[mid]!.at(-1)![1] <= i) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  /** The first span that ends after `i`, or undefined. */
+  firstEndingAfter(i: number): Range | undefined {
+    const block = this.blocks[this.blockAfter(i)];
+    return block?.[firstEndingAfter(block, i)];
+  }
+
+  add(span: Range): void {
+    if (this.blocks.length === 0) {
+      this.blocks.push([span]);
+      return;
+    }
+    const k = Math.min(this.blockAfter(span[0]), this.blocks.length - 1);
+    const block = this.blocks[k]!;
+    block.splice(firstEndingAfter(block, span[0]), 0, span);
+    if (block.length > 2 * SPAN_BLOCK) this.blocks.splice(k + 1, 0, block.splice(SPAN_BLOCK));
+  }
+}
+
 /** The characters both `a` and `b` cover; each is sorted and not overlapping. */
 function intersectRanges(a: readonly Range[], b: readonly Range[]): Range[] {
   const out: Range[] = [];
@@ -2808,13 +2854,14 @@ function clustersOf(md: string, skip: readonly Range[]): { clusters: Citation[];
 function citationsIn(md: string, examples: boolean): Citation[] {
   const { notProse: skip, sure } = structureOf(md);
   const { clusters: out, leftOpen } = clustersOf(md, skip);
-  const claimed = out.map(({ start, end }): Range => [start, end]);
+  // Merged once: a text may hold thousands of clusters and keys.
+  const claimed = mergeRanges(out.map(({ start, end }): Range => [start, end]));
 
   // Narrative citations: `@key`, optionally followed by ` [locator]`.
   const keys = keysAt(md, skip);
   const labels = examples ? exampleLabelsAt(md, keys, out) : new Set<number>();
   for (const { start, end: keyEnd, key } of keys) {
-    if (labels.has(start) || inRanges(claimed, start)) continue;
+    if (labels.has(start) || inSorted(claimed, start)) continue;
     let end = keyEnd;
     const item: CiteItem = { key };
     const loc = /^ ?\[([^[\]@]*)\]/.exec(md.slice(end));
@@ -5687,12 +5734,12 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   const patterns = typedCitationPatterns();
   // The spans a row may not overlap, sorted, none overlapping another: a long
   // note has thousands of rows, each looked up and put in its place.
-  const taken = mergeRanges(r.taken);
-  const overlaps = (a: number, b: number): boolean => (taken[firstEndingAfter(taken, a)]?.[0] ?? b) < b;
+  const taken = new SpanList(mergeRanges(r.taken));
+  const overlaps = (a: number, b: number): boolean => (taken.firstEndingAfter(a)?.[0] ?? b) < b;
   const out: RawCitation[] = [];
-  // Where each row of a reference starts, in order: a line under a heading is
-  // asked whether one already stands on it.
-  const referenceStarts: number[] = [];
+  // Where each row of a reference starts: a line under a heading is asked
+  // whether one already stands on it.
+  const referenceStarts = new SpanList();
   // `whole`: an entry read as its whole line, whatever formulas, code or
   // inline elements it holds.
   const add = (
@@ -5722,8 +5769,8 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       ...(opts.note ? { note: true as const } : {}),
       ...(kind === 'latex' && r.numericInMath(start) ? { inFormula: true as const } : {}),
     });
-    taken.splice(firstEndingAfter(taken, start), 0, [start, end]);
-    if (kind === 'reference') referenceStarts.splice(upperBound(referenceStarts, start), 0, start);
+    taken.add([start, end]);
+    if (kind === 'reference') referenceStarts.add([start, start + 1]);
   };
   // The references typed in the text from `start` to `end`, a note's or an
   // entry's under a heading that holds notes, paragraph by paragraph.
@@ -5815,7 +5862,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       const at = from + line.start + line.text.indexOf(trimmed);
       const item = LIST_ITEM_LINE.exec(trimmed);
       const body = item ? trimmed.slice(item[0].length) : trimmed;
-      const flagged = (): boolean => (referenceStarts[upperBound(referenceStarts, at - 1)] ?? Infinity) < from + line.end;
+      const flagged = (): boolean => (referenceStarts.firstEndingAfter(at)?.[0] ?? Infinity) < from + line.end;
       // Pandoc's text holds no mark of the emphasis a note-style entry's title is in.
       const bodyAt = at + trimmed.length - body.length;
       const shaped = (): boolean => patterns.entryLine.test(r.marked(bodyAt, at + trimmed.length).text) || flagged();
@@ -6305,16 +6352,21 @@ export function findRawCitations(
     volumeInMath: (start) => inSorted(math, start),
     inTable: within(() => tables),
     inQuotation: within(quotations),
-    inCitation: (i) => cites.some((c) => i >= c.start && i < c.end),
+    inCitation: within(() => cites.map((c): Range => [c.start, c.end])),
     style: opts.style,
     // A citation's own text, and a bracket that is no cluster around a
     // narrative citation, read between their keys.
     texts: () => {
       const led = (start: number): boolean => LEAD_BEFORE.test(md.slice(Math.max(0, start - LEAD_REACH), start));
       const texts = cites.map((c, ci) => ({ start: c.start, end: c.end, keys: spans[ci]!, led: led(c.start) }));
+      // Looked up by where they start: each bracket is asked about.
+      const clusterStarts = new Set(cites.filter((c) => !c.narrative).map((c) => c.start));
+      const narrative = cites.flatMap((c, ci) => (c.narrative ? [{ at: c.start, ci }] : [])).sort((a, b) => a.at - b.at);
+      const narrativeStarts = narrative.map((n) => n.at);
       for (const g of bracketGroups(md, notProse)) {
-        if (cites.some((c) => !c.narrative && c.start === g.start)) continue;
-        const inside = cites.flatMap((c, ci) => (c.narrative && c.start > g.start && c.start < g.end ? spans[ci]! : []));
+        if (clusterStarts.has(g.start)) continue;
+        const inside: Range[] = [];
+        for (let k = upperBound(narrativeStarts, g.start); k < narrative.length && narrative[k]!.at < g.end; k += 1) inside.push(...spans[narrative[k]!.ci]!);
         if (inside.length > 0) texts.push({ start: g.start + 1, end: g.end - 1, keys: inside, led: led(g.start) });
       }
       return texts;

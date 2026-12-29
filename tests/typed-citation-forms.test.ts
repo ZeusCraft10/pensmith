@@ -284,6 +284,10 @@ for (const [what, part] of [
   ['tables, each with a marker', '| Claim | Ref |\n|-|-|\n| Islands are rare | (3) |\n\n'],
   ['note marks left open', '[^'],
   ['inline notes left open', '^[a\n'],
+  ['reference headings, each with a line under it', '## References\n\nx 2021\n\n'],
+  ['numbered reference headings with attributes', '## 6. References {-}\n\nx 2021\n\n'],
+  ['reference headings in emphasis', '*References*\n\nx 2021\n\n'],
+  ['brackets beside citations', '(Ghost 2021) [@islands] '],
 ] as const) {
   test(`a long run of ${what} is read in time that grows with its length`, () => {
     const head = what.startsWith('lines under') ? '## Sources\n\n' : what.startsWith('rows of') ? '| a | b | c |\n|-|-|-|\n' : '';
