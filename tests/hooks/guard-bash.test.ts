@@ -466,7 +466,7 @@ test('the approval repeats nothing the call or the log holds', () => {
 });
 
 test('the README says what happens to Bash commands where `node` is missing', () => {
-  for (const name of ['README.md', 'plugin/README.md']) {
+  for (const name of ['README.md', 'docs/guide/claude-code.md', 'plugin/README.md']) {
     const text = readFileSync(fileURLToPath(new URL(`../../${name}`, import.meta.url)), 'utf8');
     assert.match(text, /Bash commands (still run|are not blocked)/, name);
   }

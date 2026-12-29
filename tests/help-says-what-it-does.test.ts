@@ -18,6 +18,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { scriptedCli } from './lib/cli-env.js';
 import { runCli } from './lib/export-fixture.js';
 import { GATE_VERBS, type GateName } from '../bin/lib/gates.js';
+import { ActionSchema } from '../bin/lib/actions/types.js';
 
 test('write --max-parallel: the help states the default the CLI uses, and an honoured value is never called ignored', async () => {
   const help = runCli(['write', '--help'], mkdtempSync(join(tmpdir(), 'pensmith-help-')));
@@ -98,10 +99,10 @@ test('--yolo: the help of bare pensmith, next and resume names every gate it set
 });
 
 test('--yolo: the README and the skill name the same gates as the help', () => {
-  const readme = repoFile('README.md').split('\n').find((l) => l.startsWith('- `--yolo`:'));
-  assert.ok(readme, 'README lists --yolo among the global flags');
-  namesEveryGate('README.md', readme);
-  for (const [verb, word] of Object.entries(ASKED_BY_ONE_COMMAND)) assert.match(readme, word, `README.md must say what --yolo settles in \`pensmith ${verb}\``);
+  const readme = repoFile('docs/guide/configuration.md').split('\n').find((l) => l.startsWith('- `--yolo`:'));
+  assert.ok(readme, 'the configuration page lists --yolo among the global flags');
+  namesEveryGate('docs/guide/configuration.md', readme);
+  for (const [verb, word] of Object.entries(ASKED_BY_ONE_COMMAND)) assert.match(readme, word, `docs/guide/configuration.md must say what --yolo settles in \`pensmith ${verb}\``);
 
   // The skill's flag list: from "Never add `--yolo` yourself" to the next bullet. The skill never adds the flag; it tells the
   // user they can type it, and what it settles and never settles. Inside Claude Code it settles nothing yet, which it says.
@@ -112,4 +113,19 @@ test('--yolo: the README and the skill name the same gates as the help', () => {
   assert.match(skill, /without `--yolo`/, 'and how the user turns it off');
   for (const gate of Object.keys(GATE_VERBS) as GateName[]) assert.match(skill, GATE_WORD[gate], `SKILL.md must name the ${gate} gate:\n${skill}`);
   assert.match(skill, /never waives a citation check/i);
+});
+
+test('next, status and resume say which paper they work on: the nearest one at or above the current folder', () => {
+  for (const verb of ['next', 'status', 'resume']) {
+    const r = runCli([verb, '--help'], mkdtempSync(join(tmpdir(), 'pensmith-help-paper-')));
+    const help = stripVTControlCharacters(r.stdout + r.stderr).replace(/\s+/g, ' ');
+    assert.match(help, /nearest paper at or above the current folder/, `pensmith ${verb} --help:\n${help}`);
+  }
+});
+
+test('next --help names the action types the stream can print', () => {
+  const r = runCli(['next', '--help'], mkdtempSync(join(tmpdir(), 'pensmith-help-types-')));
+  const json = stripVTControlCharacters(r.stdout + r.stderr).split('\n').find((l) => /^\s*--json\b/.test(l));
+  assert.ok(json, r.stdout + r.stderr);
+  for (const type of ActionSchema.options.map((o) => o.shape.type.value)) assert.match(json, new RegExp(`\\b${type}\\b`), `--json names ${type}: ${json}`);
 });

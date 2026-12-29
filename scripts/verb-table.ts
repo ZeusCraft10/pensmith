@@ -1,11 +1,11 @@
-// scripts/verb-table.ts — the README command table, generated from the CLI.
+// scripts/verb-table.ts — the command table of docs/guide/commands.md, generated from the CLI.
 //
 // Each row comes from the verb's own citty definition (its name, positional
-// arguments and meta.description), so the README cannot drift from what
-// `pensmith --help` says. tests/docs.test.ts fails when README.md and this
+// arguments and meta.description), so the page cannot drift from what
+// `pensmith --help` says. tests/docs.test.ts fails when the page and this
 // output differ.
 //
-//   npm run docs:verbs     rewrite the table in README.md
+//   npm run docs:verbs     rewrite the table in docs/guide/commands.md
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -51,22 +51,22 @@ function tableBounds(readme: string): { start: number; end: number } | null {
   return { start: marker + TABLE_START.length, end };
 }
 
-/** The README section between the markers, or null when the markers are missing. */
+/** The section between the markers, or null when the markers are missing. */
 export function extractTable(readme: string): string | null {
   const bounds = tableBounds(readme);
   return bounds ? readme.slice(bounds.start, bounds.end).trim() : null;
 }
 
-const readmeUrl = new URL('../README.md', import.meta.url);
+const readmeUrl = new URL('../docs/guide/commands.md', import.meta.url);
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const readme = readFileSync(readmeUrl, 'utf8');
   const bounds = tableBounds(readme);
   if (!bounds) {
-    console.error(`README.md has no ${TABLE_START} … ${TABLE_END} block`);
+    console.error(`docs/guide/commands.md has no ${TABLE_START} … ${TABLE_END} block`);
     process.exit(1);
   }
   const next = `${readme.slice(0, bounds.start)}\n${await renderVerbTable()}\n${readme.slice(bounds.end)}`;
   writeFileSync(readmeUrl, next);
-  console.log('README.md command table regenerated');
+  console.log('docs/guide/commands.md command table regenerated');
 }

@@ -1130,7 +1130,8 @@ test('a path key the guard cannot read never hides one it can: a refusal still s
   assert.equal(ask(beside(r.mainWriteOutside, 'notebook_path', '')).decision, 'none');
 });
 
-const READMES = ['README.md', 'plugin/README.md'];
+// The guide page on Claude Code holds what the repository README says in short.
+const READMES = ['docs/guide/claude-code.md', 'plugin/README.md'];
 
 /** A README's text, and the sentence in it that says which writes the guard approves. */
 function onApprovals(name: string): { text: string; said: string } {

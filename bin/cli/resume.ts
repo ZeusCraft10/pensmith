@@ -25,7 +25,7 @@ function safeReadHandoff(paperRoot: string): Handoff | null {
 export const resumeCommand = defineCommand({
   meta: {
     name: 'resume',
-    description: 'Run the next step for the paper in the current folder, as pensmith next does.',
+    description: 'Run the next step for the nearest paper at or above the current folder, as pensmith next does.',
   },
   args: {
     'dry-run': { type: 'boolean', description: 'Show what would run; run nothing, write nothing.', default: false },

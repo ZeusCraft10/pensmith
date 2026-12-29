@@ -109,7 +109,7 @@ test('the address goes in the query as `mailto` to Crossref and OpenAlex and as 
   assert.deepEqual(parameterOf('https://api.crossref.org'), ['mailto']);
   assert.deepEqual(parameterOf('https://api.openalex.org'), ['mailto']);
   assert.deepEqual(parameterOf('https://api.unpaywall.org'), ['email']);
-  const readme = readFileSync(fileURLToPath(new URL('../README.md', import.meta.url)), 'utf8');
+  const readme = readFileSync(fileURLToPath(new URL('../docs/guide/configuration.md', import.meta.url)), 'utf8');
   const row = readme.split('\n').find((line) => line.startsWith('| `PENSMITH_CONTACT_EMAIL`'));
   assert.ok(row, 'the README has a row for PENSMITH_CONTACT_EMAIL');
   assert.match(row, /Crossref and OpenAlex also as a `mailto` parameter/);

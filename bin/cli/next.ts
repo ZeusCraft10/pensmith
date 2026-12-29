@@ -157,7 +157,7 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
 export const nextCommand = defineCommand({
   meta: {
     name: 'next',
-    description: 'Take the next steps of the paper in the current folder, one after the other, until it needs you.',
+    description: 'Take the next steps of the nearest paper at or above the current folder, one after the other, until it needs you.',
   },
   // Declare the four global flags so `pensmith next --yolo` parses; they are
   // forwarded into the dispatched verb's args via dispatchVerb (C3-HIGH-2).
@@ -168,7 +168,7 @@ export const nextCommand = defineCommand({
     'show-prompts': { type: 'boolean', description: 'Echo every LLM prompt to stderr.', default: false },
     json: {
       type: 'boolean',
-      description: 'Run nothing: print the next step as one JSON action (a verb and its arguments, a question, or a stop), for whatever runs the loop.',
+      description: 'Run nothing: print the next step as one JSON action (run, agent, converse, gate, ack or stop), for whatever runs the loop.',
       default: false,
     },
     redo: { type: 'string', description: 'With --json: ask for a new draft of section <n>.', valueHint: 'n' },
