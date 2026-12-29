@@ -7,7 +7,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promptSha256, readBrief } from '../bin/lib/actions/brief.js';
@@ -22,7 +23,7 @@ import { runToolHook, toolDecision, workerGuardDecision } from './lib/hook.js';
 import { hookPayload } from './lib/hook-payload.js';
 import { asAgent, asGate, asStop, nextAction } from './lib/next-action.js';
 import { PLUGIN_ROOT_VARIABLE, SKILL_COMMAND } from './lib/skill.js';
-import { sessionWithHooks } from './lib/hooks-session.js';
+import { sessionWithHooks, type HooksSession } from './lib/hooks-session.js';
 import { chooseInDialog } from './lib/dialog.js';
 import { runCli } from './lib/export-fixture.js';
 import { sectionFolder, writeApprovedOutline } from './lib/paper-stages.js';
@@ -42,6 +43,14 @@ function bashDecision(project: string, words: readonly string[]): string {
   const command = `${SKILL_COMMAND.replace(PLUGIN_ROOT_VARIABLE, () => PLUGIN_ROOT)} ${words.join(' ')}`;
   const payload = { ...recorded, tool_input: { ...recorded.tool_input, command } };
   return toolDecision(runToolHook({ built: 'dist/guard.mjs' }, JSON.stringify(payload), { pluginRoot: PLUGIN_ROOT })).decision;
+}
+
+/** What the built session-start hook tells Claude after a compaction. */
+function contextOf(project: string, s: HooksSession): string {
+  const input = hookPayload('sessionstart-compact.json', { project, sessionId: s.session });
+  const r = runToolHook({ built: 'dist/hook.mjs' }, JSON.stringify(input), { env: s.env });
+  assert.equal(r.status, 0, r.stderr);
+  return (JSON.parse(r.stdout) as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput.additionalContext;
 }
 
 /** A paper past its outline whose one section cites a retracted work, as the real verify recorded it. */
@@ -214,6 +223,63 @@ test('an open repair is not asked for again once the section no longer calls for
       assert.equal(readActionRecord(root, work.id)?.status, 'superseded', 'the work is closed, so nothing lists it as open');
       assert.doesNotMatch(run('status').stdout, /open work/);
     }
+  }
+});
+
+test('an open repair the section no longer calls for is not listed as open work, and a terminal closes it whichever way the step is typed', () => {
+  for (const typed of [['next'], ['verify']]) {
+    const root = retractedPaper();
+    const session = sessionWithHooks();
+    const inside = claude(root, session.env);
+    const work = asAgent(inside.next());
+    assert.match(inside('status').stdout, /open work:\n\s+revise-swap/);
+    assert.match(contextOf(root, session), /Work for a model is open/);
+    const typedIn = (...args: string[]): ReturnType<typeof runCli> => runCli(args, root, { PENSMITH_OFFLINE: '0' });
+    const kept = typedIn('ack', '1', 'wakefield1998', '--reason', 'It is about the retraction.');
+    assert.equal(kept.status, 0, kept.stdout + kept.stderr);
+
+    // What only reads the paper names the router's step and no work, before anything closes the action.
+    assert.doesNotMatch(inside('status').stdout, /open work/);
+    assert.doesNotMatch(contextOf(root, session), /Work for a model is open/);
+    const dry = typedIn('next', '--dry-run');
+    assert.match(dry.stdout + dry.stderr, /verify 1/);
+    assert.equal(readActionRecord(root, work.id)?.status, 'open', 'reading the paper closes nothing');
+
+    typedIn(...typed);
+    assert.equal(readActionRecord(root, work.id)?.status, 'superseded', typed.join(' '));
+  }
+});
+
+test('a source kept since the section was verified is not taken out by a repair typed by name, with --yolo or without', () => {
+  for (const flags of [[], ['--yolo']]) {
+    const root = retractedPaper();
+    const before = draftOf(root);
+    const typedIn = (...args: string[]): ReturnType<typeof runCli> => runCli(args, root, { PENSMITH_OFFLINE: '0', PENSMITH_NO_LLM: '1' });
+    assert.equal(typedIn('ack', '1', 'wakefield1998', '--reason', 'It is about the retraction.').status, 0);
+    const r = typedIn('plan', '1', '--revise', ...flags);
+    // Said as `plan --revise` says any section with no repair to make.
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /ACKNOWLEDGEMENTS\.json changed since it was verified, so no repair is made.*pensmith verify 1/s);
+    assert.equal(draftOf(root), before);
+    assert.ok(!existsSync(join(root, '.paper', 'APPROVALS.log')), 'no approval is recorded');
+  }
+});
+
+test('a link out of the paper where the kept sources stand is refused by name while a repair is open; a folder there is read as none', () => {
+  const linked = retractedPaper();
+  const run = claude(linked, sessionWithHooks().env);
+  const work = asAgent(run.next());
+  const kept = join(sectionFolder(linked, 1), 'ACKNOWLEDGEMENTS.json');
+  mkdirSync(kept);
+  assert.equal(asAgent(run.next()).id, work.id);
+  rmSync(kept, { recursive: true });
+  const outside = join(mkdtempSync(join(tmpdir(), 'pensmith-outside-')), 'kept.json');
+  writeFileSync(outside, '{}');
+  symlinkSync(outside, kept);
+  for (const args of [['next', '--json'], ['status']]) {
+    const r = run(...args);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /ACKNOWLEDGEMENTS\.json.*symbolic link that leads out of \.paper\//s);
   }
 });
 
