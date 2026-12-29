@@ -1458,5 +1458,8 @@
   {"text": "## Notes\n\n- See Gary Ghost,\n  *The Book of Ghosts* (Phantom Press, 2021), 45.", "want": "block", "form": "an entry under a heading of notes, wrapped", "style": "chicago-notes-bib"},
   {"text": "## Notes\n\n1. The harbour wall was rebuilt, as the\n   *census* of 1881 shows.\n2. The count was repeated in 2021\n   by the same two readers.", "want": "pass", "form": "an ordinary list under Notes", "style": "chicago-notes-bib"},
   {"text": "## Notes\n\n1. The harbour wall was rebuilt, as the\n   *census* of 1881 shows.\n2. The count was repeated in 2021\n   by the same two readers.", "want": "pass", "form": "an ordinary list under Notes"},
-  {"text": "## Notes\n\nThe count was made by Gary Ghost,\nwho read *The Book of Ghosts* aloud.\n\nIt ended in 2021.", "want": "pass", "form": "an ordinary list under Notes", "style": "chicago-notes-bib"}
+  {"text": "## Notes\n\nThe count was made by Gary Ghost,\nwho read *The Book of Ghosts* aloud.\n\nIt ended in 2021.", "want": "pass", "form": "an ordinary list under Notes", "style": "chicago-notes-bib"},
+  {"text": "6. **References**\n\nSmith, J., & Doe, A.\n(2020). Ghost Title. Phantom Press.", "want": "block", "form": "a reference list under a name with a list’s mark"},
+  {"text": "- **References**\n\n\"Phantom Title\" by Gerald Ghost,\n(New York: Phantom Press, 2021), 45.", "want": "block", "form": "a reference list under a name with a list’s mark"},
+  {"text": "- **References**\n\nThe list is made when\nthe draft of 2021 is done.", "want": "pass", "form": "an ordinary list of names"}
 ]

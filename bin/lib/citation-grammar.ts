@@ -5537,19 +5537,24 @@ function opensBlock(md: string, at: number, line: string): boolean {
   return above === null || !LIST_ITEM_LINE.test(above.text);
 }
 
-// A list's mark before a heading's name, and the next line with anything on it.
+// A list's mark before a heading's name.
 const LIST_MARK_BEFORE_NAME = /^ {0,3}(?:(?:\d{1,3}|[ivxl]{1,6}|[a-z])[.)]|[-+])[ \t]/i;
-const NEXT_WORDS = /\S[^\n]*/g;
+// The next line with anything on it, and the lines that go on with it.
+const NEXT_WORDS = /\S[^\n]*(?:\n(?![ \t\r]*(?:\n|$)|[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t])[^\n]*){0,5}/g;
+// How an entry that wraps over lines may open: with names, or a title in quotes.
+const OPENS_AN_ENTRY = new RegExp(String.raw`^(?:${NOTE_NAMES}[.,]|${SURNAME_ANY},[ \t]+[*_"“‘]|["“])`, 'u');
 
 /**
  * Whether the heading's line `line`, which ends at `end`, can head anything: a
- * name under a list's mark is one item of a list of names unless the next
- * line with anything on it holds a year, as an entry does.
+ * name under a list's mark is one item of a list of names unless an entry
+ * follows it, a line that holds a year or a wrapped one that does.
  */
 function namesAList(md: string, end: number, line: string): boolean {
   if (!LIST_MARK_BEFORE_NAME.test(line)) return true;
   NEXT_WORDS.lastIndex = end;
-  return YEAR_IN_LINE.test(NEXT_WORDS.exec(md)?.[0] ?? '');
+  const next = NEXT_WORDS.exec(md)?.[0] ?? '';
+  const first = next.split('\n', 1)[0]!.replace(LINE_MARKER, '');
+  return YEAR_IN_LINE.test(first) || (YEAR_IN_LINE.test(next) && entryViews(first).some((v) => OPENS_AN_ENTRY.test(v.text)));
 }
 
 // A heading's line that a number or a bullet opens.
