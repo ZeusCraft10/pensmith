@@ -86,7 +86,7 @@
 // verb and the section.
 
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { deepEqual } from '../deep-equal.js';
 import { ackBinding, gateAppliesNow } from '../gate-binding.js';
@@ -95,7 +95,7 @@ import { claudeSessionId, insideClaudeCode, yoloEstablished } from '../host.js';
 import { checkTable, type TableProblemKind } from '../outline-gate.js';
 import { intakeStage } from '../intake-stage.js';
 import { lastCheckedOutline, readOutline, tableKind, unapprovedTableRead, type OutlineRead } from '../outline-read.js';
-import { paperDir, sectionFolderName, sectionPlan, sectionVerification, workFolderNames } from '../paths.js';
+import { paperApprovalsLog, paperDir, sectionAcknowledgements, sectionFolderName, sectionPlan, sectionVerification, workFolderNames } from '../paths.js';
 import { MODEL_ROLES, modelRoleOf, researchStep } from '../research-store.js';
 import {
   needsRealPlan,
@@ -112,6 +112,7 @@ import {
 import type { PlanFrontmatter } from '../schemas/plan-frontmatter.js';
 import { buildWaveGraph, MAX_PARALLEL } from '../scheduler.js';
 import { retractedCitation } from '../retracted-citation.js';
+import { readAcknowledgements } from '../verify/acknowledgements.js';
 import { resolveSectionSlug } from '../section-slug.js';
 import { loadSectionPlan } from '../write-orchestrator.js';
 import { attentionStop, continueOn, inTerminal, retry, sectionWords, whereAmI, workWhere } from './attention.js';
@@ -869,6 +870,35 @@ function shownFile(record: GateRecord, ask: Omit<IssuedQuestion, 'show'>, sectio
 function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo: boolean): Resolved | null {
   const section = gateSection(paperRoot, record);
   const finish = (why: string): Resolved => ({ action: run('gate', ['answer', record.ref], why), section, decision: null });
+  // A reason cannot be recorded in a file that does not read or take a write: said before it is
+  // asked for, and instead of handing out a step that would refuse every time.
+  if (record.gate === 'ack') {
+    const file = sectionAcknowledgements(Number(record.args['n']), String(record.args['slug']), paperRoot);
+    // A link or a folder where the reason or its approval would be written is
+    // refused by every write, so it is named here too.
+    const unwritable = [file, paperApprovalsLog(paperRoot)].find((f) => {
+      const entry = lstatSync(f, { throwIfNoEntry: false });
+      return entry !== undefined && !entry.isFile();
+    });
+    const problem = unwritable !== undefined
+      ? `${unwritable} is a link, a folder or a device, not a file that can be written`
+      : readAcknowledgements(file).unreadable ? `${file} could not be read` : null;
+    if (problem !== null) {
+      return {
+        action: {
+          type: 'stop',
+          reason: 'blocked',
+          code: unwritable !== undefined ? 'acknowledgement_unwritable' : 'acknowledgements_unreadable',
+          message: `${problem}, so no retracted source can be kept in that section.${record.answer === undefined ? '' : ' Your reason is kept.'} ` +
+            'Fix or remove it, then go on.',
+          report: null,
+          user_can: [continueOn(), whereAmI()],
+        },
+        section,
+        decision: null,
+      };
+    }
+  }
   if (record.answer !== undefined) {
     return finish(`Your answer to a decision (${record.id}) is recorded, and the step it decides has not been finished with it.`);
   }

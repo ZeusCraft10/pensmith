@@ -1308,6 +1308,7 @@ test('with nothing recommended, the choice of sources offers no label that keeps
     const { root, record } = await candidatesWaiting(['a2020', 'b2021'], 'Tides', []);
     const gate = asGate(issue(root, [], env).action);
     assert.deepEqual(gate.ask.options.map((o) => o.label), ['Keep all', 'Keep none']);
+    assert.match(gate.ask.options[0]!.description, /To keep some, type their ids/, 'there are no "others" beside an empty recommendation');
     assertWithinCaps(gate.ask, 'research-candidates with nothing recommended');
     assert.equal(gate.yolo, 'never');
 

@@ -89,7 +89,7 @@ Each work is checked for a retraction: a notice Crossref lists, PubMed's retract
 A paper about a retraction has to cite the retracted work. To keep one:
 
 - In a terminal, run `pensmith ack <n> <citekey> --reason "…"`, where `<n>` is the section's number.
-- In Claude Code, ask `/pensmith` to keep the source. Pensmith asks in the question dialog, and only the reason you type there is recorded.
+- In Claude Code, ask `/pensmith` to keep the source. Pensmith asks in the question dialog, and only an answer you type there that begins with `keep because`, followed by your reason, keeps it.
 
 `--yolo` never does this. The verdict becomes `RETRACTED_ACKNOWLEDGED`, and verify, compile and export each warn about it. See [the exact rules](verifier-rules.md#citing-a-retracted-work-on-purpose).
 

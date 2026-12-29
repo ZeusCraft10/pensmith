@@ -374,18 +374,37 @@ export function reasonProblem(reason: string): string | null {
   return null;
 }
 
+/** How an answer typed in the dialog opens when it keeps a retracted source. */
+const KEEP_BECAUSE = /^[\t\p{Zs}]*keep[\t\p{Zs}]+(?:it[\t\p{Zs}]+)?because(?=[\t\p{Zs}:,])[\t\p{Zs}]*[:,]?/iu;
+
+/**
+ * The reason in `typed`, the free text of the dialog, or null when it keeps no
+ * source. That box is also how a user talks back to the session, and no command
+ * undoes an acknowledgement, so only words that say "keep because" are taken:
+ * there is no end to the ways of saying no. The reason is what follows them.
+ */
+export function dialogReason(typed: string): string | null {
+  const opening = KEEP_BECAUSE.exec(typed);
+  if (opening === null) return null;
+  const rest = typed.slice(opening[0].length);
+  return reasonProblem(rest) === null && /[\p{L}\p{N}]/u.test(rest) ? rest.trim() : null;
+}
+
 /**
  * The options that `answer`, as the question dialog gave it back, stands for
  * as the user's decision on `record`; null when it is not one. A label the
  * question offers always is. Words the user typed are one only for research's
  * two choices, where they name a scope or candidates, and for a retracted
- * source, where they are the reason it is kept (`['reason', <the words>]`):
+ * source, where those after "keep because" are the reason (`['reason', <them>]`):
  * typed text approves no outline, repair, export or consent.
  */
 export function dialogAnswer(record: GateRecord, answer: string): string[] | null {
   const byLabel = optionsForLabel(record, answer);
   if (byLabel !== null) return byLabel;
-  if (record.gate === 'ack') return reasonProblem(answer) === null ? ['reason', answer.trim()] : null;
+  if (record.gate === 'ack') {
+    const reason = dialogReason(answer);
+    return reason === null ? null : ['reason', reason];
+  }
   if (record.gate !== 'research-scope' && record.gate !== 'research-candidates') return null;
   const typed = parseAnswer(record, answer);
   return 'error' in typed ? null : typed.options;
@@ -501,10 +520,12 @@ export function gateStep(record: GateRecord): { verb: (typeof GATE_VERBS)[GateNa
 /**
  * Whether `record` is put to the user by whoever asks for the next step. A
  * retracted source is asked about only when the user asked for it: a question
- * left unanswered there is a no, and is not put again unasked.
+ * left unanswered there is a no, and is not put again unasked. The consent is
+ * not asked once there is no GPTZero key, since nothing could be sent.
  */
 export function askedUnasked(record: GateRecord): boolean {
-  return record.gate !== 'ack' || record.answer !== undefined;
+  if (record.answer !== undefined) return true;
+  return record.gate !== 'ack' && (record.gate !== 'gptzero-consent' || Boolean(process.env['GPTZERO_API_KEY']));
 }
 
 /** Whether `record` is still about files whose hashes are `now`. */

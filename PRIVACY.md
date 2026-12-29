@@ -82,17 +82,18 @@ message is written there.
 
 Each paper also keeps a list of the approvals it was given, in
 `.paper/APPROVALS.log`: an approved outline, a chosen search scope, the
-sources kept, an applied citation repair, a confirmed export, and, when given
-in Claude Code's question dialog, a retracted source you kept and a consent to
-send the text to GPTZero (a refusal leaves no line).
+sources kept, an applied citation repair, a confirmed export, a retracted source
+you kept by answering in Claude Code's question dialog, and a consent to send
+the text to GPTZero given to the kept question, in that dialog or with
+`gate answer <ref> send` in a terminal (a refusal leaves no line).
 A line also
 holds a hash of what was approved (the outline's sections, the intake a search
 scope was chosen for, the works the library held once the sources were kept,
 or the exported draft). Inside Claude Code the plugin's capture hook keeps the
 question's reference, a hash of the question and your answer (the option you
 chose, or what you typed to name a scope, by its number or label, or the
-sources, by their ids or `all` or `none`, or the reason you typed to keep a
-retracted source) in the session's file in pensmith's
+sources, by their ids or `all` or `none`, or, to keep a retracted source, your
+answer beginning `keep because`) in the session's file in pensmith's
 data folder, which is removed a week after it was last written. A line holds
 the time, which decision it was, the options chosen (the engine's own words
 for them, such as `approve`, `scope 2` or a source's citation key) and how the

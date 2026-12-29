@@ -153,7 +153,7 @@ A paper about a retraction has to cite the retracted work.
 - The reason is bound to that key and to the DOI of the work that verify found retracted.
 - `ack` refuses once the entry has changed since, until verify has judged it again.
 - `--yolo` never does this.
-- Inside Claude Code, ask `/pensmith` to keep the source. Pensmith asks in the question dialog, and only the reason you type there, on one line, is recorded.
+- Inside Claude Code, ask `/pensmith` to keep the source. Pensmith asks in the question dialog, and only an answer you type there, on one line, that begins with `keep because` (or `keep it because`) and gives your reason keeps it. Any other text, picking an option or dismissing the dialog keeps nothing.
 - Picking an option or dismissing the dialog keeps nothing.
 
 ### Citation forms read

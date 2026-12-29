@@ -56,7 +56,7 @@ One thing is still done in a terminal with the pensmith CLI (the repository's RE
 Two decisions there are yours alone, and pensmith takes them only from what its hook saw you answer in the question dialog, never from Claude and never by `--yolo`:
 
 - whether to send the paper's text to GPTZero for a score (asked once per paper when `GPTZERO_API_KEY` is set, with `Do not send` first)
-- keeping a retracted source, which you ask for and which only a reason you type yourself grants.
+- keeping a retracted source, which you ask for and which only an answer you type yourself, beginning with `keep because`, grants.
 
 Where the hook records nothing, both are done in a terminal.
 

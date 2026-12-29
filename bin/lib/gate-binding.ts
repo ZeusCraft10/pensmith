@@ -16,6 +16,7 @@ import { PaperLinkError, readFileOrNullSync } from './atomic-write.js';
 import { currentCompileSha256 } from './compile-manifest.js';
 import { gateStillApplies, type GateRecord } from './gates.js';
 import { paperDir, paperFinalStagedFile, paperIntakeFile, paperOutlineFile, sectionDraft, sectionVerification, sectionVerificationRecord, SLUG_RE } from './paths.js';
+import { resolveSectionSlug } from './section-slug.js';
 import { fileSha256, sha256 } from './verify/verification-record.js';
 
 type Binding = GateRecord['binding'];
@@ -84,7 +85,8 @@ function bindingNow(paperRoot: string, record: GateRecord): Binding | null {
     case 'ack': {
       const { n, slug } = record.args;
       if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || typeof slug !== 'string' || !SLUG_RE.test(slug)) return null;
-      if (record.gate === 'ack') return ackBinding(paperRoot, n, slug);
+      // An acknowledgement goes in the folder of the section the outline has at that number now.
+      if (record.gate === 'ack') return resolveSectionSlug(paperRoot, n) === slug ? ackBinding(paperRoot, n, slug) : null;
       const draft = readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8');
       const verification = readFileOrNullSync(sectionVerification(n, slug, paperRoot), 'utf8');
       return draft === null || verification === null ? null : reviseBinding(draft, verification);

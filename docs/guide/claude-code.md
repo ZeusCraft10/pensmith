@@ -19,7 +19,7 @@ One thing is still done in a terminal with `pensmith`: a paper that needs one of
 Two decisions there are yours alone, and pensmith takes them only from what its hook saw you answer in the question dialog, never from Claude and never by `--yolo`:
 
 - whether to send the paper's text to GPTZero for a score (asked once per paper when `GPTZERO_API_KEY` is set, with `Do not send` first)
-- keeping a retracted source, which you ask for and which only a reason you type yourself grants.
+- keeping a retracted source, which you ask for and which only an answer you type yourself, beginning with `keep because`, grants.
 
 Where the hook records nothing, both are done in a terminal.
 
@@ -46,7 +46,7 @@ An approval is recorded only when the hook saw the question pensmith issued, wor
 Typed words approve nothing, with two exceptions:
 
 - Research's scope and source choices also take typed words that name the choice: a scope's number or label, the sources' ids, or `all` or `none`.
-- A retracted source is kept only by the reason you type, which is recorded word for word.
+- A retracted source is kept only by an answer you type that begins with `keep because` or `keep it because`. The reason after those words is recorded as you typed it. Any other text keeps nothing.
 
 Neither a dismissed dialog nor a question the session worded itself approves anything. The decision stays waiting, and can always be answered in a terminal Claude Code did not start. It is also asked again, except the question about a retracted source. There a dismissal is a no, and it is asked again only when you ask to keep the source.
 

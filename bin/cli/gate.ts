@@ -84,8 +84,9 @@ function fromTheDialog(record: GateRecord, typed: string): Taken {
   if (options === null && record.gate === 'ack') {
     return {
       refused:
-        'no choice and no reason of the user\'s from the dialog is recorded for this question. A dismissed dialog is no answer, a reason is one line of at most ' +
-        `${DIALOG_ANSWER_CHARS.toLocaleString('en-US')} characters with no control, invisible or direction-changing character, and nothing is recorded in a permission mode other than default, acceptEdits, plan, bypassPermissions or auto. ${NOT_ASKED_AGAIN}`,
+        'no choice and no reason of the user\'s from the dialog is recorded for this question. Only an answer typed there that begins with `keep because`, followed by the reason, keeps the source. ' +
+        `A dismissed dialog is no answer, the reason is one line with no control, invisible or direction-changing character, the answer is at most ${DIALOG_ANSWER_CHARS.toLocaleString('en-US')} characters, ` +
+        `and nothing is recorded in a permission mode other than default, acceptEdits, plan, bypassPermissions or auto. ${NOT_ASKED_AGAIN}`,
     };
   }
   if (options === null) {
@@ -219,7 +220,9 @@ export const gateCommand = defineCommand({
     if ('refused' in taken) return refuse(taken.refused);
     const { options } = taken;
     await answerGate(root, record, options, taken.capturedBy);
-    return finish(`recorded ${options.length > 0 ? options.join(', ') : 'none'} for ${record.ref}; finishing \`pensmith ${GATE_VERBS[record.gate]}\`.`);
+    // A typed reason is the user's own text, up to thousands of characters: it is not printed back.
+    const said = record.gate === 'ack' && options[0] === 'reason' ? 'your reason' : options.length > 0 ? options.join(', ') : 'none';
+    return finish(`recorded ${said} for ${record.ref}; finishing \`pensmith ${GATE_VERBS[record.gate]}\`.`);
   },
 });
 
