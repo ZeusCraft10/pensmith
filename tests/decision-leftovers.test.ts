@@ -498,7 +498,10 @@ test('a command that waits for another process\'s lock says so once on stderr, a
     clearTimeout(held);
     await letGo();
     assert.equal(r.status, 0, said(r));
-    assert.equal(r.stderr.split('\n').filter((l) => /waiting for another pensmith process/.test(l)).length, 1, r.stderr);
+    const notices = r.stderr.split('\n').filter((l) => /waiting for another pensmith process/.test(l));
+    assert.equal(notices.length, 1, r.stderr);
+    // The wait for a killed run's lock was measured at up to a minute, so the line promises no less.
+    assert.match(notices[0]!, /taken over within about a minute/);
     assert.doesNotMatch(r.stdout, /waiting for another/);
   } finally {
     for (const k of Object.keys(process.env)) if (!(k in before)) delete process.env[k];

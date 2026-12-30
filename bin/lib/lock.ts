@@ -151,7 +151,7 @@ let noticed = false;
 function sayWaiting(): void {
   if (noticed) return;
   noticed = true;
-  process.stderr.write('pensmith: waiting for another pensmith process to release a lock on a file (the lock of one that was killed is taken over within 45 seconds).\n');
+  process.stderr.write('pensmith: waiting for another pensmith process to release a lock on a file (the lock of one that was killed is taken over within about a minute).\n');
 }
 
 /**
