@@ -79,7 +79,6 @@ import {
   mdLines,
   mergeRanges,
   PIPE_TABLE_RULE,
-  enumerationStarts,
   findQuotes,
   introductionSpan,
   NOTE_LABEL_PATTERN,
@@ -584,23 +583,12 @@ const LINKING_WORDS = new RegExp(
 
 // A closing mark or one of emphasis, which may stand after a sentence's stop.
 const CLOSING = String.raw`[)\]*_~"'”’»]`;
-// Where a sentence ends at the end of a text: its stop, then only what Pandoc
-// sets after one (closing marks, emphasis, a note's mark).
-const ENDS_SENTENCE = new RegExp(String.raw`[.!?…](?:${CLOSING}|\[\^[^\]\s]+\]|\^\[[^\]]*\])*\s*$`);
-// What joins an enumeration's item to the one before it. The second run of
-// spaces follows a mark only: two runs side by side backtrack over a long one.
-const ITEM_JOINT = /\s*(?:[,;]\s*)?(?:(?:and|or|then)\s*)?$/;
-const NEXT_ITEM_JOINT = /(?<!\p{L})(?:and|or|then)\s*$/u;
-
 // What may number an item: digits, a letter, a roman numeral or an example
 // list's `@`.
 const ITEM_NUMBER = String.raw`\d{1,3}|[ivxl]{1,6}|[a-z]`;
 const ITEM_LABEL = new RegExp(String.raw`(?<!\S)(?:\((?:${ITEM_NUMBER}|@[\w-]*)\)|(?:${ITEM_NUMBER})\))(?=\s)`, 'gi');
-const SPACE_AND_LABEL = new RegExp(` ?${ITEM_LABEL.source}`, 'gi');
 // A stop, with what may stand between it and the next item's number.
 const STOP_BEFORE_ITEM = new RegExp(String.raw`[.!?…]${CLOSING}*(?:\[\^[^\]\s]+\])*(?:[ \t]*\[[^\]\n]*\])?\s+$`);
-// The stop that ends a text, with what may close after it.
-const STOP_OF_SENTENCE = new RegExp(String.raw`[.!?…](?=(?:${CLOSING}|\[\^[^\]\s]+\])*\s*$)`);
 const STOPPED_SHORT = /(?<!\p{L})(?:al|cf|ch|e\.g|eqs?|figs?|i\.e|sec|vs)\.\s+$/iu;
 
 /** Whether the number at `at` numbers what an abbreviation before it names, and so is no item's label. */
@@ -609,111 +597,91 @@ function numbersAbbreviation(md: string, at: number): boolean {
   return close >= 0 && numbersAfterAbbreviation(md.slice(Math.max(0, at - 60), at), md.slice(close + 1, close + 40));
 }
 
+const ROMAN = ['', 'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x', 'xi', 'xii'];
+
+/** Whether the item labelled `b` is the one after the item labelled `a` in one list: `(2)` after `(1)`, `c)` after `b)`, any `(@)` after another. */
+function follows(a: string, b: string): boolean {
+  if (a.startsWith('(@') || b.startsWith('(@')) return a.startsWith('(@') && b.startsWith('(@');
+  if (a.startsWith('(') !== b.startsWith('(')) return false;
+  const [m, n] = [a, b].map((label) => label.replace(/[()]/g, '').toLowerCase()) as [string, string];
+  if (/^\d/.test(m)) return Number(n) === Number(m) + 1;
+  return (m.length === 1 && n.length === 1 && n.charCodeAt(0) === m.charCodeAt(0) + 1) || ROMAN.indexOf(n) === ROMAN.indexOf(m) + 1;
+}
+
+interface ItemLabel {
+  at: number;
+  text: string;
+  /** It opens a sentence: what stands before it ends one. */
+  opens: boolean;
+  /** It stands after a colon, and so opens the list that the colon introduces. */
+  introduced: boolean;
+}
+
+/** What may number a list's items in `md`, in order. Text in `quotes` numbers none, and one number alone in a draft is no list. */
+function itemLabels(md: string, quotes: readonly Quote[]): ItemLabel[] {
+  const labels = [...md.matchAll(ITEM_LABEL)]
+    .filter(({ index: at }) => !numbersAbbreviation(md, at) && !quotes.some((x) => at > x.start && at < x.end))
+    .map((m) => {
+      const before = md.slice(Math.max(0, m.index - 60), m.index);
+      return {
+        at: m.index, text: m[0],
+        opens: STOP_BEFORE_ITEM.test(before) && !STOPPED_SHORT.test(before),
+        introduced: /:[*_]*\s+$/.test(before),
+      };
+    });
+  return labels.length >= 2 ? labels : [];
+}
+
 /**
- * `span` cut at the items of a list that follow a stop: the sentence reader can
- * run over an item's number, and the items that do not hold `q` stay.
+ * What goes of `span`, the sentence that holds the inline quotation `q` and its
+ * citation `c`. A list inside one sentence goes with it, as one sentence. Where
+ * the items of a list are sentences, the sentence reader can run over their
+ * numbers: `span` is cut at each number that follows a stop, so that the other
+ * items stay, but for a list that the sentence itself goes on to introduce. The
+ * number goes with the sentence, unless more sentences of its item stand before
+ * the next one, and the words before a colon that introduce the list stay where
+ * one of its items does. `numbers` are the draft's itemLabels, `going` the
+ * quotations that go, and `limit` is where the text that may hold the list ends.
  */
-function withinSentenceItems(
+function sentenceInList(
   md: string,
   [s, e]: readonly [number, number],
   q: Quote,
   c: Citation,
-  quotes: readonly Quote[],
-  listed: boolean,
+  numbers: readonly ItemLabel[],
+  going: readonly Quote[],
+  limit: number,
 ): [number, number] {
-  const labels = [...md.slice(s, e).matchAll(ITEM_LABEL)].map((m) => m.index + s);
-  // One number alone in the draft is no list.
-  if (labels.length === 0 || !listed) return [s, e];
-  let from = s;
-  let to = e;
-  for (const at of labels) {
-    const before = md.slice(Math.max(s, at - 60), at);
-    if (!STOP_BEFORE_ITEM.test(before) || STOPPED_SHORT.test(before) || numbersAbbreviation(md, at) || quotes.some((x) => at > x.start && at < x.end)) continue;
-    if (at <= Math.min(q.start, c.start)) from = at;
-    else if (at >= q.end && at >= c.end) {
-      to = from + md.slice(from, at).trimEnd().length;
-      break;
-    }
+  const first = s + /^\s*/.exec(md.slice(s, e))![0].length;
+  const labels = numbers.filter(({ at }) => at >= s && at < limit);
+  const isItem = ({ at, opens }: ItemLabel): boolean => opens || at === first;
+  const from = Math.min(q.start, c.start);
+  const to = Math.max(q.end, c.end);
+  let next: ItemLabel | undefined;
+  let within: ItemLabel | undefined;
+  for (const label of labels) {
+    if (label.at < to) continue;
+    if (label.introduced || (within && isItem(label) && follows(within.text, label.text))) within = label;
+    else if (isItem(label)) { next = label; break; }
   }
-  return [from, to];
-}
-
-const ROMAN = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix'];
-
-/**
- * Where each item of the list in `text` starts. A list numbered with letters or
- * roman numerals, or with a closing bracket alone, is read as one numbered
- * `(1)`, `(2)`: each label is rewritten in the room it takes, so that no later
- * one moves, and a narrative `@key` that opens an item counts as a word of it.
- */
-function itemStarts(text: string): number[] {
-  const roman = /(?<!\S)\(?ii\)/i.test(text);
-  const numbered = text.replace(/@(?=\w)/g, 'A').replace(SPACE_AND_LABEL, (all) => {
-    const label = all.trimStart();
-    const name = label.replace(/[()]/g, '').toLowerCase();
-    const n = /^\d+$/.test(name) ? Number(name)
-      : roman ? ROMAN.indexOf(name) + 1
-        : name.length === 1 ? 'abcdefghi'.indexOf(name) + 1 : 0;
-    if (n === 0) return all;
-    const space = all.slice(0, -label.length);
-    if (label.startsWith('(')) return space + `(${n})`.padEnd(label.length);
-    // `1)` takes the space before it for its `(`; at the start of the text it is a list item's own marker.
-    return space === '' ? all : `(${n})`.padEnd(all.length);
-  });
-  return enumerationStarts(numbered).map((at) => (text[at] === ' ' ? at + 1 : at));
-}
-
-/**
- * What goes of `span`, the sentence that holds the inline quotation `q`, where
- * that sentence is part of an enumeration (`(1) ... (2) ...`): the words of the
- * quotation's own item and no other's. An item that shares its sentence goes
- * with what joins it to the rest, and the sentence keeps its stop. Null where
- * the stop is the quotation's own, so nothing would end the sentence.
- */
-function withinItem(
-  md: string,
-  span: readonly [number, number],
-  q: Quote,
-  breaks: readonly number[],
-  startsIn: (from: number, to: number) => readonly number[],
-): Array<[number, number]> | null {
-  let [s, e] = span;
-  const from = breaks.filter((at) => at <= q.start).at(-1) ?? 0;
-  const blank = /\n[ \t\r]*\n/.exec(md.slice(q.end));
-  const to = blank ? q.end + blank.index : md.length;
-  const starts = startsIn(from, to);
-  // Where the sentence's first number follows an abbreviation, its numbers are
-  // no list: it goes whole.
-  const first = starts.find((at) => at >= s);
-  if (starts.length === 0 || (first !== undefined && numbersAbbreviation(md, first))) return [[s, e]];
-  const index = starts.filter((at) => at <= q.start).length - 1;
-  const next = starts.find((at) => at >= q.end);
-  const own = starts[index];
-  if (own === undefined) {
-    // The quotation stands in the words before the list.
-    if (next !== undefined && next > s && next < e && ENDS_SENTENCE.test(md.slice(s, next))) e = s + md.slice(s, next).trimEnd().length;
-    return [[s, e]];
+  const end = next && next.at < e ? s + md.slice(s, next.at).trimEnd().length : e;
+  const loses = (start: number, stop: number): boolean => going.some((x) => x !== q && x.start >= start && x.start < stop);
+  const before = labels.filter(({ at }) => at <= from);
+  let own = before.filter(isItem).at(-1);
+  const opener = before.filter((label) => label.introduced && label.at > (own?.at ?? -1)).at(-1);
+  if (opener) {
+    const list = [opener];
+    for (const label of labels) if (label.at >= to && isItem(label) && follows(list.at(-1)!.text, label.text)) list.push(label);
+    if (list[1] === next && list.some((item, i) => i > 0 && !loses(item.at, list[i + 1]?.at ?? limit))) own = opener;
   }
-  if (own > s) s = own;
-  if (next !== undefined && next < e) e = next;
-  const ends = ENDS_SENTENCE.test(md.slice(s, e));
-  // A sentence that stops short of the next item leaves it the space before it.
-  if (ends) e = s + md.slice(s, e).trimEnd().length;
-  if (s !== own) return [[s, e]];
-  const before = starts[index - 1];
-  const joined = before !== undefined && !ENDS_SENTENCE.test(md.slice(before, own));
-  // More sentences of the same item stand before the next one: its number stays for them.
-  if (ends && next !== undefined && md.slice(e, next).trim() !== '') return [[s + /^\S*\s*/.exec(md.slice(s, e))![0].length, e]];
-  if (!joined) return [[s, e]];
-  if (!ends && e === next) return [[s, e - (NEXT_ITEM_JOINT.exec(md.slice(s, e))?.[0].length ?? 0)]];
-  const start = own - ITEM_JOINT.exec(md.slice(before, own))![0].length;
-  const stop = STOP_OF_SENTENCE.exec(md.slice(s, e));
-  const end = s + md.slice(s, e).trimEnd().length;
-  // No stop of its own, with words after it: the quoted words held the stop.
-  if (!stop) return md.slice(e, to).trim() === '' ? [[start, end]] : null;
-  const at = s + stop.index;
-  if (at < q.end) return null;
-  return at + 1 < end ? [[start, at], [at + 1, end]] : [[start, at]];
+  if (!own) return [s, end];
+  if (next && follows(own.text, next.text) && md.slice(end, next.at).trim() !== '' && !loses(end, next.at)) {
+    return [own.at + /^\S+\s*/.exec(md.slice(own.at, end))![0].length, end];
+  }
+  // An item alone on its line goes with the line's end, so that no blank line parts the list.
+  const alone = /^[ \t]*\r?\n/.test(md.slice(end, end + 80));
+  const line = alone ? /(?<=\S[ \t]*)\r?\n[ \t]*$/.exec(md.slice(Math.max(0, own.at - 80), own.at)) : null;
+  return [own.at - (line?.[0].length ?? 0), end];
 }
 
 /**
@@ -870,8 +838,8 @@ function byHand(what: HandForm, passage: string): string {
  *
  * What is around a removal is left whole: a quotation inside a note goes from
  * inside it, and the note with its marks only where no word is left; in a table
- * its row goes; a list marker goes with an item left empty; and an item of an
- * enumeration loses its own words. A form that cannot be taken apart so is
+ * its row goes; a list marker goes with an item left empty; and of a list whose
+ * items are sentences only the sentence goes. A form that cannot be taken apart so is
  * refused (`refused`), with words that name the passage, and nothing changes.
  */
 export function withoutQuotations(
@@ -895,23 +863,14 @@ export function withoutQuotations(
   const rewrites: Array<{ s: number; e: number; text: string }> = [];
   const notes = noteBodies(md);
   const quotes = findQuotes(md, cites);
-  // Read once, however many of the key's quotations there are.
-  const listed = [...md.matchAll(ITEM_LABEL)].length >= 2;
-  const paragraphs = new Map<string, readonly number[]>();
-  const startsIn = (from: number, to: number): readonly number[] => {
-    const id = `${from}:${to}`;
-    const starts = paragraphs.get(id) ?? itemStarts(md.slice(from, to))
-      .map((at) => at + from)
-      .filter((at) => !quotes.some((x) => at >= x.start && at < x.end));
-    paragraphs.set(id, starts);
-    return starts;
-  };
+  const going = quotationsOf(quotes, key, misquoted?.start);
+  const numbers = itemLabels(md, quotes);
   const without = (from: number, to: number, gone: ReadonlyArray<readonly [number, number]>): string => {
     let left = '';
     for (let at = from; at < to; at += 1) if (!gone.some(([s, e]) => at >= s && at < e)) left += md[at];
     return left;
   };
-  for (const q of quotationsOf(quotes, key, misquoted?.start)) {
+  for (const q of going) {
     const c = q.citation!;
     if (!misquoted && c.items.some((i) => i.key !== key)) continue;
     if (misquoted && c.items.some((i) => i.key !== key && misquoted.foundIn.includes(i.key))) {
@@ -962,10 +921,8 @@ export function withoutQuotations(
       const holding = apart || (c.start >= own[0] && c.end <= own[1])
         ? own
         : sentenceSpan(md, Math.min(q.start, c.start), Math.max(q.end, c.end), cites, breaks, [], true);
-      const sentence = withinSentenceItems(md, holding, q, c, quotes, listed);
-      const item = withinItem(md, sentence, q, breaks, startsIn);
-      if (!item) return refused('the last item of a list in a sentence, whose full stop it holds', sentence[0]);
-      spans.push(...item);
+      const limit = Math.min(note?.end ?? md.length, breaks.find((at) => at > q.end) ?? md.length);
+      spans.push(sentenceInList(md, holding, q, c, numbers, going, Math.max(limit, holding[1])));
     } else {
       spans.push([q.start, q.end]);
       const intro = introductionSpan(md, q.start, cites, breaks, true);

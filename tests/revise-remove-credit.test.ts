@@ -328,7 +328,7 @@ const ROWS: Row[] = [
     after: `${OLD}\n\n${NEXT}\n`,
     gone: ['As the surveyors put it,', `> ${W} [@${K}, p. 3]`],
   },
-  // An item of an enumeration in a sentence loses its own words only.
+  // Of a list whose items are sentences, the sentence that holds the quotation goes.
   {
     name: 'an enumeration item that is a sentence',
     draft: `${OLD} We did two things. (1) We read that ${Q} [@${K}, p. 3]. (2) We checked it. ${NEXT}\n`,
@@ -347,24 +347,7 @@ const ROWS: Row[] = [
     after: `${OLD} We did two things. (2) We checked it. ${NEXT}\n`,
     gone: [`(1) We read that ${Q}.[^1]`, NOTE.trimEnd()],
   },
-  {
-    name: 'the first enumeration item of one sentence',
-    draft: `${OLD} We did two things: (1) we read that ${Q} [@${K}, p. 3], and (2) we checked it. ${NEXT}\n`,
-    after: `${OLD} We did two things: (2) we checked it. ${NEXT}\n`,
-    gone: [`(1) we read that ${Q} [@${K}, p. 3], and`],
-  },
-  {
-    name: 'the middle enumeration item of one sentence',
-    draft: `${OLD} We did three things: (1) we looked; (2) we read that ${Q} [@${K}]; and (3) we left. ${NEXT}\n`,
-    after: `${OLD} We did three things: (1) we looked; and (3) we left. ${NEXT}\n`,
-    gone: [`(2) we read that ${Q} [@${K}];`],
-  },
-  {
-    name: 'the last enumeration item of one sentence',
-    draft: `${OLD} We did two things: (1) we checked it and (2) we read that ${Q} [@${K}, p. 3]. ${NEXT}\n`,
-    after: `${OLD} We did two things: (1) we checked it. ${NEXT}\n`,
-    gone: [`and (2) we read that ${Q} [@${K}, p. 3]`],
-  },  // What a removal leaves around itself keeps its space and its indent.
+  // What a removal leaves around itself keeps its space and its indent.
   {
     name: 'the words before an enumeration',
     draft: `${OLD} We read ${Q} [@${K}]. (1) We looked. (2) We left.\n`,
@@ -410,8 +393,8 @@ const ROWS: Row[] = [
     after: `${OLD}[^1]\n\n[^1]: Notes:\n\n    | A | B |\n    |---|---|\n    | y | z |\n`,
     gone: [`| ${Q} [@${K}] | x |`],
   },
-  // However a list in a sentence or a paragraph is numbered, the items that do
-  // not hold the quotation stay.
+  // However a list of sentences is numbered, the items that do not hold the
+  // quotation stay.
   ...([['(i)', '(ii)'], ['(a)', '(b)']] as const).flatMap(([one, two]): Row[] => [
     {
       name: `a sentence numbered ${one}`,
@@ -419,19 +402,7 @@ const ROWS: Row[] = [
       after: `${OLD} ${two} We checked. ${NEXT}\n`,
       gone: [`${one} We read that ${Q} [@${K}].`],
     },
-    {
-      name: `an item of one sentence numbered ${one}`,
-      draft: `${OLD} We did two things: ${one} we read that ${Q} [@${K}], and ${two} we checked it. ${NEXT}\n`,
-      after: `${OLD} We did two things: ${two} we checked it. ${NEXT}\n`,
-      gone: [`${one} we read that ${Q} [@${K}], and`],
-    },
   ]),
-  {
-    name: 'an item of one sentence numbered with a bracket alone',
-    draft: `${OLD} We did two things: 1) we read that ${Q} [@${K}], and 2) we checked it. ${NEXT}\n`,
-    after: `${OLD} We did two things: 2) we checked it. ${NEXT}\n`,
-    gone: [`1) we read that ${Q} [@${K}], and`],
-  },
   {
     name: 'a list that starts past its first number',
     draft: `${OLD} (9) We read that ${Q} [@${K}]. (10) Costs rose. (11) We left.\n`,
@@ -496,7 +467,9 @@ function assertNoLeftover(text: string, draft?: string): void {
   assert.doesNotMatch(text, /^\[\^[^\]]+\]:[^\p{L}\p{N}\n]*$/mu, 'no empty note');
   assert.doesNotMatch(text, /\^\[[^\p{L}\p{N}\]]*\]/u, 'no empty inline note');
   assert.doesNotMatch(text, /^[>\s]*(?:-{2,3}|—|–|&mdash;)\s*$/m, 'no lone dash line');
-  assert.doesNotMatch(text, / [,.]/, 'no space before a comma or a full stop');
+  assert.doesNotMatch(text, /[^\s([]\((?:\d|[a-z]\))/, 'no number against the word before it');
+  assert.doesNotMatch(text, / [,.;]/, 'no space before a comma, a semicolon or a full stop');
+  assert.doesNotMatch(text, /[,;][,;.]|:\s*(?:$|\n[ \t]*\n(?=\p{L}))/u, 'no comma or colon left with nothing after it');
   // A repair inside a note leaves no bracket of it behind in the body.
   const open = text.replace(/\\[[\]]/g, '').split(/\n[ \t]*\n/);
   for (const paragraph of open) assert.equal(paragraph.split('[').length, paragraph.split(']').length, `every bracket is closed: ${paragraph}`);
@@ -553,27 +526,154 @@ for (const [name, marker] of [['a letter', 'a.'], ['a roman numeral', 'ii.'], ['
   });
 }
 
-// An item of a list in one sentence goes with what joins it to the rest and
-// nothing else, however long its label is and whichever item it is.
-const TEN = Array.from({ length: 11 }, (_, i) => `${i + 1})`);
+// A list in one sentence is one sentence, which goes whole; of items that are
+// sentences only the quotation's goes, whatever numbers them.
 for (const [name, labels] of [
-  ['numbers in parentheses', ['(1)', '(2)', '(3)', '(4)']], ['numbers before a bracket', ['1)', '2)', '3)', '4)']],
-  ['roman numerals in parentheses', ['(i)', '(ii)', '(iii)', '(iv)']], ['roman numerals before a bracket', ['i)', 'ii)', 'iii)', 'iv)']],
-  ['capital roman numerals', ['I)', 'II)', 'III)', 'IV)']], ['letters before a bracket', ['a)', 'b)', 'c)', 'd)']], ['eleven numbers', TEN],
+  ['numbers in parentheses', ['(1)', '(2)', '(3)']], ['numbers before a bracket', ['1)', '2)', '3)']],
+  ['roman numerals in parentheses', ['(i)', '(ii)', '(iii)']], ['roman numerals before a bracket', ['i)', 'ii)', 'iii)']],
+  ['capital roman numerals', ['I)', 'II)', 'III)']], ['letters before a bracket', ['a)', 'b)', 'c)']], ['long numbers', ['(9)', '(10)', '(11)']],
 ] as const) {
-  for (const [separator, joint] of [[', ', ', and '], ['; ', '; and '], [', ', ' and ']] as const) {
-    for (let k = 0; k < labels.length; k += 1) {
-      const items = labels.map((label, i) => `${label} ${i === k ? `we read that ${Q} [@${K}]` : ['we looked', `we dated it [@${B}]`, 'we slept', 'we left'][i % 4]!}`);
-      const joints: string[] = labels.slice(1).map((_, i) => (i === labels.length - 2 ? joint : separator));
-      const rest = items.filter((_, i) => i !== k);
-      const between = joints.filter((_, i) => i !== Math.max(0, k - 1));
-      // The comma before the item stays with the `and` after it.
-      if (k > 0 && k === labels.length - 2) between[k - 1] = `${separator.trim()} and `;
-      const listed = (parts: readonly string[], joins: readonly string[]): string => `${OLD} We did this: ${parts.map((p, i) => p + (joins[i] ?? '')).join('')}. ${NEXT}\n`;
-      ROWS.push({ name: `item ${k + 1} of ${name}, joined by "${joint}"`, draft: listed(items, joints), after: listed(rest, between), gone: [] });
+  for (let k = 0; k < labels.length; k += 1) {
+    const items = labels.map((label, i) => `${label} ${i === k ? `We read that ${Q} [@${K}]` : ['We looked', `We dated it [@${B}]`, 'We left'][i]!}`);
+    for (const [separator, joint] of [[', ', ', and '], ['; ', '; and '], [', ', ' and '], [',\n', ',\nand ']] as const) {
+      const sentence = `We did this: ${items[0]}${separator}${items[1]}${joint}${items[2]}.`;
+      ROWS.push({ name: `item ${k + 1} of ${name}, joined by ${JSON.stringify(joint)}`, draft: `${OLD} ${sentence} ${NEXT}\n`, after: `${OLD} ${NEXT}\n`, gone: [sentence] });
+    }
+    for (const lead of ['We did this. ', '']) {
+      const listed = (parts: readonly string[]): string => `${OLD} ${lead}${parts.map((part) => `${part}. `).join('')}${NEXT}\n`;
+      ROWS.push({ name: `sentence ${k + 1} of ${name}, after "${lead}"`, draft: listed(items), after: listed(items.filter((_, i) => i !== k)), gone: [`${items[k]!}.`] });
     }
   }
 }
+
+const TURN = '“a turning point”';
+const MORE = 'Later we did two more: (1) we swam and (2) we ate.';
+ROWS.push(
+  {
+    name: 'the last item of a list in a sentence, with another list after it',
+    draft: `${OLD} We did two things: (1) we left, and (2) we read that ${Q} [@${K}]. ${MORE} ${NEXT}\n`,
+    after: `${OLD} ${MORE} ${NEXT}\n`,
+    gone: [`We did two things: (1) we left, and (2) we read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the last item that is a sentence, with another list after it',
+    draft: `${OLD} (1) We left. (2) We read that ${Q} [@${K}]. Nobody minded. (1) We swam. (2) We ate. ${NEXT}\n`,
+    after: `${OLD} (1) We left. Nobody minded. (1) We swam. (2) We ate. ${NEXT}\n`,
+    gone: [`(2) We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'two items of a list in a sentence',
+    draft: `${OLD} The authors (1) surveyed the coast, (2) called it ${TURN} [@${K}], and (3) concluded that ${Q} [@${K}]. ${NEXT}\n`,
+    after: `${OLD} ${NEXT}\n`,
+    gone: [`The authors (1) surveyed the coast, (2) called it ${TURN} [@${K}], and (3) concluded that ${Q} [@${K}].`],
+  },
+  // The number stays for the item's other sentences, and goes where none is left.
+  {
+    name: 'two quotations in one item',
+    draft: `${OLD} (1) We read that ${Q} [@${K}]. They called it ${TURN} [@${K}]. (2) We left.\n`,
+    after: `${OLD} (1) They called it ${TURN} [@${K}]. (2) We left.\n`,
+    failed: `${OLD} (2) We left.\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'an item with more of its own sentences',
+    draft: `${OLD} (1) We read that ${Q} [@${K}]. We slept. (2) We left.\n`,
+    after: `${OLD} (1) We slept. (2) We left.\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  // What introduces the items stays while one of them does.
+  {
+    name: 'the first item after a colon',
+    draft: `${OLD} We did two things: (1) We read that ${Q} [@${K}]. (2) We checked it. ${NEXT}\n`,
+    after: `${OLD} We did two things: (2) We checked it. ${NEXT}\n`,
+    gone: [`(1) We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the first item after a colon, with more of its own sentences',
+    draft: `${OLD} We did two things: (1) We read that ${Q} [@${K}]. We slept. (2) We left. ${NEXT}\n`,
+    after: `${OLD} We did two things: (1) We slept. (2) We left. ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'a middle item with more of its own sentences, on lines of a paragraph',
+    draft: `${OLD}\nWe did this:\n1) We looked. It rained.\n2) We read that ${Q} [@${K}]. We slept.\n3) We left. ${NEXT}\n`,
+    after: `${OLD}\nWe did this:\n1) We looked. It rained.\n2) We slept.\n3) We left. ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the first two of three items after a colon',
+    draft: `${OLD} We did three things: (1) We read that ${Q} [@${K}]. (2) They called it ${TURN} [@${K}]. (3) We left. ${NEXT}\n`,
+    after: `${OLD} We did three things: (2) They called it ${TURN} [@${K}]. (3) We left. ${NEXT}\n`,
+    failed: `${OLD} We did three things: (3) We left. ${NEXT}\n`,
+    gone: [`(1) We read that ${Q} [@${K}].`],
+  },
+  // Items on lines of one paragraph: no blank line may part it, or Pandoc
+  // reads the next number as the start of a list.
+  ...['(1) (2) (3)', '1) 2) 3)', 'a) b) c)', '(@) (@) (@)'].map((row) => row.split(' ')).flatMap(([one, two, three]): Row[] => [
+    {
+      name: `a middle item numbered ${two} on its own line`,
+      draft: `${OLD}\n${one} We looked.\n${two} We read that ${Q} [@${K}].\n${three} We left.\n`,
+      after: `${OLD}\n${one} We looked.\n${three} We left.\n`,
+      gone: [`${two} We read that ${Q} [@${K}].`],
+    },
+    {
+      name: `a last item numbered ${three} on its own line`,
+      draft: `${OLD}\n${one} We looked.\n${two} We left.\n${three} We read that ${Q} [@${K}].\n`,
+      after: `${OLD}\n${one} We looked.\n${two} We left.\n`,
+      gone: [`${three} We read that ${Q} [@${K}].`],
+    },
+  ]),
+  {
+    name: 'an item between two that end with no stop',
+    draft: `(1) First one\n(2) Smith wrote ${Q} [@${K}].\n(3) Third one\n`,
+    after: '(1) First one\n(3) Third one\n',
+    gone: [`(2) Smith wrote ${Q} [@${K}].`],
+  },
+  {
+    name: 'the first item of an example list after a colon',
+    draft: `${OLD} We did this:\n(@) We read that ${Q} [@${K}].\n(@) We left.\n\n${NEXT}\n`,
+    after: `${OLD} We did this:\n(@) We left.\n\n${NEXT}\n`,
+    gone: [`(@) We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the first item, on a line that the next one shares',
+    draft: `${OLD} We did this:\n(1) We read that ${Q} [@${K}]. (2) We left. ${NEXT}\n`,
+    after: `${OLD} We did this:\n(2) We left. ${NEXT}\n`,
+    gone: [`(1) We read that ${Q} [@${K}].`],
+  },
+  // A list that the quotation's sentence opens after it is that sentence's.
+  {
+    name: 'a quotation whose sentence goes on to a list of sentences',
+    draft: `${OLD} We read ${Q} [@${K}] in two ways: (1) It is a claim. (2) It is a joke. ${NEXT}\n`,
+    after: `${OLD} ${NEXT}\n`,
+    gone: [`We read ${Q} [@${K}] in two ways: (1) It is a claim. (2) It is a joke.`],
+  },
+  {
+    name: 'a quotation whose item goes on to a list of its own',
+    draft: `${OLD} (1) We read ${Q} [@${K}] in two ways: a) It is a claim. b) It is a joke. (2) We left. ${NEXT}\n`,
+    after: `${OLD} (2) We left. ${NEXT}\n`,
+    gone: [`(1) We read ${Q} [@${K}] in two ways: a) It is a claim. b) It is a joke.`],
+  },
+  {
+    name: 'the first item of a list inside an item',
+    draft: `${OLD} (1) We did two things: a) We read that ${Q} [@${K}]. b) We looked. (2) We left. ${NEXT}\n`,
+    after: `${OLD} (1) We did two things: b) We looked. (2) We left. ${NEXT}\n`,
+    gone: [`a) We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'every item after a colon',
+    draft: `${OLD} We did two things: (1) We read that ${Q} [@${K}]. (2) They called it ${TURN} [@${K}]. ${NEXT}\n`,
+    after: `${OLD} We did two things: (2) They called it ${TURN} [@${K}]. ${NEXT}\n`,
+    failed: `${OLD} ${NEXT}\n`,
+    gone: [`(1) We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'a stop inside the quotation that ends a list in a sentence',
+    draft: `We did two things: (1) we left and (2) we read “${W}.” [@${K}] ${NEXT}\n`,
+    after: `${NEXT}\n`,
+    gone: [],
+  },
+);
 
 // A dashed table with its heading above the rule ends at the first blank line,
 // whatever line of dashes stands further down, and table tags in code make none.
@@ -635,8 +735,6 @@ const REFUSED: ReadonlyArray<readonly [name: string, draft: string, named: strin
   ['a later row of a multiline table', `  ------- -------\n  First   one\n\n  ${Q} [@${K}]  x\n\n  Other   none\n  ------- -------\n\n${NEXT}\n`, '“the reefs'],
   ['a table of one column', `  -------\n  Claim\n  -------\n  ${Q} [@${K}]\n\n  Other\n  -------\n\n${NEXT}\n`, '“the reefs'],
   ['an HTML table', `<table>\n<tr><td>${Q} [@${K}]</td></tr>\n<tr><td>Other</td></tr>\n</table>\n\n${NEXT}\n`, '<tr><td>'],
-  ['a full stop that is the quotation’s own, at the end of a list in a sentence',
-    `We did two things: (1) we left and (2) we read “${W}.” [@${K}] ${NEXT}\n`, '(2) we read'],
   ['a block quotation inside a note that says more', `${OLD}[^1]\n\n[^1]: A remark.\n\n    > ${W} [@${K}]\n`, '> the reefs'],
   ['an item with items under it', `- Smith wrote ${Q} [@${K}].\n    - A point under it.\n`, '- Smith wrote'],
   ['an item that goes on with code', `- Smith wrote ${Q} [@${K}].\n\n      code here\n\n- ${NEXT}\n`, '- Smith wrote'],

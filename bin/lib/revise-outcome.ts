@@ -19,7 +19,6 @@ import { fileSha256, HEX64 } from './verify/verification-record.js';
 export const HAND_FORMS = [
   'the heading row of a table',
   'a table that cannot lose a row by itself',
-  'the last item of a list in a sentence, whose full stop it holds',
   'a block quotation inside a note',
   'a list item with items under it',
   'a list item that goes on with code',
