@@ -579,6 +579,10 @@ for (const row of ROWS) {
 // passage and say to edit it by hand.
 const REFUSED: ReadonlyArray<readonly [name: string, draft: string, named: string]> = [
   ['the heading row of a table', `| ${Q} [@${K}] | Kind |\n| --- | --- |\n| Other | none |\n`, `| “the reefs`],
+  // Only spaces, tabs and a carriage return may trail a table's rule: with any
+  // other character after it the line is words, and the row below is a heading.
+  ['a heading row under a rule line that ends in a no-break space',
+    `| h | i |\n|---|---|\u00a0\n| ${Q} [@${K}] | x |\n|---|---|\n| 1 | 2 |\n`, `| “the reefs`],
   ['a grid table', `+---------+------+\n| ${Q} [@${K}] | s |\n+---------+------+\n| Other | none |\n+---------+------+\n`, `| “the reefs`],
   ['a table drawn with dashes', `  Claim      Kind\n  ---------- ------\n  ${Q} [@${K}]   survey\n  Other      none\n`, '“the reefs'],
   ['a multiline table with a heading', `  ------- -------\n  Claim   Kind\n  ------- -------\n  ${Q} [@${K}]  x\n\n  Other   none\n  -----------------\n\n${NEXT}\n`, '“the reefs'],

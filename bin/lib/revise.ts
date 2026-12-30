@@ -762,7 +762,10 @@ function tableRow(
   const newline = md.indexOf('\n', start);
   const end = newline === -1 ? md.length : newline;
   const lines = md.slice(table[0], table[1]).split('\n');
-  const rule = lines.findIndex((line) => line.includes('|') && PIPE_TABLE_RULE.test(line.trimEnd()));
+  // Only spaces, tabs and a carriage return may trail a rule: trimEnd() would
+  // make a rule of a line that ends in any other white space, and a body row of
+  // the heading under it. The look-behind keeps a long run of spaces linear.
+  const rule = lines.findIndex((line) => line.includes('|') && PIPE_TABLE_RULE.test(line.replace(/(?<![ \t\r])[ \t\r]+$/, '')));
   const row = md.slice(table[0], start).split('\n').length - 1;
   if (rule < 0 || q.end > end || !md.slice(start, end).includes('|')
     || lines.some((line) => GRID_TABLE_RULE.test(line) || COLUMNS_RULE.test(line))) return whole;
