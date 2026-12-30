@@ -357,6 +357,19 @@ export interface SectionNow {
   acknowledgementsSha256: string | null;
   /** The paper's citation style as the checks read it, or null when none can be read. */
   citationStyle: string | null;
+  /** The styles there are. A record's own word for its style is repeated only when it is one. */
+  knownStyles: readonly string[];
+}
+
+const STYLE_CHANGED = 'the citation style changed since verify';
+const NO_STYLE = 'its record names no citation style';
+
+/** How a refusal says why a section was checked again, from verificationStaleness's reasons. */
+export function reverifiedBecause(why: readonly string[]): string {
+  const style = why.some((w) => w.startsWith(STYLE_CHANGED));
+  const other = why.some((w) => !w.startsWith(STYLE_CHANGED) && w !== NO_STYLE);
+  if (style) return other ? 're-verified since it and the citation style changed' : 're-verified since the citation style changed';
+  return other ? 're-verified since it changed' : 're-verified because its record names no citation style';
 }
 
 /**
@@ -374,9 +387,10 @@ export function verificationStaleness(record: VerificationRecord, now: SectionNo
   }
   // What one style reads as text another reads as a citation typed by hand.
   if (record.citation_style === undefined) {
-    why.push('its record names no citation style');
+    why.push(NO_STYLE);
   } else if (record.citation_style !== now.citationStyle) {
-    why.push(`the citation style changed since verify (${record.citation_style ?? 'none'}, now ${now.citationStyle ?? 'none'})`);
+    const named = (style: string | null): string => (style === null ? 'none' : now.knownStyles.includes(style) ? style : 'another style');
+    why.push(`${STYLE_CHANGED} (${named(record.citation_style)}, now ${named(now.citationStyle)})`);
   }
   // draft_hash binds the draft and the assigned sources together, as verify
   // hashed them; draft_sha256 only says which of the two changed.

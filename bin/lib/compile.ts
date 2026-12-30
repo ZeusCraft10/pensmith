@@ -58,6 +58,7 @@ import { runConsistencyScan, type SectionSpan } from './consistency-scan.js';
 import { computeCitationDensity } from './citation-density.js';
 import { readIntake } from './intake-record.js';
 import { styleForChecks } from './citation-style.js';
+import { SUPPORTED_STYLES } from './citations.js';
 import {
   citationsInFragment,
   citedKeys,
@@ -112,6 +113,8 @@ export interface ReVerifyInput {
   slug: string;
   /** The section's DRAFT.md as compile read it: the text it will compile. */
   draft: string;
+  /** Why the recorded verdicts no longer apply (verificationStaleness), as the refusal says it. */
+  why: string[];
   /** Present ONLY so a test can prove Pass 2/4 are never wired here. */
   runPass2?: () => void;
   runPass4?: () => void;
@@ -487,6 +490,7 @@ export async function runCompile(opts: RunCompileOpts): Promise<CompileResult> {
         bib,
         acknowledgementsSha256: readAcknowledgements(sectionAcknowledgements(os.n, os.slug, opts.paperRoot)).sha256,
         citationStyle: styleForChecks(opts.paperRoot) ?? null,
+        knownStyles: SUPPORTED_STYLES,
       });
       if (stale.length > 0) {
         warn(`WARN: ${where} stale (${stale.join('; ')}) — re-verifying (Pass 1+3)`);
@@ -495,7 +499,7 @@ export async function runCompile(opts: RunCompileOpts): Promise<CompileResult> {
         const reVerify =
           opts.reVerify ??
           (async () => ({ passed: false, failingCitekeys: [] } as ReVerifyResult));
-        const result = await reVerify({ n: os.n, slug: os.slug, draft: sec.draftBytes.toString('utf8') });
+        const result = await reVerify({ n: os.n, slug: os.slug, draft: sec.draftBytes.toString('utf8'), why: stale });
         for (const w of result.warnings ?? []) warn(`WARN: ${w}`);
         if (!result.passed) {
           const reasons = result.reasons && result.reasons.length > 0
