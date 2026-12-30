@@ -596,6 +596,7 @@ const NEXT_ITEM_JOINT = /(?<!\p{L})(?:and|or|then)\s*$/u;
 // list's `@`.
 const ITEM_NUMBER = String.raw`\d{1,3}|[ivxl]{1,6}|[a-z]`;
 const ITEM_LABEL = new RegExp(String.raw`(?<!\S)(?:\((?:${ITEM_NUMBER}|@[\w-]*)\)|(?:${ITEM_NUMBER})\))(?=\s)`, 'gi');
+const SPACE_AND_LABEL = new RegExp(` ?${ITEM_LABEL.source}`, 'gi');
 // A stop, with what may stand between it and the next item's number.
 const STOP_BEFORE_ITEM = new RegExp(String.raw`[.!?…]${CLOSING}*(?:\[\^[^\]\s]+\])*(?:[ \t]*\[[^\]\n]*\])?\s+$`);
 // The stop that ends a text, with what may close after it.
@@ -642,22 +643,24 @@ const ROMAN = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix'];
 /**
  * Where each item of the list in `text` starts. A list numbered with letters or
  * roman numerals, or with a closing bracket alone, is read as one numbered
- * `(1)`, `(2)`: each label is rewritten in its own place, and a narrative `@key`
- * that opens an item counts as a word of it.
+ * `(1)`, `(2)`: each label is rewritten in the room it takes, so that no later
+ * one moves, and a narrative `@key` that opens an item counts as a word of it.
  */
 function itemStarts(text: string): number[] {
   const roman = /(?<!\S)\(?ii\)/i.test(text);
-  const numbered = text.replace(/@(?=\w)/g, 'A').replace(ITEM_LABEL, (label, at: number, all: string) => {
+  const numbered = text.replace(/@(?=\w)/g, 'A').replace(SPACE_AND_LABEL, (all) => {
+    const label = all.trimStart();
     const name = label.replace(/[()]/g, '').toLowerCase();
     const n = /^\d+$/.test(name) ? Number(name)
       : roman ? ROMAN.indexOf(name) + 1
         : name.length === 1 ? 'abcdefghi'.indexOf(name) + 1 : 0;
-    if (n === 0) return label;
-    if (label.startsWith('(')) return `(${n})`.padEnd(label.length);
+    if (n === 0) return all;
+    const space = all.slice(0, -label.length);
+    if (label.startsWith('(')) return space + `(${n})`.padEnd(label.length);
     // `1)` takes the space before it for its `(`; at the start of the text it is a list item's own marker.
-    return at > 0 && all[at - 1] === ' ' ? `\u0000(${n})`.padEnd(label.length + 1) : label;
-  }).replace(/ \u0000/g, '');
-  return enumerationStarts(numbered);
+    return space === '' ? all : `(${n})`.padEnd(all.length);
+  });
+  return enumerationStarts(numbered).map((at) => (text[at] === ' ' ? at + 1 : at));
 }
 
 /**

@@ -553,6 +553,28 @@ for (const [name, marker] of [['a letter', 'a.'], ['a roman numeral', 'ii.'], ['
   });
 }
 
+// An item of a list in one sentence goes with what joins it to the rest and
+// nothing else, however long its label is and whichever item it is.
+const TEN = Array.from({ length: 11 }, (_, i) => `${i + 1})`);
+for (const [name, labels] of [
+  ['numbers in parentheses', ['(1)', '(2)', '(3)', '(4)']], ['numbers before a bracket', ['1)', '2)', '3)', '4)']],
+  ['roman numerals in parentheses', ['(i)', '(ii)', '(iii)', '(iv)']], ['roman numerals before a bracket', ['i)', 'ii)', 'iii)', 'iv)']],
+  ['capital roman numerals', ['I)', 'II)', 'III)', 'IV)']], ['letters before a bracket', ['a)', 'b)', 'c)', 'd)']], ['eleven numbers', TEN],
+] as const) {
+  for (const [separator, joint] of [[', ', ', and '], ['; ', '; and '], [', ', ' and ']] as const) {
+    for (let k = 0; k < labels.length; k += 1) {
+      const items = labels.map((label, i) => `${label} ${i === k ? `we read that ${Q} [@${K}]` : ['we looked', `we dated it [@${B}]`, 'we slept', 'we left'][i % 4]!}`);
+      const joints: string[] = labels.slice(1).map((_, i) => (i === labels.length - 2 ? joint : separator));
+      const rest = items.filter((_, i) => i !== k);
+      const between = joints.filter((_, i) => i !== Math.max(0, k - 1));
+      // The comma before the item stays with the `and` after it.
+      if (k > 0 && k === labels.length - 2) between[k - 1] = `${separator.trim()} and `;
+      const listed = (parts: readonly string[], joins: readonly string[]): string => `${OLD} We did this: ${parts.map((p, i) => p + (joins[i] ?? '')).join('')}. ${NEXT}\n`;
+      ROWS.push({ name: `item ${k + 1} of ${name}, joined by "${joint}"`, draft: listed(items, joints), after: listed(rest, between), gone: [] });
+    }
+  }
+}
+
 // A dashed table with its heading above the rule ends at the first blank line,
 // whatever line of dashes stands further down, and table tags in code make none.
 const SMITH = `Smith wrote ${Q} [@${K}].`;
