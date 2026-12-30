@@ -20,8 +20,10 @@ What it does:
   sentence that quotes the flagged work.
 - A removal leaves what is around the quotation: the rest of a note, the other
   rows of a table, the other items of a list. Where it cannot (a table's heading
-  row is one case) the proposal is refused with words that name the passage. Show
-  the user those words: they edit that passage in the draft themselves.
+  row is one case) the proposal is refused. The stop that follows says which line
+  of the draft and what the quotation stands in there. Tell the user that: they
+  edit that passage in the draft themselves. A terminal's refusal also quotes
+  the start of the line.
 - A repaired draft has to be verified again.
 - One proposal is asked for, or up to three under a yolo the user typed, which
   also applies it unasked. It passes no verdict and keeps no retracted source.
