@@ -1046,6 +1046,16 @@ ROWS.push(
     after: `${OLD} (xii) We ate. (xiii) It was old. (xiv) We left.\n`,
     gone: [`We read that ${Q} [@${K}].`],
   },
+  // A mark named in code or after a backslash is no half of a pair.
+  ...['`$$`', '`` ``` ``', '`<!--`', '`\\end{itemize}`', '\\$$5'].map((mark): Row => {
+    const code = `${NEXT}\n\n~~~\n${mark.replace(/^`+ ?| ?`+$|^\\(?=\$)/g, '')}\n~~~\n`;
+    return {
+      name: `a sentence that names ${mark}, which stands in code further on`,
+      draft: `${OLD} We write ${mark} and call it ${Q} [@${K}]. ${code}`,
+      after: `${OLD} ${code}`,
+      gone: [`We write ${mark} and call it ${Q} [@${K}].`],
+    };
+  }),
   {
     name: 'the last sentence of a draft with Windows line ends',
     draft: `${OLD}\r\n\r\n${NEXT} We read that ${Q} [@${K}].\r\n`,
@@ -1341,6 +1351,20 @@ const REFUSED: ReadonlyArray<readonly [name: string, draft: string, named: strin
   ['a sentence between two fences that have words after them', `${OLD}[^1]\n\n[^1]: We ran\n    \`\`\`\n    code.\n    \`\`\` twice\n\n    Smith wrote ${Q} [@${K}]. ${NEXT}\n\n    \`\`\`\n    code.\n    \`\`\` twice\n`, 'Smith wrote'],
   ['an item with a fenced code block right under it', `- Smith wrote ${Q} [@${K}].\n  \`\`\`\n  code here\n  \`\`\`\n- ${NEXT}\n`, '- Smith wrote'],
 ];
+
+test('a removal leaves a draft with Windows line ends as it leaves one without', () => {
+  const crlf = (text: string): string => text.replace(/\r?\n/g, '\r\n');
+  const drafts = [
+    ...ROWS.map((row) => row.draft),
+    `${OLD} Smith calls this ${Q} [@${K}], as the survey shows.\n\n${NEXT}\n`,
+    `${OLD}\nSmith calls this ${Q} [@${K}] (see there).\n\n${NEXT}\n`,
+  ];
+  for (const draft of drafts) {
+    const plain = withoutQuotations(draft.replace(/\r/g, ''), K, undefined, findCitations(draft.replace(/\r/g, '')));
+    const windows = withoutQuotations(crlf(draft), K, undefined, findCitations(crlf(draft)));
+    assert.equal(windows.text, crlf(plain.text), JSON.stringify(draft));
+  }
+});
 
 // What a removal leaves of a formula, an environment, a comment or a code block is
 // all of it or nothing, however it is typed and wherever the sentence stands.

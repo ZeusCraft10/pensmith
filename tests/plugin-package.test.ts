@@ -604,7 +604,7 @@ test('the bundles are minified, keep their names and carry the bundled licence n
   // bundle size is what every release adds to that branch's history. Each
   // budget sits between the minified and the unminified size, so a build that
   // skips minifying fails here. Unminified, the CLI is 9.6 MiB and the hook
-  // 0.96 MiB (the hook routes through the outline reader, which carries the
+  // 0.97 MiB (the hook routes through the outline reader, which carries the
   // citation grammar); minified, 4.5 MiB and 0.5 MiB.
   //
   // The CLI's budget is also kept below 5 MiB, the file size at which the

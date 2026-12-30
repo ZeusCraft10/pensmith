@@ -445,6 +445,8 @@ function quotationsOf(quotes: readonly Quote[], key: string, start: string | und
 
 /** `md` without [s, e), leaving no space dangling and no empty paragraph behind. */
 function cut(md: string, s: number, e: number): string {
+  // A Windows line end is one end: neither half of it goes without the other.
+  if (md[e - 1] === '\r' && md[e] === '\n') e -= 1;
   let before = md.slice(0, s);
   // Words left before it on the line keep the line's end; an item's marker takes the next line's.
   const own = before.slice(before.lastIndexOf('\n') + 1).trim();

@@ -3385,13 +3385,16 @@ function blockAround({ blocks, starts }: TypedBlocks, at: number): TypedBlock | 
   return block !== undefined && at < block.to ? block : undefined;
 }
 
-// A mark that comes in twos, whatever a reader makes of it.
-const HALF_MARK = /\$\$|(`|~)\1{2,}|<!--|-->|\\(?:begin|end)\{[^{}\n]+\}/g;
+// A mark that comes in twos, whatever a reader makes of it; or a code span on one
+// line or a character after a backslash, where such a mark is only named.
+const HALF_MARK = /(?<named>(?<!`)(`{1,2})(?!`)[^\n]*?(?<!`)\2(?!`)|\\[^A-Za-z\n])|\$\$|(?<fence>[`~])\k<fence>{2,}|<!--|-->|\\(?:begin|end)\{[^{}\n]+\}/g;
 
 /** The kinds of mark that `text` holds without their other half. */
 function halvesIn(text: string): Set<string> {
   const count = new Map<string, number>();
-  for (const [mark, fence] of text.matchAll(HALF_MARK)) {
+  for (const { 0: mark, groups } of text.matchAll(HALF_MARK)) {
+    if (groups?.named !== undefined) continue;
+    const fence = groups?.fence;
     const kind = fence ?? mark.replace(/^\\(?:begin|end)|^<!--$|^-->$/, '');
     const n = count.get(kind) ?? 0;
     count.set(kind, fence !== undefined || mark === '$$' ? 1 - n : /^(?:<|\\b)/.test(mark) ? n + 1 : n - 1);
