@@ -604,7 +604,7 @@ In a note style the source of a quotation is in a note.
 - A citation typed right after the closing quote mark wins over the note: `"…" [@k, p. 3][^1]`.
 - One typed after the note's mark wins if the note only remarks on another work: `"…"[^1] [@k, p. 3]` with `[^1]: Compare @j`.
 - A note that gives a source of its own (`@j, p. 4`, `See @j`, `Quoted in @j`) is different. With another work typed after its mark, the quotation is checked against neither and blocks.
-- Up to four words of your own may stand before that source, as in `Emphasis added. @j, p. 4` and `My translation; see @j`.
+- Up to four words of your own may stand before that source, with a stop after them, as in `Emphasis added. @j, p. 4` and `My translation; see @j`. More words, or one that compares (`cf.`, `see also`, `but see`), make the note a remark. After `Emphasis added`, `My translation` or `Italics in the original` a comma or a dash will do.
 - A `@j` that opens the next clause does not take the quotation, as in `"…",[^1] @j disagrees` or `"…",[^1] @j, @k and others`. The note's work keeps it. A `@j` ends its own clause where a stop, a `;`, a table cell's edge, the next list item, a heading or the end of the paragraph follows it.
 - A citation after a full stop, a `:`, a `;` or a blank line that follows the note's mark does not take it either.
 - A bracket after a full stop and the mark, with the sentence going on after it, leaves the quotation to neither: `"…".[^1] [@k] is another view.`
