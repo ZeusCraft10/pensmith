@@ -4912,7 +4912,9 @@ const ENDS_PART = String.raw`(?=\s*(?:[,;)]|$))`;
 // `volume 2`) is not one.
 const PART_LOCATOR = String.raw`(?:(?:(?:[Pp]p?|[Pp]aras?|[Cc]haps?|[Cc]h|[Ss]ecs?|[Ss]ect|[Ff]igs?|[Tt]ab|[Aa]pp|[Ee]qs?|[Vv]ols?|[Ff]ols?|[Cc]ols?|[Nn]os?|[Pp]ts?|[Bb]ks?|vv?|ll?|nn?)\.|(?:[Pp]ages?|[Pp]aragraphs?|[Ff]olios?|[Cc]hapters?|[Ss]ections?|[Ff]igures?|[Tt]ables?|[Aa]ppendix|[Ee]quations?|[Nn]otes?|[Tt]heorem|[Ll]emma|[Bb]ox|[Pp]anel|[Ll]ines?|[Ss]tud(?:y|ies)|[Ee]xperiments?|[Ff]ootnotes?|[Ss]upplement(?:ary|al) (?:[Tt]able|[Ff]igure|[Mm]aterial)s?)(?!\p{L})|§§?|¶)\s*(?=[\p{Lu}\d(]|[ivxl]+(?!\p{L}))|[Ss]upplement(?:ary|al) [Mm]aterials?${ENDS_PART})`;
 const PART_PAGES = String.raw`\d{1,4}(?:ff?\.?)?(?:\s*[-–—]\s*\d{1,4}(?:ff?\.?)?)?(?=\s*(?:,|$))`;
-const PART_REMARK = String.raw`(?:for (?:a |an |further |more )?(?:reviews?|overview|discussion|details|meta-analysis)(?!\p{L})|among others|emphasis (?:added|in (?:the )?original|mine)|italics (?:added|in (?:the )?original|mine)|my (?:translation|emphasis|italics)|translation mine|see also|as (?:cited|quoted) in|(?:cited|quoted) in|personal communication|this volume${ENDS_PART})`;
+// Words about the quotation, not about the work.
+const QUOTATION_REMARK = String.raw`(?:emphasis (?:added|in (?:the )?original|mine)|italics (?:added|in (?:the )?original|mine)|my (?:translation|emphasis|italics)|translation mine)`;
+const PART_REMARK = String.raw`(?:for (?:a |an |further |more )?(?:reviews?|overview|discussion|details|meta-analysis)(?!\p{L})|among others|${QUOTATION_REMARK}|see also|as (?:cited|quoted) in|(?:cited|quoted) in|personal communication|this volume${ENDS_PART})`;
 const PART_END = String.raw`(?=$|\s*[,:]\s*(?:${PART_LOCATOR}|${PART_PAGES}|${PART_REMARK})|\s+${PART_LOCATOR}|\s+as (?:cited|quoted) in )`;
 
 // The words a part may open with before its first name. `after` and
@@ -6984,9 +6986,14 @@ interface NotedCitations {
 }
 
 // What stands before the first citation of a note that gives a source: nothing
-// (`[^1]: @b, p. 3.`), or a word or two that introduce one (`See @b`). Any
-// other words make it a remark: `Compare @b`, `See also @b`, `@b` in a sentence.
-const SOURCE_NOTE_LEAD = /^[\s[(*_]*(?:(?:see|siehe|voir|vedi|véase|zie|from|in|aus|dans|en|sources?|(?:as[ \t]+)?(?:quoted|cited|reported|printed)[ \t]+(?:in|by|from))[\s:[(*_]*)?$/iu;
+// (`[^1]: @b, p. 3.`), or words that introduce one (`See @b`, `Qtd. in @b`,
+// `zitiert nach @b`), after a few of the writer's own at most (`Emphasis added.
+// @b`, `My translation; see @b`). Any others make it a remark: `Compare @b`,
+// `cf. @b`, `See also @b`, `@b` in a sentence.
+const SOURCE_NOTE_LEAD = new RegExp(
+  String.raw`^[\s[(*_-]*(?!(?:but\s+)?(?:compare|cf|vgl|contra|e\.g)(?![\p{L}\p{N}]))(?:(?:[^\s.;:]+\s+){0,3}[^\s.;:]+[.;:]+,?[\s[(*_-]*)?` +
+  String.raw`(?:(?:see(?:\s+(?:especially|esp\.))?|siehe|voir|vedi|véase|zie|from|in|aus|dans|en|n\.|sources?|quelle|(?:as\s+)?(?:quoted|qtd\.|cited|reported|printed)\s+(?:in|by|from)` +
+  String.raw`|zitiert\s+(?:nach|in)|cité\s+(?:dans|par)|citado\s+(?:en|por)|citato\s+in|geciteerd\s+(?:in|door))[\s:[(*_-]*)?$`, 'iu');
 
 function notedCitations(md: string, notes: DraftNotes, cites: readonly Citation[]): NotedCitations {
   const typed = cites.filter((c) => !inSorted(notes.spans, c.start));
@@ -7019,14 +7026,16 @@ const ONLY_MARKS = /^[\p{P}\s*_~]*$/u;
 
 /**
  * Past the note marks that start at `from`, and the punctuation between them:
- * where they end, and the citation of the first note among them that cites one.
+ * where they end, and the citation of the first note among them that gives a
+ * source, or else that cites a work.
  */
 function pastMarks(md: string, from: number, noting: Noting): { at: number; noted?: Citation; any: boolean } {
   let at = from;
   let noted: Citation | undefined;
   let any = false;
   for (let mark = noting?.notes.marks.get(at); mark; mark = noting?.notes.marks.get(at)) {
-    noted ??= noting!.cited.at.get(at);
+    const cited = noting!.cited.at.get(at);
+    if (cited && (!noted || (noting!.cited.sources.has(cited) && !noting!.cited.sources.has(noted)))) noted = cited;
     any = true;
     MARKS_AT.lastIndex = mark.end;
     at = mark.end + (MARKS_AT.exec(md)?.[0].length ?? 0);
@@ -7781,16 +7790,19 @@ function openingParenthesis(md: string, cites: readonly Citation[], at: number):
 // `@b, however,`, `@b's reply`, `*@b* disagrees`.
 const SENTENCE_GOES_ON = /^[*_~]*(?:['’]s)?[ \t\r]*,?[ \t\r]*\n?[ \t]*[*_~]*\p{L}/u;
 
+// Words about the quotation after its source, which end there: `@b, emphasis added.`
+const REMARK_ENDS = new RegExp(String.raw`^${QUOTATION_REMARK}\s*(?:[.,;:)\]]|$)`, 'iu');
+
 /**
  * Whether the bare citation `c` (`@b`, `-@b [p. 4]`) is followed by words of
- * its sentence, as its subject is. A locator typed there is none: `@b, p. 4`
- * ends, and `@b, p. 4, disagrees` goes on.
+ * its sentence, as its subject is. A locator typed there (`@b, p. 4`) is none,
+ * and neither are words about the quotation (`@b [p. 4], emphasis added.`).
  */
 function goesOn(md: string, c: Citation): boolean {
   const rest = md.slice(c.end, c.end + 80);
   if (!c.narrative || !SENTENCE_GOES_ON.test(rest)) return false;
-  const { label, remainder } = splitLabel(rest.replace(/^[*_~]*\s*,?\s*/, ''));
-  return label === undefined || SENTENCE_GOES_ON.test(remainder);
+  const words = rest.replace(/^[*_~]*\s*,?\s*/, '');
+  return splitLabel(words).label === undefined && !REMARK_ENDS.test(words);
 }
 
 // What may follow the last of a quotation's words: its closing mark and what
@@ -7925,21 +7937,27 @@ const BEFORE_PAREN = new RegExp(MARKS_AFTER);
 const AFTER_MARK = new RegExp(String.raw`${MARKS_AFTER}(?:${SHORT_PAREN}[\s,.;:]*)?`);
 const SHORT_PARENS = new RegExp(SHORT_PAREN, 'g');
 
+// How far a clause's end is looked for after a citation.
+const CLAUSE_LOOKAHEAD = 400;
 // The end of a clause after a citation: a stop that opens no ellipsis, a
 // semicolon, a table cell's edge, the next item of a list, or the end of the
 // paragraph.
-const CLAUSE_ENDS_HERE = /^[\s*_~)\]"'”’»›\\]*?(?:[.?!](?!\.)|[;|]|\n[ \t]*(?:[-*+#]|\d+[.)]|\r?\n)|$)/;
+const CLAUSE_ENDS_HERE = /^[\s*_~)\]"'”’»›\\]*?(?:[.?!](?!\.)|[;|]|\n[ \t]*(?:(?:[-*+]|#{1,6}|\d+[.)])[ \t]|\r?\n)|$)/;
 
 /** Whether nothing but a locator, note marks and closing marks stands between a citation that ends at `end` and the end of its clause. */
 function endsItsClause(md: string, end: number, breaks: readonly number[], noting: Noting): boolean {
-  const to = paragraphBreakAfter(breaks, end, md.length);
+  // No longer than a locator and its marks: a paragraph of thousands of
+  // quotations is not read to its end from each.
+  const last = paragraphBreakAfter(breaks, end, md.length);
+  const to = Math.min(last, end + CLAUSE_LOOKAHEAD);
   let at = end + /^[*_~]*/.exec(md.slice(end, to))![0].length;
   const rest = md.slice(at, to);
   const typed = rest.replace(/^\s*,\s*/, '');
   const { value, remainder } = splitLabel(typed);
   if (value !== '' && typed !== rest) at += rest.length - remainder.length;
   for (let mark = noting?.notes.marks.get(at); mark; mark = noting?.notes.marks.get(at)) at = mark.end;
-  return CLAUSE_ENDS_HERE.test(md.slice(at, to));
+  // Where the look ends before the paragraph does, its end is no clause's.
+  return CLAUSE_ENDS_HERE.test(md.slice(at, Math.max(at, to)) + (to < last ? 'x' : ''));
 }
 
 /**

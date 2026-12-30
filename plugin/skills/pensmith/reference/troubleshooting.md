@@ -38,6 +38,8 @@ stops of the loop:
 | `plan_unreadable` | A section's plan cannot be read. |
 | `plan_status_unknown` | A section's plan has a status this version does not know. |
 | `no_plan` | The plan of a section whose work was handed out is gone. |
+| `plan_unusable` | The plan of a section whose work was handed out can no longer be read. |
+| `plan_placeholder` | The plan of a section whose work was handed out is placeholder text now. |
 | `no_source_in_library` | A section's work was handed out, and the library no longer holds its sources. |
 | `placeholder_draft_no_model` | Placeholder text stands where a draft belongs, under a test setting. |
 | `verify_could_not_check` | Verification stopped before it checked a citation. |

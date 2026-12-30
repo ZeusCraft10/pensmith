@@ -187,6 +187,15 @@ test('a note that gives one source and a citation after its mark another leave t
     assert.equal(v.status, 2, v.out);
     assert.match(v.record.quotes[0]!.reason, /wrochna2022.*note cites islands,.*neither.*right after the closing quote mark, before any note mark/, v.out);
   }
+  const both = [['wrochna2022|islands', INVENTED]];
+  for (const lead of ['', '-', '[see ', 'See especially ', 'Qtd. in ', 'As quoted in ', 'Zitiert nach ', 'Zit. n. ', 'Emphasis added. ', 'Emphasis in the original. ', 'My translation; see ', 'Ibid., ']) {
+    const note = `${lead}@islands, p. 1${lead.startsWith('[') ? ']' : ''}.`;
+    assert.deepEqual(credited(`"${INVENTED}"^[${note}] [@wrochna2022].`), both, note);
+    assert.deepEqual(credited(`"${INVENTED}"[^1] [@wrochna2022] and more.\n\n[^1]: ${note}`), both, note);
+  }
+  // Of two notes the one that gives a source counts, wherever it stands.
+  assert.deepEqual(credited(`"${INVENTED}"[^2]^[@islands, p. 1.] [@wrochna2022].\n\n[^2]: Compare @vaswani2017.`), both);
+  assert.deepEqual(credited(`"${INVENTED}"[^2]^[@islands, p. 1.]\n\n[^2]: Compare @vaswani2017.`), [['islands', INVENTED]]);
   // So does a bracket that may open the next sentence, whatever the note says.
   assert.deepEqual(credited(`"${INVENTED}".^[Compare @islands.] [@wrochna2022] is another view.`), [['wrochna2022|islands', INVENTED]]);
   // A parenthesis is read to its own end, past one that a page holds.
@@ -198,7 +207,8 @@ test('a note that gives one source and a citation after its mark another leave t
   assert.deepEqual(credited(`"${INVENTED}"^[@islands, p. 1.] [@islands] and more.`), [['islands', INVENTED]]);
   assert.deepEqual(credited(`"${INVENTED}" [@islands][^1] and more.\n\n[^1]: Compare @wrochna2022.`), [['islands', INVENTED]]);
   // A note that only names a work to compare is not the quotation's source.
-  for (const note of ['Compare @wrochna2022.', 'See also @wrochna2022, p. 4.', '[cf. @wrochna2022].', '(But see @wrochna2022.)']) {
+  for (const note of ['Compare @wrochna2022.', 'See also @wrochna2022, p. 4.', '[cf. @wrochna2022].', '(But see @wrochna2022.)', 'But cf. @wrochna2022.', 'Vgl. @wrochna2022.',
+    'The same point is made by @wrochna2022.', 'This was long thought impossible. See @wrochna2022.']) {
     const v = verify(`They say "${ISLANDS_SAYS}"^[${note}] [@islands, p. 1], which is a modest aim.`);
     assert.deepEqual(rows(v), [['islands', 'OK']], v.out);
   }
@@ -208,8 +218,27 @@ test('a note that gives one source and a citation after its mark another leave t
 test('a page typed after a key in italics is the quotation\'s, as after a plain one', () => {
   for (const key of ['@islands', '*@islands*']) {
     assert.deepEqual(credited(`As @wrochna2022 says, "${INVENTED}." ${key}, p. 3.`), [['islands', INVENTED]], key);
-    // Words after the page make it the next sentence's subject.
-    assert.deepEqual(credited(`As @wrochna2022 says, "${INVENTED}." ${key}, p. 3, disagrees.`), [['wrochna2022', INVENTED]], key);
+    // So are more of its pages, and words about them.
+    for (const more of ['pp. 1 and 2', 'vol. 1, p. 2', 'p. 1, n. 2', 'p. 1, and p. 9', 'p. 1, emphasis added']) {
+      assert.deepEqual(credited(`As @wrochna2022 says, "${INVENTED}." ${key}, ${more}.`), [['islands', INVENTED]], `${key}, ${more}`);
+    }
+  }
+});
+
+test('a source line under a block quotation may hold several pages, and words after them', () => {
+  for (const more of ['p. 1', 'pp. 1 and 2', 'vol. 1, p. 2', 'p. 1, n. 2', 'p. 1, emphasis added']) {
+    assert.deepEqual(credited(`Unlike @wrochna2022, they are blunt:\n\n> ${INVENTED}.\n\n@islands, ${more}.`).map(([key]) => key), ['islands'], more);
+  }
+});
+
+test('words about a quotation after its source are no sentence that goes on', () => {
+  for (const said of [', emphasis added', ' (emphasis added)', ' [p. 1], emphasis added', ' [p. 1], my translation', ' [p. 1], italics in the original', ' [p. 1] (translation mine)']) {
+    assert.deepEqual(credited(`Unlike @wrochna2022, they are blunt:\n\n> ${INVENTED}.\n\n@islands${said}.`).map(([key]) => key), ['islands'], said);
+    assert.deepEqual(credited(`As @wrochna2022 says, "${INVENTED}." @islands${said}.`), [['islands', INVENTED]], said);
+  }
+  // Its own sentence is.
+  for (const goes of [', emphasis on size aside, disagrees', ' [p. 1], my translation of whom differs, disagrees']) {
+    assert.deepEqual(credited(`As @wrochna2022 says, "${INVENTED}." @islands${goes}.`), [['wrochna2022', INVENTED]], goes);
   }
 });
 
