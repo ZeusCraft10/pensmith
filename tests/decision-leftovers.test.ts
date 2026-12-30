@@ -268,10 +268,10 @@ function addEntry(root: string): void {
 /** What the paper holds, but for the logs and the work folders, which every step adds to. */
 function paperNow(root: string): string {
   const paper = join(root, '.paper');
-  return (readdirSync(paper, { recursive: true, withFileTypes: true }))
+  return readdirSync(paper, { recursive: true, withFileTypes: true })
     .filter((f) => f.isFile() && !/\.(log|jsonl)$/.test(f.name))
     .map((f) => join(f.parentPath, f.name))
-    .filter((f) => !f.includes(`${join(paper, 'work')}`))
+    .filter((f) => !f.includes(join(paper, 'work')))
     .sort()
     .map((f) => `${f}\n${readFileSync(f, 'utf8')}`)
     .join('\n');

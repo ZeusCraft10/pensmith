@@ -108,6 +108,11 @@ export function outlineUnderWay(root: string, record: GateRecord): OutlineUnderW
   return half ? { outline, md, table, written: false } : null;
 }
 
+/** Whether some of what the approval of `record` writes is in the paper's files, and the step has not finished with it. */
+function effectInPaper(root: string, record: GateRecord): boolean {
+  return repairApplied(root, record) || outlineUnderWay(root, record) !== null;
+}
+
 /**
  * Whether the kept decision `record` is still one for its step to act on: it
  * is about the paper's files as they are, or its effect is in them and the
@@ -116,7 +121,7 @@ export function outlineUnderWay(root: string, record: GateRecord): OutlineUnderW
 export function gateStands(root: string, record: GateRecord): boolean {
   if (gateAppliesNow(root, record)) return true;
   try {
-    return repairApplied(root, record) || outlineUnderWay(root, record) !== null;
+    return effectInPaper(root, record);
   } catch (e) {
     if (e instanceof PaperLinkError) throw e;
     return false;
@@ -129,7 +134,7 @@ export function gateStands(root: string, record: GateRecord): boolean {
  * and by the approval itself.
  */
 export function partlyApplied(root: string, record: GateRecord): boolean {
-  return !gateAppliesNow(root, record) && (repairApplied(root, record) || outlineUnderWay(root, record) !== null);
+  return !gateAppliesNow(root, record) && effectInPaper(root, record);
 }
 
 /**
