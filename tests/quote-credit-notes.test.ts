@@ -191,7 +191,8 @@ test('a note that gives one source and a citation after its mark another leave t
   for (const lead of ['', '-', '[see ', 'See especially ', 'Qtd. in ', 'As quoted in ', 'Zitiert nach ', 'Zit. n. ', 'Emphasis added. ', 'Emphasis in the original. ', 'My translation; see ', 'Ibid., ',
     'Emphasis added, ', '(Emphasis added.) ', 'Emphasis added --- ', 'Trans. mine. ', 'Emphasis added. Ibid., ', 'Übersetzung d. Verf.; ', 'Hervorhebung im Original. Siehe ', 'Source: ', 'Zit. nach ',
     // A few words and a stop before it, in any language, leave it the source.
-    'Fuente: ', 'Fonte: ', 'Bron: ', 'Ref.: ', 'S. ', 'Author’s translation. ', 'Original emphasis. ', 'Nous soulignons. ', 'C’est nous qui soulignons. ', 'El énfasis es mío. ', 'Il corsivo è mio. ', 'Mijn vertaling. ', 'Sic. ', 'Not everyone agrees. See ']) {
+    'Fuente: ', 'Fonte: ', 'Bron: ', 'Ref.: ', 'S. ', 'Author’s translation. ', 'Original emphasis. ', 'Nous soulignons. ', 'C’est nous qui soulignons. ', 'El énfasis es mío. ', 'Il corsivo è mio. ', 'Mijn vertaling. ', 'Sic. ', 'Not everyone agrees. See ',
+    'Abridged, but verbatim. ', 'Shortened but unchanged: ', 'Nothing but this. See ', 'Con buona pace: ', 'Last but not least: ']) {
     const note = `${lead}@islands, p. 1${lead.startsWith('[') ? ']' : ''}.`;
     assert.deepEqual(credited(`"${INVENTED}"^[${note}] [@wrochna2022].`), both, note);
     assert.deepEqual(credited(`"${INVENTED}"[^1] [@wrochna2022] and more.\n\n[^1]: ${note}`), both, note);
@@ -211,7 +212,7 @@ test('a note that gives one source and a citation after its mark another leave t
   assert.deepEqual(credited(`"${INVENTED}" [@islands][^1] and more.\n\n[^1]: Compare @wrochna2022.`), [['islands', INVENTED]]);
   // A note that only names a work to compare is not the quotation's source.
   for (const note of ['Compare @wrochna2022.', 'See also @wrochna2022, p. 4.', '[cf. @wrochna2022].', '(But see @wrochna2022.)', 'But cf. @wrochna2022.', 'Vgl. @wrochna2022.',
-    'Cfr. @wrochna2022.', 'Z. B. @wrochna2022.', 'See also: @wrochna2022.', 'Siehe auch: @wrochna2022.', 'But see: @wrochna2022.', 'The emphasis on size is disputed. See @wrochna2022.',
+    'Cfr. @wrochna2022.', 'Z. B. @wrochna2022.', 'S. a. @wrochna2022.', 'Contra: @wrochna2022.', 'Compare: @wrochna2022.', 'But contra: @wrochna2022.', 'Emphasis added. (Cf. @wrochna2022.)', 'Emphasis added. Cf. Smith. @wrochna2022.', 'See also: @wrochna2022.', 'Siehe auch: @wrochna2022.', 'But see: @wrochna2022.', 'The emphasis on size is disputed. See @wrochna2022.',
     'Hervorhebung im Original. Vgl. @wrochna2022.', 'Emphasis added. Cf. @wrochna2022.', 'Emphasis added. See also: @wrochna2022.',
     'The emphasis on size, @wrochna2022 notes, is new.', 'Translation, @wrochna2022 notes, is always a compromise.',
     'The same point is made by @wrochna2022.', 'This was long thought impossible. See @wrochna2022.']) {
@@ -236,7 +237,7 @@ test('a page typed after a key in italics is the quotation\'s, as after a plain 
       assert.deepEqual(credited(`As @wrochna2022 says, "${INVENTED}." ${key}, ${more}.`), [['islands', INVENTED]], `${key}, ${more}`);
     }
     // Words that a number opens or ends are the sentence's own, with a comma before them or without.
-    for (const goes of [', in 1999, disagrees', ', in 1999', ', since 1999', ', March 2019', ', born 1950', ', about 12', ', Smith 2019', ', c. 1999', ', d. 1999', ', a mix', ', at 45', ', at 4 they disagree',
+    for (const goes of [', in 1999, disagrees', ', in 1999', ', since 1999', ', March 2019', ', born 1950', ', about 12', ', Smith 2019', ', c. 1999', ', d. 1999', ', a mix', ', mix', ', mi', ', di', `, S. 4${' '.repeat(90)}disagrees`, ', at 45', ', at 4 they disagree',
       ', S. 4 disagrees', ', S. 4 f. disagrees', ', mild as ever, disagrees', ', he did', ', as is valid', ', c. 1999, disagrees', ', v. Smith, disagrees', ', two years later, disagrees', ', here as elsewhere, disagrees',
       ' found 12', ' used 8', ' has 3', ' is 4th', ' tested H1', ' cites Li', ' follows Xi', ' covers 1990–2010', ' at 45 changed his mind', ' here 4 times disagrees', ' xii']) {
       assert.deepEqual(credited(`As @wrochna2022 says, "${INVENTED}." ${key}${goes}.`), [['wrochna2022', INVENTED]], `${key}${goes}`);

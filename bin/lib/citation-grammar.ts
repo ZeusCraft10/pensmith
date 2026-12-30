@@ -6994,14 +6994,17 @@ interface NotedCitations {
 // The marks that may open a note are taken whole: none is given back to the words.
 const NOTE_OPENER = String.raw`[\s([*_-]`;
 const BEFORE_NOTE_WORDS = String.raw`${NOTE_OPENER}*(?!${NOTE_OPENER})`;
-const NOTE_COMPARES = String.raw`(?:but|compare|cfr?|vgl|contra|pace|e\.\s*g|z\.\s*b|see\s+also|siehe\s+auch|voir\s+aussi|véase\s+también|vedi\s+anche|zie\s+ook)(?![\p{L}\p{N}])`;
-const NOTE_OWN_WORD = String.raw`(?!${NOTE_COMPARES})[^\s.;:]+`;
+// Words that compare are none of the writer's own. `compare` and `contra` do so
+// where the note's words open or end with them: `Does not compare to it: @b`.
+const NOTE_COMPARES = String.raw`(?:cfr?|vgl|e\.\s*g|z\.\s*b|s\.\s*a|but\s+see|see\s+also|siehe\s+auch|voir\s+aussi|véase\s+también|vedi\s+anche|zie\s+ook)(?![\p{L}\p{N}])`;
+const NOTE_OPPOSES = String.raw`(?:but\s+)?(?:compare|contra)(?![\p{L}\p{N}])`;
+const NOTE_OWN_WORD = String.raw`(?![([*_"“„«]*(?:${NOTE_COMPARES}|${NOTE_OPPOSES}[\s.;:,)\]([*_-]*$))[^\s.;:]+`;
 const NOTE_OWN_WORDS = String.raw`(?:${NOTE_OWN_WORD}(?:[.;:]+,?)?\s+){0,3}${NOTE_OWN_WORD}[.;:]+,?[\s)\]([*_-]*`;
 const NOTE_SOURCE_LEAD = String.raw`(?:see(?:\s+(?:especially|esp\.))?|siehe|voir|vedi|véase|zie|from|in|aus|dans|en|n\.|sources?|quelle` +
   String.raw`|(?:as\s+)?(?:quoted|qtd\.|cited|reported|printed)\s+(?:in|by|from)|(?:zitiert|zit\.)\s+(?:nach|in)` +
   String.raw`|cité\s+(?:dans|par)|citado\s+(?:en|por)|citato\s+in|geciteerd\s+(?:in|door))[\s:([*_-]*`;
 const SOURCE_NOTE = new RegExp(
-  String.raw`^${BEFORE_NOTE_WORDS}(?:${NOTE_OWN_WORDS}|${QUOTATION_REMARK}[\s,)\]([*_—–-]+)?(?:${NOTE_SOURCE_LEAD})?$`, 'iu');
+  String.raw`^${BEFORE_NOTE_WORDS}(?!${NOTE_OPPOSES})(?:${NOTE_OWN_WORDS}|${QUOTATION_REMARK}[\s,)\]([*_—–-]+)?(?:${NOTE_SOURCE_LEAD})?$`, 'iu');
 // Longer than any of those: what stands before the citation is a remark.
 const SOURCE_NOTE_LENGTH = 200;
 
@@ -7808,15 +7811,16 @@ const REMARK_ENDS = new RegExp(String.raw`^${QUOTATION_REMARK}\s*(?:[.,;:)\]]|$)
 const PLACE_ENDS = String.raw`(?=(?:\.(?!\s+\p{Ll})|[;)\]|])(?:[\s*_)\]|^[]|$)|[\^[]|\s*$|\s*\n\s*\n)`;
 // A place the locators do not read, up to the end of its clause: `S. 4.`,
 // `pp. 4ff.`, `xii.`, `passim.` The names are a closed list, and a roman numeral
-// with none is a small one of two letters at least: any other word before a
-// number is the sentence's (`in 1999.`, `found 12.`, `c. 1999.`).
+// with none is a small one of two letters at least, of i, v, x and l: `mi`, `di`
+// and `mix` are words, and so is what stands before a number (`in 1999.`,
+// `found 12.`, `c. 1999.`).
 const PLACE_NAME = String.raw`(?:(?:S|Ss|pp?|p[áa]gs?|fols?|Bl|Sp|Rn|Rz|Abb|Anm|Kap|Bd|cap|locs?|sigs?|str|blz|ll?|vv?|nn?|art)\.|§§?|¶¶?|(?:Seiten?|Blatt|pages?|p[áa]ginas?|pagin[ae]|bladzijden?)(?!\p{L}))`;
 // `f.` and `ff.`, whose stop may stand before another mark.
 const PLACE_FOLLOWING = String.raw`\s*ff?(?!\p{L})(?:\.(?=;))?`;
 const PLACE_NUMBER = String.raw`(?:\p{Lu}{0,2}\d{1,5}[a-z]{0,2}|${ROMAN})(?![\p{L}\p{N}])`;
 const IBID = String.raw`ibid(?:em)?|ebd|ebenda`;
 const OTHER_PLACE = new RegExp(
-  String.raw`^(?:passim|${IBID}|(?:${PLACE_NAME}\s*|(?=\d|[a-z]{2}))${PLACE_NUMBER}(?:\s*[-–—,&]\s*${PLACE_NUMBER})*(?:${PLACE_FOLLOWING})?)${PLACE_ENDS}`, 'u');
+  String.raw`^(?:passim|${IBID}|(?:${PLACE_NAME}\s*|(?=\d|[ivxl]{2,}(?!\p{L})))${PLACE_NUMBER}(?:\s*[-–—,&]\s*${PLACE_NUMBER})*(?:${PLACE_FOLLOWING})?)${PLACE_ENDS}`, 'u');
 // What may stand before a place that is no bare number: `@b, esp. p. 4`.
 const PLACE_LEAD = /^(?:esp\.|especially|bes\.|besonders|here|hier|at)\s+(?!\d)/u;
 const PLACE_CLOSES = new RegExp(String.raw`^${PLACE_ENDS}`, 'u');
@@ -7847,7 +7851,8 @@ function pastKey(md: string, end: number): number {
 function goesOn(md: string, c: Citation): boolean {
   if (!c.narrative) return false;
   const past = pastKey(md, c.end);
-  const rest = md.slice(past, past + 80);
+  // The end of the look is no end of the clause.
+  const rest = md.slice(past, past + 80) + (past + 80 < md.length ? 'x' : '');
   if (!SENTENCE_GOES_ON.test(rest)) return false;
   const words = rest.replace(/^\s*,?\s*/, '');
   return afterPlace(words, /^\s*,/.test(rest)) === null && !REMARK_ENDS.test(words);
