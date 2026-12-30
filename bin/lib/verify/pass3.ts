@@ -137,9 +137,9 @@ export async function runPass3(
       continue;
     }
     if (q.ambiguousWith && q.fromNote) {
-      push('NOT_FOUND', `the sentence names ${q.citekey} as the author of this quotation and the note after it cites ${andList(q.ambiguousWith)}, ` +
+      push('NOT_FOUND', `the sentence names ${q.citekey} as the source of this quotation and its note cites ${andList(q.ambiguousWith)}, ` +
         'so pensmith cannot tell which of them it is from and checked it against neither — cite its source right after the closing ' +
-        'quote mark, as "…" [@key, p. N]');
+        'quote mark, before any note mark, as "…" [@key, p. N]');
       continue;
     }
     if (q.ambiguousWith) {

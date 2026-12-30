@@ -6979,13 +6979,19 @@ interface NotedCitations {
   note: ReadonlyMap<Citation, Citation>;
   /** For each mark whose note cites a work, what stands for it. */
   at: ReadonlyMap<number, Citation>;
+  /** Those that stand for a note which names its work only for comparison: `^[Compare @b.]`, `[^1]: [cf. @b]`. */
+  compared: ReadonlySet<Citation>;
 }
+
+// How such a note opens.
+const COMPARING_LEAD = /^[\s[(]*(?:compare|cf\.?|see[ \t]+also|but[ \t]+see|contra)(?![\p{L}\p{N}])/iu;
 
 function notedCitations(md: string, notes: DraftNotes, cites: readonly Citation[]): NotedCitations {
   const typed = cites.filter((c) => !inSorted(notes.spans, c.start));
   const starts = cites.map((c) => c.start);
   const note = new Map<Citation, Citation>();
   const at = new Map<number, Citation>();
+  const compared = new Set<Citation>();
   for (const [start, mark] of notes.marks) {
     if (mark.note === null) continue;
     const first = cites[upperBound(starts, mark.note.start - 1)];
@@ -6996,8 +7002,9 @@ function notedCitations(md: string, notes: DraftNotes, cites: readonly Citation[
     };
     note.set(stands, first);
     at.set(start, stands);
+    if (COMPARING_LEAD.test(md.slice(mark.note.start, first.start) + (first.items[0]?.prefix ?? ''))) compared.add(stands);
   }
-  return { typed, all: [...typed, ...note.keys()].sort((a, b) => a.start - b.start), note, at };
+  return { typed, all: [...typed, ...note.keys()].sort((a, b) => a.start - b.start), note, at, compared };
 }
 
 /** What attribution asks of a draft's notes; a draft with none asks nothing. */
@@ -7771,11 +7778,14 @@ const SENTENCE_GOES_ON = /^[*_~]*(?:['’]s)?[ \t\r]*,?[ \t\r]*\n?[ \t]*[*_~]*\p
 
 /**
  * Whether the bare citation `c` (`@b`, `-@b [p. 4]`) is followed by words of
- * its sentence, as its subject is. A locator typed there (`@b, p. 4`) is none.
+ * its sentence, as its subject is. A locator typed there is none: `@b, p. 4`
+ * ends, and `@b, p. 4, disagrees` goes on.
  */
 function goesOn(md: string, c: Citation): boolean {
   const rest = md.slice(c.end, c.end + 80);
-  return c.narrative && SENTENCE_GOES_ON.test(rest) && splitLabel(rest.replace(/^\s*,?\s*/, '')).label === undefined;
+  if (!c.narrative || !SENTENCE_GOES_ON.test(rest)) return false;
+  const { label, remainder } = splitLabel(rest.replace(/^[*_~]*\s*,?\s*/, ''));
+  return label === undefined || SENTENCE_GOES_ON.test(remainder);
 }
 
 // What may follow the last of a quotation's words: its closing mark and what
@@ -7910,25 +7920,63 @@ const BEFORE_PAREN = new RegExp(MARKS_AFTER);
 const AFTER_MARK = new RegExp(String.raw`${MARKS_AFTER}(?:${SHORT_PAREN}[\s,.;:]*)?`);
 const SHORT_PARENS = new RegExp(SHORT_PAREN, 'g');
 
+// The end of a clause after a citation: a stop that opens no ellipsis, a
+// semicolon, a table cell's edge, the next item of a list, or the end of the
+// paragraph.
+const CLAUSE_ENDS_HERE = /^[\s*_~)\]"'”’»›\\]*?(?:[.?!](?!\.)|[;|]|\n[ \t]*(?:[-*+#]|\d+[.)]|\r?\n)|$)/;
+
+/** Whether nothing but a locator, note marks and closing marks stands between a citation that ends at `end` and the end of its clause. */
+function endsItsClause(md: string, end: number, breaks: readonly number[], noting: Noting): boolean {
+  const to = breaks[upperBound(breaks, end)] ?? md.length;
+  let at = end + /^[*_~]*/.exec(md.slice(end, to))![0].length;
+  const rest = md.slice(at, to);
+  const typed = rest.replace(/^\s*,\s*/, '');
+  const { value, remainder } = splitLabel(typed);
+  if (value !== '' && typed !== rest) at += rest.length - remainder.length;
+  for (let mark = noting?.notes.marks.get(at); mark; mark = noting?.notes.marks.get(at)) at = mark.end;
+  return CLAUSE_ENDS_HERE.test(md.slice(at, to));
+}
+
 /**
- * Whether the citation `c`, found right after a quotation that ends at `end`
- * and carries a note, opens the next clause, sentence or paragraph: `"..."[^1]
- * @b disagrees`, `"..."[^1]. [@b] is ...`. `last` is the mark the quoted words
- * end in.
+ * Whose a quotation that ends at `end` is, where its note cites a work and
+ * the citation `c` is found right after it too: a `[...]`, a `@b` typed in the
+ * prose, or the first in a parenthesis of citations (`inParens`). `last` is
+ * the mark the quoted words end in.
+ *
+ * - `typed`: `c` was typed for it, right after the closing mark or as the end
+ *   of its clause: `"..." [@b][^1]`, `"..."[^1] [@b, p. 4].`, `"..."[^1] @b.`
+ * - `note`: `c` opens the next clause, sentence or paragraph, whatever stands
+ *   after it: `"..."[^1] @b disagrees`, `"...",[^1] @b, @c and others`,
+ *   `"..."[^1]. [@b] is ...`.
+ * - `either`: the sentence goes on after a bracket, `"..."[^1] [@b] and ...`,
+ *   which may end this clause or open the next. Where the note only names a
+ *   work to compare, the bracket is the quotation's.
  */
-function opensNextClause(md: string, end: number, c: Citation, last: string, noting: Noting): boolean {
-  if (goesOn(md, c)) return true;
+function creditBesideNote(
+  md: string,
+  end: number,
+  c: Citation,
+  noted: Citation,
+  inParens: boolean,
+  last: string,
+  breaks: readonly number[],
+  noting: Noting,
+): 'typed' | 'note' | 'either' {
   // The text between them, the notes' own left out: before the last mark, and after it.
   let from = end;
   let before = '';
-  for (const mark of marksIn(noting, end, c.start)) {
+  const marks = marksIn(noting, end, c.start);
+  for (const mark of marks) {
     before += md.slice(from, mark);
     from = noting!.notes.marks.get(mark)!.end;
   }
   const endsClause = (text: string): boolean => /[.:;]|\n[ \t\r]*\n/.test(text.replace(SHORT_PARENS, ' '));
-  if (endsClause(md.slice(from, c.start))) return true;
-  // `"...".[^1] [@b]` sets both after the stop; `@b` there is the next sentence's subject.
-  return c.narrative && !c.items.some((i) => i.suppressAuthor) && (/[.?!\u2026]/.test(last) || endsClause(before));
+  if (endsClause(md.slice(from, c.start))) return 'note';
+  const ends = endsItsClause(md, inParens ? md.indexOf(')', c.end) + 1 : c.end, breaks, noting);
+  const stopped = /[.?!\u2026]/.test(last) || endsClause(before);
+  if (inParens || !c.narrative) return ends || marks.length === 0 || (!stopped && noting!.cited.compared.has(noted)) ? 'typed' : 'either';
+  // `"...".[^1] @b` starts a sentence, and `"...".[^1] -@b` names its source.
+  return ends && (!stopped || c.items.some((i) => i.suppressAuthor)) ? 'typed' : 'note';
 }
 
 /**
@@ -7973,10 +8021,13 @@ function inlineAttribution(
     .map((m) => noting!.cited.at.get(m))
     .find((c) => c !== undefined);
   // A note that cites a work belongs to the quotation it stands at. A citation
-  // typed there too wins over it only as a citation: `"..."[^1] [@b]`.
-  const next = noted && besideOrIn && opensNextClause(md, end, besideOrIn, lastQuoted(md, start, end, secondReading), noting);
-  const bare = next ? undefined : beside;
-  const typed = next ? undefined : besideOrIn;
+  // typed there too wins over it only where it surely is the quotation's.
+  const whose = noted && besideOrIn
+    ? creditBesideNote(md, end, besideOrIn, noted, beside === undefined, lastQuoted(md, start, end, secondReading), breaks, noting)
+    : 'typed';
+  if (whose === 'either') return { citation: besideOrIn!, rival: noted!, rivalFromNote: true };
+  const bare = whose === 'note' ? undefined : beside;
+  const typed = whose === 'note' ? undefined : besideOrIn;
   const direct = typed ?? noted;
   // A bare `@b` that goes on as a sentence's subject is not this quotation's
   // where the quoted sentence ended before it and the writer's sentence names

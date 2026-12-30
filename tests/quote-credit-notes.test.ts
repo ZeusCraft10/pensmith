@@ -126,6 +126,23 @@ const NEXT_SUBJECT: ReadonlyArray<readonly [string, (q: string, note: string, ne
   ['no sign', (q, note, next) => `Where the authors say "${q}"${note} ${next} take another view.`],
   ['words set off after the key', (q, note, next) => `The authors say "${q}".${note} ${next} --- in reply --- take another view.`],
   ['a page after the key', (q, note, next) => `The authors say "${q}".${note} ${next} [p. 3] take another view.`],
+  ...[
+    ['a list of keys', ', @wrochna2022 and their readers'],
+    ['words between dashes', ' --- writing earlier --- also'],
+    ['words between typed dashes', ' — in another field — also'],
+    ['a year', ' (2017) and their readers'],
+    ['words in parentheses', ' (in another field) also'],
+    ['a colon', ': the reverse holds, and their readers'],
+    ['a note of its own', '^[Writing earlier.] and their readers'],
+    ['a page and words', ', p. 3, and their readers'],
+    ['an ellipsis', ' … and their readers'],
+    ['a number', ' 3 times'],
+    ['code', ' `x` and their readers'],
+  ].flatMap(([what, more]): Array<readonly [string, (q: string, note: string, next: string) => string]> => [
+    [`${what} after the key, past a comma`, (q, note, next) => `Although the authors say "${q}",${note} ${next}${more} take another view.`],
+    [`${what} after the key, with no sign`, (q, note, next) => `Where the authors say "${q}"${note} ${next}${more} take another view.`],
+    [`${what} after the key, on the next line`, (q, note, next) => `Where the authors say "${q}"${note}\n${next}${more} take another view.`],
+  ]),
   ['a key in italics after a comma', (q, note, next) => `Although the authors say "${q}",${note} *${next}* take another view.`],
   ['a new paragraph', (q, note, next) => `The authors say "${q}".${note}\n\n${next} take another view.`],
   ['a bracket that opens a new paragraph', (q, note, next) => `The authors say "${q}".${note}\n\n[${next}, p. 2] is another view.`],
@@ -152,6 +169,35 @@ test('a work that opens the next clause, sentence or paragraph does not take a q
   const real = read(ISLANDS_SAYS, 'islands', '@wrochna2022');
   assert.deepEqual(told(real), want('islands', 'OK'), real.out);
   assert.equal(real.status, 0, real.out);
+});
+
+test('a bracket after the note\'s mark that the sentence goes on after leaves the quotation to neither work', () => {
+  for (const md of [
+    `They say "${ISLANDS_SAYS}".^[@islands, p. 1.] [@wrochna2022] is another view.`,
+    `They say "${ISLANDS_SAYS}"^[@islands, p. 1.] [@wrochna2022, p. 3] and move on.`,
+    `They say "${ISLANDS_SAYS}",[^1] (@wrochna2022; @vaswani2017) and move on.\n\n[^1]: @islands, p. 1.`,
+  ]) {
+    const v = verify(md, BIB + VASWANI);
+    assert.equal(v.status, 2, v.out);
+    assert.match(v.record.quotes[0]!.reason, /wrochna2022.*note cites islands,.*neither.*right after the closing quote mark, before any note mark/, v.out);
+  }
+  // The same work twice is one work, and a bracket right after the marks is the quotation's.
+  assert.deepEqual(credited(`"${INVENTED}"^[@islands, p. 1.] [@islands] and more.`), [['islands', INVENTED]]);
+  assert.deepEqual(credited(`"${INVENTED}" [@islands][^1] and more.\n\n[^1]: Compare @wrochna2022.`), [['islands', INVENTED]]);
+  // A note that only names a work to compare is not the quotation's source.
+  for (const note of ['Compare @wrochna2022.', 'See also @wrochna2022, p. 4.', '[cf. @wrochna2022].', '(But see @wrochna2022.)']) {
+    const v = verify(`They say "${ISLANDS_SAYS}"^[${note}] [@islands, p. 1], which is a modest aim.`);
+    assert.deepEqual(rows(v), [['islands', 'OK']], v.out);
+  }
+  assert.deepEqual(credited(`- "${INVENTED}"^[Compare @wrochna2022.] [@islands]\n- Another item.`), [['islands', INVENTED]]);
+});
+
+test('a page typed after a key in italics is the quotation\'s, as after a plain one', () => {
+  for (const key of ['@islands', '*@islands*']) {
+    assert.deepEqual(credited(`As @wrochna2022 says, "${INVENTED}." ${key}, p. 3.`), [['islands', INVENTED]], key);
+    // Words after the page make it the next sentence's subject.
+    assert.deepEqual(credited(`As @wrochna2022 says, "${INVENTED}." ${key}, p. 3, disagrees.`), [['wrochna2022', INVENTED]], key);
+  }
 });
 
 test('a note that cites several works is read by its first citation', () => {
