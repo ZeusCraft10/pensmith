@@ -15,10 +15,10 @@ import { join } from 'node:path';
 import { PaperLinkError, readFileOrNullSync } from './atomic-write.js';
 import { approvedOutline, readApprovals, type ApprovalLine } from './approvals.js';
 import { gateAppliesNow, outlineBinding, sectionOfGate } from './gate-binding.js';
-import { askedUnasked, listGates, readGate, reasonWaits, repairFlagged, type GateRecord } from './gates.js';
+import { askedUnasked, listGates, readGate, reasonHeld, repairFlagged, type GateRecord } from './gates.js';
 import { outlineMdHash, StoredOutlineSchema, type StoredOutline } from './outline-read.js';
 import { proposalKept, type Outline } from './outline-text.js';
-import { paperDir, paperOutlineFile, sectionDraft, sectionPlan } from './paths.js';
+import { paperDir, paperOutlineFile, sectionAcknowledgements, sectionDraft, sectionPlan } from './paths.js';
 import { fileSha256 } from './verify/verification-record.js';
 
 /** The last approval recorded for the kept decision `record`; undefined for none. */
@@ -137,13 +137,27 @@ export function partlyApplied(root: string, record: GateRecord): boolean {
   return !gateAppliesNow(root, record) && effectInPaper(root, record);
 }
 
+/** Whether the reason the kept question `record` holds is on record already, by a step killed before it closed the question. */
+function reasonRecorded(root: string, record: GateRecord): boolean {
+  const reason = record.answer?.options[1];
+  if (reason === undefined) return false;
+  const text = readFileOrNullSync(sectionAcknowledgements(Number(record.args['n']), String(record.args['slug']), root), 'utf8');
+  // Read for these two fields only: the file's own reader brings the registry clients into the hook's bundle.
+  try {
+    const { acknowledgements } = JSON.parse(text ?? '') as { acknowledgements: Array<{ citekey: unknown; reason: unknown }> };
+    return acknowledgements.some((a) => a.citekey === record.args['citekey'] && a.reason === reason);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Whether the reason the user gave in the dialog, not taken in yet, is one for
- * the paper as it was: the question it answers no longer stands, so nothing
- * can record it. It keeps no source from then on, and is not dropped unsaid.
+ * Whether the reason the user gave, not recorded yet, is one for the paper as
+ * it was: the question it answers no longer stands, so nothing can record it.
+ * It keeps no source from then on, and is not dropped unsaid.
  */
 export function reasonLapsed(root: string, record: GateRecord, sessionId?: string | null): boolean {
-  return reasonWaits(record, sessionId) && !gateStands(root, record);
+  return reasonHeld(record, sessionId) && !gateStands(root, record) && !reasonRecorded(root, record);
 }
 
 /** The kept question of section `n` about the source cited as `citekey`, when the user's reason for it has lapsed. */
@@ -153,15 +167,16 @@ export function lapsedReason(root: string, n: number, citekey: string): GateReco
 }
 
 /**
- * Whether the user's waiting reason keeps the very source the repair `record`
- * would take out or replace: a --yolo typed since does not apply it. Only
- * while the question it answers stands, which is also when the stream hands
- * that reason out first; the two differing would hand out a step that refuses.
+ * Whether the user's reason, not recorded yet, keeps the very source the repair
+ * `record` would take out or replace: a --yolo typed since does not apply it.
+ * Only while the question it answers stands, which is also when the stream
+ * hands that reason out first; the two differing would hand out a step that
+ * refuses.
  */
 export function keptInstead(root: string, record: GateRecord): boolean {
   if (record.gate !== 'revise') return false;
   const ack = readGate(root, 'ack', Number(record.args['n']));
-  return ack !== null && ack.args['citekey'] === repairFlagged(record) && reasonWaits(ack) && gateStands(root, ack);
+  return ack !== null && ack.args['citekey'] === repairFlagged(record) && reasonHeld(ack) && gateStands(root, ack);
 }
 
 /**
@@ -178,17 +193,17 @@ function repairReady(root: string, record: GateRecord): boolean {
 /**
  * The kept decisions there are to act on, in the order they come: a reason to
  * keep a retracted source that the user gave in the dialog of session
- * `sessionId` and that is not taken in (or that has lapsed, which is to be
+ * `sessionId` and that is not recorded (or that has lapsed, which is to be
  * said), then the oldest first of those put to the user unasked. The action
  * stream and the session-start text both read the order here, so that the text
  * names the decision the stream hands out.
  */
 export function* decisionsInOrder(root: string, sessionId?: string | null): Generator<GateRecord, void, void> {
   const gates = listGates(root);
-  // A reason typed and not taken in comes before every other step: any of them,
+  // A reason typed and not recorded comes before every other step: any of them,
   // a repair a --yolo approves among them, could go on to take the source out.
-  const waiting = gates.filter((g) => reasonWaits(g, sessionId));
-  const reason = waiting.find((g) => gateStands(root, g)) ?? waiting[0];
+  const held = gates.filter((g) => reasonHeld(g, sessionId));
+  const reason = held.find((g) => gateStands(root, g)) ?? held.find((g) => reasonLapsed(root, g, sessionId));
   if (reason !== undefined) yield reason;
   for (const record of gates) {
     // One killed after its effect was written is still its step's to finish.

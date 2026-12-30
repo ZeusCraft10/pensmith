@@ -27,9 +27,10 @@ function killed(k: Killable, extra: Record<string, string>): CliRun {
 /**
  * For each change `build`'s command makes to its paper: build the paper again,
  * kill the command right after that change, and hand what is left to `check`,
- * which recovers and asserts. `label` says where the kill was.
+ * which recovers and asserts. `label` says where the kill was, and `run` is what
+ * the killed command had printed.
  */
-export async function killAfterEachChange<K extends Killable>(build: () => K | Promise<K>, check: (left: K, label: string) => void | Promise<void>): Promise<number> {
+export async function killAfterEachChange<K extends Killable>(build: () => K | Promise<K>, check: (left: K, label: string, run: CliRun) => void | Promise<void>): Promise<number> {
   const whole = await build();
   const seenFile = join(mkdtempSync(join(tmpdir(), 'pensmith-kill-seen-')), 'seen.json');
   const run = killed(whole, { PENSMITH_TEST_KILL_SEEN: seenFile });
@@ -40,7 +41,7 @@ export async function killAfterEachChange<K extends Killable>(build: () => K | P
     const r = killed(left, { PENSMITH_TEST_KILL_NTH: String(at + 1) });
     const label = `killed after change ${at + 1} (${file})`;
     assert.equal(r.signal, 'SIGKILL', `${label}: ${r.stdout}${r.stderr}`);
-    await check(left, label);
+    await check(left, label, r);
   }
   return changes.length;
 }

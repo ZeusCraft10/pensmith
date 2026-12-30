@@ -35,7 +35,7 @@ import { actionWords, closeOutdated, issueResolved, stepOfResolved, type EngineS
 import { roleNamed } from '../lib/actions/roles.js';
 import { recordIssued } from '../lib/actions/trace.js';
 import { ONE_STEP } from '../lib/actions/one-step.js';
-import { gateStep } from '../lib/gates.js';
+import { gateStep, sayThenCloseAck } from '../lib/gates.js';
 import { paperDir, projectRoot } from '../lib/paths.js';
 import { tryAcquire } from '../lib/lock.js';
 import { isNoLlmMode } from '../lib/placeholder.js';
@@ -213,7 +213,9 @@ async function stopped(root: string, resolved: Resolved, action: Extract<Action,
     return last;
   }
   const { decision } = resolved;
-  process.stderr.write(`${decision === null ? `${opts.prefix}: → status (${action.reason}) — ${action.message}` : nextStepLine(opts.prefix, decision)}\n`);
+  const line = `${decision === null ? `${opts.prefix}: → status (${action.reason}) — ${action.message}` : nextStepLine(opts.prefix, decision)}\n`;
+  if (resolved.lapsed === undefined) process.stderr.write(line);
+  else await sayThenCloseAck(root, Number(resolved.lapsed.args['n']), process.stderr, line);
   if (action.reason === 'failed') process.stderr.write(`${waysOn(action)}`);
   const { code } = await runStep({ verb: 'status', args: [] }, opts.flags, false);
   if (last !== 0) return last;

@@ -309,9 +309,13 @@ const sessionEnv = (s: HooksSession): Record<string, string> => ({ ...s.env, PEN
 const draftNow = (root: string): string => readFileSync(join(sectionDir(root), 'DRAFT.md'), 'utf8');
 
 /** The stop that says what became of the user's reason, first of all the stream hands out. */
-function saysTheReasonLapsed(action: Action): void {
+function saysTheReasonLapsed(action: Action, removed = false): void {
   assert.equal(action.type === 'stop' ? action.code : action.type, 'reason_no_longer_applies', JSON.stringify(action));
-  assert.match((action as { message: string }).message, /reason you typed .*wakefield1998 .*not recorded.*keep the retracted source wakefield1998 in section 1/s);
+  const { message } = action as { message: string };
+  assert.match(message, /reason you typed .*wakefield1998 .*not recorded/s);
+  // A source the draft has lost cannot be kept by typing the reason again, so that is not asked for.
+  if (removed) assert.match(message, /draft no longer cites it/);
+  else assert.match(message, /keep the retracted source wakefield1998 in section 1/);
 }
 
 for (const yoloFirst of [false, true]) {
@@ -391,6 +395,92 @@ test('in a terminal, where no dialog holds a reason, the same paper goes through
   addEntry(root);
   const r = runCli(['--yolo'], root);
   assert.match(r.stdout, /Applied remove for \[@wakefield1998\]/, said(r));
+});
+
+// ---- a command killed while a reason is said or taken in ----
+
+const reasonsKept = (root: string): string => {
+  const file = join(sectionDir(root), 'ACKNOWLEDGEMENTS.json');
+  return existsSync(file) ? readFileSync(file, 'utf8') : '';
+};
+
+/** The session of reasonGiven after a --yolo, ready for `args` of it to be killed; the paper moved on first when `lapsed`. */
+function yoloTyped(lapsed: boolean, args: (given: ReturnType<typeof reasonGiven>) => string[]): ReturnType<typeof reasonGiven> & { args: string[]; env: Record<string, string> } {
+  const given = reasonGiven();
+  typedYolo(given.s);
+  if (lapsed) addEntry(given.root);
+  return { ...given, args: args(given), env: sessionEnv(given.s) };
+}
+
+test('`next --json --yolo` killed after any change, with a reason that has lapsed, has said so or still has the question to say it from', async () => {
+  let kept = 0;
+  await killAfterEachChange(
+    () => yoloTyped(true, () => ['next', '--json', '--yolo']),
+    ({ root, s, next, inside }, label, run) => {
+      assert.deepEqual(approvalLines(root), [], label);
+      assert.match(draftNow(root), /\[@wakefield1998\]/, label);
+      if (run.stdout.includes('reason_no_longer_applies')) return;
+      kept += 1;
+      assert.ok(gatesKept(root).includes('ack-1.json'), `${label}: nothing was printed and the question is gone`);
+      saysTheReasonLapsed(next(['--yolo']));
+      walk(root, inside, ['--yolo'], sessionEnv(s));
+    },
+  );
+  assert.ok(kept > 0, 'no kill came before the stop was printed');
+});
+
+test('a repair applied under --yolo and killed after any change still says that the lapsed reason was not recorded', async () => {
+  let removed = 0;
+  await killAfterEachChange(
+    () => yoloTyped(true, ({ repair }) => ['gate', 'answer', repair]),
+    ({ root, s, next, inside }, label, run) => {
+      if (/reason you typed .*not recorded/.test(run.stdout)) return;
+      assert.ok(gatesKept(root).includes('ack-1.json'), `${label}: nothing was printed and the question is gone`);
+      const first = next(['--yolo']);
+      saysTheReasonLapsed(first, !draftNow(root).includes('wakefield1998'));
+      if (!draftNow(root).includes('wakefield1998')) removed += 1;
+      walk(root, inside, ['--yolo'], sessionEnv(s));
+      assert.deepEqual(gatesKept(root).filter((g) => g !== 'export.json'), [], label);
+    },
+  );
+  assert.ok(removed > 0, 'no kill came after the source was removed and before it was said');
+});
+
+test('a reason taken in and killed before it is recorded still keeps the source from a --yolo repair', async () => {
+  let unrecorded = 0;
+  await killAfterEachChange(
+    () => yoloTyped(false, ({ ack }) => ['gate', 'answer', ack]),
+    ({ root, s, ack, repair, next, inside }, label) => {
+      if (!reasonsKept(root).includes(REASON)) {
+        unrecorded += 1;
+        takesReason(next(['--yolo']), ack);
+        inside(['gate', 'answer', repair], 2);
+        inside(['plan', '1', '--revise'], 3);
+      }
+      walk(root, inside, ['--yolo'], sessionEnv(s));
+      assert.match(reasonsKept(root), new RegExp(REASON), label);
+      assert.match(draftNow(root), /\[@wakefield1998\]/, label);
+      assert.deepEqual(approvalsOf(root).filter(([gate]) => gate !== 'export'), [['ack', 'hook']], label);
+    },
+  );
+  assert.ok(unrecorded >= 2, `${unrecorded} kills came before the reason was recorded`);
+});
+
+test('a reason taken in, killed and then overtaken by the bibliography is said to have lapsed, and a recorded one is not', async () => {
+  const seen = new Set<boolean>();
+  await killAfterEachChange(
+    () => yoloTyped(false, ({ ack }) => ['gate', 'answer', ack]),
+    ({ root, next }, label) => {
+      const recorded = reasonsKept(root).includes(REASON);
+      seen.add(recorded);
+      addEntry(root);
+      const first = next(['--yolo']);
+      if (recorded) assert.notEqual(first.type === 'stop' ? first.code : first.type, 'reason_no_longer_applies', label);
+      else saysTheReasonLapsed(first);
+      if (!recorded) assert.match(draftNow(root), /\[@wakefield1998\]/, label);
+    },
+  );
+  assert.equal(seen.size, 2, 'kills came both before and after the reason was recorded');
 });
 
 // ---- a source the draft no longer cites ----
