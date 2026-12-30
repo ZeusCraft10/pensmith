@@ -24,7 +24,7 @@ import { attentionStop, sectionWords } from '../bin/lib/actions/attention.js';
 import type { RoleName } from '../bin/lib/actions/roles.js';
 import { workAppliesNow } from '../bin/lib/gate-binding.js';
 import { gateStands } from '../bin/lib/gate-unfinished.js';
-import { askedUnasked, insideCapture, listGates, settledInsideClaudeCode, terminalOnlyWords, type GateRecord } from '../bin/lib/gates.js';
+import { askedUnasked, insideCapture, listGates, reasonWaits, settledInsideClaudeCode, terminalOnlyWords, type GateRecord } from '../bin/lib/gates.js';
 import { dialogCaptureRunning } from '../bin/lib/host.js';
 import { readOutline, tableKind, unapprovedTableRead } from '../bin/lib/outline-read.js';
 import { sectionFolderName } from '../bin/lib/paths.js';
@@ -100,8 +100,11 @@ const WORK: Readonly<Record<RoleName, string>> = {
 };
 
 /** A decision kept for the user that is still about the paper as it is, in the stream's words; null for none. */
-function waitingDecision(paperRoot: string): string | null {
-  const record: GateRecord | undefined = listGates(paperRoot).find((g) => askedUnasked(g) && gateStands(paperRoot, g));
+function waitingDecision(paperRoot: string, sessionId: string | null): string | null {
+  const gates = listGates(paperRoot);
+  const reason = gates.find((g) => reasonWaits(g, sessionId) && gateStands(paperRoot, g));
+  if (reason !== undefined) return `The user gave a reason in the dialog for keeping a retracted source, and it is not taken in yet (${reason.id}): the next action takes it in, before any other step.`;
+  const record: GateRecord | undefined = gates.find((g) => askedUnasked(g) && gateStands(paperRoot, g));
   if (record === undefined) return null;
   if (record.answer !== undefined) return `The user has answered a decision (${record.id}), and the step it decides is not finished yet.`;
   if (insideCapture(record) === 'terminal_only') return `Pensmith tells the user: "${terminalOnlyWords(record)}"`;
@@ -159,10 +162,10 @@ async function nextStepWithin(projectDir: string, ms: number): Promise<RouterDec
 }
 
 /** Where the paper stands, in a sentence or two; a paper that cannot be read is left to `status` to describe. */
-async function whereItStands(projectDir: string, source: string): Promise<string> {
+async function whereItStands(projectDir: string, source: string, sessionId: string | null): Promise<string> {
   const unknown = 'The `status` step shows the next step.';
   try {
-    const decision = waitingDecision(projectDir);
+    const decision = waitingDecision(projectDir, sessionId);
     if (decision !== null) return decision;
     const work = openWork(projectDir);
     // A compaction forgets which agents were started and stops none. A resume needs no wait: a background agent ends
@@ -189,11 +192,12 @@ function nextActionCommand(pluginRoot: string | undefined): string | null {
 
 /**
  * The additionalContext text for a session that opened in `projectDir`.
- * `source` is why the session started, and `pluginRoot` the folder the
- * plugin is installed in.
+ * `source` is why the session started, `pluginRoot` the folder the plugin is
+ * installed in, and `sessionId` the session's id as the hook was given it
+ * (null for none).
  */
-export async function buildSessionContext(projectDir: string, source: string, pluginRoot: string | undefined): Promise<string> {
-  const stands = await whereItStands(projectDir, source);
+export async function buildSessionContext(projectDir: string, source: string, pluginRoot: string | undefined, sessionId: string | null): Promise<string> {
+  const stands = await whereItStands(projectDir, source, sessionId);
   try {
     await closeSessionLog();
   } catch {

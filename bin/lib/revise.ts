@@ -93,7 +93,7 @@ import { keptSinceVerified, readVerificationRecord, sha256 } from './verify/veri
 import { assignedSourcesFrom } from './plan-status.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 import { reconcileWithRegistry } from './sources/reconcile.js';
-import { answerGate, canAskForApproval, closeGate, gateStillApplies, openGate, readGate, yoloSettles, type CapturedBy, type GateRecord } from './gates.js';
+import { answerGate, canAskForApproval, closeGate, gateStillApplies, keptInstead, openGate, readGate, yoloSettles, type CapturedBy, type GateRecord } from './gates.js';
 import { capturedByOf, recordApproval } from './approvals.js';
 import { gateAppliesNow, reviseBinding } from './gate-binding.js';
 import { repairApplied } from './gate-unfinished.js';
@@ -1346,7 +1346,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   const settleKept = async (kept: GateRecord, proposal: ReviseSwapProposal, prepared: Prepared): Promise<ReviseResult> => {
     base.action = proposal.action;
     base.replacement_citekey = proposal.replacement_citekey;
-    const skip = yoloSettles(kept, opts.yolo);
+    const skip = yoloSettles(kept, opts.yolo) && !keptInstead(opts.paperRoot, kept);
     if (!kept.answer && !skip && !interactive) return waits(proposal.action, kept, prepared);
     const accepted = kept.answer ? kept.answer.options[0] === 'approve' : skip || await approve(prepared.shown, prepared.context);
     const capturedBy = kept.answer ? capturedByOf(kept) : skip ? 'yolo' : 'terminal';

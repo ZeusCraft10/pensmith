@@ -92,7 +92,7 @@ import { join } from 'node:path';
 import { deepEqual } from '../deep-equal.js';
 import { ackBinding, gateAppliesNow, workAppliesNow } from '../gate-binding.js';
 import { gateStands } from '../gate-unfinished.js';
-import { askedUnasked, gateStep, insideCapture, listGates, newGateRecord, readGate, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
+import { askedUnasked, gateStep, insideCapture, listGates, newGateRecord, readGate, reasonWaits, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, insideClaudeCode, yoloEstablished } from '../host.js';
 import { checkTable, type TableProblemKind } from '../outline-gate.js';
 import { intakeStage } from '../intake-stage.js';
@@ -904,7 +904,7 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
           type: 'stop',
           reason: 'blocked',
           code: unwritable !== undefined ? 'acknowledgement_unwritable' : 'acknowledgements_unreadable',
-          message: `${problem}, so no retracted source can be kept in that section.${record.answer === undefined ? '' : ' Your reason is kept.'} ` +
+          message: `${problem}, so no retracted source can be kept in that section.${record.answer === undefined && !reasonWaits(record) ? '' : ' Your reason is kept.'} ` +
             'Fix or remove it, then go on.',
           report: null,
           user_can: [continueOn(), whereAmI()],
@@ -917,6 +917,7 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
   if (record.answer !== undefined) {
     return finish(`Your answer to a decision (${record.id}) is recorded, and the step it decides has not been finished with it.`);
   }
+  if (reasonWaits(record)) return finish(`The reason you gave in the dialog for keeping a retracted source (${record.id}) is not taken in yet.`);
   if (yolo && yoloAnswer(record) !== null) {
     return finish(`A --yolo you typed settles this decision (${record.id}): what was kept for it is applied as it is.`);
   }
@@ -981,7 +982,13 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
 /** The action for the oldest decision kept for the user that is still about the paper as it is; null when there is none to give. */
 function waitingDecision(paperRoot: string, yolo: boolean): Resolved | null {
   const tier = insideClaudeCode() ? 1 : 2;
-  for (const record of listGates(paperRoot)) {
+  const gates = listGates(paperRoot);
+  // A reason to keep a retracted source, typed and not taken in, comes before every other step: any of them,
+  // a repair a --yolo approves among them, could go on to take the source out.
+  const reason = gates.find((g) => reasonWaits(g) && gateAppliesNow(paperRoot, g));
+  const first = reason === undefined ? null : gateActionFor(paperRoot, reason, tier, yolo);
+  if (first !== null) return first;
+  for (const record of gates) {
     // One killed after its effect was written is still its step's to finish.
     if (!askedUnasked(record) || !gateStands(paperRoot, record)) continue;
     const resolved = gateActionFor(paperRoot, record, tier, yolo);

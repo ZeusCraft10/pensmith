@@ -44,7 +44,7 @@ import { defineCommand } from 'citty';
 import { THEIR_ANSWER } from '../lib/actions/types.js';
 import { capturedByOf } from '../lib/approvals.js';
 import { deepEqual } from '../lib/deep-equal.js';
-import { answerGate, askedHere, askedUnasked, chosenInDialog, DIALOG_ANSWER_CHARS, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
+import { answerGate, askedHere, askedUnasked, chosenInDialog, DIALOG_ANSWER_CHARS, GATE_VERBS, insideCapture, keptInstead, listGates, parseAnswer, pendingDecision, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { insideClaudeCode, yoloEstablished } from '../lib/host.js';
 import { canAskInTerminal } from '../lib/prompts.js';
@@ -112,7 +112,7 @@ function fromTheDialog(record: GateRecord, typed: string): Taken {
  * as the session's record holds it inside Claude Code; or, inside Claude Code
  * where the dialog's answers are recorded, from that record.
  */
-function answerHere(record: GateRecord, typed: string, typedYolo: boolean): Taken {
+function answerHere(root: string, record: GateRecord, typed: string, typedYolo: boolean): Taken {
   // The other decisions refuse the placeholder as an option they do not offer; a retracted source's refusals from the
   // dialog say neither that nor that it waits, which is what a caller goes by to write the command again.
   if (record.gate === 'ack' && typed.trim() === THEIR_ANSWER) {
@@ -123,7 +123,8 @@ function answerHere(record: GateRecord, typed: string, typedYolo: boolean): Take
   // A --yolo the user typed there settles what it approves, unless they answered
   // this very question in the dialog, which says more than the flag.
   if (inside !== null && typed === '' && yoloEstablished()) {
-    const approved = yoloAnswer(record);
+    // Not a repair that would take out a source the user has just given their reason to keep.
+    const approved = keptInstead(root, record) ? null : yoloAnswer(record);
     if (approved !== null) {
       const answered = inside === 'hook' ? fromTheDialog(record, typed) : null;
       return answered !== null && !('refused' in answered) ? answered : { capturedBy: 'yolo', options: approved };
@@ -216,7 +217,7 @@ export const gateCommand = defineCommand({
     // An answer already recorded, and nothing new given: finish the step it decides.
     if (typed === '' && record.answer !== undefined) return finish(`finishing \`pensmith ${GATE_VERBS[record.gate]}\` with the answer recorded for ${record.ref}.`);
 
-    const taken = answerHere(record, typed, args.yolo === true && typed === '');
+    const taken = answerHere(root, record, typed, args.yolo === true && typed === '');
     if ('refused' in taken) return refuse(taken.refused);
     const { options } = taken;
     await answerGate(root, record, options, taken.capturedBy);

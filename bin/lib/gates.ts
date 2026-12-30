@@ -416,9 +416,8 @@ export function askedHere(record: GateRecord, id: string | null = claudeSessionI
 }
 
 /** The options the user chose for `record`'s question in this session's dialog, as pensmith's hook kept them; null when it kept none. */
-export function chosenInDialog(record: GateRecord): string[] | null {
-  const id = claudeSessionId();
-  if (id === null || !askedHere(record)) return null;
+export function chosenInDialog(record: GateRecord, id: string | null = claudeSessionId()): string[] | null {
+  if (id === null || !askedHere(record, id)) return null;
   // The later of two answers to one question is the one that stands.
   const kept = readSessionRecord(id)?.answers.filter((a) => a.ref === record.ref).at(-1);
   return kept === undefined || kept.question_sha256 !== questionSha256(record.issued) ? null : dialogAnswer(record, kept.answer);
@@ -534,6 +533,21 @@ export function gateStep(record: GateRecord): { verb: (typeof GATE_VERBS)[GateNa
 export function askedUnasked(record: GateRecord): boolean {
   if (record.answer !== undefined) return true;
   return record.gate !== 'ack' && (record.gate !== 'gptzero-consent' || Boolean(process.env['GPTZERO_API_KEY']));
+}
+
+/** Whether the user gave a reason in the dialog of session `id` to keep the source `record` asks about, and it is not taken in yet. */
+export function reasonWaits(record: GateRecord, id?: string | null): boolean {
+  return record.gate === 'ack' && record.answer === undefined && chosenInDialog(record, id)?.[0] === 'reason';
+}
+
+/**
+ * Whether the user's waiting reason keeps the very source the repair `record`
+ * would take out or replace: a --yolo typed since does not apply it.
+ */
+export function keptInstead(paperRoot: string, record: GateRecord): boolean {
+  if (record.gate !== 'revise') return false;
+  const ack = readGate(paperRoot, 'ack', Number(record.args['n']));
+  return ack !== null && ack.args['citekey'] === repairFlagged(record) && reasonWaits(ack);
 }
 
 /** The citation a kept repair question is about; null for another decision, or a record that names none. */

@@ -11,14 +11,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { EnvelopeSchema } from '../bin/lib/actions/types.js';
+import { EnvelopeSchema, type AckAction, type Action, type AgentAction } from '../bin/lib/actions/types.js';
 import { readGate } from '../bin/lib/gates.js';
 import { approvalLines } from './lib/approvals-log.js';
+import { chooseInDialog } from './lib/dialog.js';
+import { parseContext, runHook } from './lib/hook.js';
+import { sessionWithHooks, type HooksSession } from './lib/hooks-session.js';
 import { runCli, type CliRun } from './lib/export-fixture.js';
 import { killAfterEachChange } from './lib/kill-sweep.js';
-import { sectionFolder } from './lib/paper-stages.js';
+import { sectionFolder, writeApprovedOutline } from './lib/paper-stages.js';
 import { flaggedPaper } from './lib/repair-script.js';
 import { retractedSection } from './lib/retracted-section.js';
+import { answer } from './lib/worker-answer.js';
 
 const REASON = 'This section is about the retraction itself.';
 const PROSE = '# Introduction\n\nOne claim here rests on no work.\n';
@@ -118,4 +122,63 @@ test('an approved repair killed after any of its writes is finished from the str
     },
   );
   assert.ok(changes >= 4, `the answer, the approval, the draft and the close are each a change (${changes})`);
+});
+
+// ---- a reason to keep a retracted source, given in the dialog and not taken in ----
+
+/** A Claude Code session whose paper has a retracted source, a repair that waits, and the user's typed reason to keep the source. */
+function reasonGiven(): { root: string; s: HooksSession; ack: string; repair: string; next: (args?: string[]) => Action; inside: (args: string[], status?: number) => CliRun } {
+  const s = sessionWithHooks();
+  const { root } = retractedSection();
+  writeApprovedOutline(join(root, '.paper'), readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'));
+  writeFileSync(join(root, '.paper', 'RESEARCH.md'), '# Research\n');
+  const inside = (args: string[], status = 0): CliRun => cli(root, args, status, { ...s.env, PENSMITH_NO_LLM: '' });
+  const next = (args: string[] = []): Action => EnvelopeSchema.parse(JSON.parse(inside(['next', '--json', ...args]).stdout)).action;
+  const agent = next();
+  assert.equal(agent.type, 'agent', JSON.stringify(agent));
+  answer(agent as AgentAction, { action: 'remove', flagged_citekey: 'wakefield1998', replacement_citekey: null, rationale: 'The work was withdrawn.', patch: { before_excerpt: '[@wakefield1998]', after_excerpt: '' } });
+  inside(['submit', (agent as AgentAction).id]);
+  const repair = readGate(root, 'revise', 1)!.ref;
+  const question = next(['--ack', '1', 'wakefield1998']);
+  assert.equal(question.type, 'ack', JSON.stringify(question));
+  chooseInDialog((question as AckAction).ask, `keep because ${REASON}`, { project: root, session: s });
+  return { root, s, ack: (question as AckAction).ref, repair, next, inside };
+}
+
+/** The user types `/pensmith --yolo`, as the hook that hears it leaves the session's record. */
+function typedYolo(s: HooksSession): void {
+  writeFileSync(s.record, JSON.stringify({ ...(JSON.parse(readFileSync(s.record, 'utf8')) as Record<string, unknown>), yolo: true }));
+}
+
+const takesReason = (action: Action, ref: string): void => {
+  assert.deepEqual(action.type === 'run' ? [action.verb, ...action.args] : action.type, ['gate', 'answer', ref], JSON.stringify(action));
+};
+
+/** What the SessionStart hook says after a compaction; it is given the session's id in its input only. */
+function afterCompaction(root: string, s: HooksSession): string {
+  const { CLAUDECODE: _inside, CLAUDE_CODE_SESSION_ID: _id, ...home } = s.env;
+  const r = runHook({ processCwd: root, stdin: JSON.stringify({ session_id: s.session, cwd: root, hook_event_name: 'SessionStart', source: 'compact' }), env: home });
+  assert.equal(r.status, 0, r.stderr);
+  return parseContext(r.stdout);
+}
+
+test('a reason to keep a source that was typed and not taken in comes before any other step, and after a compaction is named', () => {
+  const { root, s, ack, next, inside } = reasonGiven();
+  takesReason(next(), ack);
+  assert.match(afterCompaction(root, s), /reason .*dialog.*not taken in yet.*\(ack-1\)/);
+  inside(['gate', 'answer', ack]);
+  assert.deepEqual(approvalsOf(root), [['ack', 'hook']]);
+  assert.deepEqual(gatesKept(root), [], 'the repair the reason made needless is closed with it');
+});
+
+test('a --yolo typed after the reason does not take the source out before the reason is taken in', () => {
+  const { root, s, ack, repair, next, inside } = reasonGiven();
+  typedYolo(s);
+  takesReason(next(['--yolo']), ack);
+  inside(['gate', 'answer', repair], 2);
+  inside(['plan', '1', '--revise'], 3);
+  assert.match(readFileSync(join(sectionDir(root), 'DRAFT.md'), 'utf8'), /\[@wakefield1998\]/);
+  assert.deepEqual(approvalLines(root), []);
+  inside(['gate', 'answer', ack]);
+  assert.deepEqual(approvalsOf(root), [['ack', 'hook']]);
 });
