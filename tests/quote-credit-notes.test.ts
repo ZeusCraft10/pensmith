@@ -31,7 +31,8 @@ const INVENTED = 'visible islands of every size exist in every large point set w
 
 const verify = (body: string, bib = BIB): VerifiedSection => verifySection(`# Introduction\n\n${body}\n`, bib);
 const rows = (v: VerifiedSection): Array<[string, string]> => v.record.quotes.map((q) => [q.citekey, q.verdict]);
-const credited = (md: string): Array<[string, string]> => extractQuotes(md).map((q) => [q.citekey, q.text]);
+// A quotation two works could be the source of names both: `a|b`.
+const credited = (md: string): Array<[string, string]> => extractQuotes(md).map((q) => [[q.citekey, ...q.ambiguousWith ?? []].join('|'), q.text]);
 
 test('an invented quotation credited through a footnote is checked, and the section is not verified', () => {
   const v = verify(
@@ -97,9 +98,11 @@ test('a short quotation with an inline note whose text has a full stop is checke
   assert.deepEqual(rows(v), [['islands', 'NOT_FOUND']], v.out);
 });
 
-test('a citation right after the quotation wins over its note', () => {
+test('a citation right after the quotation wins over its note, and one after the mark of a note that only remarks', () => {
   for (const md of [
     `"${INVENTED}" [@islands, p. 1][^1].\n\n[^1]: Compare @wrochna2022.`,
+    `"${INVENTED}" [@islands, p. 1][^1] and more.\n\n[^1]: @wrochna2022, p. 2.`,
+    `"${INVENTED}"[^1] [@islands, p. 1].\n\n[^1]: The same point is made by @wrochna2022.`,
     `"${INVENTED}"[^1] [@islands, p. 1].\n\n[^1]: Compare @wrochna2022.`,
     `"${INVENTED}"^[Compare @wrochna2022.] [@islands, p. 1].`,
     `"${INVENTED}".[^1] [@islands, p. 1]\n\n[^1]: Compare @wrochna2022.`,
@@ -171,16 +174,21 @@ test('a work that opens the next clause, sentence or paragraph does not take a q
   assert.equal(real.status, 0, real.out);
 });
 
-test('a bracket after the note\'s mark that the sentence goes on after leaves the quotation to neither work', () => {
+test('a note that gives one source and a citation after its mark another leave the quotation to neither', () => {
   for (const md of [
     `They say "${ISLANDS_SAYS}".^[@islands, p. 1.] [@wrochna2022] is another view.`,
     `They say "${ISLANDS_SAYS}"^[@islands, p. 1.] [@wrochna2022, p. 3] and move on.`,
+    `They say "${ISLANDS_SAYS}"^[@islands, p. 1.] [@wrochna2022, p. 3].`,
+    `They say "${ISLANDS_SAYS}"^[See @islands, p. 1.] @wrochna2022, p. 3.`,
+    `They say "${ISLANDS_SAYS}"[^1] [@wrochna2022].\n\n[^1]: Quoted in [@islands, p. 1].`,
     `They say "${ISLANDS_SAYS}",[^1] (@wrochna2022; @vaswani2017) and move on.\n\n[^1]: @islands, p. 1.`,
   ]) {
     const v = verify(md, BIB + VASWANI);
     assert.equal(v.status, 2, v.out);
     assert.match(v.record.quotes[0]!.reason, /wrochna2022.*note cites islands,.*neither.*right after the closing quote mark, before any note mark/, v.out);
   }
+  // So does a bracket that may open the next sentence, whatever the note says.
+  assert.deepEqual(credited(`"${INVENTED}".^[Compare @islands.] [@wrochna2022] is another view.`), [['wrochna2022|islands', INVENTED]]);
   // The same work twice is one work, and a bracket right after the marks is the quotation's.
   assert.deepEqual(credited(`"${INVENTED}"^[@islands, p. 1.] [@islands] and more.`), [['islands', INVENTED]]);
   assert.deepEqual(credited(`"${INVENTED}" [@islands][^1] and more.\n\n[^1]: Compare @wrochna2022.`), [['islands', INVENTED]]);

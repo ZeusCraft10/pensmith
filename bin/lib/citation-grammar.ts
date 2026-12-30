@@ -6979,19 +6979,21 @@ interface NotedCitations {
   note: ReadonlyMap<Citation, Citation>;
   /** For each mark whose note cites a work, what stands for it. */
   at: ReadonlyMap<number, Citation>;
-  /** Those that stand for a note which names its work only for comparison: `^[Compare @b.]`, `[^1]: [cf. @b]`. */
-  compared: ReadonlySet<Citation>;
+  /** Those that stand for a note which gives its work as the source, and does not only remark on it. */
+  sources: ReadonlySet<Citation>;
 }
 
-// How such a note opens.
-const COMPARING_LEAD = /^[\s[(]*(?:compare|cf\.?|see[ \t]+also|but[ \t]+see|contra)(?![\p{L}\p{N}])/iu;
+// What stands before the first citation of a note that gives a source: nothing
+// (`[^1]: @b, p. 3.`), or a word or two that introduce one (`See @b`). Any
+// other words make it a remark: `Compare @b`, `See also @b`, `@b` in a sentence.
+const SOURCE_NOTE_LEAD = /^[\s[(*_]*(?:(?:see|siehe|voir|vedi|véase|zie|from|in|aus|dans|en|sources?|(?:as[ \t]+)?(?:quoted|cited|reported|printed)[ \t]+(?:in|by|from))[\s:[(*_]*)?$/iu;
 
 function notedCitations(md: string, notes: DraftNotes, cites: readonly Citation[]): NotedCitations {
   const typed = cites.filter((c) => !inSorted(notes.spans, c.start));
   const starts = cites.map((c) => c.start);
   const note = new Map<Citation, Citation>();
   const at = new Map<number, Citation>();
-  const compared = new Set<Citation>();
+  const sources = new Set<Citation>();
   for (const [start, mark] of notes.marks) {
     if (mark.note === null) continue;
     const first = cites[upperBound(starts, mark.note.start - 1)];
@@ -7002,9 +7004,9 @@ function notedCitations(md: string, notes: DraftNotes, cites: readonly Citation[
     };
     note.set(stands, first);
     at.set(start, stands);
-    if (COMPARING_LEAD.test(md.slice(mark.note.start, first.start) + (first.items[0]?.prefix ?? ''))) compared.add(stands);
+    if (SOURCE_NOTE_LEAD.test(md.slice(mark.note.start, first.start) + (first.items[0]?.prefix ?? ''))) sources.add(stands);
   }
-  return { typed, all: [...typed, ...note.keys()].sort((a, b) => a.start - b.start), note, at, compared };
+  return { typed, all: [...typed, ...note.keys()].sort((a, b) => a.start - b.start), note, at, sources };
 }
 
 /** What attribution asks of a draft's notes; a draft with none asks nothing. */
@@ -7943,14 +7945,14 @@ function endsItsClause(md: string, end: number, breaks: readonly number[], notin
  * prose, or the first in a parenthesis of citations (`inParens`). `last` is
  * the mark the quoted words end in.
  *
- * - `typed`: `c` was typed for it, right after the closing mark or as the end
- *   of its clause: `"..." [@b][^1]`, `"..."[^1] [@b, p. 4].`, `"..."[^1] @b.`
+ * - `typed`: `c` was typed for it, right after the closing mark, or after the
+ *   mark of a note that remarks on it: `"..." [@b][^1]`, `"..."[^1] [@b, p. 4]`
+ *   with `[^1]: Compare @c.`
  * - `note`: `c` opens the next clause, sentence or paragraph, whatever stands
  *   after it: `"..."[^1] @b disagrees`, `"...",[^1] @b, @c and others`,
  *   `"..."[^1]. [@b] is ...`.
- * - `either`: the sentence goes on after a bracket, `"..."[^1] [@b] and ...`,
- *   which may end this clause or open the next. Where the note only names a
- *   work to compare, the bracket is the quotation's.
+ * - `either`: the note gives a source and `c` another, or the sentence goes on
+ *   after a bracket that may open it: `"...".[^1] [@b] is ...`.
  */
 function creditBesideNote(
   md: string,
@@ -7974,9 +7976,10 @@ function creditBesideNote(
   if (endsClause(md.slice(from, c.start))) return 'note';
   const ends = endsItsClause(md, inParens ? md.indexOf(')', c.end) + 1 : c.end, breaks, noting);
   const stopped = /[.?!\u2026]/.test(last) || endsClause(before);
-  if (inParens || !c.narrative) return ends || marks.length === 0 || (!stopped && noting!.cited.compared.has(noted)) ? 'typed' : 'either';
   // `"...".[^1] @b` starts a sentence, and `"...".[^1] -@b` names its source.
-  return ends && (!stopped || c.items.some((i) => i.suppressAuthor)) ? 'typed' : 'note';
+  if (!inParens && c.narrative && !(ends && (!stopped || c.items.some((i) => i.suppressAuthor)))) return 'note';
+  if (marks.length === 0) return 'typed';
+  return !noting!.cited.sources.has(noted) && (ends || !stopped) ? 'typed' : 'either';
 }
 
 /**

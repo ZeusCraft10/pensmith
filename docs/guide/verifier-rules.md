@@ -602,9 +602,11 @@ In a note style the source of a quotation is in a note.
 - A quotation may be followed by a footnote mark `[^1]` or an inline note `^[…]`, right after it or later in its sentence.
 - It is checked against the first citation of that note, at any length from three words, whichever paragraph of the note holds it. It is as if that citation were typed where the mark stands.
 - A citation typed right after the closing quote mark wins over the note: `"…" [@k, p. 3][^1]`.
-- One typed after the note's mark wins only where it ends its clause, with a stop, a `;`, a table cell's edge or the end of the paragraph: `"…"[^1] [@k, p. 3].`
-- A `@j` that anything else follows opens the next clause, as in `"…",[^1] @j disagrees` or `"…",[^1] @j, @k and others`. The note's work keeps the quotation. So it does after a full stop, a `:`, a `;` or a blank line that follows the note's mark.
-- Where the sentence goes on after a bracket, as in `"…"[^1] [@k] and more`, the quotation is checked against neither work and blocks. The bracket wins there if the note only compares, as `Compare @j`, `cf. @j` or `See also @j` do.
+- One typed after the note's mark wins if the note only remarks on another work: `"…"[^1] [@k, p. 3]` with `[^1]: Compare @j`.
+- A note that gives a source of its own (`@j, p. 4`, `See @j`, `Quoted in @j`) is different. With another work typed after its mark, the quotation is checked against neither and blocks.
+- A `@j` that opens the next clause does not take the quotation, as in `"…",[^1] @j disagrees` or `"…",[^1] @j, @k and others`. The note's work keeps it. A `@j` ends its own clause only with a stop, a `;`, a table cell's edge or the end of the paragraph after it.
+- A citation after a full stop, a `:`, a `;` or a blank line that follows the note's mark does not take it either.
+- A bracket after a full stop and the mark, with the sentence going on after it, leaves the quotation to neither: `"…".[^1] [@k] is another view.`
 - A sentence may name one work before the quotation as the author of the words, `@a` or `[-@a]`, while the note right after them cites another. The quotation is then checked against neither and blocks.
 - Where a work is named only after the quotation, as in `"…"[^1], as @j argues`, the quotation is checked against the note's work.
 - A note with no citation leaves the quotation as it was, listed as `UNATTRIBUTED` from three words.
