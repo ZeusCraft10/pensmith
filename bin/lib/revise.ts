@@ -744,7 +744,7 @@ function uncuttableTables(md: string, code: ReadonlyArray<readonly [number, numb
       if (!COLUMNS_RULE.test(lines[i]!.text.trimEnd()) && !blank(i - 1)) continue;
       let first = i;
       while (first > 0 && !blank(first - 1)) first -= 1;
-      if (!dashed(first) && lines.slice(i, at).some((_, j) => blank(i + j))) return false;
+      if (!dashed(first) && lines.slice(i, at).some((line) => line.text.trim() === '')) return false;
       const below = lines.findIndex((_, j) => j > at && dashed(j));
       return below >= 0 && blank(below + 1);
     }
@@ -1604,8 +1604,7 @@ function placeholderProposal(vars: ReviseSwapVars): Promise<string> {
  * it is out: a run killed before then leaves the action stream to say it.
  */
 export async function sayRevise(paperRoot: string, n: number, result: ReviseResult, line: string): Promise<void> {
-  if (result.reasonUnrecorded === true) await sayThenCloseAck(paperRoot, n, process.stdout, line);
-  else process.stdout.write(line);
+  await sayThenCloseAck(paperRoot, result.reasonUnrecorded === true ? n : null, process.stdout, line);
 }
 
 // ===========================================================================

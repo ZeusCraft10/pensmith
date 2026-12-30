@@ -437,8 +437,9 @@ test('a repair applied under --yolo and killed after any change still says that 
       if (/reason you typed .*not recorded/.test(run.stdout)) return;
       assert.ok(gatesKept(root).includes('ack-1.json'), `${label}: nothing was printed and the question is gone`);
       const first = next(['--yolo']);
-      saysTheReasonLapsed(first, !draftNow(root).includes('wakefield1998'));
-      if (!draftNow(root).includes('wakefield1998')) removed += 1;
+      const gone = !draftNow(root).includes('wakefield1998');
+      saysTheReasonLapsed(first, gone);
+      if (gone) removed += 1;
       walk(root, inside, ['--yolo'], sessionEnv(s));
       assert.deepEqual(gatesKept(root).filter((g) => g !== 'export.json'), [], label);
     },
@@ -476,8 +477,10 @@ test('a reason taken in, killed and then overtaken by the bibliography is said t
       addEntry(root);
       const first = next(['--yolo']);
       if (recorded) assert.notEqual(first.type === 'stop' ? first.code : first.type, 'reason_no_longer_applies', label);
-      else saysTheReasonLapsed(first);
-      if (!recorded) assert.match(draftNow(root), /\[@wakefield1998\]/, label);
+      else {
+        saysTheReasonLapsed(first);
+        assert.match(draftNow(root), /\[@wakefield1998\]/, label);
+      }
     },
   );
   assert.equal(seen.size, 2, 'kills came both before and after the reason was recorded');

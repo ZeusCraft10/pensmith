@@ -306,11 +306,16 @@ export async function closeGate(paperRoot: string, gate: GateName, n?: number): 
 }
 
 /**
- * Write `text`, which tells the user that a reason of theirs was not recorded,
- * to `out`, and only then remove the question of section `n` it was given to:
- * a run killed between the two says it again instead of never.
+ * Write `text` to `out`. With `n`, `text` tells the user that a reason of theirs
+ * was not recorded, and only once it is written is the question of section `n`
+ * it was given to removed: a run killed between the two says it again instead
+ * of never. A null `n` closes nothing.
  */
-export async function sayThenCloseAck(paperRoot: string, n: number, out: NodeJS.WritableStream, text: string): Promise<void> {
+export async function sayThenCloseAck(paperRoot: string, n: number | null, out: NodeJS.WritableStream, text: string): Promise<void> {
+  if (n === null) {
+    out.write(text);
+    return;
+  }
   const sent = await new Promise<boolean>((done) => { out.write(text, (e) => done(!e)); });
   if (sent) await closeGate(paperRoot, 'ack', n);
 }

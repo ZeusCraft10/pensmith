@@ -164,8 +164,7 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
     return notIssued(e.message);
   }
   const line = `${JSON.stringify(envelope)}\n`;
-  if (resolved.lapsed === undefined) process.stdout.write(line);
-  else await sayThenCloseAck(paperRoot, Number(resolved.lapsed.args['n']), process.stdout, line);
+  await sayThenCloseAck(paperRoot, resolved.lapsed === undefined ? null : Number(resolved.lapsed.args['n']), process.stdout, line);
   return { ok: true, mode: 'json' };
 }
 
