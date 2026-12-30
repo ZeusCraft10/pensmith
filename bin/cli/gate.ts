@@ -44,7 +44,7 @@ import { defineCommand } from 'citty';
 import { THEIR_ANSWER } from '../lib/actions/types.js';
 import { capturedByOf } from '../lib/approvals.js';
 import { deepEqual } from '../lib/deep-equal.js';
-import { keptInstead } from '../lib/gate-unfinished.js';
+import { keptInstead, partlyApplied } from '../lib/gate-unfinished.js';
 import { answerGate, askedHere, askedUnasked, chosenInDialog, DIALOG_ANSWER_CHARS, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { insideClaudeCode, yoloEstablished } from '../lib/host.js';
@@ -217,6 +217,14 @@ export const gateCommand = defineCommand({
     };
     // An answer already recorded, and nothing new given: finish the step it decides.
     if (typed === '' && record.answer !== undefined) return finish(`finishing \`pensmith ${GATE_VERBS[record.gate]}\` with the answer recorded for ${record.ref}.`);
+
+    // Another answer now would be recorded over an approval the paper already shows, and undo none of it.
+    if (typed !== '' && partlyApplied(root, record)) {
+      const given = parseAnswer(record, typed);
+      if ('error' in given || !deepEqual(given.options, record.answer?.options)) {
+        return refuse(`this is already approved and being written, so no other answer is taken; \`pensmith gate answer ${record.ref}\` finishes it.`);
+      }
+    }
 
     const taken = answerHere(root, record, typed, args.yolo === true && typed === '');
     if ('refused' in taken) return refuse(taken.refused);

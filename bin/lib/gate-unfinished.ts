@@ -124,6 +124,15 @@ export function gateStands(root: string, record: GateRecord): boolean {
 }
 
 /**
+ * Whether the decision `record` keeps was approved and some of what it
+ * approves is in the paper already: the files it was bound to have changed,
+ * and by the approval itself.
+ */
+export function partlyApplied(root: string, record: GateRecord): boolean {
+  return !gateAppliesNow(root, record) && (repairApplied(root, record) || outlineUnderWay(root, record) !== null);
+}
+
+/**
  * Whether the reason the user gave in the dialog, not taken in yet, is one for
  * the paper as it was: the question it answers no longer stands, so nothing
  * can record it. It keeps no source from then on, and is not dropped unsaid.

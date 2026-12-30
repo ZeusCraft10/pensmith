@@ -129,6 +129,76 @@ test('an approved repair killed after any of its writes is finished from the str
   assert.ok(changes >= 5, `the answer, the approval, the draft, the plan and the close are each a change (${changes})`);
 });
 
+// ---- another answer, after a kill left the approved one half written ----
+
+/**
+ * `gate answer <ref> reject` on what a killed approval left: honoured while
+ * only the answer and its approval line were written, and refused in one line,
+ * with the kept answer as it was, once any of the change is in the paper.
+ */
+function rejectAfterKill(
+  root: string,
+  gate: 'outline' | 'revise',
+  product: () => string,
+  before: string,
+  label: string,
+): 'none-kept' | 'refused' | 'honoured' {
+  const kept = readGate(root, gate, gate === 'revise' ? 1 : undefined);
+  if (kept?.answer === undefined) return 'none-kept';
+  const written = product() !== before;
+  const r = runCli(['gate', 'answer', kept.ref, 'reject'], root);
+  if (!written) {
+    assert.match(r.stderr, /recorded reject for /, `${label}: ${said(r)}`);
+    assert.equal(product(), before, `${label}: a rejected change is not written`);
+    assert.deepEqual(gatesKept(root), [], label);
+    return 'honoured';
+  }
+  assert.equal(r.status, 2, `${label}: ${said(r)}`);
+  assert.equal(r.stdout, '', label);
+  assert.equal(r.stderr, `pensmith gate: this is already approved and being written, so no other answer is taken; \`pensmith gate answer ${kept.ref}\` finishes it.\n`, label);
+  assert.deepEqual(readGate(root, gate, gate === 'revise' ? 1 : undefined)?.answer, kept.answer, label);
+  finishFromTheStream(root, label);
+  assert.deepEqual(gatesKept(root), [], label);
+  return 'refused';
+}
+
+test('a repair approved and killed takes no rejection once the draft is changed, and takes one before that', async () => {
+  const seen = new Set<string>();
+  const draft = (root: string): string => readFileSync(join(sectionFolder(root, 1), 'DRAFT.md'), 'utf8');
+  await killAfterEachChange(
+    () => {
+      const root = flaggedPaper();
+      writeFileSync(join(sectionFolder(root, 1), 'DRAFT.md'), 'Section 1 rests on prior work [@a2020].\n');
+      const r = runCli(['plan', '1', '--revise'], root);
+      assert.equal(r.status, 3, said(r));
+      const { ref } = JSON.parse(r.stdout.trim().split('\n').at(-1)!) as { ref: string };
+      return { root, args: ['gate', 'answer', ref, 'Apply'] };
+    },
+    ({ root }, label) => { seen.add(rejectAfterKill(root, 'revise', () => draft(root), 'Section 1 rests on prior work [@a2020].\n', label)); },
+  );
+  assert.ok(seen.has('refused') && seen.has('honoured'), [...seen].join());
+});
+
+for (const [what, waiting] of [['a first outline', outlineWaiting], ['a replacement outline', replacementWaiting]] as const) {
+  test(`${what} approved and killed takes no rejection once any of it is written, and takes one before that`, async () => {
+    const seen = new Set<string>();
+    const files = (root: string): string => ['OUTLINE.md', 'OUTLINE.json']
+      .map((f) => join(root, '.paper', f))
+      .map((f) => (existsSync(f) ? readFileSync(f, 'utf8') : ''))
+      .join('\0');
+    let before = '';
+    await killAfterEachChange(
+      async () => {
+        const { root, record } = await waiting(PROPOSED);
+        before = files(root);
+        return { root, args: ['gate', 'answer', record.ref, 'approve'] };
+      },
+      ({ root }, label) => { seen.add(rejectAfterKill(root, 'outline', () => files(root), before, label)); },
+    );
+    assert.ok(seen.has('refused') && seen.has('honoured'), [...seen].join());
+  });
+}
+
 // ---- a reason to keep a retracted source, given in the dialog and not taken in ----
 
 /** A Claude Code session whose paper has a retracted source, a repair that waits, and the user's typed reason to keep the source. */
