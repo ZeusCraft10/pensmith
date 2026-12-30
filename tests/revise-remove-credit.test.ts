@@ -11,13 +11,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { findCitations } from '../bin/lib/citation-grammar.js';
 import { withoutQuotations } from '../bin/lib/revise.js';
 import { renderPass1VerdictRow, renderPass3VerdictRow } from '../bin/lib/verify/verdict-rows.js';
-import { isolatedCliEnv } from './lib/cli-env.js';
+import { runCli } from './lib/export-fixture.js';
 import { draftOf, revise, seed } from './lib/revise-fixture.js';
 
 const K = 'numpy-braced';
@@ -503,7 +501,7 @@ function assertNoLeftover(text: string, draft?: string): void {
   const open = text.replace(/\\[[\]]/g, '').split(/\n[ \t]*\n/);
   for (const paragraph of open) assert.equal(paragraph.split('[').length, paragraph.split(']').length, `every bracket is closed: ${paragraph}`);
   assert.doesNotMatch(text, /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]*$/m, 'no empty list item');
-  assert.doesNotMatch(text, /^(?![#-]).*(?<!\b(?:However|Moreover)),[ \t]*(?:\n[ \t]*\n(?![ \t]*>)|\n?(?![\s\S]))/m, 'no introduction left with nothing to introduce');
+  assert.doesNotMatch(text, /^(?![#-]|(?:[a-z]|[ivx]{2,4}|#)\. |\(@\) ).*(?<!\b(?:However|Moreover)),[ \t]*(?:\n[ \t]*\n(?![ \t]*>)|\n?(?![\s\S]))/m, 'no introduction left with nothing to introduce');
   // A table keeps its heading row right above its rule.
   const lines = text.split('\n');
   lines.forEach((line, i) => {
@@ -519,6 +517,64 @@ const failedKey = (): string[] => ['## Pass-1', '', renderPass1VerdictRow(K, 'FA
 const REMOVE = JSON.stringify({
   action: 'remove', flagged_citekey: K, replacement_citekey: null, rationale: 'the quotation is not in the source',
   patch: { before_excerpt: `[@${K}]`, after_excerpt: '' },
+});
+
+// A number after an abbreviation numbers what the abbreviation names (a page,
+// a rule, a person), so it starts no list and the sentence goes whole.
+ROWS.push(
+  {
+    name: 'letters after an initialism',
+    draft: `In the U.S. (a) federal law says ${Q} [@${K}], and (b) state law differs. ${NEXT}\n`,
+    after: `${NEXT}\n`,
+    gone: [`In the U.S. (a) federal law says ${Q} [@${K}], and (b) state law differs.`],
+  },
+  {
+    name: 'numbers after a title',
+    draft: `${OLD} According to Dr. (1) Smith and (2) Jones, ${Q} [@${K}]. ${NEXT}\n`,
+    after: `${OLD} ${NEXT}\n`,
+    gone: [`According to Dr. (1) Smith and (2) Jones, ${Q} [@${K}].`],
+  },
+  stays('a page numbered in roman', `See p. (i) of the preface, where ${Q} [@${K}].`, `${OLD} Then p. (ii) follows.`),
+  stays('a numbered rule', `Rule no. 1) says ${Q} [@${K}].`, `${OLD} Rule no. 2) says less.`),
+  {
+    name: 'a list after a sentence that ends in a letter',
+    draft: `We tried plan B. (2) We read ${Q} [@${K}]. (3) We left.\n`,
+    after: 'We tried plan B. (3) We left.\n',
+    gone: [`(2) We read ${Q} [@${K}].`],
+  },
+);
+// A list item that ends in a comma is no introduction, however it is numbered.
+for (const [name, marker] of [['a letter', 'a.'], ['a roman numeral', 'ii.'], ['the next number', '#.'], ['an example label', '(@)']] as const) {
+  ROWS.push({
+    name: `an item marked with ${name} above a block`,
+    draft: `${marker} pears,\n\n> ${W} [@${K}, p. 3]\n\n${NEXT}\n`,
+    after: `${marker} pears,\n\n${NEXT}\n`,
+    gone: [`> ${W} [@${K}, p. 3]`],
+  });
+}
+
+// A dashed table with its heading above the rule ends at the first blank line,
+// whatever line of dashes stands further down, and table tags in code make none.
+const SMITH = `Smith wrote ${Q} [@${K}].`;
+const SIMPLE_TABLE = '  Claim   Kind\n  ------- ------\n  a       b\n  c       d\n\n';
+for (const [name, before, after] of [
+  ['a dashed table and a heading', SIMPLE_TABLE, '\n\nMethods\n-------\n\nText.\n'],
+  ['a dashed table and a break', SIMPLE_TABLE, '\n\n-----\n\nText.\n'],
+  ['table tags typed in code', 'The `<table>` tag opens it. ', ' The `</table>` tag closes it.\n'],
+  ['blocks of code that hold a table’s tags', '```\n<table>\n```\n\n', '\n\n```\n</table>\n```\n'],
+] as const) {
+  ROWS.push({
+    name: `a sentence between ${name}`,
+    draft: `${before}${OLD} ${SMITH} ${NEXT}${after}`,
+    after: `${before}${OLD} ${NEXT}${after}`,
+    gone: [SMITH],
+  });
+}
+ROWS.push({
+  name: 'a row of a pipe table between a dashed one and a heading',
+  draft: `${SIMPLE_TABLE}| A | B |\n|---|---|\n| ${Q} [@${K}] | x |\n| y | z |\n\nMethods\n-------\n\nText.\n`,
+  after: `${SIMPLE_TABLE}| A | B |\n|---|---|\n| y | z |\n\nMethods\n-------\n\nText.\n`,
+  gone: [`| ${Q} [@${K}] | x |`],
 });
 
 for (const row of ROWS) {
@@ -547,8 +603,16 @@ for (const row of ROWS) {
 // passage and say to edit it by hand.
 const REFUSED: ReadonlyArray<readonly [name: string, draft: string, named: string]> = [
   ['the heading row of a table', `| ${Q} [@${K}] | Kind |\n| --- | --- |\n| Other | none |\n`, `| “the reefs`],
+  // Only spaces, tabs and a carriage return may trail a table's rule: with any
+  // other character after it the line is words, and the row below is a heading.
+  ['a heading row under a rule line that ends in a no-break space',
+    `| h | i |\n|---|---|\u00a0\n| ${Q} [@${K}] | x |\n|---|---|\n| 1 | 2 |\n`, `| “the reefs`],
   ['a grid table', `+---------+------+\n| ${Q} [@${K}] | s |\n+---------+------+\n| Other | none |\n+---------+------+\n`, `| “the reefs`],
   ['a table drawn with dashes', `  Claim      Kind\n  ---------- ------\n  ${Q} [@${K}]   survey\n  Other      none\n`, '“the reefs'],
+  ['a multiline table with a heading', `  ------- -------\n  Claim   Kind\n  ------- -------\n  ${Q} [@${K}]  x\n\n  Other   none\n  -----------------\n\n${NEXT}\n`, '“the reefs'],
+  ['a later row of a multiline table', `  ------- -------\n  First   one\n\n  ${Q} [@${K}]  x\n\n  Other   none\n  ------- -------\n\n${NEXT}\n`, '“the reefs'],
+  ['a table of one column', `  -------\n  Claim\n  -------\n  ${Q} [@${K}]\n\n  Other\n  -------\n\n${NEXT}\n`, '“the reefs'],
+  ['an HTML table', `<table>\n<tr><td>${Q} [@${K}]</td></tr>\n<tr><td>Other</td></tr>\n</table>\n\n${NEXT}\n`, '<tr><td>'],
   ['a full stop that is the quotation’s own, at the end of a list in a sentence',
     `We did two things: (1) we left and (2) we read “${W}.” [@${K}] ${NEXT}\n`, '(2) we read'],
   ['a block quotation inside a note that says more', `${OLD}[^1]\n\n[^1]: A remark.\n\n    > ${W} [@${K}]\n`, '> the reefs'],
@@ -588,11 +652,7 @@ test('a note that held only a failed citation goes without the mark typed in cod
 /** `pensmith plan 1 --revise --yolo` offline on a failed section holding `draft`: what it printed, and the draft after. */
 function reviseByCommand(draft: string): { out: string; status: number | null; after: string } {
   const root = seed(draft, misquoted());
-  const r = spawnSync(
-    process.execPath,
-    ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url)), 'plan', '1', '--slug', 'arrays', '--revise', '--yolo'],
-    { cwd: root, env: isolatedCliEnv({ PENSMITH_NO_LLM: '1', PENSMITH_OFFLINE: '1' }), encoding: 'utf8' },
-  );
+  const r = runCli(['plan', '1', '--slug', 'arrays', '--revise', '--yolo'], root, { PENSMITH_NO_LLM: '1', PENSMITH_OFFLINE: '1' });
   return { out: `${r.stdout}\n${r.stderr}`, status: r.status, after: draftOf(root) };
 }
 
@@ -609,27 +669,44 @@ test('pensmith plan --revise names the passage it cannot take out, and leaves th
   assert.match(r.out, /the heading row of a table \("\| “the reefs[^]*edit DRAFT\.md by hand/);
 });
 
+test('prose between two tables, or between headings underlined with dashes, is not taken for a table', () => {
+  for (const [before, after] of [
+    ['  -------\n  one\n  -------\n\n', '\n\n  -------\n  two\n  -------\n'],
+    ['Title\n-----\n\n', '\n\nMore\n----\n\nText.\n'],
+  ]) {
+    const draft = `${before}${OLD} Smith wrote ${Q} [@${K}]. ${NEXT}${after}`;
+    const { text, refused } = withoutQuotations(draft, K, { start: W.slice(0, 40), foundIn: [] }, findCitations(draft));
+    assert.equal(refused, undefined);
+    assert.equal(text, `${before}${OLD} ${NEXT}${after}`);
+  }
+});
+
 // The same helper over the recorded corpus of quotation forms: whatever a
 // repair takes from one of them, it leaves none of the above behind.
 test('a repair of any form in the corpus leaves nothing broken behind', () => {
-  const rows = ['quote-credit-forms.json', 'quote-mark-forms.json'].flatMap((file) =>
-    JSON.parse(readFileSync(new URL(`./fixtures/${file}`, import.meta.url), 'utf8')) as Array<{ md: string }>);
-  let repaired = 0;
-  const wrong: string[] = [];
-  for (const { md } of rows) {
-    try { assertNoLeftover(md); } catch { continue; }
-    const cites = findCitations(md);
-    for (const key of new Set(cites.flatMap((c) => c.items.map((i) => i.key)))) {
-      for (const misquote of [{ start: '', foundIn: [] }, undefined]) {
-        const { text } = withoutQuotations(md, key, misquote, cites);
-        if (text === md) continue;
-        repaired += 1;
-        try { assertNoLeftover(text, md); } catch (e) { wrong.push(`${JSON.stringify(md)} -> ${JSON.stringify(text)}: ${(e as Error).message.split('\n')[0]}`); }
+  // A floor for each file, so that a renamed field cannot empty one of the runs.
+  for (const [file, atLeast] of [['quote-credit-forms.json', 250], ['quote-mark-forms.json', 150]] as const) {
+    // The two files name a row's draft differently.
+    const rows = JSON.parse(readFileSync(new URL(`./fixtures/${file}`, import.meta.url), 'utf8')) as Array<{ md?: string; text?: string }>;
+    let repaired = 0;
+    const wrong: string[] = [];
+    for (const row of rows) {
+      const md = row.md ?? row.text;
+      assert.equal(typeof md, 'string', `every row of ${file} holds a draft`);
+      try { assertNoLeftover(md!); } catch { continue; }
+      const cites = findCitations(md!);
+      for (const key of new Set(cites.flatMap((c) => c.items.map((i) => i.key)))) {
+        for (const misquote of [{ start: '', foundIn: [] }, undefined]) {
+          const { text } = withoutQuotations(md!, key, misquote, cites);
+          if (text === md) continue;
+          repaired += 1;
+          try { assertNoLeftover(text, md); } catch (e) { wrong.push(`${JSON.stringify(md)} -> ${JSON.stringify(text)}: ${(e as Error).message.split('\n')[0]}`); }
+        }
       }
     }
+    assert.ok(repaired >= atLeast, `${repaired} repairs made of ${file}`);
+    assert.deepEqual(wrong, []);
   }
-  assert.ok(repaired >= 200, `${repaired} repairs made`);
-  assert.deepEqual(wrong, []);
 });
 
 test('the sentence shown for a citation that changes starts after a "no." that ends one', async () => {
