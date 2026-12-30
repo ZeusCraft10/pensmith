@@ -7929,7 +7929,7 @@ const CLAUSE_ENDS_HERE = /^[\s*_~)\]"'”’»›\\]*?(?:[.?!](?!\.)|[;|]|\n[ \t
 
 /** Whether nothing but a locator, note marks and closing marks stands between a citation that ends at `end` and the end of its clause. */
 function endsItsClause(md: string, end: number, breaks: readonly number[], noting: Noting): boolean {
-  const to = breaks[upperBound(breaks, end)] ?? md.length;
+  const to = paragraphBreakAfter(breaks, end, md.length);
   let at = end + /^[*_~]*/.exec(md.slice(end, to))![0].length;
   const rest = md.slice(at, to);
   const typed = rest.replace(/^\s*,\s*/, '');
