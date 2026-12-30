@@ -24,8 +24,8 @@ import { attentionStop, sectionWords } from '../bin/lib/actions/attention.js';
 import type { RoleName } from '../bin/lib/actions/roles.js';
 import { workAppliesNow } from '../bin/lib/gate-binding.js';
 import { gateStands } from '../bin/lib/gate-unfinished.js';
-import { askedUnasked, insideCapture, listGates, reasonWaits, settledInsideClaudeCode, terminalOnlyWords, type GateRecord } from '../bin/lib/gates.js';
-import { dialogCaptureRunning } from '../bin/lib/host.js';
+import { askedUnasked, insideCapture, listGates, reasonWaits, settledInsideClaudeCode, terminalOnlyWords, yoloAnswer, yoloSettles, type GateRecord } from '../bin/lib/gates.js';
+import { dialogCaptureRunning, readSessionRecord } from '../bin/lib/host.js';
 import { readOutline, tableKind, unapprovedTableRead } from '../bin/lib/outline-read.js';
 import { sectionFolderName } from '../bin/lib/paths.js';
 import { PAST_OUTLINE, type RouterDecision } from '../bin/lib/router.js';
@@ -49,9 +49,10 @@ const section = (n: number, slug: string): string => sectionWords(n, safeSlug(sl
  * by the verb the action stream gives for it. A model's work is named by what
  * it is: the skill hands it to its worker agent, and the verb that does it in
  * a terminal is not one the session runs. `dialog` is whether an answer given
- * in the question dialog is recorded in this session.
+ * in the question dialog is recorded in this session, and `yolo` whether a
+ * --yolo the user typed holds in it: that step then asks for no approval.
  */
-export function describeNextStep(d: RouterDecision, dialog = false): string {
+export function describeNextStep(d: RouterDecision, dialog = false, yolo = false): string {
   const next = (what: string): string => `Pensmith's next step is to ${what}.`;
   const workers = 'work the pensmith skill hands to its worker agent';
   switch (d.verb) {
@@ -60,10 +61,10 @@ export function describeNextStep(d: RouterDecision, dialog = false): string {
     case 'research':
       return next('find and screen sources');
     case 'outline':
-      return next(`draft the outline, ${workers}; the user must approve it`);
+      return next(`draft the outline, ${workers}${yolo ? '' : '; the user must approve it'}`);
     case 'plan':
       return d.revise
-        ? next(`repair the citation the verifier flagged in ${section(d.n, d.slug)} (a model proposes the change, and the user approves it)`)
+        ? next(`repair the citation the verifier flagged in ${section(d.n, d.slug)} (a model proposes the change${yolo ? '' : ', and the user approves it'})`)
         : next(`plan ${section(d.n, d.slug)}, ${workers}`);
     case 'write':
       return next(`draft ${section(d.n, d.slug)}${d.force ? ' again' : ''}, ${workers}`);
@@ -72,6 +73,7 @@ export function describeNextStep(d: RouterDecision, dialog = false): string {
     case 'compile':
       return next('compile the verified sections into one draft (the `compile` step)');
     case 'done':
+      if (yolo) return next('run the final audit (the `done` step); the --yolo the user typed confirms the export once its checks pass');
       return next(
         `run the final audit (the \`done\` step); the export is confirmed by the user${dialog || settledInsideClaudeCode('export') ? '' : ', in a terminal that Claude Code did not start'}`,
       );
@@ -100,13 +102,16 @@ const WORK: Readonly<Record<RoleName, string>> = {
 };
 
 /** A decision kept for the user that is still about the paper as it is, in the stream's words; null for none. */
-function waitingDecision(paperRoot: string, sessionId: string | null): string | null {
+function waitingDecision(paperRoot: string, sessionId: string | null, yolo: boolean): string | null {
   const gates = listGates(paperRoot);
   const reason = gates.find((g) => reasonWaits(g, sessionId) && gateStands(paperRoot, g));
   if (reason !== undefined) return `The user gave a reason in the dialog for keeping a retracted source, and it is not taken in yet (${reason.id}): the next action takes it in, before any other step.`;
   const record: GateRecord | undefined = gates.find((g) => askedUnasked(g) && gateStands(paperRoot, g));
   if (record === undefined) return null;
   if (record.answer !== undefined) return `The user has answered a decision (${record.id}), and the step it decides is not finished yet.`;
+  if (yoloSettles(record, yolo, sessionId) && yoloAnswer(record) !== null) {
+    return `The --yolo the user typed settles the decision that is kept (${record.id}): the next action applies what was kept for it.`;
+  }
   if (insideCapture(record) === 'terminal_only') return `Pensmith tells the user: "${terminalOnlyWords(record)}"`;
   return `A decision only the user can make is waiting (${record.id}): it is asked as pensmith words it, and an answer is never chosen for the user.`;
 }
@@ -164,15 +169,17 @@ async function nextStepWithin(projectDir: string, ms: number): Promise<RouterDec
 /** Where the paper stands, in a sentence or two; a paper that cannot be read is left to `status` to describe. */
 async function whereItStands(projectDir: string, source: string, sessionId: string | null): Promise<string> {
   const unknown = 'The `status` step shows the next step.';
+  // What the user typed holds as long as the session's record says so, which the stream reads too.
+  const yolo = sessionId !== null && readSessionRecord(sessionId)?.yolo === true;
   try {
-    const decision = waitingDecision(projectDir, sessionId);
+    const decision = waitingDecision(projectDir, sessionId, yolo);
     if (decision !== null) return decision;
     const work = openWork(projectDir);
     // A compaction forgets which agents were started and stops none. A resume needs no wait: a background agent ends
     // with the process that ran it, and waiting for its notice would stall the session. A branch (`fork`) can be either.
     if (work !== null) return source === 'compact' ? `${work} ${WAIT_FOR_NOTICE}` : source === 'fork' ? `${work} ${AGENTS_OF_A_BRANCH}` : work;
     const next = await nextStepWithin(projectDir, ROUTER_TIMEOUT_MS);
-    return next === null ? unknown : (insteadOf(projectDir, next) ?? describeNextStep(next, dialogCaptureRunning()));
+    return next === null ? unknown : (insteadOf(projectDir, next) ?? describeNextStep(next, dialogCaptureRunning(), yolo));
   } catch {
     // A link out of .paper/, or a file that is not what it should be: the step that meets it says what.
     return unknown;

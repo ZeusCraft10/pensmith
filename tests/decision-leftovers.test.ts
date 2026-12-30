@@ -24,7 +24,7 @@ import { sessionWithHooks, type HooksSession } from './lib/hooks-session.js';
 import { cliAsync, isolatedCliEnv } from './lib/cli-env.js';
 import { CLI_ON_CASSETTES, runCli, type CliRun } from './lib/export-fixture.js';
 import { killAfterEachChange } from './lib/kill-sweep.js';
-import { outlineWaiting, replacementWaiting, sectionFolder, started, writeApprovedOutline } from './lib/paper-stages.js';
+import { candidatesWaiting, outlineWaiting, replacementWaiting, sectionFolder, started, writeApprovedOutline } from './lib/paper-stages.js';
 import { flaggedPaper } from './lib/repair-script.js';
 import { retractedSection } from './lib/retracted-section.js';
 import { answer } from './lib/worker-answer.js';
@@ -270,4 +270,38 @@ test('a command that waits for another process\'s lock says so once on stderr, a
     for (const k of Object.keys(process.env)) if (!(k in before)) delete process.env[k];
     Object.assign(process.env, before);
   }
+});
+
+// ---- the session-start text under a typed --yolo ----
+
+const WAITS_FOR_USER = /only the user can make|never chosen for the user|the user must approve|confirmed by the user|answer .* in a terminal/;
+
+test('after a compaction under a typed --yolo, a decision --yolo settles is not said to wait for the user', async () => {
+  const s = sessionWithHooks();
+  const { root, record } = await outlineWaiting(PROPOSED);
+  assert.match(afterCompaction(root, s), WAITS_FOR_USER, 'without --yolo the outline waits for the user');
+  typedYolo(s);
+  const context = afterCompaction(root, s);
+  assert.doesNotMatch(context, WAITS_FOR_USER);
+  assert.match(context, /--yolo the user typed .*\(outline\)/);
+  // What the text says is what the stream then does.
+  const next = EnvelopeSchema.parse(JSON.parse(cli(root, ['next', '--json'], 0, { ...s.env, PENSMITH_NO_LLM: '' }).stdout));
+  takesReason(next.action, record.ref);
+});
+
+test('a choice --yolo cannot make is still said to wait for the user', async () => {
+  const s = sessionWithHooks();
+  const { root } = await candidatesWaiting(['a2020', 'b2021'], 'A work', []);
+  typedYolo(s);
+  assert.match(afterCompaction(root, s), /only the user can make/);
+});
+
+test('the next step said under a typed --yolo asks the user for no approval', () => {
+  const s = sessionWithHooks();
+  const root = started({ 'RESEARCH.md': '# Research\n' });
+  assert.match(afterCompaction(root, s), /draft the outline.*the user must approve it/);
+  typedYolo(s);
+  const context = afterCompaction(root, s);
+  assert.match(context, /draft the outline/);
+  assert.doesNotMatch(context, WAITS_FOR_USER);
 });

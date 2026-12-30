@@ -428,8 +428,8 @@ export function chosenInDialog(record: GateRecord, id: string | null = claudeSes
  * the user has answered, whether the answer is taken in or still in this
  * session's record of the dialog. What they chose says more than the flag.
  */
-export function yoloSettles(record: GateRecord, yolo: boolean): boolean {
-  return yolo && record.answer === undefined && chosenInDialog(record) === null;
+export function yoloSettles(record: GateRecord, yolo: boolean, id?: string | null): boolean {
+  return yolo && record.answer === undefined && chosenInDialog(record, id) === null;
 }
 
 /**
