@@ -93,7 +93,7 @@ import { assignedSourcesFrom } from './plan-status.js';
 import { computeDraftHash } from './draft-hash.js';
 import { compileDrift, readCompileManifest, type CompileDrift } from './compile-manifest.js';
 import { readExportRecord } from './export-record.js';
-import { currentReviseOutcome } from './revise-outcome.js';
+import { currentReviseOutcome, type LeftToAuthor } from './revise-outcome.js';
 import { readCompileRefusal, refusalFor, type CompileRefusal } from './compile-refusal.js';
 import { realRunNetworkMode } from './network-mode.js';
 import { isAuthorDraft, isPlaceholderParsed, isPlaceholderText, noModelInRealRun } from './placeholder.js';
@@ -142,6 +142,8 @@ export interface AttentionDecision {
   section?: SectionRef;
   /** The citations the section is stopped on, when it is stopped on its verdicts. */
   flagged?: readonly FlaggedCitation[];
+  /** The passage the last repair left to the author, when a removal would break it. */
+  byHand?: LeftToAuthor;
 }
 
 /**
@@ -531,8 +533,10 @@ function routeRecorded(
     if (last) {
       return {
         verb: 'status', reason: 'attention', code: 'revise_left_draft_unchanged', section: s, flagged: flaggedOf(blocking),
+        ...(last.by_hand ? { byHand: last.by_hand } : {}),
         why: `${failedOn} — the last \`pensmith plan ${n} --revise\` left DRAFT.md unchanged (${
           last.outcome === 'rejected' ? `the user rejected the change proposed for [@${last.citekey}]` : `it could not repair [@${last.citekey}]: ${last.reason}`}); ` +
+          (last.by_hand ? `the quotation on line ${last.by_hand.line} of DRAFT.md stands in ${last.by_hand.what}, which removing it would break; ` : '') +
           `edit that citation in DRAFT.md, redraft with \`pensmith write ${n} --force\`, or run \`pensmith plan ${n} --revise\` for another proposal, ` +
           `then run \`pensmith verify ${n}\`${ack}`,
       };
