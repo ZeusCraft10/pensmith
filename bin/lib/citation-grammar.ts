@@ -6991,8 +6991,9 @@ interface NotedCitations {
 // stop ends (`My translation; see @b`, `Fuente: @b`), or a remark on the
 // quotation (`Emphasis added, @b`). Any others make it a remark: `Compare @b`,
 // `See also @b`, `@b` in a sentence.
-const IBID = String.raw`ibid(?:em)?|ebd|ebenda`;
-const BEFORE_NOTE_WORDS = String.raw`[\s([*_-]*`;
+// The marks that may open a note are taken whole: none is given back to the words.
+const NOTE_OPENER = String.raw`[\s([*_-]`;
+const BEFORE_NOTE_WORDS = String.raw`${NOTE_OPENER}*(?!${NOTE_OPENER})`;
 const NOTE_COMPARES = String.raw`(?:but|compare|cfr?|vgl|contra|pace|e\.\s*g|z\.\s*b|see\s+also|siehe\s+auch|voir\s+aussi|véase\s+también|vedi\s+anche|zie\s+ook)(?![\p{L}\p{N}])`;
 const NOTE_OWN_WORD = String.raw`(?!${NOTE_COMPARES})[^\s.;:]+`;
 const NOTE_OWN_WORDS = String.raw`(?:${NOTE_OWN_WORD}(?:[.;:]+,?)?\s+){0,3}${NOTE_OWN_WORD}[.;:]+,?[\s)\]([*_-]*`;
@@ -7000,7 +7001,7 @@ const NOTE_SOURCE_LEAD = String.raw`(?:see(?:\s+(?:especially|esp\.))?|siehe|voi
   String.raw`|(?:as\s+)?(?:quoted|qtd\.|cited|reported|printed)\s+(?:in|by|from)|(?:zitiert|zit\.)\s+(?:nach|in)` +
   String.raw`|cité\s+(?:dans|par)|citado\s+(?:en|por)|citato\s+in|geciteerd\s+(?:in|door))[\s:([*_-]*`;
 const SOURCE_NOTE = new RegExp(
-  String.raw`^${BEFORE_NOTE_WORDS}(?![\s([*_-])(?:${NOTE_OWN_WORDS}|${QUOTATION_REMARK}[\s,)\]([*_—–-]+)?(?:${NOTE_SOURCE_LEAD})?$`, 'iu');
+  String.raw`^${BEFORE_NOTE_WORDS}(?:${NOTE_OWN_WORDS}|${QUOTATION_REMARK}[\s,)\]([*_—–-]+)?(?:${NOTE_SOURCE_LEAD})?$`, 'iu');
 // Longer than any of those: what stands before the citation is a remark.
 const SOURCE_NOTE_LENGTH = 200;
 
@@ -7813,6 +7814,7 @@ const PLACE_NAME = String.raw`(?:(?:S|Ss|pp?|p[áa]gs?|fols?|Bl|Sp|Rn|Rz|Abb|Anm
 // `f.` and `ff.`, whose stop may stand before another mark.
 const PLACE_FOLLOWING = String.raw`\s*ff?(?!\p{L})(?:\.(?=;))?`;
 const PLACE_NUMBER = String.raw`(?:\p{Lu}{0,2}\d{1,5}[a-z]{0,2}|${ROMAN})(?![\p{L}\p{N}])`;
+const IBID = String.raw`ibid(?:em)?|ebd|ebenda`;
 const OTHER_PLACE = new RegExp(
   String.raw`^(?:passim|${IBID}|(?:${PLACE_NAME}\s*|(?=\d|[a-z]{2}))${PLACE_NUMBER}(?:\s*[-–—,&]\s*${PLACE_NUMBER})*(?:${PLACE_FOLLOWING})?)${PLACE_ENDS}`, 'u');
 // What may stand before a place that is no bare number: `@b, esp. p. 4`.
