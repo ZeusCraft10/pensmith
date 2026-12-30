@@ -453,9 +453,12 @@ function cut(md: string, s: number, e: number): string {
   // Whole lines gone: the line after them keeps its indent, which may be what
   // holds it in a note, a list or a table.
   const lines = ended && /(^|\n)$/.test(before);
-  if (/(^|\n)[ \t]*$/.test(before) || /^[ \t]*(\r?\n|$)/.test(after)) {
+  const indent = /(?:^|\n)([ \t]*)$/.exec(before)?.[1];
+  if (indent !== undefined || /^[ \t]*(\r?\n|$)/.test(after)) {
     before = before.replace(/[ \t]+$/, '');
     if (!lines) after = after.replace(/^[ \t]+/, '');
+    // Words left on the line keep its indent, for the same reason.
+    if (!lines && indent !== undefined && /^[^\r\n]/.test(after)) after = indent + /^[ \t]*/.exec(md.slice(s, e))![0] + after;
   } else if (/[ \t([]$/.test(before)) {
     after = after.replace(/^[ \t]+/, '');
     if (/^[)\]]/.test(after)) before = before.replace(/[ \t]+$/, '');
@@ -779,7 +782,7 @@ function tableRow(
   return row > rule ? [start, newline === -1 ? md.length : newline + 1] : 'the heading row of a table';
 }
 
-const FENCE = /^(?:`{3}|~{3})/;
+const FENCE = /^(?:`{3,}(?![^\n]*`)|~{3,}(?![^\n]*~))/;
 
 /**
  * `deletion` widened to the marker of a list item it would leave empty, or

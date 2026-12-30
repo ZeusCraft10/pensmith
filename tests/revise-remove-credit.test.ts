@@ -800,6 +800,152 @@ ROWS.push(
     after: `${OLD} ${NEXT}\n`,
     gone: [`${before}\n${block}\n${rest} ${Q} [@${K}].`],
   })),
+  ...[
+    ['a formula that holds a stop', 'Theorem 2 gives', '$$\nx = 1.\n$$', 'which they call'],
+    ['a LaTeX equation', 'Theorem 2 gives', '\\begin{equation}\nx = 1.\n\\end{equation}', 'which they call'],
+    ['a code block that holds a stop', 'The form asks', '```\nHow many reefs?\n```', 'in what they call'],
+    ['a figure whose caption holds a stop', 'As the figure', '![The shore. A view.](reefs.png)', 'shows, they wrote'],
+    ['a formula after an abbreviation', 'The loss follows Smith et al.', '$$x = 1$$', 'which they call'],
+  ].map(([what, before, block, rest]): Row => ({
+    name: `a sentence with ${what} inside it`,
+    draft: `${OLD} ${before}\n${block}\n${rest} ${Q} [@${K}]. ${NEXT}\n`,
+    after: `${OLD} ${NEXT}\n`,
+    gone: [`${before}\n${block}\n${rest} ${Q} [@${K}].`],
+  })),
+  {
+    name: 'a sentence that a formula ends on the last line, with no line break after it',
+    draft: `${OLD} They call ${Q} [@${K}] the bound:\n$$\nx = 1. y = 2.\n$$`,
+    after: `${OLD}`,
+    gone: [`They call ${Q} [@${K}] the bound:\n$$\nx = 1. y = 2.\n$$`],
+  },
+  // The words of a figure's caption are sentences of their own.
+  {
+    name: 'the last sentence of a caption',
+    draft: `${OLD}\n\n![A view. We read that ${Q} [@${K}].](reefs.png)\n\n${NEXT}\n`,
+    after: `${OLD}\n\n![A view.](reefs.png)\n\n${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the first sentence of a caption, right under words',
+    draft: `${OLD}\n![We read that ${Q} [@${K}]. A view.](reefs.png)\n${NEXT}\n`,
+    after: `${OLD}\n![A view.](reefs.png)\n${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'a caption with no other words',
+    draft: `${OLD}\n\n![We read that ${Q} [@${K}].](reefs.png)\n\n${NEXT}\n`,
+    after: `${OLD}\n\n${NEXT}\n`,
+    gone: [`![We read that ${Q} [@${K}].](reefs.png)`],
+  },
+  ...['(1) (2)', 'a) b)'].map((row) => row.split(' ')).map(([one, two]): Row => ({
+    name: `the first item numbered ${one} right under a line in bold`,
+    draft: `**Key findings**\n${one} We read that ${Q} [@${K}]. It was old.\n${two} We left.\n`,
+    after: `**Key findings**\n${one} It was old.\n${two} We left.\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  })),
+  // A blank line inside a block is a part of it too.
+  ...[
+    ['a code block', '```\nx = 1\n\ny = 2\n```'],
+    ['a comment', '<!-- to do soon\n\nmore of it -->'],
+  ].flatMap(([what, block]): Row[] => [
+    {
+      name: `a sentence with ${what} that holds a blank line before the quotation`,
+      draft: `${OLD} The query\n${block}\nreturns what they call ${Q} [@${K}]. ${NEXT}\n`,
+      after: `${OLD} ${NEXT}\n`,
+      gone: [`The query\n${block}\nreturns what they call ${Q} [@${K}].`],
+    },
+    {
+      name: `a sentence with ${what} that holds a blank line after the quotation`,
+      draft: `${OLD} They call ${Q} [@${K}] what the query\n${block}\nreturns. ${NEXT}\n`,
+      after: `${OLD} ${NEXT}\n`,
+      gone: [`They call ${Q} [@${K}] what the query\n${block}\nreturns.`],
+    },
+    {
+      name: `the sentence after ${what} that holds a blank line`,
+      draft: `${OLD}\n${block}\nWe read that ${Q} [@${K}]. ${NEXT}\n`,
+      after: `${OLD}\n${block}\n${NEXT}\n`,
+      gone: [`We read that ${Q} [@${K}].`],
+    },
+  ]),
+  // One that ends its sentence stays with the words that lead up to it.
+  ...[
+    ['a formula', '$$\nx = 1.\n$$'],
+    ['a formula on one line', '$$x = 1.$$'],
+    ['a formula of aligned lines', '$$\n\\begin{aligned}\nx &= 1.\n\\end{aligned}\n$$'],
+    ['a LaTeX equation', '\\begin{equation}\nx = 1.\n\\end{equation}'],
+    ['a code block', '```\nHow many reefs did you see?\n```'],
+  ].flatMap(([what, block]): Row[] => [
+    {
+      name: `the sentence after ${what} that ends one`,
+      draft: `${OLD} For the mean we obtain\n${block}\nWe read that ${Q} [@${K}]. ${NEXT}\n`,
+      after: `${OLD} For the mean we obtain\n${block}\n${NEXT}\n`,
+      gone: [`We read that ${Q} [@${K}].`],
+    },
+    {
+      name: `the sentence that ${what} ends`,
+      draft: `${OLD} They call ${Q} [@${K}] the bound:\n${block}\n${NEXT}\n`,
+      after: `${OLD}\n${NEXT}\n`,
+      gone: [`They call ${Q} [@${K}] the bound:\n${block}`],
+    },
+    {
+      name: `the sentence after ${what} that opens an item`,
+      draft: `- ${block!.replace(/\n/g, '\n  ')}\n  We read that ${Q} [@${K}]. It was old.\n- We left.\n`,
+      after: `- ${block!.replace(/\n/g, '\n  ')}\n  It was old.\n- We left.\n`,
+      gone: [`We read that ${Q} [@${K}].`],
+    },
+  ]),
+  {
+    name: 'the sentence that a formula with no stop ends',
+    draft: `${OLD} They call ${Q} [@${K}] the bound:\n$$x = 1$$\n${NEXT}\n`,
+    after: `${OLD}\n${NEXT}\n`,
+    gone: [`They call ${Q} [@${K}] the bound:\n$$x = 1$$`],
+  },
+  {
+    name: 'the first sentence of a paragraph with a LaTeX equation right above it',
+    draft: `\\begin{equation}\nx = 1\n\\end{equation}\nWe read that ${Q} [@${K}]. ${NEXT}\n`,
+    after: `\\begin{equation}\nx = 1\n\\end{equation}\n${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  // The words left on an indented line keep the indent, which holds them in the item or the note.
+  ...['\n', '\r\n'].flatMap((nl): Row[] => [
+    {
+      name: `the first sentence of an item's second paragraph${nl === '\n' ? '' : ', with Windows line ends'}`,
+      draft: `- We ate.\n\n  We read that ${Q} [@${K}]. It was old.\n- We left.\n`.replace(/\n/g, nl),
+      after: `- We ate.\n\n  It was old.\n- We left.\n`.replace(/\n/g, nl),
+      gone: [`We read that ${Q} [@${K}].`],
+    },
+    {
+      name: `the first sentence of a note's second paragraph${nl === '\n' ? '' : ', with Windows line ends'}`,
+      draft: `${OLD}[^1]\n\n[^1]: We ate.\n\n    We read that ${Q} [@${K}]. It was old.\n`.replace(/\n/g, nl),
+      after: `${OLD}[^1]\n\n[^1]: We ate.\n\n    It was old.\n`.replace(/\n/g, nl),
+      gone: [`We read that ${Q} [@${K}].`],
+    },
+  ]),
+  // A line in bold or italics opens a sentence too: it is a heading where a paragraph starts with it.
+  {
+    name: 'a sentence that a title in italics opens in the middle of a paragraph',
+    draft: `${OLD}\n*Studies of the Reef*\nSays ${Q} [@${K}]. ${NEXT}\n`,
+    after: `${OLD} ${NEXT}\n`,
+    gone: [`*Studies of the Reef*\nSays ${Q} [@${K}].`],
+  },
+  {
+    name: 'a sentence that a title in italics and a year open',
+    draft: `${OLD}\n\n*Studies of the Reef*\n(1998) says ${Q} [@${K}]. ${NEXT}\n`,
+    after: `${OLD}\n\n${NEXT}\n`,
+    gone: [`*Studies of the Reef*\n(1998) says ${Q} [@${K}].`],
+  },
+  {
+    name: 'the first item of a list under a line in bold that follows a sentence',
+    draft: `${OLD}\n**Key findings**\n- We read that ${Q} [@${K}].\n- We left.\n`,
+    after: `${OLD}\n**Key findings**\n- We left.\n`,
+    gone: [`- We read that ${Q} [@${K}].`],
+  },
+  ...['```x = 1``` is the code.', '~~~old~~~ words stay.'].map((line): Row => ({
+    name: `an item whose next line starts with "${line.slice(0, 6)}" and is no code block`,
+    draft: `- We ate.\n- We read that ${Q} [@${K}].\n  ${line}\n- We left.\n`,
+    after: `- We ate.\n- ${line}\n- We left.\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  })),
   {
     name: 'a sentence that a line in bold opens',
     draft: `${OLD}\n\n**Smith and Jones**\nwrote ${Q} [@${K}]. ${NEXT}\n`,
