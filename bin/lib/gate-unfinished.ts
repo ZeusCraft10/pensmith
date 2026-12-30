@@ -15,9 +15,9 @@ import { PaperLinkError, readFileOrNullSync } from './atomic-write.js';
 import { approvedOutline, readApprovals, type ApprovalLine } from './approvals.js';
 import { gateAppliesNow, outlineBinding, sectionOfGate } from './gate-binding.js';
 import { askedUnasked, listGates, reasonWaits, type GateRecord } from './gates.js';
-import { lastCheckedOutline, outlineMdHash, StoredOutlineSchema } from './outline-read.js';
+import { outlineMdHash, StoredOutlineSchema, type StoredOutline } from './outline-read.js';
 import { proposalKept, type Outline } from './outline-text.js';
-import { paperDir, sectionDraft } from './paths.js';
+import { paperDir, paperOutlineFile, sectionDraft } from './paths.js';
 import { fileSha256 } from './verify/verification-record.js';
 
 /** The last approval recorded for the kept decision `record`; undefined for none. */
@@ -42,6 +42,21 @@ export interface OutlineUnderWay {
   table: boolean;
   /** OUTLINE.json lists it already; false while only OUTLINE.md holds it. */
   written: boolean;
+}
+
+/**
+ * OUTLINE.json as stored, read by its schema only; null when there is none that
+ * reads. Not the checked read: an approved list that a hand edit since makes
+ * fail the list checks is still the step's to finish.
+ */
+function storedOutline(root: string): StoredOutline | null {
+  const text = readFileOrNullSync(paperOutlineFile(root), 'utf8');
+  if (text === null) return null;
+  try {
+    return StoredOutlineSchema.parse(JSON.parse(text));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -82,7 +97,7 @@ export function outlineUnderWay(root: string, record: GateRecord): OutlineUnderW
   }
   // An OUTLINE.md edited since is the user's new table, not this decision's.
   if (mdNow !== null && outlineMdHash(mdNow) !== outlineMdHash(md)) return null;
-  const stored = lastCheckedOutline(root)?.stored ?? null;
+  const stored = storedOutline(root);
   if (stored !== null && stored.outline_md_sha256 === outlineMdHash(md) && approvedOutline(stored.sections) === of) {
     return { outline, md, table, written: true };
   }

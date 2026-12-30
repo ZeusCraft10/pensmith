@@ -248,6 +248,29 @@ test('an outline approved by --yolo and killed after any of its writes is writte
   );
 });
 
+test('an approved outline whose OUTLINE.json title was edited by hand after the kill is still finished, not dropped', async () => {
+  let edited = 0;
+  await killAfterEachChange(
+    async () => {
+      const { root, record } = await outlineWaiting(PROPOSED);
+      return { root, args: ['gate', 'answer', record.ref, 'approve'] };
+    },
+    ({ root }, label) => {
+      const file = join(root, '.paper', 'OUTLINE.json');
+      if (readGate(root, 'outline')?.answer === undefined || !existsSync(file)) return;
+      edited += 1;
+      // The list checks refuse this title and the schema does not: the sections and their hash are as approved.
+      const stored = JSON.parse(readFileSync(file, 'utf8')) as { title: string };
+      const approved = stored.title;
+      writeFileSync(file, JSON.stringify({ ...stored, title: 'Islands [@doe2020] and Holes' }, null, 2));
+      assert.match(cli(root, ['status']).stdout, /the step it decides is not finished/, label);
+      outlineApplied(root, 'command_line', label);
+      assert.equal((JSON.parse(readFileSync(file, 'utf8')) as { title: string }).title, approved, label);
+    },
+  );
+  assert.ok(edited >= 3, `${edited} kills left the list written and the question kept`);
+});
+
 // ---- a command that waits for a lock ----
 
 test('a command that waits for another process\'s lock says so once on stderr, and nothing of it on stdout', async () => {
