@@ -126,6 +126,7 @@ const NEXT_SUBJECT: ReadonlyArray<readonly [string, (q: string, note: string, ne
   ['no sign', (q, note, next) => `Where the authors say "${q}"${note} ${next} take another view.`],
   ['words set off after the key', (q, note, next) => `The authors say "${q}".${note} ${next} --- in reply --- take another view.`],
   ['a page after the key', (q, note, next) => `The authors say "${q}".${note} ${next} [p. 3] take another view.`],
+  ['a key in italics after a comma', (q, note, next) => `Although the authors say "${q}",${note} *${next}* take another view.`],
   ['a new paragraph', (q, note, next) => `The authors say "${q}".${note}\n\n${next} take another view.`],
   ['a bracket that opens a new paragraph', (q, note, next) => `The authors say "${q}".${note}\n\n[${next}, p. 2] is another view.`],
   ['a bracket after the stop', (q, note, next) => `The authors say "${q}"${note}. [${next}, p. 2] is another view.`],

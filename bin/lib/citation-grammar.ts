@@ -7766,8 +7766,8 @@ function openingParenthesis(md: string, cites: readonly Citation[], at: number):
 }
 
 // The sentence goes on after a citation with a word: `@b disagrees`,
-// `@b, however,`, `@b's reply`.
-const SENTENCE_GOES_ON = /^(?:['’]s)?[ \t\r]*,?[ \t\r]*\n?[ \t]*[*_~]*\p{L}/u;
+// `@b, however,`, `@b's reply`, `*@b* disagrees`.
+const SENTENCE_GOES_ON = /^[*_~]*(?:['’]s)?[ \t\r]*,?[ \t\r]*\n?[ \t]*[*_~]*\p{L}/u;
 
 /**
  * Whether the bare citation `c` (`@b`, `-@b [p. 4]`) is followed by words of
