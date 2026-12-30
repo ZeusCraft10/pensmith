@@ -188,7 +188,8 @@ test('a note that gives one source and a citation after its mark another leave t
     assert.match(v.record.quotes[0]!.reason, /wrochna2022.*note cites islands,.*neither.*right after the closing quote mark, before any note mark/, v.out);
   }
   const both = [['wrochna2022|islands', INVENTED]];
-  for (const lead of ['', '-', '[see ', 'See especially ', 'Qtd. in ', 'As quoted in ', 'Zitiert nach ', 'Zit. n. ', 'Emphasis added. ', 'Emphasis in the original. ', 'My translation; see ', 'Ibid., ']) {
+  for (const lead of ['', '-', '[see ', 'See especially ', 'Qtd. in ', 'As quoted in ', 'Zitiert nach ', 'Zit. n. ', 'Emphasis added. ', 'Emphasis in the original. ', 'My translation; see ', 'Ibid., ',
+    'Emphasis added, ', '(Emphasis added.) ', 'Emphasis added --- ', 'Trans. mine. ', 'Emphasis added. Ibid., ', 'Übersetzung d. Verf.; ', 'Hervorhebung im Original. Siehe ', 'Traduction de l’auteur, voir ', 'Source: ']) {
     const note = `${lead}@islands, p. 1${lead.startsWith('[') ? ']' : ''}.`;
     assert.deepEqual(credited(`"${INVENTED}"^[${note}] [@wrochna2022].`), both, note);
     assert.deepEqual(credited(`"${INVENTED}"[^1] [@wrochna2022] and more.\n\n[^1]: ${note}`), both, note);
@@ -208,19 +209,33 @@ test('a note that gives one source and a citation after its mark another leave t
   assert.deepEqual(credited(`"${INVENTED}" [@islands][^1] and more.\n\n[^1]: Compare @wrochna2022.`), [['islands', INVENTED]]);
   // A note that only names a work to compare is not the quotation's source.
   for (const note of ['Compare @wrochna2022.', 'See also @wrochna2022, p. 4.', '[cf. @wrochna2022].', '(But see @wrochna2022.)', 'But cf. @wrochna2022.', 'Vgl. @wrochna2022.',
+    'Cfr. @wrochna2022.', 'See also: @wrochna2022.', 'Siehe auch @wrochna2022.', 'Dagegen: @wrochna2022, S. 3.', 'Not everyone agrees. See @wrochna2022.', 'Sic. See @wrochna2022.', 'A different view: @wrochna2022.', 'The emphasis on size is disputed. See @wrochna2022.',
+    'Hervorhebung im Original. Vgl. @wrochna2022.', 'Emphasis added. Cf. @wrochna2022.',
     'The same point is made by @wrochna2022.', 'This was long thought impossible. See @wrochna2022.']) {
     const v = verify(`They say "${ISLANDS_SAYS}"^[${note}] [@islands, p. 1], which is a modest aim.`);
     assert.deepEqual(rows(v), [['islands', 'OK']], v.out);
   }
   assert.deepEqual(credited(`- "${INVENTED}"^[Compare @wrochna2022.] [@islands]\n- Another item.`), [['islands', INVENTED]]);
+  // However long a note after the citation is, the clause ends after it.
+  const long = `^[${'A remark on the method that says nothing of a source. '.repeat(10)}]`;
+  for (const cite of [`[@islands, p. 1]${long}`, `@islands${long}.`, `@islands, S. 1.${long}`]) {
+    assert.deepEqual(credited(`They say "${INVENTED}"^[Compare @wrochna2022.] ${cite}\n\nNext.`), [['islands', INVENTED]], cite.slice(0, 40));
+    assert.deepEqual(credited(`They say "${INVENTED}"^[Compare @wrochna2022.] ${cite} More follows.`), [['islands', INVENTED]], cite.slice(0, 40));
+  }
 });
 
 test('a page typed after a key in italics is the quotation\'s, as after a plain one', () => {
   for (const key of ['@islands', '*@islands*']) {
     assert.deepEqual(credited(`As @wrochna2022 says, "${INVENTED}." ${key}, p. 3.`), [['islands', INVENTED]], key);
     // So are more of its pages, and words about them.
-    for (const more of ['pp. 1 and 2', 'vol. 1, p. 2', 'p. 1, n. 2', 'p. 1, and p. 9', 'p. 1, emphasis added']) {
+    // and pages under a name the locators do not list.
+    for (const more of ['pp. 1 and 2', 'vol. 1, p. 2', 'p. 1, n. 2', 'p. 1, and p. 9', 'p. 1, emphasis added',
+      'S. 4', 'S. 4 f.', 'S. 4–6', 'pp. 4ff', 'xii', 'passim', 'xl', 'cf. xii', 'ibid', 'ebd', 'loc. 233', 'l. 4', 'sig. A2', 'str. 12', 'esp. p. 4', 'here p. 4', 'bes. S. 4']) {
       assert.deepEqual(credited(`As @wrochna2022 says, "${INVENTED}." ${key}, ${more}.`), [['islands', INVENTED]], `${key}, ${more}`);
+    }
+    // Words that a number opens or ends are the sentence's own.
+    for (const goes of ['in 1999, disagrees', 'S. 4 disagrees', 'mild as ever, disagrees', 'he did', 'as is valid', 'c. 1999, disagrees', 'v. Smith, disagrees', 'two years later, disagrees', 'here as elsewhere, disagrees']) {
+      assert.deepEqual(credited(`As @wrochna2022 says, "${INVENTED}." ${key}, ${goes}.`), [['wrochna2022', INVENTED]], `${key}, ${goes}`);
     }
   }
 });
@@ -228,7 +243,10 @@ test('a page typed after a key in italics is the quotation\'s, as after a plain 
 test('a source line under a block quotation may hold several pages, and words after them', () => {
   for (const more of ['p. 1', 'pp. 1 and 2', 'vol. 1, p. 2', 'p. 1, n. 2', 'p. 1, emphasis added']) {
     assert.deepEqual(credited(`Unlike @wrochna2022, they are blunt:\n\n> ${INVENTED}.\n\n@islands, ${more}.`).map(([key]) => key), ['islands'], more);
+    assert.deepEqual(credited(`Unlike @wrochna2022, they are blunt:\n\n> ${INVENTED}.\n\n*@islands*, ${more}.`).map(([key]) => key), ['islands'], `in italics, ${more}`);
   }
+  // One that goes on in italics is the subject of the next paragraph, as a plain one is.
+  assert.deepEqual(credited(`Unlike @wrochna2022, they are blunt:\n\n> ${INVENTED}.\n\n*@islands* disagrees.`).map(([key]) => key), ['wrochna2022']);
 });
 
 test('words about a quotation after its source are no sentence that goes on', () => {
@@ -438,6 +456,10 @@ test('a draft of thousands of notes, or of thousands of quotations in one paragr
       `${Array.from({ length: n }, (_, i) => `They say ${quote(i)}[^${i}].`).join('\n\n')}\n\n${Array.from({ length: n }, (_, i) => `[^${i}]: @k, p. 1.`).join('\n\n')}`],
     ['notes in one paragraph', (n) =>
       `${Array.from({ length: n }, (_, i) => `They say ${quote(i)}[^${i}].`).join(' ')}\n\n${Array.from({ length: n }, (_, i) => `[^${i}]: @k.`).join('\n')}`],
+    ['notes and a work after each in one paragraph', (n) =>
+      `${Array.from({ length: n }, (_, i) => `They say ${quote(i)}[^${i}] @b[^${i}][^${i}]`).join(' ')}\n\n${Array.from({ length: n }, (_, i) => `[^${i}]: @k, p. 1.`).join('\n\n')}`],
+    ['a note that opens with a long run of marks', (n) =>
+      `${Array.from({ length: n }, (_, i) => `They say ${quote(i)}[^a] [@b].`).join('\n\n')}\n\n[^a]: ${'('.repeat(10 * n)} x y @k, p. 1.`],
     ['quotations in one paragraph', (n) => Array.from({ length: n }, (_, i) => `"alpha beta gamma delta ${i}."`).join(' ')],
   ];
   for (const [what, draft] of drafts) {
