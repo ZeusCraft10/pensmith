@@ -95,7 +95,7 @@ import type { SourceCandidate } from './schemas/source-candidate.js';
 import { reconcileWithRegistry } from './sources/reconcile.js';
 import { canAskForApproval, closeGate, gateStillApplies, openGate, readGate, yoloSettles, type CapturedBy, type GateRecord } from './gates.js';
 import { capturedByOf, recordApproval } from './approvals.js';
-import { reviseBinding } from './gate-binding.js';
+import { gateAppliesNow, reviseBinding } from './gate-binding.js';
 import { InsideClaudeCodeError } from './generator.js';
 import { insideClaudeCode } from './host.js';
 import { isNoLlmMode } from './placeholder.js';
@@ -1266,7 +1266,16 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   }
 
   const read = await readRepair(opts.paperRoot, opts.n, opts.slug);
-  if (!read.ok) return { ...base, flagged_citekey: read.flagged, message: `${base.message} ${read.message}`.trim() };
+  if (!read.ok) {
+    // A question kept for a section with nothing left to repair is closed: it would otherwise be listed as
+    // waiting for ever. No approval or refusal is recorded, since the user gave none here. A section that
+    // only lacks a file keeps a question that is still about its draft and report.
+    const left = readGate(opts.paperRoot, 'revise', opts.n);
+    if (left !== null && (read.code !== 'section_incomplete' || !gateAppliesNow(opts.paperRoot, left))) {
+      await closeGate(opts.paperRoot, 'revise', opts.n);
+    }
+    return { ...base, flagged_citekey: read.flagged, message: `${base.message} ${read.message}`.trim() };
+  }
   const { repair } = read;
   const { failing, rules, vars, binding } = repair;
   base.flagged_citekey = failing.citekey;

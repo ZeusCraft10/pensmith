@@ -27,7 +27,7 @@ import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { readAcknowledgements, recordAcknowledgement } from '../lib/verify/acknowledgements.js';
 import { retractedCitation } from '../lib/retracted-citation.js';
 import { insideClaudeCode } from '../lib/host.js';
-import { closeGate, reasonProblem, readGate, type GateRecord } from '../lib/gates.js';
+import { closeGate, reasonProblem, readGate, repairFlagged, type GateRecord } from '../lib/gates.js';
 import { gateAppliesNow } from '../lib/gate-binding.js';
 import { capturedByOf, recordApproval } from '../lib/approvals.js';
 
@@ -145,8 +145,9 @@ export const ackCommand = defineCommand({
       acknowledged_at: new Date().toISOString(),
     });
     if (!recorded) return refuse(unreadable);
-    // The question is settled, however the reason came.
+    // The question is settled, however the reason came; so is a repair proposed to take this source out.
     await closeGate(root, 'ack', n);
+    if (repairFlagged(readGate(root, 'revise', n)) === citekey) await closeGate(root, 'revise', n);
     process.stdout.write(
       `pensmith ack: recorded that section ${n} cites the retracted work [@${citekey}] (${binding.work}) knowingly, in ${ackPath}.\n` +
       `  Run \`pensmith verify ${n}\` to apply it; compile and done will still warn about it.\n`,

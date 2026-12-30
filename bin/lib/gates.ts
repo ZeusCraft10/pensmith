@@ -536,6 +536,13 @@ export function askedUnasked(record: GateRecord): boolean {
   return record.gate !== 'ack' && (record.gate !== 'gptzero-consent' || Boolean(process.env['GPTZERO_API_KEY']));
 }
 
+/** The citation a kept repair question is about; null for another decision, or a record that names none. */
+export function repairFlagged(record: GateRecord | null): string | null {
+  if (record?.gate !== 'revise') return null;
+  const flagged = (record.payload as { proposal?: { flagged_citekey?: unknown } } | null)?.proposal?.flagged_citekey;
+  return typeof flagged === 'string' ? flagged : null;
+}
+
 /** Whether `record` is still about files whose hashes are `now`. */
 export function gateStillApplies(record: Pick<GateRecord, 'binding'>, now: GateRecord['binding']): boolean {
   const keys = new Set([...Object.keys(record.binding), ...Object.keys(now)]);
