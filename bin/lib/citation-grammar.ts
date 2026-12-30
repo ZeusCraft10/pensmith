@@ -5855,10 +5855,10 @@ const STAND_INS = /[\u0001\uFFFC\uFFFE\uFFFF]/g;
 export const withoutStandIns = (text: string): string => text.replace(STAND_INS, '\uFFFD');
 
 /**
- * Whether a string in `json` may hold one of them. Pandoc writes each as it is
- * but U+0001, which it escapes.
+ * Whether a string in `json` may hold one of them, typed or escaped. Pandoc
+ * escapes U+0001 and writes the others as they are; JSON allows either.
  */
-export const jsonMayHoldStandIns = (json: string): boolean => /[\uFFFC\uFFFE\uFFFF]|\\u0001/.test(json);
+export const jsonMayHoldStandIns = (json: string): boolean => /[\uFFFC\uFFFE\uFFFF]|\\u(?:0001|fff[cef])/i.test(json);
 
 // OBJECT_MARK, and what a typed stand-in became.
 const NOT_OF_A_NUMBER = /[\uFFFC\uFFFD]/g;
