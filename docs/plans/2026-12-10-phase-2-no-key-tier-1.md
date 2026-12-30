@@ -1682,6 +1682,27 @@ A permission denial followed by a recovery is a warning in the report, not a fai
 
 ---
 
+### P2-M4 — What the review of the whole branch left open (M)
+
+**Goal:** a decision, a repair or a style change that was finished, interrupted or overtaken leaves nothing behind that says otherwise.
+
+- **Found by** the final review of part 2b on 2026-12-30: one critical finding, fixed before the branch landed (R-verifier-8's list, `opensNextClause`), and these minor ones. None lets a bad citation through; the base has most of them too.
+- **Depends on:** everything in part 2b.
+- **Lane 1, decisions and messages.** Files: `bin/lib/revise.ts` (the early returns only), `bin/cli/plan.ts`, `bin/cli/gate.ts`, `bin/cli/ack.ts`, `bin/cli/status.ts`, `bin/cli/outline.ts`, `bin/lib/outline-store.ts`, `bin/lib/lock.ts`, `bin/lib/actions/resolve.ts`, `hooks/session-context.ts`, `bin/lib/doctor/probes/runtime-config-presence.ts` and their tests.
+  1. A kept repair question whose files changed since, or whose section has nothing left to repair, is closed: by `plan <n> --revise` where it returns with nothing to repair, and by `ack` when it records the reason for the source that question is about. `status` does not tell anyone to finish or answer a decision that no longer applies.
+  2. A `gate answer` that was killed after its effect was written (the draft changed, `OUTLINE.json` written) leaves an answered question. The step that owns it closes it when it finds the effect on disk; the approval is not recorded a second time.
+  3. A reason to keep a retracted source that the hook recorded, and that `gate answer` has not taken in, comes before any other work of the stream: `next --json` hands out `run gate answer <ref>` for it, the session-start text names it, and a later typed `--yolo` does not remove that source meanwhile.
+  4. `ack` refuses, with exit 2 and one line, a citation the section's `DRAFT.md` no longer cites, and closes the question; nothing is recorded in `ACKNOWLEDGEMENTS.json` or `APPROVALS.log`.
+  5. An approved outline is written so that a kill between its files is read as not applied yet, and the kept answer applies again, or as applied: never as a table the user typed. One approval is recorded. A command that waits on another process's lock for more than five seconds says so once on stderr, never on stdout.
+  6. Inside Claude Code `doctor` says that no key is needed there and that a key matters only in a terminal; the row is a PASS with no fix line. In a terminal nothing changes.
+  7. The session-start text agrees with the stream under a typed `--yolo` that holds in this session: a decision `--yolo` may settle is not said to wait for the user.
+- **Lane 2, the remove repair and the style.** Files: `bin/lib/revise.ts` (`withoutQuotations` and what it calls), `bin/cli/compile.ts`, `bin/lib/verify/verification-record.ts` and their tests.
+  8. Removing a quotation leaves what is around it whole: in a note it is taken out inside the note, whose mark, label and bracket stay, or the note goes with its mark where nothing else is in it; in a table the row goes, and never the table, its header or another row; a list marker goes with an item left empty; a comma introduction goes with the block it introduces, as a colon one does; and an enumeration item in a sentence (`(1) ... (2) ...`) loses its own words only. A form that cannot be done so is refused with words that say what to do by hand.
+  9. `compile` checks again a section that was verified under another citation style, and blocks what that style reads; `done` finds nothing `compile` passed.
+- **Named, not fixed:** without Pandoc a quotation in a mismatched pair of marks (`”...“`, `’...'`) is not read. The guide says so.
+- **Tests first,** one for each number, seen to fail before the change. No gate is weakened: nothing here may approve, waive or skip anything that is asked or blocked today, but for the messages of 6 and 7.
+- **Exit:** tests pass; one review of both lanes together.
+
 ## Phase 2 exit criteria (controller verifies before declaring done)
 
 | # | Audit's criterion | Checkable form |
