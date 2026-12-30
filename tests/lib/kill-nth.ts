@@ -1,7 +1,9 @@
 // tests/lib/kill-nth.ts — loaded into a CLI process with `node --import`: kills
 // it, as a power cut would, right after its Nth change of a file below
 // `.paper/` (PENSMITH_TEST_KILL_NTH), and writes the changes it saw, in order,
-// to PENSMITH_TEST_KILL_SEEN, so that a test can kill after each in turn.
+// to PENSMITH_TEST_KILL_SEEN, so that a test can kill after each in turn. Or it
+// kills right after one named file of the paper is removed
+// (PENSMITH_TEST_KILL_AFTER, a path below `.paper/`).
 //
 // A change is a file renamed into place, removed, or appended to. The locks
 // are kept outside the paper, so none is counted.
@@ -15,8 +17,10 @@ import path from 'node:path';
 
 const nth = Number(process.env['PENSMITH_TEST_KILL_NTH'] ?? '0');
 const seenFile = process.env['PENSMITH_TEST_KILL_SEEN'];
+const below = process.env['PENSMITH_TEST_KILL_AFTER'];
+const named = below === undefined ? undefined : path.join('.paper', ...below.split('/'));
 
-if (nth > 0 || seenFile !== undefined) {
+if (nth > 0 || seenFile !== undefined || named !== undefined) {
   const writeSeen = fs.writeFileSync;
   const seen: string[] = [];
   const changed = (file: unknown): void => {
@@ -34,6 +38,7 @@ if (nth > 0 || seenFile !== undefined) {
   };
   fsp.rm = async (file, options) => {
     await rm(file, options);
+    if (named !== undefined && String(file).endsWith(named)) process.kill(process.pid, 'SIGKILL');
     changed(file);
   };
   fsp.unlink = async (file) => {

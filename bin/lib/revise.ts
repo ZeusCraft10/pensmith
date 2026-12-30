@@ -1269,20 +1269,24 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     return base;
   }
 
+  /** What a repair that is in the draft says, however it got there; `extra` tells what else changed. */
+  const appliedMessage = (change: ReviseSwapProposal, flagged: string, extra: string = ''): string =>
+    `${base.message} Applied ${change.action} for [@${flagged}]${change.replacement_citekey ? ` → [@${change.replacement_citekey}]` : ''}.${extra} Verification hash reset — re-run verify.`.trim();
+
   // An approved change already in the draft, by a run killed before it closed the question: the rest of it
   // is done, and nothing is proposed, asked or recorded again.
-  const left = readGate(opts.paperRoot, 'revise', opts.n);
-  if (left !== null && repairApplied(opts.paperRoot, left)) {
+  const kept = readGate(opts.paperRoot, 'revise', opts.n);
+  if (kept !== null && repairApplied(opts.paperRoot, kept)) {
     if (existsSync(planPath)) await unbindVerification(planPath);
     await closeGate(opts.paperRoot, 'revise', opts.n);
-    const done = (left.payload as { proposal: ReviseSwapProposal }).proposal;
+    const done = (kept.payload as { proposal: ReviseSwapProposal }).proposal;
     return {
       ...base,
       action: done.action,
       accepted: true,
       flagged_citekey: done.flagged_citekey,
       replacement_citekey: done.replacement_citekey,
-      message: `${base.message} Applied ${done.action} for [@${done.flagged_citekey}]${done.replacement_citekey ? ` → [@${done.replacement_citekey}]` : ''}. Verification hash reset — re-run verify.`.trim(),
+      message: appliedMessage(done, done.flagged_citekey),
     };
   }
 
@@ -1291,7 +1295,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     // A question kept for a section with nothing left to repair is closed: it would otherwise be listed as
     // waiting for ever. No approval or refusal is recorded, since the user gave none here. A section that
     // only lacks a file keeps a question that is still about its draft and report.
-    if (left !== null && (read.code !== 'section_incomplete' || !gateAppliesNow(opts.paperRoot, left))) {
+    if (kept !== null && (read.code !== 'section_incomplete' || !gateAppliesNow(opts.paperRoot, kept))) {
       await closeGate(opts.paperRoot, 'revise', opts.n);
     }
     return { ...base, flagged_citekey: read.flagged, message: `${base.message} ${read.message}`.trim() };
@@ -1325,7 +1329,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     return {
       ...base,
       accepted: true,
-      message: `${base.message} Applied ${proposal.action} for [@${failing.citekey}]${proposal.replacement_citekey ? ` → [@${proposal.replacement_citekey}]` : ''}.${deleted}${left} Verification hash reset — re-run verify.`.trim(),
+      message: appliedMessage(proposal, failing.citekey, `${deleted}${left}`),
     };
   };
 
@@ -1361,7 +1365,6 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   // whatever this run's flags), apply it under --yolo, ask at a terminal, or
   // show it again, with no new model call. One proposed for another DRAFT.md
   // or VERIFICATION.md is never applied.
-  const kept = readGate(opts.paperRoot, 'revise', opts.n);
   if (kept) {
     // The binding first: a change proposed for another draft is not prepared at all.
     const checked = gateStillApplies(kept, binding) ? checkKept(repair, kept) : null;

@@ -14,6 +14,12 @@ export function numberOutline(p: { title: string; thesis: string; sections: Read
   return { title: p.title, thesis: p.thesis, sections: p.sections.map((s, i) => ({ ...s, n: i + 1 })) };
 }
 
+/** A proposal as an approval would write it: numbered, and rendered. */
+export function proposalKept(proposal: Parameters<typeof numberOutline>[0]): { outline: Outline; md: string } {
+  const outline = numberOutline(proposal);
+  return { outline, md: renderOutlineMd(outline) };
+}
+
 /** OUTLINE.md for `outline`: the title, the thesis, the section table, and each section's purpose. */
 export function renderOutlineMd(outline: Outline): string {
   const lines = [`# ${outline.title}`, ''];

@@ -177,8 +177,7 @@ export const outlineCommand = defineCommand({
       // One approved and partly in the paper's files is finished from what is kept, whatever this run's flags.
       const underWay = outlineUnderWay(root, pending);
       if (underWay !== null) {
-        const noCounter = flags['no-counter'] || pending.args['no-counter'] === true;
-        return decide(root, pending, underWay, { approved: true, written: underWay.written, noCounter, capturedBy: capturedByOf(pending) });
+        return decide(root, pending, underWay, { approved: true, written: underWay.written, noCounter: flags['no-counter'], capturedBy: capturedByOf(pending) });
       }
       const kept = keptOutline(root, pending);
       const applies = kept !== null && outlineGateApplies(root, pending);
@@ -323,8 +322,7 @@ async function settle(root: string, pending: GateRecord, kept: KeptOutline, flag
     approved = await confirmAtTerminal(kept.md, dropNote(root, kept.outline));
     capturedBy = capturedByOf(pending);
   }
-  const noCounter = flags['no-counter'] || pending.args['no-counter'] === true;
-  return decide(root, pending, kept, { approved, written: false, noCounter, capturedBy });
+  return decide(root, pending, kept, { approved, written: false, noCounter: flags['no-counter'], capturedBy });
 }
 
 /**
@@ -344,9 +342,8 @@ async function decide(
   how: { approved: boolean; written: boolean; noCounter: boolean; capturedBy: CapturedBy },
 ): Promise<Record<string, unknown>> {
   // The library and intake as they are after the user answered, not before the question waited.
-  const rules = how.written ? null : outlineRulesAt(root, how.noCounter);
-  // Whether a usable outline is already there, which a rejection keeps.
-  const replacing = readOutline(root).ok;
+  // The waiver the decision was kept with holds, whatever this run's flag.
+  const rules = how.written ? null : outlineRulesAt(root, how.noCounter || pending.args['no-counter'] === true);
   const problems = rules === null ? [] : [...rules.problems, ...outlineProblems(kept.outline, rules)];
   if (kept.outline.sections.length === 0) problems.push(kept.table ? 'the table has no sections' : 'the outline has no sections');
   if (how.approved && problems.length === 0) {
@@ -354,6 +351,8 @@ async function decide(
     await recordApproval(root, { gate: 'outline', ref: pending.ref, options: [APPROVE], capturedBy: how.capturedBy, of: approvedOutline(kept.outline.sections) });
   }
   if (!how.approved) {
+    // Whether a usable outline is already there, which a rejection keeps.
+    const replacing = readOutline(root).ok;
     await closeGate(root, 'outline');
     process.stdout.write(kept.table
       ? 'pensmith outline: table not taken in — OUTLINE.md is not the paper\'s outline. Change the table and run `pensmith outline` again.\n'

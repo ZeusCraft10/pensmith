@@ -13,11 +13,11 @@
 import { join } from 'node:path';
 import { PaperLinkError, readFileOrNullSync } from './atomic-write.js';
 import { approvedOutline, readApprovals, type ApprovalLine } from './approvals.js';
-import { gateAppliesNow, outlineBinding } from './gate-binding.js';
-import type { GateRecord } from './gates.js';
-import { outlineMdHash, StoredOutlineSchema, type StoredOutline } from './outline-read.js';
-import { numberOutline, renderOutlineMd, type Outline } from './outline-text.js';
-import { paperDir, paperOutlineFile, sectionDraft, SLUG_RE } from './paths.js';
+import { gateAppliesNow, outlineBinding, sectionOfGate } from './gate-binding.js';
+import { askedUnasked, listGates, reasonWaits, type GateRecord } from './gates.js';
+import { lastCheckedOutline, outlineMdHash, StoredOutlineSchema } from './outline-read.js';
+import { proposalKept, type Outline } from './outline-text.js';
+import { paperDir, sectionDraft } from './paths.js';
 import { fileSha256 } from './verify/verification-record.js';
 
 /** The last approval recorded for the kept decision `record`; undefined for none. */
@@ -28,10 +28,10 @@ function approvalOf(root: string, record: GateRecord): ApprovalLine | undefined 
 /** Whether the citation repair `record` keeps was approved and is what the section's draft now holds. */
 export function repairApplied(root: string, record: GateRecord): boolean {
   if (record.gate !== 'revise') return false;
-  const { n, slug } = record.args;
-  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || typeof slug !== 'string' || !SLUG_RE.test(slug)) return false;
+  const section = sectionOfGate(record);
+  if (section === null) return false;
   const of = approvalOf(root, record)?.of;
-  return of !== undefined && of === fileSha256(sectionDraft(n, slug, root));
+  return of !== undefined && of === fileSha256(sectionDraft(section.n, section.slug, root));
 }
 
 /** An approved outline that is in the paper's files and not finished with: the list it writes and the text of its OUTLINE.md. */
@@ -42,17 +42,6 @@ export interface OutlineUnderWay {
   table: boolean;
   /** OUTLINE.json lists it already; false while only OUTLINE.md holds it. */
   written: boolean;
-}
-
-/** OUTLINE.json as stored; null when there is none that reads. */
-function storedOutline(root: string): StoredOutline | null {
-  const text = readFileOrNullSync(paperOutlineFile(root), 'utf8');
-  if (text === null) return null;
-  try {
-    return StoredOutlineSchema.parse(JSON.parse(text));
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -69,7 +58,9 @@ function storedOutline(root: string): StoredOutline | null {
 export function outlineUnderWay(root: string, record: GateRecord): OutlineUnderWay | null {
   if (record.gate !== 'outline') return null;
   const of = approvalOf(root, record)?.of;
-  if (of === undefined || outlineBinding(root).intake_sha256 !== record.binding['intake_sha256']) return null;
+  if (of === undefined) return null;
+  const now = outlineBinding(root);
+  if (now.intake_sha256 !== record.binding['intake_sha256']) return null;
   const table = record.args['table'] === true;
   const mdNow = readFileOrNullSync(join(paperDir(root), 'OUTLINE.md'), 'utf8');
   const payload = (record.payload as { proposal?: unknown } | null)?.proposal;
@@ -77,28 +68,27 @@ export function outlineUnderWay(root: string, record: GateRecord): OutlineUnderW
   let md: string;
   if (table) {
     // The user's own file, as it was when the question was about it.
-    if (mdNow === null || fileSha256(join(paperDir(root), 'OUTLINE.md')) !== record.binding['outline_md_sha256']) return null;
+    if (mdNow === null || now.outline_md_sha256 !== record.binding['outline_md_sha256']) return null;
     outline = payload as Outline;
     md = mdNow;
   } else {
     // The proposal the engine kept; the list it writes is read back by the schema every reader holds it to.
     try {
-      outline = numberOutline(payload as Parameters<typeof numberOutline>[0]);
+      ({ outline, md } = proposalKept(payload as Parameters<typeof proposalKept>[0]));
       StoredOutlineSchema.parse({ $schemaVersion: 1, outline_md_sha256: '', ...outline });
-      md = renderOutlineMd(outline);
     } catch {
       return null;
     }
   }
   // An OUTLINE.md edited since is the user's new table, not this decision's.
   if (mdNow !== null && outlineMdHash(mdNow) !== outlineMdHash(md)) return null;
-  const stored = storedOutline(root);
+  const stored = lastCheckedOutline(root)?.stored ?? null;
   if (stored !== null && stored.outline_md_sha256 === outlineMdHash(md) && approvedOutline(stored.sections) === of) {
     return { outline, md, table, written: true };
   }
   // Half written: the approved OUTLINE.md is there, and OUTLINE.json is still the one the question was about.
   const half = !table && mdNow !== null && approvedOutline(outline.sections) === of &&
-    outlineBinding(root).outline_json_sha256 === record.binding['outline_json_sha256'];
+    now.outline_json_sha256 === record.binding['outline_json_sha256'];
   return half ? { outline, md, table, written: false } : null;
 }
 
@@ -114,5 +104,24 @@ export function gateStands(root: string, record: GateRecord): boolean {
   } catch (e) {
     if (e instanceof PaperLinkError) throw e;
     return false;
+  }
+}
+
+/**
+ * The kept decisions there are to act on, in the order they come: a reason to
+ * keep a retracted source that the user gave in the dialog of session
+ * `sessionId` and that is not taken in, then the oldest first of those put to
+ * the user unasked. The action stream and the session-start text both read the
+ * order here, so that the text names the decision the stream hands out.
+ */
+export function* decisionsInOrder(root: string, sessionId?: string | null): Generator<GateRecord, void, void> {
+  const gates = listGates(root);
+  // A reason typed and not taken in comes before every other step: any of them,
+  // a repair a --yolo approves among them, could go on to take the source out.
+  const reason = gates.find((g) => reasonWaits(g, sessionId) && gateStands(root, g));
+  if (reason !== undefined) yield reason;
+  for (const record of gates) {
+    // One killed after its effect was written is still its step's to finish.
+    if (askedUnasked(record) && gateStands(root, record)) yield record;
   }
 }

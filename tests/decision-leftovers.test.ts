@@ -19,7 +19,7 @@ import { readOutline } from '../bin/lib/outline-read.js';
 import { sectionPlan } from '../bin/lib/paths.js';
 import { approvalLines } from './lib/approvals-log.js';
 import { chooseInDialog } from './lib/dialog.js';
-import { parseContext, runHook } from './lib/hook.js';
+import { hookInput, parseContext, runHook } from './lib/hook.js';
 import { sessionWithHooks, type HooksSession } from './lib/hooks-session.js';
 import { cliAsync, isolatedCliEnv } from './lib/cli-env.js';
 import { CLI_ON_CASSETTES, runCli, type CliRun } from './lib/export-fixture.js';
@@ -162,7 +162,7 @@ const takesReason = (action: Action, ref: string): void => {
 /** What the SessionStart hook says after a compaction; it is given the session's id in its input only. */
 function afterCompaction(root: string, s: HooksSession): string {
   const home = Object.fromEntries(Object.entries(s.env).filter(([k]) => k !== 'CLAUDECODE' && k !== 'CLAUDE_CODE_SESSION_ID'));
-  const r = runHook({ processCwd: root, stdin: JSON.stringify({ session_id: s.session, cwd: root, hook_event_name: 'SessionStart', source: 'compact' }), env: home });
+  const r = runHook({ processCwd: root, stdin: hookInput(root, 'compact', s.session), env: home });
   assert.equal(r.status, 0, r.stderr);
   return parseContext(r.stdout);
 }

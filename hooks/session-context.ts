@@ -23,9 +23,9 @@ import { lastRecord, openActionRecords } from '../bin/lib/actions/records.js';
 import { attentionStop, sectionWords } from '../bin/lib/actions/attention.js';
 import type { RoleName } from '../bin/lib/actions/roles.js';
 import { workAppliesNow } from '../bin/lib/gate-binding.js';
-import { gateStands } from '../bin/lib/gate-unfinished.js';
-import { askedUnasked, insideCapture, listGates, reasonWaits, settledInsideClaudeCode, terminalOnlyWords, yoloAnswer, yoloSettles, type GateRecord } from '../bin/lib/gates.js';
-import { dialogCaptureRunning, readSessionRecord } from '../bin/lib/host.js';
+import { decisionsInOrder } from '../bin/lib/gate-unfinished.js';
+import { insideCapture, reasonWaits, settledInsideClaudeCode, terminalOnlyWords, yoloAnswer, yoloSettles, type GateRecord } from '../bin/lib/gates.js';
+import { dialogCaptureRunning, yoloTypedIn } from '../bin/lib/host.js';
 import { readOutline, tableKind, unapprovedTableRead } from '../bin/lib/outline-read.js';
 import { sectionFolderName } from '../bin/lib/paths.js';
 import { PAST_OUTLINE, type RouterDecision } from '../bin/lib/router.js';
@@ -103,11 +103,9 @@ const WORK: Readonly<Record<RoleName, string>> = {
 
 /** A decision kept for the user that is still about the paper as it is, in the stream's words; null for none. */
 function waitingDecision(paperRoot: string, sessionId: string | null, yolo: boolean): string | null {
-  const gates = listGates(paperRoot);
-  const reason = gates.find((g) => reasonWaits(g, sessionId) && gateStands(paperRoot, g));
-  if (reason !== undefined) return `The user gave a reason in the dialog for keeping a retracted source, and it is not taken in yet (${reason.id}): the next action takes it in, before any other step.`;
-  const record: GateRecord | undefined = gates.find((g) => askedUnasked(g) && gateStands(paperRoot, g));
+  const record: GateRecord | void = decisionsInOrder(paperRoot, sessionId).next().value;
   if (record === undefined) return null;
+  if (reasonWaits(record, sessionId)) return `The user gave a reason in the dialog for keeping a retracted source, and it is not taken in yet (${record.id}): the next action takes it in, before any other step.`;
   if (record.answer !== undefined) return `The user has answered a decision (${record.id}), and the step it decides is not finished yet.`;
   if (yoloSettles(record, yolo, sessionId) && yoloAnswer(record) !== null) {
     return `The --yolo the user typed settles the decision that is kept (${record.id}): the next action applies what was kept for it.`;
@@ -170,7 +168,7 @@ async function nextStepWithin(projectDir: string, ms: number): Promise<RouterDec
 async function whereItStands(projectDir: string, source: string, sessionId: string | null): Promise<string> {
   const unknown = 'The `status` step shows the next step.';
   // What the user typed holds as long as the session's record says so, which the stream reads too.
-  const yolo = sessionId !== null && readSessionRecord(sessionId)?.yolo === true;
+  const yolo = yoloTypedIn(sessionId);
   try {
     const decision = waitingDecision(projectDir, sessionId, yolo);
     if (decision !== null) return decision;

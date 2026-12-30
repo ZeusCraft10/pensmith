@@ -1435,7 +1435,7 @@ As built (P2-M3):
 - **Steps:** make `next` and bare `pensmith` in a terminal loop over `resolve` and consume each action; delete what is left of the per-verb model code and `structured-call.ts`; rewrite the tier contract around the simulator and the runner; remove the temporary stop code and its test.
 - **Exit:** tests pass; `tests/one-path.test.ts` asserts the exception list is exactly the two judges.
 
-**As built** (2026-12-29). The loop is `bin/cli/loop.ts`, and `bin/lib/actions/one-step.ts` is how it tells a verb to take one action only. Tests: `tests/terminal-loop.test.ts` (with `tests/lib/kill-after.ts`), `tests/tier-contract.test.ts`, `tests/tier-trace.test.ts`, `tests/one-path.test.ts`.
+**As built** (2026-12-29). The loop is `bin/cli/loop.ts`, and `bin/lib/actions/one-step.ts` is how it tells a verb to take one action only. Tests: `tests/terminal-loop.test.ts` (with `tests/lib/kill-nth.ts`), `tests/tier-contract.test.ts`, `tests/tier-trace.test.ts`, `tests/one-path.test.ts`.
 
 *What a terminal does now*
 

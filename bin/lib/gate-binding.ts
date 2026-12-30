@@ -106,6 +106,12 @@ export function workAppliesNow(paperRoot: string, record: Pick<ActionRecord, 'ro
   return gateStillApplies({ binding: repair }, now);
 }
 
+/** The section a kept decision's args name; null when they name none. */
+export function sectionOfGate(record: Pick<GateRecord, 'args'>): { n: number; slug: string } | null {
+  const { n, slug } = record.args;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && typeof slug === 'string' && SLUG_RE.test(slug) ? { n, slug } : null;
+}
+
 /** The binding of `record` as the paper's files are now; null when a file it is about is not there to read. */
 function bindingNow(paperRoot: string, record: GateRecord): Binding | null {
   switch (record.gate) {
@@ -116,8 +122,9 @@ function bindingNow(paperRoot: string, record: GateRecord): Binding | null {
       return researchBinding(paperRoot);
     case 'revise':
     case 'ack': {
-      const { n, slug } = record.args;
-      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || typeof slug !== 'string' || !SLUG_RE.test(slug)) return null;
+      const section = sectionOfGate(record);
+      if (section === null) return null;
+      const { n, slug } = section;
       // An acknowledgement goes in the folder of the section the outline has at that number now.
       if (record.gate === 'ack') return resolveSectionSlug(paperRoot, n) === slug ? ackBinding(paperRoot, n, slug) : null;
       return repairNow(paperRoot, n, slug);
