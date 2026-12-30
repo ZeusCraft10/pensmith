@@ -28,6 +28,7 @@ import { chooseInDialog } from './lib/dialog.js';
 import { runCli } from './lib/export-fixture.js';
 import { sectionFolder, writeApprovedOutline } from './lib/paper-stages.js';
 import { retractedSection } from './lib/retracted-section.js';
+import { writeVerificationFixture } from './lib/verification-fixture.js';
 import { flaggedPaper as flagged, PLANTED, swapAnswer } from './lib/repair-script.js';
 import { answer, howToAnswer, printed } from './lib/worker-answer.js';
 
@@ -415,4 +416,24 @@ test('a folder where the section keeps its report or its plan is refused by name
     assert.doesNotMatch(r.stderr, /EISDIR|\n\s+at /, `${what}: one line, no stack trace`);
     assert.ok(!existsSync(join(root, '.paper', 'actions')), `${what}: nothing was issued`);
   }
+});
+
+test('a removal that would break what is around it: the stop and status name the passage by form and line, never by its words', () => {
+  const root = flagged();
+  const sdir = sectionFolder(root, 1);
+  // The flagged citation in the heading row of a table.
+  const draft = '# Intro\n\n| “zebra quagga okapi tapir lemur” [@a2020] | Kind |\n| --- | --- |\n| Other | none |\n';
+  writeFileSync(join(sdir, 'DRAFT.md'), draft);
+  writeVerificationFixture(sdir, { n: 1, slug: 'intro', draft, assignedSources: ['a2020', 'b2021'], citations: [{ citekey: 'a2020', verdict: 'FABRICATED', reason: 'no record found' }] });
+  const run = claude(root);
+  const work = run.next();
+  const { r, out } = handIn(root, run, work, swapAnswer(null));
+  assert.equal(out['next'], 'stop', r.stdout + r.stderr);
+  const stop = asStop(run.next());
+  assert.equal(stop.code, 'revise_left_draft_unchanged');
+  const named = /line 3 of the draft stands in the heading row of a table/;
+  assert.match(stop.message, named);
+  const status = run('status');
+  assert.match(status.stdout + status.stderr, named);
+  for (const said of [JSON.stringify(stop), status.stdout + status.stderr]) assert.doesNotMatch(said, /zebra/);
 });

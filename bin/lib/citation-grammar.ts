@@ -4503,6 +4503,16 @@ function enumerators(paragraph: string): ReadonlySet<number> {
   return out;
 }
 
+/**
+ * Where each number of an enumeration in `paragraph` stands, in order
+ * (enumerators). A note's mark stands after the stop that ends an item, so the
+ * marks are blanked: the next number is still read as one.
+ */
+export function enumerationStarts(paragraph: string): number[] {
+  const unmarked = paragraph.replace(new RegExp(NOTE_LABEL_PATTERN, 'g'), (mark) => ' '.repeat(mark.length));
+  return [...enumerators(unmarked)].sort((a, b) => a - b);
+}
+
 // What may stand before a number that opens its line: a quotation's, a
 // heading's or a list item's marks.
 const LINE_LEAD = String.raw`[ \t>#]*(?:(?:${BULLET_OR_NUMBER})[ \t]+)?[*_]{0,3}`;
@@ -8377,6 +8387,11 @@ function tableRanges(md: string): Range[] {
     blockStart = end + 1;
   }
   return out;
+}
+
+/** The spans of `md` that may be tables (tableRanges): the repair that takes a sentence out cuts no table apart. */
+export function tableSpans(md: string): Array<[number, number]> {
+  return tableRanges(md).map(([a, b]): [number, number] => [a, b]);
 }
 
 /**

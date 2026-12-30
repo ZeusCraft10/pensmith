@@ -694,7 +694,7 @@ A quote left unread this way is not checked. So put its full stop or its citatio
 
 With Pandoc installed, three or more words between any other two typographic marks that open and close this way block as `UNPARSEABLE`:
 
-- a mismatched pair: `”…“`
+- a mismatched pair: `”…“`, or a curly mark closed by a straight one, `”…"` and `’…'`
 - a pair of another kind: `❝…❞`, `‚…‛`, `″…″`, `｢…｣`
 - a single mark closed by a double one, or the other way round: `“…’`.
 

@@ -209,11 +209,15 @@ function wordsFor(d: AttentionDecision): Words {
           (elsewhere === 0 ? '' :
             ` ${elsewhere === 1 ? `One ${other}retracted citation has a key` : `${elsewhere} ${other}retracted citations have keys`} ` +
             `that cannot be passed on from here, so keeping ${elsewhere === 1 ? 'it' : 'them'} is recorded in a terminal.`);
+      // Said by its form and line, never by its words.
+      const passage = d.byHand
+        ? ` The quotation on line ${d.byHand.line} of the draft stands in ${d.byHand.what}, so no repair can take it out without breaking what is around it: that passage is edited by hand.`
+        : '';
       return {
         reason: 'blocked',
         message:
           `${section} failed verification on ${cited(keys)}, and the last repair left the draft unchanged, ` +
-          `so the same repair is not proposed again. Change the flagged citations in the draft yourself (DRAFT.md in the section's folder) and continue, or have the section drafted again.${keep}`,
+          `so the same repair is not proposed again.${passage} Change the flagged citations in the draft yourself (DRAFT.md in the section's folder) and continue, or have the section drafted again.${keep}`,
         userCan: [...forSection(redo, ...offered.map((key) => (m: number) => keepRetracted(m, key))), retry(), continueOn()],
         report: true,
       };

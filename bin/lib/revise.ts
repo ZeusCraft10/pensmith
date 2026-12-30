@@ -71,6 +71,10 @@ import {
   clusterWithoutKey,
   findCitations,
   afterSourceDash,
+  codeRanges,
+  COLUMNS_RULE,
+  GRID_TABLE_RULE,
+  enumerationStarts,
   findQuotes,
   introductionSpan,
   NOTE_LABEL_PATTERN,
@@ -80,6 +84,7 @@ import {
   sentenceSpan,
   afterItemMarker,
   stopClosingQuotation,
+  tableSpans,
   type Citation,
   type NoteBody,
   type Quote,
@@ -99,7 +104,7 @@ import { reviseBinding } from './gate-binding.js';
 import { InsideClaudeCodeError } from './generator.js';
 import { insideClaudeCode } from './host.js';
 import { isNoLlmMode } from './placeholder.js';
-import { clearReviseOutcome, recordReviseOutcome } from './revise-outcome.js';
+import { clearReviseOutcome, recordReviseOutcome, type HandForm, type LeftToAuthor } from './revise-outcome.js';
 
 // --yolo retry cap: 2 retries → 3 total attempts, then RETRY_EXHAUSTED.
 const YOLO_RETRY_CAP = 2;
@@ -426,16 +431,20 @@ function quotationsOf(quotes: readonly Quote[], key: string, start: string | und
 function cut(md: string, s: number, e: number): string {
   let before = md.slice(0, s);
   let after = md.slice(e);
+  // Whole lines gone: the line after them keeps its indent, which may be what
+  // holds it in a note, a list or a table.
+  const lines = md[e - 1] === '\n' && /(^|\n)$/.test(before);
   if (/(^|\n)[ \t]*$/.test(before) || /^[ \t]*(\r?\n|$)/.test(after)) {
     before = before.replace(/[ \t]+$/, '');
-    after = after.replace(/^[ \t]+/, '');
+    if (!lines) after = after.replace(/^[ \t]+/, '');
   } else if (/[ \t]$/.test(before)) {
     after = after.replace(/^[ \t]+/, '');
   }
   if ((before === '' || before.endsWith('\n')) && (after === '' || /^\r?\n/.test(after))) {
-    // A paragraph emptied: one blank line between what is left around it.
+    // A paragraph emptied: one blank line between what is left around it. What
+    // follows keeps its indent: it may be a note's or a list item's.
     before = before.replace(/(\r?\n[ \t]*)+$/, '');
-    after = after.replace(/^(\r?\n[ \t]*)+/, '');
+    after = after.replace(/^([ \t]*\r?\n)+/, '');
     if (before === '') return after;
     return after === '' ? `${before}\n` : `${before}\n\n${after}`;
   }
@@ -525,6 +534,211 @@ function sourceLineSpan(md: string, q: Quote, c: Citation, cites: readonly Citat
   return named ? [from, to] : null;
 }
 
+// What opens a heading's or a list item's line, and nothing more.
+const HEADING_OR_ITEM = /^[ \t]*(?:(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]+)?$/;
+
+/**
+ * Whether the sentence from `start` to `end` is a heading or a list item from
+ * its first word: ending in a comma, it is still not the introduction of the
+ * block under it.
+ */
+function opensHeadingOrItem(md: string, start: number, end: number): boolean {
+  const first = start + /^\s*/.exec(md.slice(start, end))![0].length;
+  const line = md.lastIndexOf('\n', first - 1) + 1;
+  return /^[ \t]*(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]/.test(md.slice(line, end)) && HEADING_OR_ITEM.test(md.slice(line, first));
+}
+
+// A comma line that only links what is before it to what follows: it names no
+// one and introduces nothing, so it stays when the block under it goes.
+const LINKING_WORDS = new RegExp(
+  '^(?:' +
+    'accordingly|after all|again|also|and|as a result|but|by contrast|consequently|conversely|even so|finally|first|' +
+    'for example|for instance|furthermore|hence|here|however|in contrast|in fact|in other words|in particular|in short|' +
+    'in sum|indeed|instead|likewise|meanwhile|moreover|nevertheless|next|nonetheless|now|on the other hand|second|' +
+    'similarly|so|still|that is|then|therefore|third|thus|to be sure|yet' +
+    ')\\s*,$',
+  'i',
+);
+
+// Where a sentence ends at the end of a text: its stop, then only what Pandoc
+// sets after one (closing marks, emphasis, a note's mark).
+const ENDS_SENTENCE = /[.!?…](?:[)\]*_~"'”’»]|\[\^[^\]\s]+\]|\^\[[^\]]*\])*\s*$/;
+// What joins an enumeration's item to the one before it.
+const ITEM_JOINT = /\s*[,;]?\s*(?:(?:and|or|then)\s*)?$/;
+const NEXT_ITEM_JOINT = /(?<!\p{L})(?:and|or|then)\s*$/u;
+
+// What may number an item: digits, a letter, a roman numeral or an example
+// list's `@`.
+const ITEM_NUMBER = String.raw`\d{1,3}|[ivxl]{1,6}|[a-z]`;
+const ITEM_LABEL = new RegExp(String.raw`(?<!\S)(?:\((?:${ITEM_NUMBER}|@[\w-]*)\)|(?:${ITEM_NUMBER})\))(?=\s)`, 'gi');
+// A stop, with what may stand between it and the next item's number.
+const STOP_BEFORE_ITEM = /[.!?…][)\]*_~"'”’»]*(?:\[\^[^\]\s]+\])*(?:[ \t]*\[[^\]\n]*\])?\s+$/;
+const STOPPED_SHORT = /(?<!\p{L})(?:al|cf|ch|e\.g|eqs?|figs?|i\.e|sec|vs)\.\s+$/iu;
+
+/**
+ * `span` cut at the items of a list that follow a stop: the sentence reader can
+ * run over an item's number, and the items that do not hold `q` stay.
+ */
+function withinSentenceItems(
+  md: string,
+  [s, e]: readonly [number, number],
+  q: Quote,
+  c: Citation,
+  quotes: readonly Quote[],
+): [number, number] {
+  const labels = [...md.slice(s, e).matchAll(ITEM_LABEL)].map((m) => m.index + s);
+  // One number alone is no list.
+  if (labels.length === 0 || [...md.matchAll(ITEM_LABEL)].length < 2) return [s, e];
+  let from = s;
+  let to = e;
+  for (const at of labels) {
+    const before = md.slice(Math.max(s, at - 60), at);
+    if (!STOP_BEFORE_ITEM.test(before) || STOPPED_SHORT.test(before) || quotes.some((x) => at > x.start && at < x.end)) continue;
+    if (at <= Math.min(q.start, c.start)) from = at;
+    else if (at >= q.end && at >= c.end) {
+      to = from + md.slice(from, at).trimEnd().length;
+      break;
+    }
+  }
+  return [from, to];
+}
+
+const ROMAN = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix'];
+
+/**
+ * Where each item of the list in `text` starts. A list numbered with letters or
+ * roman numerals, or with a closing bracket alone, is read as one numbered
+ * `(1)`, `(2)`: each label is rewritten in its own place, and a narrative `@key`
+ * that opens an item counts as a word of it.
+ */
+function itemStarts(text: string): number[] {
+  const roman = /(?<!\S)\(?ii\)/i.test(text);
+  const numbered = text.replace(/@(?=\w)/g, 'A').replace(ITEM_LABEL, (label, at: number, all: string) => {
+    const name = label.replace(/[()]/g, '').toLowerCase();
+    const n = /^\d+$/.test(name) ? Number(name)
+      : roman ? ROMAN.indexOf(name) + 1
+        : name.length === 1 ? 'abcdefghi'.indexOf(name) + 1 : 0;
+    if (n === 0) return label;
+    if (label.startsWith('(')) return `(${n})`.padEnd(label.length);
+    // `1)` takes the space before it for its `(`; at the start of the text it is a list item's own marker.
+    return at > 0 && all[at - 1] === ' ' ? `\u0000(${n})`.padEnd(label.length + 1) : label;
+  }).replace(/ \u0000/g, '');
+  return enumerationStarts(numbered);
+}
+
+/**
+ * What goes of `span`, the sentence that holds the inline quotation `q`, where
+ * that sentence is part of an enumeration (`(1) ... (2) ...`): the words of the
+ * quotation's own item and no other's. An item that shares its sentence goes
+ * with what joins it to the rest, and the sentence keeps its stop. Null where
+ * the stop is the quotation's own, so nothing would end the sentence.
+ */
+function withinItem(
+  md: string,
+  span: readonly [number, number],
+  q: Quote,
+  quotes: readonly Quote[],
+  breaks: readonly number[],
+): Array<[number, number]> | null {
+  let [s, e] = span;
+  const from = breaks.filter((at) => at <= q.start).at(-1) ?? 0;
+  const blank = /\n[ \t\r]*\n/.exec(md.slice(q.end));
+  const to = blank ? q.end + blank.index : md.length;
+  const starts = itemStarts(md.slice(from, to))
+    .map((at) => at + from)
+    .filter((at) => !quotes.some((x) => at >= x.start && at < x.end));
+  if (starts.length === 0) return [[s, e]];
+  const index = starts.filter((at) => at <= q.start).length - 1;
+  const next = starts.find((at) => at >= q.end);
+  const own = starts[index];
+  if (own === undefined) {
+    // The quotation stands in the words before the list.
+    if (next !== undefined && next > s && next < e && ENDS_SENTENCE.test(md.slice(s, next))) e = s + md.slice(s, next).trimEnd().length;
+    return [[s, e]];
+  }
+  if (own > s) s = own;
+  if (next !== undefined && next < e) e = next;
+  // A sentence that stops short of the next item leaves it the space before it.
+  if (ENDS_SENTENCE.test(md.slice(s, e))) e = s + md.slice(s, e).trimEnd().length;
+  if (s !== own) return [[s, e]];
+  const before = starts[index - 1];
+  const joined = before !== undefined && !ENDS_SENTENCE.test(md.slice(before, own));
+  const ends = ENDS_SENTENCE.test(md.slice(s, e));
+  if (ends) {
+    // More sentences of the same item stand before the next one: its number stays for them.
+    if (next !== undefined && md.slice(e, next).trim() !== '') return [[s + /^\S*\s*/.exec(md.slice(s, e))![0].length, e]];
+  }
+  if (!joined) return [[s, e]];
+  if (!ends && e === next) return [[s, e - (NEXT_ITEM_JOINT.exec(md.slice(s, e))?.[0].length ?? 0)]];
+  const start = own - ITEM_JOINT.exec(md.slice(before, own))![0].length;
+  const stop = /[.!?…](?=(?:[)\]*_~"'”’»]|\[\^[^\]\s]+\])*\s*$)/.exec(md.slice(s, e));
+  const end = s + md.slice(s, e).trimEnd().length;
+  // No stop of its own, with words after it: the quoted words held the stop.
+  if (!stop) return md.slice(e, to).trim() === '' ? [[start, end]] : null;
+  const at = s + stop.index;
+  if (at < q.end) return null;
+  return at + 1 < end ? [[start, at], [at + 1, end]] : [[start, at]];
+}
+
+// A line of a pipe table that divides its heading row from its other rows.
+const PIPE_RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:[|+][ \t]*:?-+:?[ \t]*)*\|?[ \t\r]*$/;
+
+/**
+ * The row of a table that holds the quotation `q`, as a span to delete;
+ * undefined where no table holds it; 'heading' where it stands in a heading row
+ * and 'table' where the table is not one whose rows are lines of their own.
+ * The heading row, the rule and every other row stay.
+ */
+function tableRow(md: string, q: Quote, tables: ReadonlyArray<readonly [number, number]>): [number, number] | 'heading' | 'table' | undefined {
+  const table = tables.find(([a, b]) => q.start < b && q.end > a);
+  if (!table) return undefined;
+  const start = md.lastIndexOf('\n', q.start - 1) + 1;
+  const newline = md.indexOf('\n', start);
+  const end = newline === -1 ? md.length : newline;
+  const lines = md.slice(table[0], table[1]).split('\n');
+  const rule = lines.findIndex((line) => line.includes('|') && PIPE_RULE.test(line));
+  const row = md.slice(table[0], start).split('\n').length - 1;
+  if (rule < 0 || q.end > end || !md.slice(start, end).includes('|')
+    || lines.some((line) => GRID_TABLE_RULE.test(line) || COLUMNS_RULE.test(line))) return 'table';
+  return row > rule ? [start, newline === -1 ? md.length : newline + 1] : 'heading';
+}
+
+// A line that opens an item under another.
+const OPENS_ITEM = /^[ \t]*(?:[-*+]|\d{1,9}[.)]|[a-z][.)]|\((?:\w{1,3}|@[\w-]*)\))[ \t]/;
+
+/**
+ * `deletion` widened to the marker of a list item it would leave empty, or
+ * narrowed to keep the marker for a later paragraph of the item. A form that
+ * cannot lose the words: the item has items under it, which would be left under
+ * nothing, or goes on with code, which the marker would turn into words.
+ */
+function withItemMarker(md: string, [s, e]: readonly [number, number], breaks: readonly number[]): [number, number] | HandForm {
+  const line = md.lastIndexOf('\n', s - 1) + 1;
+  const words = afterItemMarker(md, line, breaks);
+  if (words === line || s > words) return [s, e];
+  let rest = md.slice(e);
+  if (md[e - 1] !== '\n') {
+    const ended = /^[ \t\r]*(?:\n|$)/.exec(rest);
+    if (!ended) return [s, e];
+    rest = rest.slice(ended[0].length);
+  }
+  const next = /^((?:[ \t\r]*\n)*)([ \t]*)(?=\S)/.exec(rest);
+  const indent = /^[ \t]*/.exec(md.slice(line))![0].length;
+  if (next && next[2]!.length > indent) {
+    if (OPENS_ITEM.test(rest.slice(next[1]!.length))) return 'a list item with items under it';
+    // Four columns past the item's words is a code block inside the item.
+    if (next[1] !== '' && next[2]!.length >= words - line + 4) return 'a list item that goes on with code';
+    return [words, md.length - rest.length + next[0].length];
+  }
+  // Before a sibling item the line break goes too, so a tight list stays one.
+  return [line, next && next[1] === '' && OPENS_ITEM.test(rest) ? md.length - rest.length : e];
+}
+
+/** Why a removal is left to the author: what `passage`, a line of the draft, stands in. */
+function byHand(what: HandForm, passage: string): string {
+  return `the quotation stands in ${what} ("${excerpt(passage)}"), which removing it would break; edit DRAFT.md by hand, then verify the section again`;
+}
+
 /**
  * `md` with quotations attributed to `key` taken out, and the text taken out.
  *
@@ -543,19 +757,41 @@ function sourceLineSpan(md: string, q: Quote, c: Citation, cites: readonly Citat
  * it (sourceLineSpan) or names another work, and the sentence that introduces it: one that ends in a
  * colon, or one the quotation is credited through. A note or a bracket in a
  * sentence before the introduction stays, but for a bracket before a colon. A
- * footnote left with no mark goes too.
+ * comma introduction goes as a colon one does, unless it is only a linking
+ * word. A footnote left with no mark goes too.
+ *
+ * What is around a removal is left whole: a quotation inside a note goes from
+ * inside it, and the note with its marks only where no word is left; in a table
+ * its row goes; a list marker goes with an item left empty; and an item of an
+ * enumeration loses its own words. A form that cannot be taken apart so is
+ * refused (`refused`), with words that name the passage, and nothing changes.
  */
 export function withoutQuotations(
   md: string,
   key: string,
   misquoted: { start: string; foundIn: readonly string[] } | undefined,
   cites: readonly Citation[],
-): { text: string; removed: string[]; changes: PassageChange[] } {
+): { text: string; removed: string[]; changes: PassageChange[]; refused?: string; hand?: LeftToAuthor } {
   const breaks = paragraphBreaks(md);
+  const refused = (what: HandForm, at: number): ReturnType<typeof withoutQuotations> => ({
+    text: md, removed: [], changes: [],
+    refused: byHand(what, md.slice(md.lastIndexOf('\n', at - 1) + 1).split('\n', 1)[0]!),
+    hand: { what, line: md.slice(0, at).split('\n').length },
+  });
+  // A block quote's marks blanked, so that a table inside one is read as a table.
+  const unquoted = md.replace(/^[ \t]*(?:>[ \t]?)+/gm, (marks) => ' '.repeat(marks.length));
+  const tables = tableSpans(unquoted);
+  const code = codeRanges(md);
+  const inCode = (at: number): boolean => code.some(([a, b]) => at >= a && at < b);
   const spans: Array<[number, number]> = [];
   const rewrites: Array<{ s: number; e: number; text: string }> = [];
   const notes = noteBodies(md);
   const quotes = findQuotes(md, cites);
+  const without = (from: number, to: number, gone: ReadonlyArray<readonly [number, number]>): string => {
+    let left = '';
+    for (let at = from; at < to; at += 1) if (!gone.some(([s, e]) => at >= s && at < e)) left += md[at];
+    return left;
+  };
   for (const q of quotationsOf(quotes, key, misquoted?.start)) {
     const c = q.citation!;
     if (!misquoted && c.items.some((i) => i.key !== key)) continue;
@@ -563,6 +799,20 @@ export function withoutQuotations(
       // In a note, the note's own citation is the one that changes.
       const typed = q.noteCitation ?? c;
       if (!typed.narrative) rewrites.push({ s: typed.start, e: typed.end, text: clusterWithoutKey(typed, key) });
+      continue;
+    }
+    // Inside a note the quotation is taken out of the note's own text.
+    const note = notes.find((n) => q.start >= n.start && q.end <= n.end);
+    const first = spans.length;
+    // A block quotation that holds a table is the whole table. A note that
+    // stands in a cell is not a row: the quotation goes from inside the note.
+    const inCell = note !== undefined && md.lastIndexOf('\n', q.start - 1) + 1 < note.start;
+    const row = q.kind === 'inline' ? (inCell ? undefined : tableRow(unquoted, q, tables))
+      : tables.some(([a, b]) => q.start < b && q.end > a) ? 'table' : undefined;
+    if (row === 'heading') return refused('the heading row of a table', q.start);
+    if (row === 'table') return refused('a table that cannot lose a row by itself', q.start);
+    if (row) {
+      spans.push(row);
       continue;
     }
     const introEnd = md.slice(0, q.start).trimEnd().length;
@@ -587,50 +837,101 @@ export function withoutQuotations(
         own[0] = words;
         own[1] += /^\s*/.exec(md.slice(own[1]))![0].length;
       }
-      if (c.start >= own[0] && c.end <= own[1]) {
-        spans.push(own);
-      } else if (c.end <= own[0] && /\n[ \t\r]*\n/.test(md.slice(introEnd, q.start))) {
-        const intro = introductionSpan(md, q.start, cites, breaks, true);
-        spans.push(intro, own);
-        earlier(intro);
-      } else {
-        spans.push(sentenceSpan(md, Math.min(q.start, c.start), Math.max(q.end, c.end), cites, breaks, [], true));
+      let sentence = own;
+      if (!(c.start >= own[0] && c.end <= own[1])) {
+        if (c.end <= own[0] && /\n[ \t\r]*\n/.test(md.slice(introEnd, q.start))) {
+          const intro = introductionSpan(md, q.start, cites, breaks, true);
+          spans.push(intro);
+          earlier(intro);
+        } else {
+          sentence = sentenceSpan(md, Math.min(q.start, c.start), Math.max(q.end, c.end), cites, breaks, [], true);
+        }
       }
+      sentence = withinSentenceItems(md, sentence, q, c, quotes);
+      const item = withinItem(md, sentence, q, quotes, breaks);
+      if (!item) return refused('the last item of a list in a sentence, whose full stop it holds', sentence[0]);
+      spans.push(...item);
+    } else {
+      spans.push([q.start, q.end]);
+      const intro = introductionSpan(md, q.start, cites, breaks, true);
+      const introducing = md.slice(0, introEnd).replace(/(?:\[\^[^\]\s]+\])+$/, '').endsWith(',')
+        && !LINKING_WORDS.test(md.slice(...intro).replace(/[*_~]+/g, '').trim()) && !/^\s*>/.test(md.slice(...intro))
+        && !opensHeadingOrItem(md, intro[0], introEnd);
+      // Before the block, the citation is one the introduction credits it
+      // through, whether that ends in a colon or a comma.
+      if (colon || introducing || c.end <= q.start) {
+        spans.push(intro);
+        earlier(intro);
+      }
+      if (c.start >= q.end) {
+        const after = /^(?:[.,;:!?]|[ \t]*\r?(?:\n|$))/.test(md.slice(c.end, c.end + 80));
+        spans.push(sourceLineSpan(md, q, c, cites) ?? [after ? spaceBefore(md, c.start) : c.start, c.end]);
+      }
+      // A source line that names another work than the introduction goes with
+      // the block it stood under, where it holds nothing but a source.
+      const under = q.rivalFromLine ? sourceLineSpan(md, q, q.rival!, cites) : null;
+      if (under) spans.push(under);
+    }
+    if (note) {
+      const within = spans.splice(first)
+        .map(([s, e]): [number, number] => [Math.max(s, note.start), Math.min(e, note.end)])
+        .filter(([s, e]) => s < e);
+      // A block quotation leaves a note whole or not at all: what is left
+      // around it would fall out of the note.
+      if (q.kind === 'block' && /[\p{L}\p{N}]/u.test(without(note.start, note.end, within))) {
+        return refused('a block quotation inside a note', q.start);
+      }
+      // The first words of a note take the space after them, so the note's next
+      // words follow its label or bracket.
+      spans.push(...within.map(([s, e]): [number, number] => {
+        const lead = /^\s*/.exec(md.slice(note.start, note.end))![0].length;
+        return s <= note.start + lead ? [note.start + lead, e + /^\s*/.exec(md.slice(e, note.end))![0].length] : [s, e];
+      }));
+    }
+  }
+  // A note the removal leaves with no word goes whole, with its marks.
+  for (const note of notes) {
+    const within = spans.filter(([s, e]) => s >= note.start && e <= note.end);
+    if (within.length === 0) continue;
+    if (/[\p{L}\p{N}]/u.test(without(note.start, note.end, within))) continue;
+    if (note.label === null) {
+      spans.push([spaceBefore(md, note.start - 2), note.end + 1]);
       continue;
     }
-    spans.push([q.start, q.end]);
-    // Before the block, the citation is one the introduction credits it
-    // through, whether that ends in a colon or a comma.
-    if (colon || c.end <= q.start) {
-      const intro = introductionSpan(md, q.start, cites, breaks, true);
-      spans.push(intro);
-      earlier(intro);
+    spans.push([definitionStart(md, note), note.end]);
+    // Pandoc prints the last definition of a label; with that one gone, so go the marks.
+    if (notes.filter((n) => n.label === note.label).at(-1) !== note) continue;
+    const mark = `[^${note.label}]`;
+    for (let at = md.indexOf(mark); at !== -1; at = md.indexOf(mark, at + 1)) {
+      if (!inCode(at) && !notes.some((n) => n.label === note.label && definitionStart(md, n) === at)) spans.push([spaceBefore(md, at), at + mark.length]);
     }
-    if (c.start >= q.end) {
-      const after = /^(?:[.,;:!?]|[ \t]*\r?(?:\n|$))/.test(md.slice(c.end, c.end + 80));
-      spans.push(sourceLineSpan(md, q, c, cites) ?? [after ? spaceBefore(md, c.start) : c.start, c.end]);
-    }
-    // A source line that names another work than the introduction goes with
-    // the block it stood under, where it holds nothing but a source.
-    const under = q.rivalFromLine ? sourceLineSpan(md, q, q.rival!, cites) : null;
-    if (under) spans.push(under);
   }
   // A footnote with no mark left goes too: Pandoc prints none, and its
   // citation of the key would stand in no sentence.
   const opened = new Set(notes.filter((n) => n.label !== null).map((n) => definitionStart(md, n)));
   const gone = (at: number): boolean => spans.some(([s, e]) => at >= s && at < e);
-  const marks = [...md.matchAll(/\[\^([^\]\s]+)\]/g)].filter((m) => !opened.has(m.index));
+  const marks = [...md.matchAll(/\[\^([^\]\s]+)\]/g)].filter((m) => !opened.has(m.index) && !inCode(m.index));
   const left = new Set(marks.filter((m) => !gone(m.index)).map((m) => m[1]!));
   const orphaned = new Set(marks.map((m) => m[1]!).filter((label) => !left.has(label)));
   spans.push(...notes.filter((n) => n.label !== null && orphaned.has(n.label))
     .map((n): [number, number] => [definitionStart(md, n), n.end]));
   // Overlapping deletions become one; a rewrite inside a deletion goes with it.
-  const deletions: Array<[number, number]> = [];
-  for (const [s, e] of spans.sort((a, b) => a[0] - b[0])) {
-    const last = deletions[deletions.length - 1];
-    if (last && s <= last[1]) last[1] = Math.max(last[1], e);
-    else deletions.push([s, e]);
+  const merged = (all: Array<[number, number]>): Array<[number, number]> => {
+    const out: Array<[number, number]> = [];
+    for (const [s, e] of all.sort((a, b) => a[0] - b[0])) {
+      const last = out[out.length - 1];
+      if (last && s <= last[1]) last[1] = Math.max(last[1], e);
+      else out.push([s, e]);
+    }
+    return out;
+  };
+  const marked: Array<[number, number]> = [];
+  for (const span of merged(spans)) {
+    const whole = withItemMarker(md, span, breaks);
+    if (typeof whole === 'string') return refused(whole, span[0]);
+    marked.push(whole);
   }
+  const deletions = merged(marked);
   const kept = rewrites.filter((r) => !deletions.some(([s, e]) => r.s < e && r.e > s));
   const edits = [
     ...deletions.map(([s, e]) => ({ s, e, text: '' })),
@@ -643,7 +944,9 @@ export function withoutQuotations(
     ...deletions.map(([s, e]) => ({ at: s, before: passage(md.slice(s, e)), after: '(deleted)' })),
     ...sentenceChanges(md, kept, cites, breaks),
   ].sort((a, b) => a.at - b.at);
-  return { text, removed: deletions.map(([s, e]) => md.slice(s, e).trim()), changes };
+  // A note's mark taken out with its note is shown, and is no passage of its own.
+  const removed = deletions.map(([s, e]) => md.slice(s, e).trim()).filter((gone) => !/^\[\^[^\]\s]+\]$/.test(gone));
+  return { text, removed, changes };
 }
 
 // ---------------------------------------------------------------------------
@@ -824,7 +1127,8 @@ function patchFor(
   }
   // A misquotation: the quotation goes, and the work stays cited where Pass 1
   // confirmed it. A failed citation: the quotations it alone supports go, then the key.
-  const { text, removed, changes } = withoutQuotations(draftMd, flagged, failing.misquoted, all);
+  const { text, removed, changes, refused } = withoutQuotations(draftMd, flagged, failing.misquoted, all);
+  if (refused !== undefined) return { refused };
   if (failing.misquoted) {
     return text === draftMd
       ? { refused: `the draft no longer holds the quotation "${failing.misquoted.start}…" cited to ${flagged} — re-run verify` }
@@ -855,6 +1159,7 @@ function patchFor(
  */
 function withoutEmptiedNotes(md: string, edits: readonly Edit[]): { all: Edit[]; patched: string } {
   const notes = noteBodies(md);
+  const code = codeRanges(md);
   const whole: Edit[] = [];
   const definitions = new Set<Edit>();
   for (const note of notes) {
@@ -872,6 +1177,7 @@ function withoutEmptiedNotes(md: string, edits: readonly Edit[]): { all: Edit[];
     if (notes.filter((n) => n.label === note.label).at(-1) !== note) continue;
     const mark = `[^${note.label}]`;
     for (let at = md.indexOf(mark); at !== -1; at = md.indexOf(mark, at + 1)) {
+      if (code.some(([a, b]) => at >= a && at < b)) continue;
       if (!notes.some((n) => n.label === note.label && definitionStart(md, n) === at)) whole.push({ s: spaceBefore(md, at), e: at + mark.length, text: '' });
     }
   }
@@ -1211,6 +1517,22 @@ function placeholderProposal(vars: ReviseSwapVars): Promise<string> {
 // runRevise — the single Tier-1/Tier-2 chokepoint.
 // ===========================================================================
 
+/**
+ * The passage a removal of section `n`'s flagged quotation is left to the
+ * author, or undefined. It names the form and the line only: it is said where
+ * no text of the draft may be.
+ */
+export function removalLeftToAuthor(paperRoot: string, n: number, slug: string): LeftToAuthor | undefined {
+  try {
+    const draftMd = readFileGuardedSync(sectionDraft(n, slug, paperRoot), 'utf8');
+    const failing = firstFailingCitation(readFileGuardedSync(sectionVerification(n, slug, paperRoot), 'utf8'));
+    if (!failing) return undefined;
+    return withoutQuotations(draftMd, failing.citekey, failing.misquoted, findCitations(draftMd)).hand;
+  } catch {
+    return undefined; // the outcome is recorded all the same, without the passage
+  }
+}
+
 export async function runRevise(opts: ReviseOptions): Promise<ReviseResult> {
   const result = await reviseOnce(opts);
   // How the revise ended, for the router: a change applied, or one waiting
@@ -1223,6 +1545,7 @@ export async function runRevise(opts: ReviseOptions): Promise<ReviseResult> {
       citekey: result.flagged_citekey,
       outcome: result.rejected ? 'rejected' : 'refused',
       reason: result.rejected ? 'the user rejected the change proposed for it' : (result.rejectedReason ?? ''),
+      byHand: result.rejected ? undefined : removalLeftToAuthor(opts.paperRoot, opts.n, opts.slug),
     });
   }
   return result;

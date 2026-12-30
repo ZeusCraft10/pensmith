@@ -98,7 +98,8 @@ test('compile: the citation density target is the intake discipline, with no --d
   // 25 per 1000 words, as in the case above, counted on prose with no citation the fixture would have to verify.
   const draft = `${Array(39).fill('word').join(' ')} cells.\n`;
   const root = await compiledPaper({ bib: '', sections: [{ slug: 'intro', title: 'Intro', draft }] });
-  writeFileSync(join(root, '.paper', 'INTAKE.json'), JSON.stringify({ $schemaVersion: 1, ...INTAKE_ANSWERS, discipline: 'biology' }));
+  // The style the sections were verified under stays, so compile checks none of them again.
+  writeFileSync(join(root, '.paper', 'INTAKE.json'), JSON.stringify({ $schemaVersion: 1, ...INTAKE_ANSWERS, discipline: 'biology', citation_style: 'apa' }));
   const warnings: string[] = [];
   const r = await runCompile({ paperRoot: root, onWarn: (w: string) => warnings.push(w) });
   assert.equal(r.refused, false, JSON.stringify(r.refuseReasons));
