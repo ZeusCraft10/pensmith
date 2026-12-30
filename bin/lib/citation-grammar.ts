@@ -7744,6 +7744,9 @@ function citationAt(md: string, cites: readonly Citation[], at: number): Citatio
   return cites.find((c) => c.start === at || (bare && c.start === at + 1));
 }
 
+/** A citation of the prose, and where what it stands in ends: its parenthesis, or itself. */
+type CitedThere = { citation: Citation; end: number };
+
 /**
  * The citation that opens the parenthesis at `at`, where the parenthesis holds
  * nothing but citations and their locators: `(@b)`, `(-@b, p. 4)`,
@@ -7751,7 +7754,7 @@ function citationAt(md: string, cites: readonly Citation[], at: number): Citatio
  * is. One that goes on in words (`(@b disagrees)`) is a remark about that
  * work, and `(see @b)` opens with words: neither names the quotation's source.
  */
-function openingParenthesis(md: string, cites: readonly Citation[], at: number): Citation | undefined {
+function openingParenthesis(md: string, cites: readonly Citation[], at: number): CitedThere | undefined {
   if (md[at] !== '(') return undefined;
   const past = (re: RegExp, from: number): number => {
     re.lastIndex = from;
@@ -7768,7 +7771,7 @@ function openingParenthesis(md: string, cites: readonly Citation[], at: number):
       const { locator, suffix } = parseLocator(m[0]);
       if (locator !== undefined && suffix === undefined) i += m[0].length;
     }
-    if (md[i] === ')') return first;
+    if (md[i] === ')') return { citation: first!, end: i + 1 };
     c = md[i] === ';' ? citationAt(md, cites, past(/\s*/y, i + 1)) : undefined;
   }
   return undefined;
@@ -7903,7 +7906,7 @@ function blockAttribution(
   // A bare one that is the subject of a sentence there (`@b disagrees`) leaves
   // an introduced quotation to its introduction.
   const bare = citationAt(md, cites, next);
-  const opening = bare ?? openingParenthesis(md, cites, next);
+  const opening = bare ?? openingParenthesis(md, cites, next)?.citation;
   if (opening && !(intro && bare && goesOn(md, bare))) return { citation: opening };
   return { citation: intro ?? null };
 }
@@ -7942,8 +7945,8 @@ function endsItsClause(md: string, end: number, breaks: readonly number[], notin
 /**
  * Whose a quotation that ends at `end` is, where its note cites a work and
  * the citation `c` is found right after it too: a `[...]`, a `@b` typed in the
- * prose, or the first in a parenthesis of citations (`inParens`). `last` is
- * the mark the quoted words end in.
+ * prose, or the first in a parenthesis of citations (`inParens`), which ends at
+ * `there.end`. `last` is the mark the quoted words end in.
  *
  * - `typed`: `c` was typed for it, right after the closing mark, or after the
  *   mark of a note that remarks on it: `"..." [@b][^1]`, `"..."[^1] [@b, p. 4]`
@@ -7957,13 +7960,14 @@ function endsItsClause(md: string, end: number, breaks: readonly number[], notin
 function creditBesideNote(
   md: string,
   end: number,
-  c: Citation,
+  there: CitedThere,
   noted: Citation,
   inParens: boolean,
   last: string,
   breaks: readonly number[],
   noting: Noting,
 ): 'typed' | 'note' | 'either' {
+  const c = there.citation;
   // The text between them, the notes' own left out: before the last mark, and after it.
   let from = end;
   let before = '';
@@ -7974,7 +7978,7 @@ function creditBesideNote(
   }
   const endsClause = (text: string): boolean => /[.:;]|\n[ \t\r]*\n/.test(text.replace(SHORT_PARENS, ' '));
   if (endsClause(md.slice(from, c.start))) return 'note';
-  const ends = endsItsClause(md, inParens ? md.indexOf(')', c.end) + 1 : c.end, breaks, noting);
+  const ends = endsItsClause(md, there.end, breaks, noting);
   const stopped = /[.?!\u2026]/.test(last) || endsClause(before);
   // `"...".[^1] @b` starts a sentence, and `"...".[^1] -@b` names its source.
   if (!inParens && c.narrative && !(ends && (!stopped || c.items.some((i) => i.suppressAuthor)))) return 'note';
@@ -8010,7 +8014,7 @@ function inlineAttribution(
   const markedAfter = pastMarks(md, after, noting);
   const pastNotes = [marked, markedAfter].filter((m) => m.any).map((m) => m.at);
   const typedCites = noting ? noting.cited.typed : cites;
-  const firstAt = (places: readonly number[], read: typeof citationAt): Citation | undefined => {
+  const firstAt = <T>(places: readonly number[], read: (md: string, cites: readonly Citation[], at: number) => T | undefined): T | undefined => {
     for (const at of places) {
       const found = read(md, typedCites, at);
       if (found) return found;
@@ -8018,7 +8022,8 @@ function inlineAttribution(
     return undefined;
   };
   const beside = firstAt([after, ...pastNotes], citationAt);
-  const besideOrIn = beside ?? firstAt([beforeParen, after, ...pastNotes], openingParenthesis);
+  const inParens = beside ? undefined : firstAt([beforeParen, after, ...pastNotes], openingParenthesis);
+  const besideOrIn = beside ?? inParens?.citation;
   const noted = marked.noted ?? markedAfter.noted ?? marksIn(noting, start, end)
     .filter((m) => ONLY_MARKS.test(md.slice(noting!.notes.marks.get(m)!.end, end)))
     .map((m) => noting!.cited.at.get(m))
@@ -8026,7 +8031,7 @@ function inlineAttribution(
   // A note that cites a work belongs to the quotation it stands at. A citation
   // typed there too wins over it only where it surely is the quotation's.
   const whose = noted && besideOrIn
-    ? creditBesideNote(md, end, besideOrIn, noted, beside === undefined, lastQuoted(md, start, end, secondReading), breaks, noting)
+    ? creditBesideNote(md, end, { citation: besideOrIn, end: inParens?.end ?? besideOrIn.end }, noted, inParens !== undefined, lastQuoted(md, start, end, secondReading), breaks, noting)
     : 'typed';
   if (whose === 'either') return { citation: besideOrIn!, rival: noted!, rivalFromNote: true };
   const bare = whose === 'note' ? undefined : beside;

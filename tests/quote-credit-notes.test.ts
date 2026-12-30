@@ -189,6 +189,11 @@ test('a note that gives one source and a citation after its mark another leave t
   }
   // So does a bracket that may open the next sentence, whatever the note says.
   assert.deepEqual(credited(`"${INVENTED}".^[Compare @islands.] [@wrochna2022] is another view.`), [['wrochna2022|islands', INVENTED]]);
+  // A parenthesis is read to its own end, past one that a page holds.
+  for (const page of ['p. 4', 'p. 4 (a); there']) {
+    assert.deepEqual(credited(`"${INVENTED}."[^1] (@islands; @vaswani2017 [${page}]) which disagrees.\n\n[^1]: Compare @wrochna2022.`), [['islands|wrochna2022', INVENTED]], page);
+    assert.deepEqual(credited(`"${INVENTED}"[^1] (@islands; @vaswani2017 [${page}]).\n\n[^1]: Compare @wrochna2022.`), [['islands', INVENTED]], page);
+  }
   // The same work twice is one work, and a bracket right after the marks is the quotation's.
   assert.deepEqual(credited(`"${INVENTED}"^[@islands, p. 1.] [@islands] and more.`), [['islands', INVENTED]]);
   assert.deepEqual(credited(`"${INVENTED}" [@islands][^1] and more.\n\n[^1]: Compare @wrochna2022.`), [['islands', INVENTED]]);
