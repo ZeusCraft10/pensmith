@@ -8,7 +8,7 @@ Pensmith is a Claude Code plugin (Tier 1) + portable Node CLI (Tier 2) that help
 
 The full spec lives in `PRD.md` — that's the source of truth. When asked anything specific, check the PRD first. Where the owner decisions below change the PRD, the decisions win until the PRD is edited to match. The audit behind them is `docs/audit/2026-11-24/REPORT.md`, and the PRD edits it implies are in §5 of that report.
 
-**Current status (2026-12-29):** version 0.3.0-alpha.1, an alpha, on `akhil/intelligent-franklin-vvn8rx`. A full audit on 2026-11-25 found the v0.2.0 build not shippable, and a hybrid rebuild in seven phases is under way (`docs/plans/`, `docs/audit/2026-11-24/REPORT.md` §3).
+**Current status (2026-12-30):** version 0.3.0-alpha.1, an alpha, on `akhil/intelligent-franklin-vvn8rx`. A full audit on 2026-11-25 found the v0.2.0 build not shippable, and a hybrid rebuild in seven phases is under way (`docs/plans/`, `docs/audit/2026-11-24/REPORT.md` §3).
 
 - **Built:** Phase 1 (an installable, honest core), Phase 2 (Tier 1 with no key, parts 2a and 2b) and the 46 tasks that fix the second review's findings (`docs/audit/2026-12-10/`). [`docs/plans/task-log.md`](docs/plans/task-log.md) says what each task changed and its limits; a plan's "As built" lists hold the rulings. Read them before you change a part they cover, and add an entry when a task lands.
 - **Not built:** Phase 3 (claim support inside Claude Code, prompts tuned against an eval set, drafting from more than abstracts, a density of citations that fits the paper), Phase 4 (the humanizer and the rest of the done pipeline), Phase 5 (hardening), Phase 6 (Zotero and other breadth), Phase 7 (publishing v1.0).
