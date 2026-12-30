@@ -45,7 +45,8 @@ import { insideClaudeCode, yoloEstablished } from '../lib/host.js';
 import { askedUnasked, gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
 import { isTableDecision } from '../lib/outline-gate.js';
 import { approvedOutline, approvedResearch, approvedSources, capturedByOf, readApprovals, type ApprovalLine } from '../lib/approvals.js';
-import { gateAppliesNow, researchBinding, workAppliesNow } from '../lib/gate-binding.js';
+import { researchBinding, workAppliesNow } from '../lib/gate-binding.js';
+import { gateStands } from '../lib/gate-unfinished.js';
 import { readExportRecord } from '../lib/export-record.js';
 import { fileSha256 } from '../lib/verify/verification-record.js';
 import { paperDir } from '../lib/paths.js';
@@ -98,13 +99,14 @@ function waitingLines(paperRoot: string, terminal: boolean): string[] {
   const gates = listGates(paperRoot).filter(askedUnasked);
   if (gates.length === 0) return [];
   return ['  decisions waiting:', ...gates.map((g) => {
+    // One about files that have changed since is nobody's to answer or finish, so nothing says to.
+    if (!gateStands(paperRoot, g)) return `    ${g.id}: no longer applies (the files it is about have changed since), so the step that asked drops it`;
     const what = g.answer ? `answered (${ORIGIN_WORDS[capturedByOf(g)]}), and the step it decides is not finished` : waitingWords(g);
-    const stale = gateAppliesNow(paperRoot, g) ? '' : '; the files it is about have changed since, so the step that asked drops it';
     // An answer already given is finished, not asked for again.
     const how = !terminal ? ''
       : g.answer ? ` — finish it with \`pensmith gate answer ${g.ref}\``
       : ` — answer at the prompt of ${typedStep(gateStep(g))}, or with \`pensmith gate answer ${g.ref} <option>\``;
-    return `    ${g.id}: ${what}${stale}${how}`;
+    return `    ${g.id}: ${what}${how}`;
   })];
 }
 

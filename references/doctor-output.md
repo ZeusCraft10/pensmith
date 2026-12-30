@@ -33,7 +33,7 @@ in Plan 03-09 Task 9.1 — its locked copy is the `intake-outline-verify-wiring
 > The .paper/ folder of the paper the current folder belongs to (the one every verb writes to) inside a cloud sync folder (OneDrive / iCloud / Dropbox / Google Drive) — WARN if matched. No environment variable points it elsewhere.
 
 ### runtime-config-presence (DOCT-07)
-> Runtime config provider API-key resolvability — WARN if no provider has its env-var set, naming the steps that stop without one. Per-provider `{name, apiKeyEnv, present:boolean}` shape only — the resolved value never leaves loadRuntimeConfig (symmetric to T-01-07 / D-12).
+> Runtime config provider API-key resolvability — WARN if no provider has its env-var set, naming the steps that stop without one; inside Claude Code, where no key is needed, a PASS that says a key matters only in a terminal. FAIL, in both, for a runtime.json that cannot be read. Per-provider `{name, apiKeyEnv, present:boolean}` shape only — the resolved value never leaves loadRuntimeConfig (symmetric to T-01-07 / D-12).
 
 ### zotero-mcp-presence (DOCT-02 ecosystem)
 > Zotero MCP server configured where Claude Code reads MCP servers: ~/.claude.json (or $CLAUDE_CONFIG_DIR/.claude.json; user scope and the project's local scope), the project's .mcp.json, and installed plugins — WARN if not configured or if ZOTERO_API_KEY is unset. Optional: research does not read from Zotero yet in this alpha.

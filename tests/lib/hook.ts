@@ -42,9 +42,9 @@ export function runHook(opts: { processCwd: string; stdin: string; projectDir?: 
 }
 
 /** The JSON Claude Code gives the hook for a session in `cwd`. */
-export function hookInput(cwd: string, source = 'startup'): string {
+export function hookInput(cwd: string, source = 'startup', sessionId = 'test-session'): string {
   return JSON.stringify({
-    session_id: 'test-session',
+    session_id: sessionId,
     transcript_path: join(cwd, 'transcript.jsonl'),
     cwd,
     hook_event_name: 'SessionStart',

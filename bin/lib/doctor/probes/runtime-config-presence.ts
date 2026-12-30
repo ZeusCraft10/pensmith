@@ -11,6 +11,7 @@
 // Severity: WARN if no provider has its env-var set (and says which steps then
 // stop), PASS if at least one does, FAIL if runtime.json cannot be read (it
 // names the file and where the mistake is, from the loader's own refusal).
+// Inside Claude Code no key is needed, so a runtime.json that reads is a PASS.
 // D-19 read-only: no filesystem writes.
 //
 // Acceptable env-check pattern (the ONLY one the lint permits):
@@ -23,6 +24,7 @@
 import type { Probe, ProbeResult } from '../probes.js';
 import { loadProviderCapabilities, type ProviderCapability } from '../../capabilities.js';
 import { RuntimeConfigError } from '../../runtime.js';
+import { insideClaudeCode } from '../../host.js';
 
 export const runtimeConfigPresenceProbe: Probe = {
   id: 'runtime-config-presence',
@@ -57,6 +59,16 @@ export const runtimeConfigPresenceProbe: Probe = {
     }));
     const anyPresent = providers.some((p) => p.present);
     const detail = JSON.stringify(providers); // only {name, apiKeyEnv, present}
+    // Inside Claude Code pensmith calls no model, with a key or without one, so
+    // a missing key is nothing to set right there.
+    if (insideClaudeCode()) {
+      return {
+        id: 'runtime-config-presence',
+        severity: 'PASS',
+        summary: 'No model provider key is needed inside Claude Code, where the session does the writing. A key matters only in a terminal, for the steps that ask a model there.',
+        detail,
+      };
+    }
     return anyPresent
       ? {
           id: 'runtime-config-presence',

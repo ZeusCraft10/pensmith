@@ -91,7 +91,8 @@ import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { deepEqual } from '../deep-equal.js';
 import { ackBinding, gateAppliesNow, workAppliesNow } from '../gate-binding.js';
-import { askedUnasked, gateStep, insideCapture, listGates, newGateRecord, readGate, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
+import { decisionsInOrder, reasonLapsed } from '../gate-unfinished.js';
+import { closeGate, gateStep, insideCapture, newGateRecord, readGate, reasonWaits, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, insideClaudeCode, yoloEstablished } from '../host.js';
 import { checkTable, type TableProblemKind } from '../outline-gate.js';
 import { intakeStage } from '../intake-stage.js';
@@ -228,6 +229,11 @@ export interface Resolved {
    * passed over: closeOutdated closes it when the step is handed out or taken.
    */
   outdated?: RoleRecord[];
+  /**
+   * The question of a reason of the user's that has lapsed, which the stop says:
+   * closeOutdated closes it with that, so that it is said once.
+   */
+  lapsed?: GateRecord;
 }
 
 /** A step as the engine names one: a verb and its arguments, never a command line. */
@@ -876,6 +882,27 @@ function shownFile(record: GateRecord, ask: Omit<IssuedQuestion, 'show'>, sectio
 }
 
 /**
+ * The stop for a reason the user typed that nothing can record any more. It is
+ * a stop, so that nothing is removed, by a --yolo either, before they have it.
+ */
+function reasonNotRecorded(record: GateRecord): StopAction {
+  const n = Number(record.args['n']);
+  const key = String(record.args['citekey']);
+  return {
+    type: 'stop',
+    reason: 'needs_user',
+    code: 'reason_no_longer_applies',
+    message:
+      `The reason you typed in the dialog to keep the retracted source cited as ${key} in section ${n} was not recorded: the question it answers ` +
+      'was about the paper before it changed (the section\'s verdicts, CITATIONS.bib or the outline). ' +
+      `To keep the source, say "keep the retracted source ${key} in section ${n}" and type your reason again; if that is refused, ` +
+      'have the section verified again first. If you go on without doing that, a repair of that citation can be approved, by you or by a --yolo you typed.',
+    report: null,
+    user_can: [continueOn(), whereAmI()],
+  };
+}
+
+/**
  * The action for the decision `record` keeps, which is still about the
  * paper's files as they are; null when it is not one to ask about (what it
  * keeps cannot be read as its gate's proposal: the step that owns it deals
@@ -884,6 +911,7 @@ function shownFile(record: GateRecord, ask: Omit<IssuedQuestion, 'show'>, sectio
 function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo: boolean): Resolved | null {
   const section = gateSection(paperRoot, record);
   const finish = (why: string): Resolved => ({ action: run('gate', ['answer', record.ref], why), section, decision: null });
+  if (reasonLapsed(paperRoot, record)) return { action: reasonNotRecorded(record), section, decision: null, lapsed: record };
   // A reason cannot be recorded in a file that does not read or take a write: said before it is
   // asked for, and instead of handing out a step that would refuse every time.
   if (record.gate === 'ack') {
@@ -903,7 +931,7 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
           type: 'stop',
           reason: 'blocked',
           code: unwritable !== undefined ? 'acknowledgement_unwritable' : 'acknowledgements_unreadable',
-          message: `${problem}, so no retracted source can be kept in that section.${record.answer === undefined ? '' : ' Your reason is kept.'} ` +
+          message: `${problem}, so no retracted source can be kept in that section.${record.answer === undefined && !reasonWaits(record) ? '' : ' Your reason is kept.'} ` +
             'Fix or remove it, then go on.',
           report: null,
           user_can: [continueOn(), whereAmI()],
@@ -916,6 +944,7 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
   if (record.answer !== undefined) {
     return finish(`Your answer to a decision (${record.id}) is recorded, and the step it decides has not been finished with it.`);
   }
+  if (reasonWaits(record)) return finish(`The reason you gave in the dialog for keeping a retracted source (${record.id}) is not taken in yet.`);
   if (yolo && yoloAnswer(record) !== null) {
     return finish(`A --yolo you typed settles this decision (${record.id}): what was kept for it is applied as it is.`);
   }
@@ -980,8 +1009,7 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
 /** The action for the oldest decision kept for the user that is still about the paper as it is; null when there is none to give. */
 function waitingDecision(paperRoot: string, yolo: boolean): Resolved | null {
   const tier = insideClaudeCode() ? 1 : 2;
-  for (const record of listGates(paperRoot)) {
-    if (!askedUnasked(record) || !gateAppliesNow(paperRoot, record)) continue;
+  for (const record of decisionsInOrder(paperRoot)) {
     const resolved = gateActionFor(paperRoot, record, tier, yolo);
     if (resolved !== null) return resolved;
   }
@@ -1015,7 +1043,8 @@ export async function resolveAction(paperRoot: string, opts: ResolveActionOption
 }
 
 /** Close the open work `resolved` passed over, so that nothing lists it as open and no answer to it is waited for. */
-export async function closeOutdated(paperRoot: string, resolved: Pick<Resolved, 'outdated'>): Promise<void> {
+export async function closeOutdated(paperRoot: string, resolved: Pick<Resolved, 'outdated' | 'lapsed'>): Promise<void> {
+  if (resolved.lapsed !== undefined) await closeGate(paperRoot, 'ack', Number(resolved.lapsed.args['n']));
   for (const record of resolved.outdated ?? []) await supersede(paperRoot, record, roleOf(record.role));
 }
 
@@ -1169,7 +1198,7 @@ function refusedWork(role: Role, request: RoleRequest, code: string): StopAction
  * issue changed is put back. Without that the section would stay `writing`,
  * listed as open work, behind a stop that no step can clear.
  */
-export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 'action' | 'refused' | 'outdated'>, yolo = false): Promise<Action> {
+export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 'action' | 'refused' | 'outdated' | 'lapsed'>, yolo = false): Promise<Action> {
   await closeOutdated(paperRoot, resolved);
   const { action, refused } = resolved;
   // Questions are handed out only where their answers could be taken, as a brief is written only where it can be.

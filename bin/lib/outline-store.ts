@@ -27,6 +27,8 @@ import {
   type OutlineSection,
   type StoredOutline,
 } from './outline-read.js';
+import { renderOutlineMd, type Outline } from './outline-text.js';
+
 import {
   paperDir,
   paperOutlineFile,
@@ -40,6 +42,8 @@ import {
   SLUG_RE,
 } from './paths.js';
 import { initState, StateAlreadyExistsError, updateState } from './state.js';
+
+export { numberOutline, renderOutlineMd, type Outline } from './outline-text.js';
 
 /** A section as the outline author proposes it (structured output). */
 export const OutlineSectionSchema = z.object({
@@ -59,14 +63,6 @@ export const ProposedOutlineSchema = z.object({
   sections: z.array(OutlineSectionSchema).min(1).max(30),
 }).strict();
 export type ProposedOutline = z.infer<typeof ProposedOutlineSchema>;
-
-/** An outline ready to be written: the proposal, numbered. */
-export type Outline = Omit<StoredOutline, '$schemaVersion' | 'outline_md_sha256'>;
-
-/** The proposal with its sections numbered 1..N in reader order. */
-export function numberOutline(p: ProposedOutline): Outline {
-  return { title: p.title, thesis: p.thesis, sections: p.sections.map((s, i) => ({ ...s, n: i + 1 })) };
-}
 
 export interface OutlineRules {
   /** The citekeys LIBRARY.json holds; every assigned source must be one. Null skips the check. */
@@ -96,23 +92,6 @@ export function outlineProblemList(outline: { title: string; sections: readonly 
 /** Every reason `outline` cannot be the paper's section list; empty when it can. */
 export function outlineProblems(outline: { title: string; sections: readonly CheckedSection[] }, rules: OutlineRules): string[] {
   return outlineProblemList(outline, rules).map((p) => p.text);
-}
-
-/** OUTLINE.md for `outline`: the title, the thesis, the section table, and each section's purpose. */
-export function renderOutlineMd(outline: Outline): string {
-  const lines = [`# ${outline.title}`, ''];
-  if (outline.thesis.trim()) lines.push(outline.thesis.trim(), '');
-  lines.push('| # | slug | title | depends_on | word target | assigned_sources |', '| --- | --- | --- | --- | --- | --- |');
-  for (const s of outline.sections) {
-    lines.push(`| ${s.n} | ${s.slug} | ${s.title} | ${s.depends_on.join(', ')} | ${s.word_target} | ${s.assigned_sources.join(', ')} |`);
-  }
-  lines.push('', '## Sections', '');
-  for (const s of outline.sections) {
-    lines.push(`### ${s.n}. ${s.title}`, '');
-    if (s.counterargument) lines.push('Counterargument and rebuttal.', '');
-    if (s.purpose.trim()) lines.push(s.purpose.trim(), '');
-  }
-  return lines.join('\n');
 }
 
 /**

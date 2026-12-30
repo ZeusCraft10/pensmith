@@ -94,13 +94,14 @@ import { addToLibrary, loadLibrary, type Library } from './library.js';
 import { renderSourceContext, sourceContext, type SourceContextEntry } from './source-context.js';
 import { stripFenceMarkers } from './untrusted-fence.js';
 import { sectionDraft, sectionPlan, sectionVerification, sectionVerificationRecord, sectionResearch, paperDir } from './paths.js';
-import { keptSinceVerified, readVerificationRecord } from './verify/verification-record.js';
+import { keptSinceVerified, readVerificationRecord, sha256 } from './verify/verification-record.js';
 import { assignedSourcesFrom } from './plan-status.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 import { reconcileWithRegistry } from './sources/reconcile.js';
-import { canAskForApproval, closeGate, gateStillApplies, openGate, readGate, yoloSettles, type CapturedBy, type GateRecord } from './gates.js';
+import { answerGate, canAskForApproval, closeGate, gateStillApplies, openGate, readGate, yoloSettles, type CapturedBy, type GateRecord } from './gates.js';
 import { capturedByOf, recordApproval } from './approvals.js';
-import { reviseBinding } from './gate-binding.js';
+import { gateAppliesNow, reviseBinding } from './gate-binding.js';
+import { keptInstead, lapsedReason, repairApplied } from './gate-unfinished.js';
 import { InsideClaudeCodeError } from './generator.js';
 import { insideClaudeCode } from './host.js';
 import { isNoLlmMode } from './placeholder.js';
@@ -1199,8 +1200,11 @@ function excerpt(text: string): string {
 
 async function applyProposal(draftPath: string, planPath: string, patched: string): Promise<void> {
   await atomicWriteFile(draftPath, patched);
+  await unbindVerification(planPath);
+}
 
-  // Reset verified_against_draft_hash → null under a per-PLAN.md lock.
+/** Reset verified_against_draft_hash → null under a per-PLAN.md lock. */
+async function unbindVerification(planPath: string): Promise<void> {
   await withLock(planPath, async () => {
     const cur = readFileGuardedSync(planPath, 'utf8');
     const next = updateFrontmatter(cur, (fm) => {
@@ -1588,8 +1592,37 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     return base;
   }
 
+  /** What a repair that is in the draft says, however it got there; `extra` tells what else changed. */
+  const appliedMessage = (change: ReviseSwapProposal, flagged: string, extra: string = ''): string =>
+    `${base.message} Applied ${change.action} for [@${flagged}]${change.replacement_citekey ? ` → [@${change.replacement_citekey}]` : ''}.${extra} Verification hash reset — re-run verify.`.trim();
+
+  // An approved change already in the draft, by a run killed before it closed the question: the rest of it
+  // is done, and nothing is proposed, asked or recorded again.
+  const kept = readGate(opts.paperRoot, 'revise', opts.n);
+  if (kept !== null && repairApplied(opts.paperRoot, kept)) {
+    if (existsSync(planPath)) await unbindVerification(planPath);
+    await closeGate(opts.paperRoot, 'revise', opts.n);
+    const done = (kept.payload as { proposal: ReviseSwapProposal }).proposal;
+    return {
+      ...base,
+      action: done.action,
+      accepted: true,
+      flagged_citekey: done.flagged_citekey,
+      replacement_citekey: done.replacement_citekey,
+      message: appliedMessage(done, done.flagged_citekey),
+    };
+  }
+
   const read = await readRepair(opts.paperRoot, opts.n, opts.slug);
-  if (!read.ok) return { ...base, flagged_citekey: read.flagged, message: `${base.message} ${read.message}`.trim() };
+  if (!read.ok) {
+    // A question kept for a section with nothing left to repair is closed: it would otherwise be listed as
+    // waiting for ever. No approval or refusal is recorded, since the user gave none here. A section that
+    // only lacks a file keeps a question that is still about its draft and report.
+    if (kept !== null && (read.code !== 'section_incomplete' || !gateAppliesNow(opts.paperRoot, kept))) {
+      await closeGate(opts.paperRoot, 'revise', opts.n);
+    }
+    return { ...base, flagged_citekey: read.flagged, message: `${base.message} ${read.message}`.trim() };
+  }
   const { repair } = read;
   const { failing, rules, vars, binding } = repair;
   base.flagged_citekey = failing.citekey;
@@ -1608,8 +1641,15 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     if (!accepted) {
       return { ...base, accepted: false, rejected: true, message: `${base.message} Proposal rejected at the approval gate — DRAFT.md unchanged.`.trim() };
     }
-    await recordApproval(opts.paperRoot, { gate: 'revise', n: opts.n, ref: how.ref, options: ['approve'], capturedBy: how.capturedBy });
+    // A --yolo takes out a source the user gave a reason to keep, once the paper that reason was about has
+    // changed: that is said with the change, and the question it was given to goes.
+    const lapsed = how.capturedBy === 'yolo' ? lapsedReason(opts.paperRoot, opts.n, failing.citekey) : null;
+    const unrecorded = lapsed === null ? ''
+      : ` The reason you typed to keep [@${failing.citekey}] was not recorded: the paper it was given for had changed since.`;
+    // `of` is the draft the approval makes, by which a run killed after writing it is told from one that never did.
+    await recordApproval(opts.paperRoot, { gate: 'revise', n: opts.n, ref: how.ref, options: ['approve'], capturedBy: how.capturedBy, of: sha256(patch.patched) });
     await applyProposal(draftPath, planPath, patch.patched);
+    if (lapsed !== null) await closeGate(opts.paperRoot, 'ack', opts.n);
     const what = failing.misquoted ? 'the misquotation'
       : patch.removed.length === 1 ? 'the quotation it alone supported' : `${patch.removed.length} passages with quotations it alone supported`;
     const deleted = patch.removed.length === 0 ? '' : ` Deleted ${what}: "${excerpt(patch.removed[0]!)}".`;
@@ -1618,7 +1658,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     return {
       ...base,
       accepted: true,
-      message: `${base.message} Applied ${proposal.action} for [@${failing.citekey}]${proposal.replacement_citekey ? ` → [@${proposal.replacement_citekey}]` : ''}.${deleted}${left} Verification hash reset — re-run verify.`.trim(),
+      message: appliedMessage(proposal, failing.citekey, `${deleted}${left}${unrecorded}`),
     };
   };
 
@@ -1639,10 +1679,12 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   const settleKept = async (kept: GateRecord, proposal: ReviseSwapProposal, prepared: Prepared): Promise<ReviseResult> => {
     base.action = proposal.action;
     base.replacement_citekey = proposal.replacement_citekey;
-    const skip = yoloSettles(kept, opts.yolo);
+    const skip = yoloSettles(kept, opts.yolo) && !keptInstead(opts.paperRoot, kept);
     if (!kept.answer && !skip && !interactive) return waits(proposal.action, kept, prepared);
     const accepted = kept.answer ? kept.answer.options[0] === 'approve' : skip || await approve(prepared.shown, prepared.context);
     const capturedBy = kept.answer ? capturedByOf(kept) : skip ? 'yolo' : 'terminal';
+    // An approval given here is kept with the question before the draft is written, so a killed run applies it again.
+    if (accepted && !kept.answer) await answerGate(opts.paperRoot, kept, ['approve'], capturedBy);
     const result = await settle(proposal, prepared, accepted, { ref: kept.ref, capturedBy });
     await closeGate(opts.paperRoot, 'revise', opts.n);
     return result;
@@ -1652,7 +1694,6 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   // whatever this run's flags), apply it under --yolo, ask at a terminal, or
   // show it again, with no new model call. One proposed for another DRAFT.md
   // or VERIFICATION.md is never applied.
-  const kept = readGate(opts.paperRoot, 'revise', opts.n);
   if (kept) {
     // The binding first: a change proposed for another draft is not prepared at all.
     const checked = gateStillApplies(kept, binding) ? checkKept(repair, kept) : null;
