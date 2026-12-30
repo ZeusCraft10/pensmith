@@ -567,6 +567,101 @@ ROWS.push(
     after: `${OLD} ${NEXT}\n`,
     gone: [`The authors (1) surveyed the coast, (2) called it ${TURN} [@${K}], and (3) concluded that ${Q} [@${K}].`],
   },
+  // A stop before an inline note ends after the note, past the stops inside it.
+  {
+    name: 'an item of a list inside an inline note, after a sentence of its own',
+    draft: `${OLD}^[Two points. (1) We read that ${Q} [@${K}]. (2) We dated it [@${B}].] ${NEXT}\n`,
+    after: `${OLD}^[Two points. (2) We dated it [@${B}].] ${NEXT}\n`,
+    gone: [`(1) We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the only item in an inline note, after a sentence of its own',
+    draft: `${OLD}^[One point. (1) We read that ${Q} [@${K}].] ${NEXT}\n\n(2) We left.\n`,
+    after: `${OLD}^[One point.] ${NEXT}\n\n(2) We left.\n`,
+    gone: [`(1) We read that ${Q} [@${K}].`],
+  },
+  // A bracket does not go without the one it stands with, and a stop between
+  // two brackets ends no sentence outside them.
+  {
+    name: 'a sentence after an inline note whose last sentence has no stop',
+    draft: `${OLD}^[Two points. We left] We read that ${Q} [@${K}]. ${NEXT}\n`,
+    after: `${OLD}^[Two points. We left] ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'an item after an inline note whose last sentence has no stop',
+    draft: `${OLD}^[Two points. We left] (1) We read that ${Q} [@${K}]. (2) We dated it [@${B}]. ${NEXT}\n`,
+    after: `${OLD}^[Two points. We left] (2) We dated it [@${B}]. ${NEXT}\n`,
+    gone: [`(1) We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'a sentence with an inline note of two sentences in it',
+    draft: `${OLD} We^[Two points. We left] read that ${Q} [@${K}]. ${NEXT}\n`,
+    after: `${OLD} ${NEXT}\n`,
+    gone: [`We^[Two points. We left] read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the last of several sentences in parentheses',
+    draft: `${OLD} (So it was. We read that ${Q} [@${K}].) ${NEXT}\n`,
+    after: `${OLD} (So it was.) ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the first of several sentences in parentheses',
+    draft: `${OLD} (We read that ${Q} [@${K}]. We left.) ${NEXT}\n`,
+    after: `${OLD} (We left.) ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'one of several sentences in square brackets',
+    draft: `${OLD} [So it was. We read that ${Q} [@${K}].] ${NEXT}\n`,
+    after: `${OLD} [So it was.] ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the last sentence of a parenthesis inside another sentence',
+    draft: `The matter (so it was. We read that ${Q} [@${K}]) is old. ${NEXT}\n`,
+    after: `The matter (so it was.) is old. ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}]`],
+  },
+  {
+    name: 'both sentences of a parenthesis',
+    draft: `${OLD} (We read that ${Q} [@${K}]. They called it ${TURN} [@${K}].) ${NEXT}\n`,
+    after: `${OLD} (They called it ${TURN} [@${K}].) ${NEXT}\n`,
+    failed: `${OLD} ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the first and the last sentence of a parenthesis',
+    draft: `${OLD} (We read that ${Q} [@${K}]. We left. They called it ${TURN} [@${K}].) ${NEXT}\n`,
+    after: `${OLD} (We left. They called it ${TURN} [@${K}].) ${NEXT}\n`,
+    failed: `${OLD} (We left.) ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'a sentence with a parenthesis of two sentences after the quotation',
+    draft: `${OLD} We read that ${Q} [@${K}] (it was old. We left). ${NEXT}\n`,
+    after: `${OLD} ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}] (it was old. We left).`],
+  },
+  {
+    name: 'a sentence with a parenthesis of two sentences before the quotation',
+    draft: `${OLD} We (it was old. We left) read that ${Q} [@${K}]. ${NEXT}\n`,
+    after: `${OLD} ${NEXT}\n`,
+    gone: [`We (it was old. We left) read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'a list in a sentence whose quotation has a comma and a note of two sentences after it',
+    draft: `${OLD} We did two things: (1) they say ${Q},^[Emphasis added. @${K}, p. 4.] @${B}, S. 4 and (2) we read on. ${NEXT}\n`,
+    after: `${OLD} ${NEXT}\n`,
+    gone: [`We did two things: (1) they say ${Q},^[Emphasis added. @${K}, p. 4.] @${B}, S. 4 and (2) we read on.`],
+  },
+  {
+    name: 'a list in a sentence whose quotation has a comma and a note of one sentence after it',
+    draft: `${OLD} We did two things: (1) they say ${Q},^[See @${K}, p. 4.] @${B}, S. 4 and (2) we read on. ${NEXT}\n`,
+    after: `${OLD} ${NEXT}\n`,
+    gone: [`We did two things: (1) they say ${Q},^[See @${K}, p. 4.] @${B}, S. 4 and (2) we read on.`],
+  },
   // The number stays for the item's other sentences, and goes where none is left.
   {
     name: 'two quotations in one item',
@@ -640,6 +735,117 @@ ROWS.push(
     draft: `${OLD} We did this:\n(1) We read that ${Q} [@${K}]. (2) We left. ${NEXT}\n`,
     after: `${OLD} We did this:\n(2) We left. ${NEXT}\n`,
     gone: [`(1) We read that ${Q} [@${K}].`],
+  },
+  ...([['\n', '(1)', '(2)', '(3)'], ['\n', '1)', '2)', '3)'], ['\r\n', '(1)', '(2)', '(3)'], [' ', '(1)', '(2)', '(3)']] as const).flatMap(([gap, one, two, three]): Row[] => {
+    const both = (label: string): string => `${label} We read that ${Q} [@${K}]. They called it ${TURN} [@${K}].`;
+    const listed = (...parts: string[]): string => `${OLD} We did this:${gap}${parts.join(gap)}${gap === ' ' ? '\n' : gap}`;
+    return [
+      {
+        name: `a middle item of two quotations, ${JSON.stringify(gap)} ${two}`,
+        draft: listed(`${one} We looked.`, both(two), `${three} We left.`),
+        after: listed(`${one} We looked.`, `${two} They called it ${TURN} [@${K}].`, `${three} We left.`),
+        failed: listed(`${one} We looked.`, `${three} We left.`),
+        gone: [`We read that ${Q} [@${K}].`],
+      },
+      {
+        name: `a first item of two quotations, ${JSON.stringify(gap)} ${one}`,
+        draft: listed(both(one), `${two} We looked.`, `${three} We left.`),
+        after: listed(`${one} They called it ${TURN} [@${K}].`, `${two} We looked.`, `${three} We left.`),
+        failed: listed(`${two} We looked.`, `${three} We left.`),
+        gone: [`We read that ${Q} [@${K}].`],
+      },
+    ];
+  }),
+  {
+    name: 'an item of two quotations in a note',
+    draft: `${OLD}[^1]\n\n[^1]: We did this:\n    (1) We looked.\n    (2) We read that ${Q} [@${K}]. They called it ${TURN} [@${K}].\n    (3) We left.\n`,
+    after: `${OLD}[^1]\n\n[^1]: We did this:\n    (1) We looked.\n    (2) They called it ${TURN} [@${K}].\n    (3) We left.\n`,
+    failed: `${OLD}[^1]\n\n[^1]: We did this:\n    (1) We looked.\n    (3) We left.\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'an item of two quotations with a sentence between them',
+    draft: `${OLD} (1) We read that ${Q} [@${K}]. We slept. They called it ${TURN} [@${K}]. (2) We left.\n`,
+    after: `${OLD} (1) We slept. They called it ${TURN} [@${K}]. (2) We left.\n`,
+    failed: `${OLD} (1) We slept. (2) We left.\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  // The first number opens a line, where Pandoc can read it as a list's marker.
+  ...([['(1)', '(2)', '(3)'], ['1)', '2)', '3)']] as const).map(([one, two, three]): Row => ({
+    name: `a paragraph that opens with ${one}`,
+    draft: `# Reefs\n\n${one} We read that ${Q} [@${K}]. ${two} We looked. ${three} We left.\n`,
+    after: `# Reefs\n\n${two} We looked. ${three} We left.\n`,
+    gone: [`${one} We read that ${Q} [@${K}].`],
+  })),
+  // A number after a stop opens a sentence only where one can start: these are
+  // items of one sentence, which goes whole.
+  ...([
+    ['a stop inside the mark', `The report (1) states “${W}.” [@${K}] (2) proposes a survey, and (3) asks for money.`],
+    ['a question inside the mark', `The report (a) asks “${W}?” [@${K}] (b) proposes a survey, and (c) asks for money.`],
+    ['an abbreviation at the end of an item', `The report (1) states that ${Q} [@${K}] for coral, algae, etc. (2) proposes a survey, and (3) asks for money.`],
+    ['a stop inside the mark, after a colon', `The report makes three points: (1) it states “${W}.” [@${K}] (2) it proposes a survey, and (3) it asks for money.`],
+    ['a stop inside the mark, in the second item', `The report (1) proposes a survey, (2) states “${W}.” [@${K}] (3) asks for money.`],
+  ] as const).map(([name, sentence]): Row => ({ name: `a list in a sentence, ${name}`, draft: `${OLD} ${sentence} ${NEXT}\n`, after: `${OLD} ${NEXT}\n`, gone: [sentence] })),
+  // The first number after a stop opens the list, however its words begin.
+  {
+    name: 'a list in a sentence, after a sentence of its own',
+    draft: `${OLD} We did this. (1) we read that ${Q} [@${K}], (2) we looked and (3) we left. ${NEXT}\n`,
+    after: `${OLD} We did this. ${NEXT}\n`,
+    gone: [`(1) we read that ${Q} [@${K}], (2) we looked and (3) we left.`],
+  },
+  // The words before it on a line keep the line's end.
+  ...(['\n', '\r\n'] as const).flatMap((nl): Row[] => [
+    {
+      name: `the last sentence of a list item, ${JSON.stringify(nl)}`,
+      draft: `- First.${nl}- We slept. Smith wrote ${Q} [@${K}].${nl}- Third.${nl}`,
+      after: `- First.${nl}- We slept.${nl}- Third.${nl}`,
+      gone: [`Smith wrote ${Q} [@${K}].`],
+    },
+    {
+      name: `the last two sentences of a numbered item, ${JSON.stringify(nl)}`,
+      draft: `1. First.${nl}2. We slept. Smith wrote ${Q} [@${K}]. They called it ${TURN} [@${K}].${nl}3. Third.${nl}`,
+      after: `1. First.${nl}2. We slept. They called it ${TURN} [@${K}].${nl}3. Third.${nl}`,
+      failed: `1. First.${nl}2. We slept.${nl}3. Third.${nl}`,
+      gone: [`Smith wrote ${Q} [@${K}].`],
+    },
+    {
+      name: `the last sentence of a line that a number follows, ${JSON.stringify(nl)}`,
+      draft: `# Reefs${nl}${nl}(1) We slept. We read that ${Q} [@${K}].${nl}(2) We looked.${nl}(3) We left.${nl}`,
+      after: `# Reefs${nl}${nl}(1) We slept.${nl}(2) We looked.${nl}(3) We left.${nl}`,
+      gone: [`We read that ${Q} [@${K}].`],
+    },
+    {
+      name: `the last line of a paragraph, ${JSON.stringify(nl)}`,
+      draft: `${OLD}${nl}Smith wrote ${Q} [@${K}].${nl}${nl}${NEXT}${nl}`,
+      after: `${OLD}${nl}${nl}${NEXT}${nl}`,
+      gone: [`Smith wrote ${Q} [@${K}].`],
+    },
+    {
+      name: `the last item on its own line, ${JSON.stringify(nl)}`,
+      draft: `${OLD}${nl}(1) We looked.${nl}(2) We left.${nl}(3) We read that ${Q} [@${K}].${nl}${nl}${NEXT}${nl}`,
+      after: `${OLD}${nl}(1) We looked.${nl}(2) We left.${nl}${nl}${NEXT}${nl}`,
+      gone: [`(3) We read that ${Q} [@${K}].`],
+    },
+    {
+      name: `a paragraph of its own, ${JSON.stringify(nl)}`,
+      draft: `${OLD}${nl}${nl}Smith wrote ${Q} [@${K}].${nl}${nl}${NEXT}${nl}`,
+      after: `${OLD}${nl}${nl}${NEXT}${nl}`,
+      gone: [`Smith wrote ${Q} [@${K}].`],
+    },
+  ]),
+  // A line between two of its paragraph leaves no blank one.
+  {
+    name: 'a sentence on a line of its own',
+    draft: `${OLD}\nSmith wrote ${Q} [@${K}].\n${NEXT}\n`,
+    after: `${OLD}\n${NEXT}\n`,
+    gone: [`Smith wrote ${Q} [@${K}].`],
+  },
+  {
+    name: 'two sentences on a line of their own',
+    draft: `${OLD}\nSmith wrote ${Q} [@${K}]. They called it ${TURN} [@${K}].\n${NEXT}\n`,
+    after: `${OLD} They called it ${TURN} [@${K}].\n${NEXT}\n`,
+    failed: `${OLD}\n${NEXT}\n`,
+    gone: [`Smith wrote ${Q} [@${K}].`],
   },
   // A list that the quotation's sentence opens after it is that sentence's.
   {

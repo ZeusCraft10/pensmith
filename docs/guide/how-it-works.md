@@ -156,7 +156,7 @@ It never replaces a draft on its own. A draft that cites none of its assigned so
 - an entry with no identifier of its own to look up, such as a chapter that gives only its book's ISBN
 - a DOI whose registration agency gives no metadata pensmith can read.
 
-Removing a quotation leaves what is around it in place. In a note it is taken out inside the note, and the note goes with its mark only where nothing else is in it. In a table its row goes. A list marker goes with an item left empty, and a comma introduction goes with the block it introduces.
+Removing a quotation leaves what is around it in place. In a note it is taken out inside the note, and the note goes with its mark only where nothing else is in it. In parentheses that hold several sentences only its own goes. In a table its row goes. A list marker goes with an item left empty, and a comma introduction goes with the block it introduces.
 
 A list written inside one sentence, as in `we (1) looked, and (2) left`, goes whole with that sentence. Where the items of a list are sentences of their own, only the one that holds the quotation goes.
 

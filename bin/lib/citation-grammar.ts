@@ -3410,6 +3410,46 @@ function nextBlankLine(md: string, from: number): number {
   return blankLines.at[upperBound(blankLines.at, from - 1)] ?? md.length;
 }
 
+// A list number's one bracket (`1)`) is read with its number.
+const BRACKETS = /\\[^]|\^?\[|[()\]]|(?<!\S)(?:\d{1,3}|[ivxl]{1,6}|[a-z])\)(?=\s)/gi;
+let lastBrackets: { md: string; pairs: readonly Range[] } | null = null;
+
+/**
+ * The pairs of brackets of `md` with a stop inside them, each as [its opening
+ * bracket, just past its closing one), in the order they close. An inline
+ * note's starts at its `^`. A citation's brackets are none, nor is a pair a
+ * blank line parts. Read once for the quotations that ask in a row.
+ */
+export function bracketsWithStops(md: string, cites: readonly Citation[], breaks: readonly number[]): readonly Range[] {
+  if (lastBrackets?.md === md) return lastBrackets.pairs;
+  const skip = structureOf(md).notProse;
+  const cited = new Set(cites.map((c) => c.start));
+  const pairs: Range[] = [];
+  let open: Array<{ at: number; closes: string }> = [];
+  let paragraph = 0;
+  for (const { index: at, 0: mark } of md.matchAll(BRACKETS)) {
+    if (mark.startsWith('\\') || inSorted(skip, at)) continue;
+    if (paragraph < breaks.length && breaks[paragraph]! <= at) {
+      paragraph = upperBound(breaks, at);
+      open = [];
+    }
+    if (/[[(]$/.test(mark)) {
+      open.push({ at, closes: mark === '(' ? ')' : ']' });
+      continue;
+    }
+    // `(see section 2)` closes with what looks like a list's number.
+    const last = open.at(-1);
+    if (mark.length > 1 && (last?.closes !== ')' || /[.,:;!?\n]/.test(md.slice(last.at, at)))) continue;
+    const opener = open.map((o) => o.closes).lastIndexOf(mark.slice(-1));
+    if (opener < 0) continue;
+    const from = open[opener]!.at;
+    open.length = opener;
+    if (!cited.has(from) && /[.!?…]/.test(md.slice(from, at))) pairs.push([from, at + mark.length]);
+  }
+  lastBrackets = { md, pairs };
+  return pairs;
+}
+
 /**
  * The sentence of `md` that holds [start, end), as [sentenceStart, sentenceEnd).
  * A sentence never crosses a blank line, and an item of a list starts one. A
@@ -3420,6 +3460,9 @@ function nextBlankLine(md: string, from: number): number {
  * text, not the writer's (`"short. Then more"`, `"short … Then more"`), unless
  * it closes the quotation (`"a point." "..."`: the sentence ends there).
  * `forRemoval` is for the repair that takes a sentence out: see ABBREVIATIONS.
+ * It also reads a stop between brackets the span stands outside of
+ * (`He wrote "..." (see one. And two).`) as one that ends no sentence of its own,
+ * and so the one that closes an inline note after a comma.
  */
 export function sentenceSpan(
   md: string,
@@ -3440,17 +3483,21 @@ export function sentenceSpan(
   let e = paraEnd;
   // Looked for outwards from the span, so that a paragraph of thousands of
   // quotations is not walked from its start for each of them.
+  // They stand in order, and their boundaries need not: that of a stop with an
+  // inline note after it lies past the stops inside the note.
   const stops = paragraphStops(md, paraStart, paraEnd, index?.closing ?? NONE_CLOSING, forRemoval);
   let after = 0;
   for (let hi = stops.length; after < hi;) {
     const mid = (after + hi) >> 1;
-    if (stops[mid]!.boundary <= start) after = mid + 1;
+    if (stops[mid]!.at < start) after = mid + 1;
     else hi = mid;
   }
+  const brackets = forRemoval ? bracketsWithStops(md, cites, breaks) : [];
   const ends = ({ at, boundary, unsure }: (typeof stops)[number]): boolean =>
-    !unsure && !masked(at) && !(index !== null && inQuotationWords(index, at, boundary));
+    !unsure && !masked(at) && !(index !== null && inQuotationWords(index, at, boundary))
+    && !brackets.some(([o, c]) => at > o && (boundary < c || (boundary === c && /,\^/.test(md.slice(o - 1, o + 1)))) && (start < o || end > c));
   for (let k = after - 1; k >= 0; k -= 1) {
-    if (ends(stops[k]!)) { s = stops[k]!.boundary; break; }
+    if (stops[k]!.boundary <= start && ends(stops[k]!)) { s = stops[k]!.boundary; break; }
   }
   for (let k = after; k < stops.length; k += 1) {
     if (stops[k]!.at >= end && ends(stops[k]!)) { e = stops[k]!.boundary; break; }

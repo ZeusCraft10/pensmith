@@ -85,6 +85,7 @@ import {
   noteBodies,
   paragraphBreaks,
   renameCitedKey,
+  bracketsWithStops,
   sentenceSpan,
   afterItemMarker,
   DASHED_LINE,
@@ -442,23 +443,32 @@ function quotationsOf(quotes: readonly Quote[], key: string, start: string | und
 /** `md` without [s, e), leaving no space dangling and no empty paragraph behind. */
 function cut(md: string, s: number, e: number): string {
   let before = md.slice(0, s);
-  let after = md.slice(e);
+  // Words left before it on the line keep the line's end.
+  const ending = /(?:^|\n)[ \t]*$/.test(before) ? '' : /\r?\n$/.exec(md.slice(Math.max(s, e - 2), e))?.[0] ?? '';
+  let after = ending + md.slice(e);
+  const ended = ending === '' && md[e - 1] === '\n';
   // Whole lines gone: the line after them keeps its indent, which may be what
   // holds it in a note, a list or a table.
-  const lines = md[e - 1] === '\n' && /(^|\n)$/.test(before);
+  const lines = ended && /(^|\n)$/.test(before);
   if (/(^|\n)[ \t]*$/.test(before) || /^[ \t]*(\r?\n|$)/.test(after)) {
     before = before.replace(/[ \t]+$/, '');
     if (!lines) after = after.replace(/^[ \t]+/, '');
-  } else if (/[ \t]$/.test(before)) {
+  } else if (/[ \t([]$/.test(before)) {
     after = after.replace(/^[ \t]+/, '');
+    if (/^[)\]]/.test(after)) before = before.replace(/[ \t]+$/, '');
   }
   if ((before === '' || before.endsWith('\n')) && (after === '' || /^\r?\n/.test(after))) {
+    // A line emptied between two of its paragraph leaves no blank one, which
+    // would part them. Before a line of dashes it does: alone under a line of
+    // words, that would make them a heading.
+    if (!ended && /\S[ \t]*\r?\n$/.test(before) && /^\r?\n[ \t]*(?![-=]+[ \t]*\r?(?:\n|$))\S/.test(after)) return before.replace(/\r?\n$/, '') + after;
     // A paragraph emptied: one blank line between what is left around it. What
     // follows keeps its indent: it may be a note's or a list item's.
+    const nl = /\r\n$/.test(before) || after.startsWith('\r') ? '\r\n' : '\n';
     before = before.replace(/(\r?\n[ \t]*)+$/, '');
     after = after.replace(/^([ \t]*\r?\n)+/, '');
     if (before === '') return after;
-    return after === '' ? `${before}\n` : `${before}\n\n${after}`;
+    return after === '' ? before + nl : before + nl + nl + after;
   }
   return before + after;
 }
@@ -611,21 +621,25 @@ function follows(a: string, b: string): boolean {
 interface ItemLabel {
   at: number;
   text: string;
-  /** It opens a sentence: what stands before it ends one. */
+  /** It opens a sentence: what stands before it ends one, and it is a list's first number or what follows can start one. */
   opens: boolean;
   /** It stands after a colon, and so opens the list that the colon introduces. */
   introduced: boolean;
 }
 
 /** What may number a list's items in `md`, in order. Text in `quotes` numbers none, and one number alone in a draft is no list. */
-function itemLabels(md: string, quotes: readonly Quote[]): ItemLabel[] {
+function itemLabels(md: string, quotes: readonly Quote[], notes: readonly NoteBody[]): ItemLabel[] {
+  const inlineNotes = notes.filter((n) => n.label === null);
+  const stopped = (before: string): boolean => STOP_BEFORE_ITEM.test(before) && !STOPPED_SHORT.test(before);
   const labels = [...md.matchAll(ITEM_LABEL)]
     .filter(({ index: at }) => !numbersAbbreviation(md, at) && !quotes.some((x) => at > x.start && at < x.end))
     .map((m) => {
       const before = md.slice(Math.max(0, m.index - 60), m.index);
       return {
         at: m.index, text: m[0],
-        opens: STOP_BEFORE_ITEM.test(before) && !STOPPED_SHORT.test(before),
+        // A stop may have an inline note between it and the number.
+        opens: (stopped(before) || inlineNotes.some((n) => n.end < m.index && md.slice(n.end + 1, m.index).trim() === '' && stopped(`${md.slice(Math.max(0, n.at - 60), n.at)} `)))
+          && (/^\(?[1ai]\)$/i.test(m[0]) || !/^\s*[*_~]*\p{Ll}/u.test(md.slice(m.index + m[0].length, m.index + m[0].length + 80))),
         introduced: /:[*_]*\s+$/.test(before),
       };
     });
@@ -675,13 +689,17 @@ function sentenceInList(
     if (list[1] === next && list.some((item, i) => i > 0 && !loses(item.at, list[i + 1]?.at ?? limit))) own = opener;
   }
   if (!own) return [s, end];
-  if (next && follows(own.text, next.text) && md.slice(end, next.at).trim() !== '' && !loses(end, next.at)) {
-    return [own.at + /^\S+\s*/.exec(md.slice(own.at, end))![0].length, end];
-  }
-  // An item alone on its line goes with the line's end, so that no blank line parts the list.
-  const alone = /^[ \t]*\r?\n/.test(md.slice(end, end + 80));
-  const line = alone ? /(?<=\S[ \t]*)\r?\n[ \t]*$/.exec(md.slice(Math.max(0, own.at - 80), own.at)) : null;
-  return [own.at - (line?.[0].length ?? 0), end];
+  const more = next && follows(own.text, next.text) && md.slice(end, next.at).trim() !== '';
+  return [more ? own.at + /^\S+\s*/.exec(md.slice(own.at, end))![0].length : own.at, end];
+}
+
+/** `deletion` widened to the number of an item it would leave empty: nothing stands between that number and the next item's. */
+function withItemNumber(md: string, [s, e]: readonly [number, number], numbers: readonly ItemLabel[]): [number, number] {
+  const own = numbers.filter(({ at }) => at < s).at(-1);
+  const next = numbers.find(({ at }) => at >= e);
+  if (!own || !next || !follows(own.text, next.text)) return [s, e];
+  const bare = md.slice(own.at + own.text.length, s) + md.slice(e, next.at);
+  return [bare.trim() === '' ? own.at : s, e];
 }
 
 /**
@@ -864,7 +882,8 @@ export function withoutQuotations(
   const notes = noteBodies(md);
   const quotes = findQuotes(md, cites);
   const going = quotationsOf(quotes, key, misquoted?.start);
-  const numbers = itemLabels(md, quotes);
+  const numbers = itemLabels(md, quotes, notes);
+  const brackets = bracketsWithStops(md, cites, breaks);
   const without = (from: number, to: number, gone: ReadonlyArray<readonly [number, number]>): string => {
     let left = '';
     for (let at = from; at < to; at += 1) if (!gone.some(([s, e]) => at >= s && at < e)) left += md[at];
@@ -921,6 +940,12 @@ export function withoutQuotations(
       const holding = apart || (c.start >= own[0] && c.end <= own[1])
         ? own
         : sentenceSpan(md, Math.min(q.start, c.start), Math.max(q.end, c.end), cites, breaks, [], true);
+      // Of a pair of brackets around the quotation the sentence takes both or neither.
+      for (const [o, c] of brackets) {
+        if (q.start < o || q.end > c) continue;
+        if (holding[0] > o) holding[1] = Math.min(holding[1], c - 1);
+        else if (holding[1] < c) holding[0] = o + (md[o] === '^' ? 2 : 1);
+      }
       const limit = Math.min(note?.end ?? md.length, breaks.find((at) => at > q.end) ?? md.length);
       spans.push(sentenceInList(md, holding, q, c, numbers, going, Math.max(limit, holding[1])));
     } else {
@@ -968,6 +993,10 @@ export function withoutQuotations(
     if (/[\p{L}\p{N}]/u.test(without(note.start, note.end, within))) continue;
     spans.push(...wholeNoteSpans(md, note, notes, code));
   }
+  for (const [o, c] of brackets) {
+    const within = spans.filter(([s, e]) => s > o && e < c);
+    if (within.length > 0 && !/[\p{L}\p{N}]/u.test(without(o + 1, c, within))) spans.push([o, c]);
+  }
   // A footnote with no mark left goes too: Pandoc prints none, and its
   // citation of the key would stand in no sentence.
   const opened = new Set(notes.filter((n) => n.label !== null).map((n) => definitionStart(md, n)));
@@ -980,7 +1009,7 @@ export function withoutQuotations(
   // Overlapping deletions become one; a rewrite inside a deletion goes with it.
   const marked: Array<[number, number]> = [];
   for (const span of mergeRanges(spans)) {
-    const whole = withItemMarker(md, span, breaks);
+    const whole = withItemMarker(md, withItemNumber(md, span, numbers), breaks);
     if (typeof whole === 'string') return refused(whole, span[0]);
     marked.push(whole);
   }
