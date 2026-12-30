@@ -86,7 +86,7 @@ function cliOn(env: Record<string, string>, script: string, preload: readonly st
  * environment with `overrides` applied, without blocking this process (a
  * server of the test answers it meanwhile).
  */
-export function cliAsync(cwd: string, args: readonly string[], overrides: Record<string, string | undefined>): Promise<CliStreams> {
+export function cliAsync(cwd: string, args: readonly string[], overrides: Record<string, string | undefined>, onStderr?: (soFar: string) => void): Promise<CliStreams> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--import', TSX, PENSMITH_TS, ...args], {
       cwd,
@@ -97,7 +97,7 @@ export function cliAsync(cwd: string, args: readonly string[], overrides: Record
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
-    child.stderr.on('data', (d: Buffer) => { stderr += d.toString('utf8'); });
+    child.stderr.on('data', (d: Buffer) => { stderr += d.toString('utf8'); onStderr?.(stderr); });
     child.on('error', reject);
     child.on('close', (status) => resolve({ status, stdout, stderr }));
   });

@@ -259,10 +259,16 @@ test('a command that waits for another process\'s lock says so once on stderr, a
   try {
     const root = started();
     const release = await tryAcquire(join(root, '.paper', 'STATE.json'));
-    const held = setTimeout(() => void release(), 8_000);
-    const r = await cliAsync(root, ['status'], env);
+    // Held until the command says it is waiting (a command can take long to start on a busy machine), and for no
+    // longer than half a minute, so that one that says nothing is let through too.
+    let released: Promise<void> | undefined;
+    const letGo = (): Promise<void> => (released ??= release());
+    const held = setTimeout(() => void letGo(), 30_000);
+    const r = await cliAsync(root, ['status'], env, (soFar) => {
+      if (/waiting for another pensmith process/.test(soFar)) void letGo();
+    });
     clearTimeout(held);
-    await release().catch(() => {});
+    await letGo();
     assert.equal(r.status, 0, said(r));
     assert.equal(r.stderr.split('\n').filter((l) => /waiting for another pensmith process/.test(l)).length, 1, r.stderr);
     assert.doesNotMatch(r.stdout, /waiting for another/);
