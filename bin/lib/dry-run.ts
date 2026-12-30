@@ -42,6 +42,8 @@ import { isEngineSlug, workWhere } from './actions/attention.js';
 import { actionStep, modelWork, stepOf, stepOfResolved, type EngineStep, type Resolved } from './actions/resolve.js';
 import type { Envelope } from './actions/types.js';
 import { styleProfileFile } from './drafter-request.js';
+import { outlineUnderWay } from './gate-unfinished.js';
+import { readGate } from './gates.js';
 import { gptzeroConsentStage } from './honesty.js';
 import { dialogCaptureRunning, yoloEstablished } from './host.js';
 import { intakeFile } from './intake-record.js';
@@ -395,6 +397,19 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
     case 'outline': {
       // What the paper's own steps write once an outline is approved. The paper's logs are left out, as for every account.
       const onceApproved = [`${paper('STATE.json')} (sections; once approved)`, '.paper/sections/<NN>-<slug>/PLAN.md (stubs; once approved)'];
+      // One approved that a killed run left partly written is finished from what was kept. The half of it in
+      // OUTLINE.md alone would otherwise read as a table of the user's.
+      const kept = readGate(paperRoot, 'outline');
+      if (kept !== null && outlineUnderWay(paperRoot, kept) !== null) {
+        return {
+          command,
+          summary: 'Finish writing the approved outline from the kept answer: no model is asked and nothing is asked again.',
+          reads: [paper('gates/outline.json'), paper('APPROVALS.log')],
+          writes: [`${paper('OUTLINE.json')} and ${paper('OUTLINE.md')}`, `${paper('STATE.json')} (sections)`, '.paper/sections/<NN>-<slug>/PLAN.md (stubs)'],
+          model: NO_MODEL,
+          network: [],
+        };
+      }
       // A table the user wrote, or edited since the outline was written, is not proposed: it is checked as a
       // proposal is and taken in, with no model. In a terminal that is done at once; inside Claude Code the
       // decision is kept, and nothing is the outline until the user has answered it. --force asks for a

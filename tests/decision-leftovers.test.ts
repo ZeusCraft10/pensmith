@@ -442,6 +442,25 @@ for (const [what, waiting] of [['a first outline', outlineWaiting], ['a replacem
   });
 }
 
+test('the dry run of `outline` on a half-written approved outline says it is finished from the kept answer', async () => {
+  let half = 0;
+  await killAfterEachChange(
+    async () => {
+      const { root, record } = await outlineWaiting(PROPOSED);
+      return { root, args: ['gate', 'answer', record.ref, 'approve'] };
+    },
+    ({ root }, label) => {
+      const wroteMd = existsSync(join(root, '.paper', 'OUTLINE.md'));
+      if (readGate(root, 'outline')?.answer === undefined || !wroteMd) return;
+      half += 1;
+      const r = cli(root, ['outline', '--dry-run']);
+      assert.match(said(r), /[Ff]inish.*approved outline.*kept answer/, label);
+      assert.doesNotMatch(said(r), /table of sections|no approval|[Pp]ropose/, label);
+    },
+  );
+  assert.ok(half >= 3, `${half} kills left the outline half written`);
+});
+
 test('an outline approved by --yolo and killed after any of its writes is written once, and approved once', async () => {
   await killAfterEachChange(
     async () => ({ root: (await outlineWaiting(PROPOSED)).root, args: ['outline', '--yolo'] }),
