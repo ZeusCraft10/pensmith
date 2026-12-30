@@ -553,6 +553,30 @@ for (const [name, marker] of [['a letter', 'a.'], ['a roman numeral', 'ii.'], ['
   });
 }
 
+// A dashed table with its heading above the rule ends at the first blank line,
+// whatever line of dashes stands further down, and table tags in code make none.
+const SMITH = `Smith wrote ${Q} [@${K}].`;
+const SIMPLE_TABLE = '  Claim   Kind\n  ------- ------\n  a       b\n  c       d\n\n';
+for (const [name, before, after] of [
+  ['a dashed table and a heading', SIMPLE_TABLE, '\n\nMethods\n-------\n\nText.\n'],
+  ['a dashed table and a break', SIMPLE_TABLE, '\n\n-----\n\nText.\n'],
+  ['table tags typed in code', 'The `<table>` tag opens it. ', ' The `</table>` tag closes it.\n'],
+  ['blocks of code that hold a table’s tags', '```\n<table>\n```\n\n', '\n\n```\n</table>\n```\n'],
+] as const) {
+  ROWS.push({
+    name: `a sentence between ${name}`,
+    draft: `${before}${OLD} ${SMITH} ${NEXT}${after}`,
+    after: `${before}${OLD} ${NEXT}${after}`,
+    gone: [SMITH],
+  });
+}
+ROWS.push({
+  name: 'a row of a pipe table between a dashed one and a heading',
+  draft: `${SIMPLE_TABLE}| A | B |\n|---|---|\n| ${Q} [@${K}] | x |\n| y | z |\n\nMethods\n-------\n\nText.\n`,
+  after: `${SIMPLE_TABLE}| A | B |\n|---|---|\n| y | z |\n\nMethods\n-------\n\nText.\n`,
+  gone: [`| ${Q} [@${K}] | x |`],
+});
+
 for (const row of ROWS) {
   test(`removing a misquotation: ${row.name}`, async () => {
     const root = seed(row.draft, misquoted(row.foundInOther));

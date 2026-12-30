@@ -715,10 +715,18 @@ function withinItem(
  * a table drawn with dashes. A table of several lines a row (a multiline one)
  * has rows apart by blank lines, which the reader of table spans stops short
  * of: the dashed line above the quotation is one that opens rows, and the next
- * one below closes them.
+ * one below closes them. A table whose heading stands above its only rule (a
+ * simple one) ends at the first blank line instead. `code` is where the draft's
+ * code stands: a table's tag typed there opens and closes none.
  */
-function uncuttableTables(md: string): (q: Quote) => boolean {
-  const html = [...md.matchAll(/<table[\s>][^]*?<\/table>/gi)].map((m) => [m.index, m.index + m[0].length] as const);
+function uncuttableTables(md: string, code: ReadonlyArray<readonly [number, number]>): (q: Quote) => boolean {
+  const html: Array<[number, number]> = [];
+  let opened = -1;
+  for (const m of md.matchAll(/<table[\s>]|<\/table>/gi)) {
+    if (inSorted(code, m.index)) continue;
+    if (m[0][1] !== '/') { if (opened < 0) opened = m.index; }
+    else if (opened >= 0) { html.push([opened, m.index + m[0].length]); opened = -1; }
+  }
   const lines = mdLines(md);
   const blank = (i: number): boolean => (lines[i]?.text ?? '').trim() === '';
   const dashed = (i: number): boolean => DASHED_LINE.test((lines[i]?.text ?? '').trimEnd());
@@ -731,6 +739,9 @@ function uncuttableTables(md: string): (q: Quote) => boolean {
       if (blank(i + 1)) return false;
       // A column rule, or a table's top line; else a heading's underline, so look further up.
       if (!COLUMNS_RULE.test(lines[i]!.text.trimEnd()) && !blank(i - 1)) continue;
+      let first = i;
+      while (first > 0 && !blank(first - 1)) first -= 1;
+      if (!dashed(first) && lines.slice(i, at).some((_, j) => blank(i + j))) return false;
       const below = lines.findIndex((_, j) => j > at && dashed(j));
       return below >= 0 && blank(below + 1);
     }
@@ -872,8 +883,8 @@ export function withoutQuotations(
   // A block quote's marks blanked, so that a table inside one is read as a table.
   const unquoted = md.replace(/^[ \t]*(?:>[ \t]?)+/gm, (marks) => ' '.repeat(marks.length));
   const tables = tableSpans(unquoted);
-  const uncuttable = uncuttableTables(unquoted);
   const code = codeRanges(md);
+  const uncuttable = uncuttableTables(unquoted, code);
   const spans: Array<[number, number]> = [];
   const rewrites: Array<{ s: number; e: number; text: string }> = [];
   const notes = noteBodies(md);
