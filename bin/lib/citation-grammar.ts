@@ -3037,7 +3037,8 @@ export function opensListItem(line: string): boolean {
 
 /** Whether the words `before` end in an abbreviation or an initial, which a full stop after them does not end a sentence at. */
 function isAbbreviation(before: string): boolean {
-  const word = /([\p{L}.]+)$/u.exec(before)?.[1] ?? '';
+  // Every abbreviation is shorter than WORD_LOOKBACK, so a longer word cut to that is still none.
+  const word = /([\p{L}.]+)$/u.exec(before.slice(-WORD_LOOKBACK))?.[1] ?? '';
   return word.length === 1 || ABBREVIATIONS.has(word.toLowerCase());
 }
 
@@ -3101,8 +3102,11 @@ const PARTS_WORDS = /^(?:#{2,6}[ \t].*|-{3,}|={3,}|\*{3,}|_{3,}|:{3}.*|<\/?div\b
 const FIGURE_LINE = /^!\[.*\)(?:\{[^{}]*\})?$/;
 // A line in bold or italics alone, which is a heading where a paragraph starts with it.
 const EMPHASISED_LINE = /^([*_]{1,3})(?:(?!\1).)+\1$/;
-// What opens a code block, a formula, a LaTeX environment or a comment.
-const WHOLE_BLOCK = /^(?:`{3,}(?!.*`)|~{3,}(?!.*~)|\$\$|\\begin\{([^{}]+)\}|<!--)/;
+// What may open a block, a formula or code, wherever it stands; and a line that opens a code block.
+const MAY_OPEN_BLOCK = /`+|~{3,}|\$\$?|<!--|!\[|\\begin\{([^{}\n]+)\}/g;
+const OPENS_CODE = /^(?:`{3,}(?!`)(?!.*`)|~{3,}(?!~)(?!.*~))/;
+// The label or the number of a formula, after its closing mark.
+const BLOCK_LABEL = /^[ \t]*(?:\{[^{}]*\}|\(\w{1,6}(?:\.\w{1,6}){0,3}\))?$/;
 // The end of words that have ended, with the marks and the notes that close
 // them; of a line that a list may stand right under; and of a formula or a
 // code block that ends its sentence.
@@ -3111,19 +3115,37 @@ const LIST_MAY_FOLLOW = /[.:!?…\])”"][*_]*$/;
 const BLOCK_ENDS_SENTENCE = /[.!?…]\s*(?:\\end\{[^{}]*\}\s*)*$/;
 // A list numbered `1)` may go on inside a sentence, so it is not one here.
 const LIST_LINE = /^[ \t]*(?:[-*+]|\d{1,2}\.)[ \t]/;
-// The marker of an item or the label of a note, right before its first words.
-const ITEM_OR_NOTE = /^(?:[-*+]|\d{1,2}[.)]|\[\^[^\]\s]+\]:)[ \t]+/;
-// A line that goes on with the words above it, and is no item numbered `(1)` or `a)`.
-const RUNS_ON_LINE = /^[ \t]*(?!\(?(?:\d{1,2}|\p{Ll}{1,4})\)|\(@)[\p{Ll}(,;]/u;
+// What ITEM_FIRST does not know: an example's number, the mark of a definition
+// and the label of a note; and the box of a task.
+const OTHER_MARKER = /[ \t]*(?:\(@[\w-]*\)|[:~]|\[\^[^\]\s]+\]:)[ \t]+/y;
+const TASK_BOX = /\[[ xX]\][ \t]+/y;
+// A year or a page, which numbers no item.
+const NO_ITEM = /^[ \t]*(?:\(\d{3}|\d{4})/;
+// The first character of a line that goes on with the words above it.
+const WORD_RUNS_ON = /^[\p{Ll}(,;]/u;
 // How much of a line's end tells how its words end.
 const LINE_TAIL = 300;
 
-/** A figure, a formula, a comment or a code block on lines of its own, [from, to). */
+/** A figure, a formula, a LaTeX environment, a comment or code, [from, to), its label included. */
 interface TypedBlock {
   from: number;
   to: number;
+  /** A formula or code that stands among words. */
+  inline: boolean;
+  /** Set where its words are the draft's own: a figure's caption or an environment. */
+  prose: boolean;
+  /** The end of a formula's or a code block's own text. */
+  text: string;
   /** Set where no sentence goes on after it. */
   ends: boolean;
+}
+
+/** A line of a draft: where it starts, where its words do past an item's marker, and where they end. */
+interface TypedLine {
+  start: number;
+  words: number;
+  end: number;
+  marked: boolean;
 }
 
 /** The blocks of a draft, in order. */
@@ -3133,7 +3155,117 @@ interface TypedBlocks {
   starts: readonly number[];
 }
 
-let lastBlocks: (TypedBlocks & { md: string; breaks: readonly number[] }) | null = null;
+/** What typedBlocks reads: the paragraphs too, and the pairs of marks that are no block, from the first's start to the second's end. */
+interface TypedDraft extends TypedBlocks {
+  breaks: readonly number[];
+  pairs: readonly Range[];
+}
+
+let lastTyped: (TypedDraft & { md: string }) | null = null;
+
+/** Where the words of the line from `start` start, past the marker of an item, a definition or a note. */
+function wordsOfLine(md: string, start: number, end: number): number {
+  ITEM_FIRST.lastIndex = start;
+  OTHER_MARKER.lastIndex = start;
+  const marker = ITEM_FIRST.test(md) ? ITEM_FIRST : OTHER_MARKER.test(md) ? OTHER_MARKER : null;
+  const line = md.slice(start, end);
+  if (marker === null || NO_ITEM.test(line)) return Math.min(end, start + /^[ \t]*/.exec(line)![0].length);
+  TASK_BOX.lastIndex = marker.lastIndex;
+  return Math.min(end, TASK_BOX.test(md) ? TASK_BOX.lastIndex : marker.lastIndex);
+}
+
+/**
+ * Where a draft's blocks stand, whole and with blank lines inside: a formula or
+ * code as Pandoc reads one, a LaTeX environment, a comment, and a fence or a
+ * figure on lines of its own. A mark that nothing closes opens none. Where
+ * Pandoc reads two of them as no block, as a formula or an environment that
+ * holds a blank line, they are only a pair of marks.
+ */
+function blocksOf(md: string, lines: readonly TypedLine[]): { blocks: TypedBlock[]; pairs: Range[] } {
+  const { math, code } = structureOf(md);
+  const known = new Map([...math, ...code]);
+  const blocks: TypedBlock[] = [];
+  const pairs: Range[] = [];
+  // Where each closing mark stands next, the shortest fence of each kind that
+  // nothing closes, and a mark of each kind that opens no block and waits for
+  // another like it.
+  const nextAt = new Map<string, number>();
+  const unclosed = new Map<string, number>();
+  const waiting = new Map<string, number>();
+  const closing = (mark: string, from: number): number => {
+    let at = nextAt.get(mark);
+    if (at === undefined || (at !== -1 && at < from)) nextAt.set(mark, at = md.indexOf(mark, from));
+    return at;
+  };
+  const pair = (kind: string, from: number, inside: number): void => {
+    const other = waiting.get(kind);
+    if (other === undefined) waiting.set(kind, from);
+    else {
+      pairs.push([other, inside]);
+      waiting.delete(kind);
+    }
+  };
+  const open = new RegExp(MAY_OPEN_BLOCK);
+  let i = 0;
+  for (let m = open.exec(md); m !== null; m = open.exec(md)) {
+    const [mark, environment] = m;
+    const from = m.index;
+    const inside = from + mark.length;
+    while (lines[i]!.end < from) i += 1;
+    const alone = lines[i]!.words === from;
+    const line = md.slice(from, lines[i]!.end);
+    let to = known.get(from) ?? -1;
+    let inline = false;
+    let prose = false;
+    let text = '';
+    if (to !== -1) {
+      inline = mark === '$' || !(mark === '$$' || (alone && OPENS_CODE.test(line)));
+      to = from + md.slice(from, to).trimEnd().length;
+      const close = mark === '$$' ? to - 2 : md.lastIndexOf('\n', to - 1);
+      if (!inline) text = md.slice(Math.max(inside, close - LINE_TAIL), close);
+    } else if (mark === '![') {
+      if (alone && FIGURE_LINE.test(line)) to = lines[i]!.end;
+      prose = true;
+    } else if (mark[0] === '`' || mark[0] === '~') {
+      if (alone && OPENS_CODE.test(line) && mark.length < (unclosed.get(mark[0]) ?? Infinity)) {
+        let j = i + 1;
+        while (j < lines.length && !closesFence(md.slice(lines[j]!.words, lines[j]!.end), mark[0], mark.length)) j += 1;
+        if (j === lines.length) unclosed.set(mark[0], mark.length);
+        else {
+          to = lines[j]!.end;
+          text = md.slice(Math.max(lines[i]!.end, lines[j]!.start - LINE_TAIL), lines[j]!.start);
+        }
+      }
+      if (to === -1 && mark.length >= 3) pair(mark[0], from, inside);
+    } else if (mark[0] === '$') {
+      // It may be `\$` and the mark of a formula after it.
+      open.lastIndex = from + 1;
+      if (mark === '$$' && md[from - 1] !== '\\') {
+        const at = alone ? closing(mark, inside) : -1;
+        if (at !== -1 && at < nextBlankLine(md, from)) {
+          to = at + 2;
+          text = md.slice(Math.max(inside, at - LINE_TAIL), at);
+        } else {
+          pair(mark, from, inside);
+          open.lastIndex = inside;
+        }
+      }
+    } else if (!inSorted(code, from)) {
+      const closer = environment === undefined ? '-->' : `\\end{${environment}}`;
+      const at = closing(closer, inside);
+      if (at !== -1 && environment !== undefined && at > nextBlankLine(md, from)) pairs.push([from, at + closer.length]);
+      else if (at !== -1) {
+        to = at + closer.length;
+        prose = environment !== undefined;
+        if (prose) text = md.slice(Math.max(inside, at - LINE_TAIL), at);
+      }
+    }
+    if (to === -1) continue;
+    blocks.push({ from, to, inline, prose, text, ends: false });
+    open.lastIndex = to;
+  }
+  return { blocks, pairs };
+}
 
 /**
  * The paragraphs and the blocks of `md` for the repair that takes a sentence
@@ -3143,94 +3275,94 @@ let lastBlocks: (TypedBlocks & { md: string; breaks: readonly number[] }) | null
  * the words above run on into is a part of their sentence, and ends it only
  * where the block's own text ends in a stop.
  */
-function typedBlocks(md: string): TypedBlocks & { breaks: readonly number[] } {
-  if (lastBlocks?.md === md) return lastBlocks;
+function typedBlocks(md: string): TypedDraft {
+  if (lastTyped?.md === md) return lastTyped;
+  const lines = mdLines(md).map(({ start, text }): TypedLine => {
+    const end = start + text.trimEnd().length;
+    const words = wordsOfLine(md, start, end);
+    return { start, words, end, marked: /\S/.test(md.slice(start, words)) };
+  });
+  const { blocks, pairs } = blocksOf(md, lines);
   const breaks = paragraphBreaks(md);
-  const blocks: TypedBlock[] = [];
-  const lines = md.split('\n');
-  // How what stands above the line, or above the block it is in, ends: at the
+
+  // Whether the words after each block go on with it: read past the blocks right under it.
+  const goesOn: boolean[] = blocks.map(() => false);
+  const runsOn = (i: number, k: number): boolean => {
+    const line = lines[i];
+    if (!line || line.marked || line.words >= line.end) return false;
+    return blocks[k]?.from === line.words && !blocks[k]!.inline ? goesOn[k]! : WORD_RUNS_ON.test(md.slice(line.words, line.words + 2));
+  };
+  for (let k = blocks.length - 1, i = lines.length - 1; k >= 0; k -= 1) {
+    while (lines[i]!.start >= blocks[k]!.to) i -= 1;
+    const rest = md.slice(blocks[k]!.to, lines[i]!.end);
+    if (!blocks[k]!.inline && BLOCK_LABEL.test(rest)) blocks[k]!.to = Math.max(blocks[k]!.to, lines[i]!.end);
+    goesOn[k] = blocks[k]!.to >= lines[i]!.end ? runsOn(i + 1, k + 1) : WORD_RUNS_ON.test(rest.trimStart());
+  }
+
+  // How what stands above the line, or above the block on it, ends: at the
   // start of a paragraph or an item nothing stands there.
   let above: 'start' | 'stop' | 'colon' | 'open' = 'start';
-  // The block the line is in: what closes it, and where it and its text start.
-  let open: { closer: string; from: number; text: number } | null = null;
-  let next = 0;
-  for (const [i, typed] of lines.entries()) {
-    const start = next;
-    next += typed.length + 1;
-    let line = typed.trim();
-    if (line === '' && (open === null || open.closer === '$$')) {
-      open = null;
-      above = 'start';
+  const read = (words: string): void => {
+    const tail = words.trimEnd().slice(-LINE_TAIL);
+    if (tail.trim() !== '') above = WORDS_ENDED.test(tail) ? 'stop' : /:[*_]*$/.test(tail) ? 'colon' : 'open';
+  };
+  let k = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const first = lines[i]!;
+    if (first.marked || first.words >= first.end) above = 'start';
+    if (first.words >= first.end) continue;
+    let at = first.words;
+    let block: TypedBlock | undefined;
+    for (; k < blocks.length && blocks[k]!.from < lines[i]!.end; k += 1) {
+      const { from, to, inline } = blocks[k]!;
+      if (!inline) {
+        block = blocks[k]!;
+        read(md.slice(at, from));
+        at = to;
+      } else if (to > lines[i]!.end) {
+        block = undefined;
+        above = 'open';
+        at = to;
+      }
+      while (lines[i]!.end < to) i += 1;
+    }
+    const under = lines[i + 1];
+    if (block !== undefined && at >= lines[i]!.end) {
+      const ended: boolean = above === 'start' || (above !== 'open' && !goesOn[k - 1]!);
+      block.ends = ended || (!goesOn[k - 1]! && BLOCK_ENDS_SENTENCE.test(block.text));
+      above = block.ends ? 'start' : 'open';
+      if (block.ends && under) breaks.push(under.start);
       continue;
     }
-    const end = start + typed.trimEnd().length;
-    let from = end - line.length;
-    let block: TypedBlock | null = null;
-    let text = '';
-    if (open === null) {
-      const marker = ITEM_OR_NOTE.exec(line)?.[0].length ?? 0;
-      if (marker > 0) {
-        above = 'start';
-        line = line.slice(marker);
-        from += marker;
-      }
-      const opener = WHOLE_BLOCK.exec(line);
-      if (opener) {
-        const [mark, environment] = opener;
-        open = {
-          closer: environment !== undefined ? `\\end{${environment}}` : mark === '<!--' ? '-->' : mark,
-          from,
-          text: from + mark.length,
-        };
-        // A fence is never closed on its own line.
-        if (/^[`~]/.test(mark)) continue;
-      }
-    }
-    if (open !== null) {
-      const { closer } = open;
-      const fence = /^[`~]/.test(closer);
-      const closes = fence
-        ? (closesFence(line, closer[0]!, closer.length) ? 0 : -1)
-        : line.indexOf(closer, Math.max(0, open.text - from));
-      if (closes === -1) continue;
-      if (fence || closes + closer.length === line.length) {
-        block = { from: open.from, to: end, ends: false };
-        if (closer !== '-->') text = md.slice(Math.max(open.text, from + closes - LINE_TAIL), from + closes);
-      }
-      open = null;
-    } else if (FIGURE_LINE.test(line)) {
-      block = { from, to: end, ends: false };
-    }
-    const under = lines[i + 1] ?? '';
-    const runsOn = RUNS_ON_LINE.test(under);
-    const ended = above === 'start' || (above !== 'open' && !runsOn);
-    if (block !== null) {
-      block.ends = ended || (!runsOn && BLOCK_ENDS_SENTENCE.test(text));
-      blocks.push(block);
-    }
-    const heading = PARTS_WORDS.test(line) || (above !== 'open' && /^#[ \t]/.test(line))
-      || (EMPHASISED_LINE.test(line) && ((above === 'start' && !runsOn) || (above !== 'open' && LIST_LINE.test(under))));
-    if (block?.ends || heading) {
-      breaks.push(next);
-      above = 'start';
-    } else if (block !== null) {
-      above = 'open';
-    } else {
-      if (LIST_LINE.test(under) && LIST_MAY_FOLLOW.test(line)) breaks.push(next);
-      const tail = line.slice(-LINE_TAIL);
-      above = WORDS_ENDED.test(tail) ? 'stop' : /:[*_]*$/.test(tail) ? 'colon' : 'open';
-    }
+    const words = md.slice(at, lines[i]!.end);
+    const list = under !== undefined && LIST_LINE.test(md.slice(under.start, under.end + 1));
+    const heading = at === first.words && (PARTS_WORDS.test(words) || (above !== 'open' && /^#[ \t]/.test(words))
+      || (EMPHASISED_LINE.test(words) && ((above === 'start' && !runsOn(i + 1, k)) || (above !== 'open' && list))));
+    if (under && (heading || (list && LIST_MAY_FOLLOW.test(words)))) breaks.push(under.start);
+    if (heading) above = 'start';
+    else read(words);
   }
-  const read = { blocks, starts: blocks.map((b) => b.from) };
+  const typed = { blocks, starts: blocks.map((b) => b.from) };
   // A blank line inside a block parts nothing.
-  lastBlocks = { md, breaks: breaks.filter((x) => !blockAround(read, x)).sort((x, y) => x - y), ...read };
-  return lastBlocks;
+  lastTyped = { md, breaks: breaks.filter((x) => !blockAround(typed, x)).sort((x, y) => x - y), pairs, ...typed };
+  return lastTyped;
 }
 
 /** The block that `at` stands inside, past its first character and before its end. */
 function blockAround({ blocks, starts }: TypedBlocks, at: number): TypedBlock | undefined {
   const block = blocks[upperBound(starts, at - 1) - 1];
   return block !== undefined && at < block.to ? block : undefined;
+}
+
+/**
+ * Whether taking [s, e) out of `md` would leave one end of a block, a formula or
+ * an environment without the other, or is a cut inside code, a comment or a
+ * formula: the verifier reads no quotation there, so it read the marks otherwise.
+ */
+export function splitsBlock(md: string, [s, e]: readonly [number, number]): boolean {
+  const { blocks, pairs } = typedBlocks(md);
+  const splits = (from: number, to: number): boolean => (from >= s && from < e) !== (to > s && to <= e);
+  return blocks.some(({ from, to, prose }) => splits(from, to) || (!prose && from < s && to > e)) || pairs.some(([from, to]) => splits(from, to));
 }
 
 /** nextBlankLine as the repair that takes a sentence out reads it: past the blocks that hold a blank line. */

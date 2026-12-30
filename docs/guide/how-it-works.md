@@ -165,7 +165,8 @@ Some forms cannot be taken apart so. Then nothing changes, the message names the
 - a quotation in a table's heading row, or in a table whose rows are not lines of their own (a grid table, a table drawn with dashes, an HTML table)
 - a block quotation that holds a table
 - a list item with items under it, or one that goes on with a code block
-- a block quotation inside a note that holds more than it.
+- a block quotation inside a note that holds more than it
+- a sentence that cannot go without leaving half of a formula, a LaTeX environment, a comment or a code block.
 
 A section that is unverifiable only because a quoted source has no open-access text is compiled, with a warning.
 

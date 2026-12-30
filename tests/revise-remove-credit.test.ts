@@ -867,6 +867,63 @@ ROWS.push(
       gone: [`We read that ${Q} [@${K}].`],
     },
   ]),
+  // A formula with its label or its number on the closing line, or opened after words.
+  ...[
+    ['a labelled formula', '\n$$\nx = 1.\n$$ {#eq:one}'],
+    ['a numbered formula', '\n$$\nx = 1.\n$$ (1)'],
+    ['a labelled formula on one line', '\n$$x = 1.$$ {#eq:one}'],
+    ['a formula opened at the end of a line of words', ' $$\nx = 1.\n$$'],
+    ['a formula inside a line of words', ' $$x = 1.$$'],
+  ].flatMap(([what, block]): Row[] => [
+    {
+      name: `the sentence after ${what} that ends one`,
+      draft: `${OLD} Solving for the mean we obtain${block}\nWe read that ${Q} [@${K}]. ${NEXT}\n`,
+      after: `${OLD} Solving for the mean we obtain${block}\n${NEXT}\n`,
+      gone: [`We read that ${Q} [@${K}].`],
+    },
+    {
+      name: `the first sentence, with ${what} that ends it`,
+      draft: `${OLD} They call ${Q} [@${K}] the bound:${block}\n${NEXT}\n`,
+      after: `${OLD}\n${NEXT}\n`,
+      gone: [`They call ${Q} [@${K}] the bound:${block}`],
+    },
+    {
+      name: `a sentence that runs on through ${what}`,
+      draft: `${OLD} They give${block}\nas what they call ${Q} [@${K}]. ${NEXT}\n`,
+      after: `${OLD} ${NEXT}\n`,
+      gone: [`They give${block}\nas what they call ${Q} [@${K}].`],
+    },
+  ]),
+  {
+    name: 'a sentence that runs on through two formulas in a row',
+    draft: `${OLD} They call ${Q} [@${K}] what\n$$\nx = 1.\n$$\n$$\ny = 2.\n$$\nstate. ${NEXT}\n`,
+    after: `${OLD} ${NEXT}\n`,
+    gone: [`They call ${Q} [@${K}] what\n$$\nx = 1.\n$$\n$$\ny = 2.\n$$\nstate.`],
+  },
+  ...['- [ ] ', 'a. ', '#. ', '100. ', '(@) ', '(@one) '].map((marker): Row => ({
+    name: `the sentence after a formula that an item marked ${marker.trim()} starts with`,
+    draft: `${OLD}\n\n${marker}$$\n   x = 1.\n   $$\n   We read that ${Q} [@${K}]. ${NEXT}\n`,
+    after: `${OLD}\n\n${marker}$$\n   x = 1.\n   $$\n   ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  })),
+  {
+    name: 'the sentence after a formula indented by a tab',
+    draft: `${OLD} We obtain\n\n\t$$\n\tx = 1.\n\t$$\nWe read that ${Q} [@${K}]. ${NEXT}\n`,
+    after: `${OLD} We obtain\n\n\t$$\n\tx = 1.\n\t$$\n${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the sentence after a formula that a definition starts with',
+    draft: `Bound\n:   $$\n    x = 1.\n    $$\n    We read that ${Q} [@${K}]. ${NEXT}\n`,
+    after: `Bound\n:   $$\n    x = 1.\n    $$\n    ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'a sentence inside a LaTeX environment of paragraphs',
+    draft: `${OLD}\n\n\\begin{proof}\nWe compute it\n\nWe read that ${Q} [@${K}]. The rest follows.\n\\end{proof}\n\n${NEXT}\n`,
+    after: `${OLD}\n\n\\begin{proof}\nWe compute it\n\nThe rest follows.\n\\end{proof}\n\n${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
   // One that ends its sentence stays with the words that lead up to it.
   ...[
     ['a formula', '$$\nx = 1.\n$$'],
@@ -1272,8 +1329,57 @@ const REFUSED: ReadonlyArray<readonly [name: string, draft: string, named: strin
   ['an item with items under it', `- Smith wrote ${Q} [@${K}].\n    - A point under it.\n`, '- Smith wrote'],
   ['an item that goes on with code', `- Smith wrote ${Q} [@${K}].\n\n      code here\n\n- ${NEXT}\n`, '- Smith wrote'],
   ['an item that goes on with a fenced code block', `- Smith wrote ${Q} [@${K}].\n\n  \`\`\`\n  code here\n  \`\`\`\n\n- ${NEXT}\n`, '- Smith wrote'],
+  ['the first sentence of a LaTeX environment', `${OLD}\n\n\\begin{quote}\nSmith wrote ${Q} [@${K}]. The rest follows.\n\\end{quote}\n\n${NEXT}\n`, 'Smith wrote'],
+  ['a sentence that a LaTeX environment of paragraphs runs into', `${OLD} Smith wrote ${Q} [@${K}] in\n\\begin{proof}\none part\n\nand another.\n\\end{proof}\n\n${NEXT}\n`, `${OLD} Smith wrote`],
+  ['a sentence between two fences that have words after them', `${OLD}[^1]\n\n[^1]: We ran\n    \`\`\`\n    code.\n    \`\`\` twice\n\n    Smith wrote ${Q} [@${K}]. ${NEXT}\n\n    \`\`\`\n    code.\n    \`\`\` twice\n`, 'Smith wrote'],
   ['an item with a fenced code block right under it', `- Smith wrote ${Q} [@${K}].\n  \`\`\`\n  code here\n  \`\`\`\n- ${NEXT}\n`, '- Smith wrote'],
 ];
+
+// What a removal leaves of a formula, an environment, a comment or a code block is
+// all of it or nothing, however it is typed and wherever the sentence stands.
+test('no removal leaves one end of a formula, an environment, a comment or a code block', () => {
+  const fence = '`'.repeat(3);
+  const blocks = ['x = 1', 'x = 1.', 'x = 1. y = 2.', 'x = 1.\n\ny = 2.', 'How many? Two.'].flatMap((text) => [
+    `$$\n${text}\n$$`, `$$${text}$$`, `$$\n${text}\n$$ {#eq:one}`, `$$\n${text}\n$$ (1)`, `$$\n${text}\n$$.`, `$$ ${text}\n$$`, `$$\n${text} $$`,
+    `\\begin{align}\n${text}\n\\end{align}`, `\\begin{align}\n${text}\n\\end{align} words`, `\\begin{quote}\n${text}\n\\end{quote}`,
+    `<!-- ${text} -->`, `<!--\n${text}\n-->`, `<!--\n${text}\n--> words`,
+    `${fence}\n${text}\n${fence}`, `~~~\n${text}\n~~~`, `${fence}{.r}\n${text}\n${fence}`,
+  ]);
+  const cited = `${Q} [@${K}]`;
+  const shapes: Array<(block: string) => string> = [
+    (b) => `${OLD} We obtain\n${b}\nThey call it ${cited}. ${NEXT}\n`,
+    (b) => `${OLD} We obtain ${b}\nThey call it ${cited}. ${NEXT}\n`,
+    (b) => `${OLD} We obtain\n${b}\nwhich they call ${cited}. ${NEXT}\n`,
+    (b) => `${OLD} They call ${cited} the bound:\n${b}\n${NEXT}\n`,
+    (b) => `${OLD} They call ${cited} what\n${b}\nstates. ${NEXT}\n`,
+    (b) => `${OLD}\n${b}\nThey call it ${cited}.\n${b}\n${NEXT}\n`,
+    (b) => `${OLD}\n\n${b}\n${b}\nThey call it ${cited}`,
+    (b) => `${b}\n${b}\nthey call ${cited}\n${b}`,
+  ];
+  const starts = ['', '- ', '- [ ] ', '1. ', 'a) ', ':   ', '> ', '[^1]: '];
+  const apart = (text: string, mark: string): number => text.split(mark).length - 1;
+  const ends = (text: string): number[] => [
+    apart(text, '$$') % 2, apart(text, fence) % 2, apart(text, '~~~') % 2,
+    apart(text, '<!--') - apart(text, '-->'), apart(text, '\\begin{') - apart(text, '\\end{'),
+  ];
+  let refused = 0;
+  let removed = 0;
+  for (const block of blocks) for (const shape of shapes) for (const start of starts) {
+    const indent = start === '> ' ? '> ' : ' '.repeat(start === '' ? 0 : 4);
+    const text = start + shape(block).replace(/\n(?=[^\n])/g, `\n${indent}`);
+    const md = start === '[^1]: ' ? `${OLD}[^1]\n\n${text}` : text;
+    const out = withoutQuotations(md, K, undefined, findCitations(md));
+    if (out.refused !== undefined) {
+      refused += 1;
+      assert.equal(out.text, md);
+      continue;
+    }
+    if (out.text !== md) removed += 1;
+    assert.deepEqual(ends(out.text), ends(md), `${JSON.stringify(md)}\nbecame\n${JSON.stringify(out.text)}`);
+  }
+  // Refused: a formula or an environment that holds a blank line, and a fence that opens after words.
+  assert.ok(removed > 4300 && refused < 700, `${removed} removed, ${refused} refused`);
+});
 
 for (const [name, draft, named] of REFUSED) {
   test(`removing a misquotation is refused, to be done by hand: ${name}`, async () => {

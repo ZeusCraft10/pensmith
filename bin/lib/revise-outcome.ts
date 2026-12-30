@@ -22,6 +22,7 @@ export const HAND_FORMS = [
   'a block quotation inside a note',
   'a list item with items under it',
   'a list item that goes on with code',
+  'a sentence joined to a formula, a comment or code',
 ] as const;
 export type HandForm = (typeof HAND_FORMS)[number];
 

@@ -89,6 +89,7 @@ import {
   bracketsWithStops,
   ITEM_NUMBER,
   sentenceSpan,
+  splitsBlock,
   afterItemMarker,
   DASHED_LINE,
   numbersAfterAbbreviation,
@@ -1029,6 +1030,11 @@ export function withoutQuotations(
     marked.push(whole);
   }
   const deletions = mergeRanges(marked);
+  const split = deletions.find((span) => splitsBlock(md, span));
+  if (split) {
+    const held = going.find((q) => q.start >= split[0] && q.start < split[1]);
+    return refused('a sentence joined to a formula, a comment or code', held?.start ?? split[0]);
+  }
   const kept = rewrites.filter((r) => !deletions.some(([s, e]) => r.s < e && r.e > s));
   const edits = [
     ...deletions.map(([s, e]) => ({ s, e, text: '' })),
