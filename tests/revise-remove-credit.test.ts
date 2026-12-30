@@ -715,6 +715,12 @@ ROWS.push(
     after: `- First one.\r\n- Its second line.\r\n- Third one.\r\n`,
     gone: [`We read that ${Q} [@${K}].`],
   },
+  {
+    name: 'the last bullet with a note right under it',
+    draft: `- First one.[^a]\n- We read that ${Q} [@${K}].\n[^a]: It was old.\n`,
+    after: `- First one.[^a]\n[^a]: It was old.\n`,
+    gone: [`- We read that ${Q} [@${K}].`],
+  },
   // A block typed right under the paragraph, with no blank line, is no part of its last sentence.
   ...[
     ['bullets', '- We ate.\n- We slept.'],
@@ -725,11 +731,15 @@ ROWS.push(
     ['a numbered list', '1. We ate.\n2. We slept.'],
     ['a figure', '![Reefs](reefs.png)'],
     ['a formula', '$$x = 1$$'],
+    ['a LaTeX equation', '\\begin{equation}\nx = 1\n\\end{equation}'],
+    ['a rule', '***'],
+    ['a note', '[^a]: It was old.'],
+    ['a link definition', '[reefs]: https://example.org/reefs'],
     ['a div', '::: note\nWe ate.\n:::'],
   ].map(([what, block]): Row => ({
     name: `the last sentence of a paragraph with ${what} right under it`,
-    draft: `${OLD} We read that ${Q} [@${K}].\n${block}\n\n${NEXT}\n`,
-    after: `${OLD}\n${block}\n\n${NEXT}\n`,
+    draft: `${OLD} We read that ${Q} [@${K}].\n${block}\n\n${NEXT}${what === 'a note' ? '[^a]' : ''}\n`,
+    after: `${OLD}\n${block}\n\n${NEXT}${what === 'a note' ? '[^a]' : ''}\n`,
     gone: [`We read that ${Q} [@${K}].`],
   })),
   ...[
@@ -739,8 +749,14 @@ ROWS.push(
     ['the line that opens a div', '::: note'],
     ['a rule', '***'],
     ['a figure', '![Reefs](reefs.png)'],
+    ['a figure with a width', '![Reefs](reefs.png){width=50%}'],
     ['a formula', '$$x = 1$$'],
+    ['a formula on three lines', '$$\nx = 1\n$$'],
     ['a comment', '<!-- to do -->'],
+    ['a comment on two lines', '<!-- to do:\nmore of it -->'],
+    ['a code block fenced with four marks', '````\n```\nx = 1\n````'],
+    ['a line in bold', '**Key findings**'],
+    ['a numbered line in bold', '**1. Key findings**'],
   ].flatMap(([what, block]): Row[] => [
     {
       name: `the first sentence of a paragraph with ${what} right above it`,
@@ -755,8 +771,43 @@ ROWS.push(
       gone: [`We read that ${Q} [@${K}].`],
     },
   ]),
+  // One typed right under a sentence that has ended stays too.
+  ...[
+    ['a formula', '$$x = 1$$'],
+    ['a formula on three lines', '$$\nx = 1\n$$'],
+    ['a comment', '<!-- to do -->'],
+    ['a code block', '```\nx = 1\n```'],
+  ].flatMap(([what, block]): Row[] => [OLD, `${OLD}[^1]`, 'We found this:'].map((above) => ({
+    name: `the sentence after ${what} right under "${above}"`,
+    draft: `${above}\n${block}\nWe read that ${Q} [@${K}]. ${NEXT}\n${above.endsWith('[^1]') ? '\n[^1]: A note.\n' : ''}`,
+    after: `${above}\n${block}\n${NEXT}\n${above.endsWith('[^1]') ? '\n[^1]: A note.\n' : ''}`,
+    gone: [`We read that ${Q} [@${K}].`],
+  }))),
+  // One inside the sentence goes with it: half a sentence says nothing.
+  ...[
+    ['a formula', 'Theorem 2 gives', '$$x = 1$$', 'which they call'],
+    ['a formula that ends in a comma', 'Theorem 2 gives', '$$x = 1,$$', 'which they call'],
+    ['a formula on three lines', 'Theorem 2 gives', '$$\nx = 1\n$$', 'which they call'],
+    ['a formula after a colon', 'Theorem 2 gives:', '$$x = 1$$', 'which they call'],
+    ['a comment', 'The team found,', '<!-- check this -->', 'as expected,'],
+    ['a figure', 'As the figure', '![Reefs](reefs.png)', 'shows, they wrote'],
+    ['a code block', 'The query', '```\nx = 1\n```', 'returns what they call'],
+    ['a wrapped line that starts with a number sign', 'The team was ranked', '# 1 in the survey and', 'said'],
+    ['a line in bold', 'The work of', '**Smith and Jones**', 'said'],
+  ].map(([what, before, block, rest]): Row => ({
+    name: `a sentence with ${what} inside it`,
+    draft: `${OLD} ${before}\n${block}\n${rest} ${Q} [@${K}]. ${NEXT}\n`,
+    after: `${OLD} ${NEXT}\n`,
+    gone: [`${before}\n${block}\n${rest} ${Q} [@${K}].`],
+  })),
+  {
+    name: 'a sentence that a line in bold opens',
+    draft: `${OLD}\n\n**Smith and Jones**\nwrote ${Q} [@${K}]. ${NEXT}\n`,
+    after: `${OLD}\n\n${NEXT}\n`,
+    gone: [`**Smith and Jones**\nwrote ${Q} [@${K}].`],
+  },
   // So does a list right under a heading, or under a line of words.
-  ...['## Findings', 'We found three things:', '**We found three things:**', OLD].flatMap((above): Row[] => [
+  ...['## Findings', '**Key findings**', '**1. Key findings**', 'We found three things:', '**We found three things:**', OLD].flatMap((above): Row[] => [
     ['an item', `- We ate.\n- We read that ${Q} [@${K}].\n- We left.`, '- We ate.\n- We left.'],
     ['the first item', `- We read that ${Q} [@${K}].\n- We ate.\n- We left.`, '- We ate.\n- We left.'],
     ['a sentence of an item', `- We ate.\n- We read that ${Q} [@${K}]. It was old.\n- We left.`, '- We ate.\n- It was old.\n- We left.'],
@@ -1074,6 +1125,8 @@ const REFUSED: ReadonlyArray<readonly [name: string, draft: string, named: strin
   ['a block quotation inside a note that says more', `${OLD}[^1]\n\n[^1]: A remark.\n\n    > ${W} [@${K}]\n`, '> the reefs'],
   ['an item with items under it', `- Smith wrote ${Q} [@${K}].\n    - A point under it.\n`, '- Smith wrote'],
   ['an item that goes on with code', `- Smith wrote ${Q} [@${K}].\n\n      code here\n\n- ${NEXT}\n`, '- Smith wrote'],
+  ['an item that goes on with a fenced code block', `- Smith wrote ${Q} [@${K}].\n\n  \`\`\`\n  code here\n  \`\`\`\n\n- ${NEXT}\n`, '- Smith wrote'],
+  ['an item with a fenced code block right under it', `- Smith wrote ${Q} [@${K}].\n  \`\`\`\n  code here\n  \`\`\`\n- ${NEXT}\n`, '- Smith wrote'],
 ];
 
 for (const [name, draft, named] of REFUSED) {

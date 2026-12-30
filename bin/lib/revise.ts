@@ -779,6 +779,8 @@ function tableRow(
   return row > rule ? [start, newline === -1 ? md.length : newline + 1] : 'the heading row of a table';
 }
 
+const FENCE = /^(?:`{3}|~{3})/;
+
 /**
  * `deletion` widened to the marker of a list item it would leave empty, or
  * narrowed to keep the marker for a later paragraph of the item. A form that
@@ -792,15 +794,17 @@ function withItemMarker(md: string, [s, e]: readonly [number, number], breaks: r
   let rest = md.slice(e);
   if (md[e - 1] !== '\n') {
     const ended = /^[ \t\r]*(?:\n|$)/.exec(rest);
-    if (!ended) return [s, e];
+    if (!ended) return FENCE.test(rest) ? 'a list item that goes on with code' : [s, e];
     rest = rest.slice(ended[0].length);
   }
   const next = /^((?:[ \t\r]*\n)*)([ \t]*)(?=\S)/.exec(rest);
   const indent = /^[ \t]*/.exec(md.slice(line))![0].length;
   if (next && next[2]!.length > indent) {
     if (opensItem(rest.slice(next[1]!.length))) return 'a list item with items under it';
-    // Four columns past the item's words is a code block inside the item.
-    if (next[1] !== '' && next[2]!.length >= words - line + 4) return 'a list item that goes on with code';
+    // A fence, or a line four columns past the item's words, is code inside the item.
+    if (FENCE.test(rest.slice(next[0].length)) || (next[1] !== '' && next[2]!.length >= words - line + 4)) {
+      return 'a list item that goes on with code';
+    }
     return [words, md.length - rest.length + next[0].length];
   }
   // So does a line of the item that is not indented under it.

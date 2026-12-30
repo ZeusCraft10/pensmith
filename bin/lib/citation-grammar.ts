@@ -3095,19 +3095,68 @@ export function paragraphBreaks(md: string): number[] {
   return [...md.matchAll(BLANK_LINE)].map((m) => m.index + m[0].length);
 }
 
-// A line that is a heading, a rule, a figure or a formula, or that opens or
-// closes a block; or the end of a line of words with a list right under it. A
-// list numbered `1)` may go on inside a sentence, so it is not one here.
-const BLOCK_LINE = /^[ \t]*(?:#{1,6}[ \t].*|(?:`{3}|~{3}|:{3})[^`\n]*|(?:-{3,}|={3,}|\*{3,}|_{3,})[ \t]*|!\[.*\)[ \t]*|\$\$(?:.*\$\$)?[ \t]*|<!--.*-->[ \t]*|<\/?div\b[^>\n]*>[ \t]*)\r?\n|[.:!?…\])”"][*_]*[ \t]*\r?\n(?=[ \t]*(?:[-*+]|\d{1,2}\.)[ \t])/gm;
+// A line no sentence runs through: a rule, a line of a div, or a heading of two or more marks.
+const PARTS_WORDS = /^(?:#{2,6}[ \t].*|-{3,}|={3,}|\*{3,}|_{3,}|:{3}.*|<\/?div\b[^>]*>)$/;
+// A figure on a line of its own, or a line that starts as a heading does.
+const FIGURE_OR_HEADING = /^(?:#[ \t].*|!\[.*\)(?:\{[^}]*\})?)$/;
+// A line in bold or italics alone, which is a heading where a paragraph starts with it.
+const EMPHASISED_LINE = /^([*_]{1,3})(?:(?!\1).)+\1$/;
+// What opens a code block, a formula or a comment.
+const WHOLE_BLOCK = /^(?:`{3,}(?!.*`)|~{3,}|\$\$|<!--)/;
+// The end of words that have ended, with the marks and the notes that close
+// them; and of a line that a list may stand right under.
+const WORDS_ENDED = /[.!?…][)\]”"’'*_]*(?:[ \t]*\[[^\]]*\])*$/;
+const LIST_MAY_FOLLOW = /[.:!?…\])”"][*_]*$/;
+// A list numbered `1)` may go on inside a sentence, so it is not one here.
+const LIST_LINE = /^[ \t]*(?:[-*+]|\d{1,2}\.)[ \t]/;
 
 /**
- * paragraphBreaks for the repair that takes a sentence out: what is typed right
- * under a heading or another such line, with no blank line, is a paragraph of
- * its own too, and so is a list's item. The verifier reads these with the line above.
+ * paragraphBreaks for the repair that takes a sentence out. The verifier reads
+ * what is typed right under a heading, a rule, a figure, a formula or another
+ * block, with no blank line, with the line above. Here it is a paragraph of its
+ * own, and so is a list right under words. A formula, a figure, a comment or a
+ * code block that the words above run on into is a part of their sentence.
  */
 export function removalBreaks(md: string): number[] {
-  const under = [...md.matchAll(BLOCK_LINE)].map((m) => m.index + m[0].length);
-  return [...paragraphBreaks(md), ...under].sort((a, b) => a - b);
+  const breaks = paragraphBreaks(md);
+  const lines = md.split('\n');
+  // How the words above the line, or above the block it stands in, end.
+  let above: 'ended' | 'colon' | 'open' = 'ended';
+  // What closes the block the line stands in.
+  let closer = '';
+  let at = 0;
+  for (let i = 0; i + 1 < lines.length; i += 1) {
+    at += lines[i]!.length + 1;
+    const line = lines[i]!.trim();
+    const next = lines[i + 1]!;
+    if (line === '' && (closer === '' || closer === '$$')) {
+      closer = '';
+      above = 'ended';
+      continue;
+    }
+    const opener = closer === '' ? WHOLE_BLOCK.exec(line)?.[0] : undefined;
+    if (opener !== undefined) closer = opener === '<!--' ? '-->' : opener;
+    let block = FIGURE_OR_HEADING.test(line);
+    if (closer !== '') {
+      const fence = /^[`~]/.test(closer);
+      const closes = fence
+        ? opener === undefined && closesFence(line, closer[0]!, closer.length)
+        : line.includes(closer, opener?.length ?? 0);
+      if (!closes) continue;
+      block = fence || line.endsWith(closer);
+      closer = '';
+    }
+    const runsOn = /^[ \t]*\p{Ll}/u.test(next);
+    const emphasised = above !== 'open' && !runsOn && EMPHASISED_LINE.test(line);
+    if (PARTS_WORDS.test(line) || emphasised || (block && (above === 'ended' || (above === 'colon' && !runsOn)))) {
+      breaks.push(at);
+      above = 'ended';
+    } else if (!block) {
+      if (LIST_LINE.test(next) && LIST_MAY_FOLLOW.test(line)) breaks.push(at);
+      above = WORDS_ENDED.test(line) ? 'ended' : /:[*_]*$/.test(line) ? 'colon' : 'open';
+    }
+  }
+  return breaks.sort((x, y) => x - y);
 }
 
 /** Index of the first value of ascending `a` greater than `x` (`a.length` when none is). */
@@ -3178,7 +3227,7 @@ function sentenceStart(md: string, i: number, to: number): 'sure' | 'runs-on' | 
 }
 
 // How a line opens a block or shows a figure.
-const BLOCK_UNDER = /[ \t]*\r?\n[ \t]*((?:[-*+]|#{1,6})[ \t]|`{3}|~{3}|:{3}|\$\$|!\[|<!--|<\/?div|[>|])/y;
+const BLOCK_UNDER = /[ \t]*\r?\n[ \t]*((?:[-*+]|#{1,6})[ \t]|`{3}|~{3}|:{3}|\$\$|!\[|<!--|<\/?div|\\begin\{|[>|]|\[[^\]\s@]+\]:|(?:\*{3,}|_{3,})[ \t]*(?:\r?\n|$))/y;
 
 /**
  * Whether the line that ends at `at` has a block typed right under it, with no
