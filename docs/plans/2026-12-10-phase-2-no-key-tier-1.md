@@ -1703,6 +1703,23 @@ A permission denial followed by a recovery is a warning in the report, not a fai
 - **Tests first,** one for each number, seen to fail before the change. No gate is weakened: nothing here may approve, waive or skip anything that is asked or blocked today, but for the messages of 6 and 7.
 - **Exit:** tests pass; one review of both lanes together.
 
+**As built, lane 2 (8 and 9).** Tests: `tests/revise-remove-credit.test.ts` (the six forms, the refusals, and `assertNoLeftover` run over `quote-credit-forms.json` and `quote-mark-forms.json`) and `tests/compile-style-change.test.ts`.
+
+- **Files past the lane's list, each by a line or a helper:** `bin/lib/citation-grammar.ts` exports `tableSpans` and `enumerationStarts`, `bin/lib/compile.ts` passes the style to the staleness check, `bin/cli/verify.ts` writes it into the record, and `tests/lib/verification-fixture.ts` records it as `verify` would. One test in `tests/citation-density.test.ts` changed the paper's style by writing its intake after the sections were verified; it now keeps the style they were verified under.
+- **Rulings on 8.**
+  - A quotation inside a note is taken out of the note's own text. Before, the body sentence that held the note's mark could go, or the mark could stay with no definition.
+  - A comma introduction stays only where it is a linking word or phrase and nothing more (`However,`, `For example,`); the list is in `revise.ts`.
+  - An enumeration item that is followed by more of its own sentences keeps its number. In the last item of a list inside one sentence, the words after the quotation up to the full stop belong to the item, so they go with it: the text cannot show where the item ends.
+  - A quotation that stands in the words before a list goes with its sentence, and that sentence can hold the list (`We read "..." in two ways: (1) ...; and (2) ...`), as before.
+- **Refused, to be done by hand** (nothing changes and the words name the passage): a table's heading row; a grid table or one drawn with dashes; a list item with items under it; a block quotation inside a note that holds more than it; the last item of a list in a sentence where the quoted words hold the sentence's full stop.
+- **A refusal is found when the proposal is checked,** so a model is still asked for it (twice through `submit`), and the recorded outcome is the generic "no proposal for it could be used". Refusing before the model is asked would be an early return in `readRepair`, which is lane 1's part of the file: left for later, with no task.
+- **Not in the six forms, unchanged:** a quotation in a definition list takes its term with it, and one in a line block takes the other lines of the block.
+- **Rulings on 9.**
+  - The record's field is `citation_style`, optional in schema version 1.
+  - `compile` writes nothing into a section folder, so a record with no style is re-checked at every compile until the section is verified again, not once. As after an upgrade, the export question counts the claims of a re-checked section as not judged.
+  - The message that says the style changed is compile's `WARN` line and the report's staleness entry; a refusal's own lines are as before.
+  - A change between two styles that read text alike (`apa`, `chicago-author-date`) is re-checked too: the names are compared, not what they read.
+
 ## Phase 2 exit criteria (controller verifies before declaring done)
 
 | # | Audit's criterion | Checkable form |

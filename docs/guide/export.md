@@ -8,6 +8,7 @@
 
 - the version of pensmith that checked them
 - the hash of the draft it read
+- the citation style it read that draft under
 - the hash of each cited bibliography entry
 - the hash of the section's acknowledgements.
 
@@ -15,7 +16,7 @@
 
 A draft that is empty is not verified. Nor is a draft that cites none of the sources its plan assigns, whatever other works it cites. A `.paper/CITATIONS.bib` that cannot be parsed is a refusal with exit 2, which marks the section unverifiable until it is fixed.
 
-`pensmith compile` refuses any section that is not clean. It re-checks a section that another version of pensmith verified, or whose draft, sources, cited entries or acknowledgements changed since it was verified. It leaves `.paper/CITATIONS.bib` as it is, and writes `.paper/COMPILE-MANIFEST.json`.
+`pensmith compile` refuses any section that is not clean. It re-checks a section that another version of pensmith verified, or whose draft, sources, cited entries or acknowledgements changed since it was verified. It also re-checks one verified under another citation style, because what typed text reads as a citation depends on the style. A section verified before the style was recorded is re-checked at each compile until you run `pensmith verify` on it again. It leaves `.paper/CITATIONS.bib` as it is, and writes `.paper/COMPILE-MANIFEST.json`.
 
 Before it exports, `pensmith done` refuses a compiled draft, section, verdict file or cited bibliography entry that changed after compile. Then it checks every citation and quote of the exact text it exports against the registries again.
 

@@ -18,6 +18,10 @@ What it does:
   chat answer nothing.
 - A misquotation is only removed, never moved to another source, and so is a
   sentence that quotes the flagged work.
+- A removal leaves what is around the quotation: the rest of a note, the other
+  rows of a table, the other items of a list. Where it cannot (a table's heading
+  row is one case) the proposal is refused with words that name the passage. Show
+  the user those words: they edit that passage in the draft themselves.
 - A repaired draft has to be verified again.
 - One proposal is asked for, or up to three under a yolo the user typed, which
   also applies it unasked. It passes no verdict and keeps no retracted source.
