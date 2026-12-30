@@ -16,7 +16,7 @@ import { approvedOutline, readApprovals, type ApprovalLine } from './approvals.j
 import { gateAppliesNow, outlineBinding } from './gate-binding.js';
 import type { GateRecord } from './gates.js';
 import { outlineMdHash, StoredOutlineSchema, type StoredOutline } from './outline-read.js';
-import { numberOutline, ProposedOutlineSchema, renderOutlineMd, type Outline } from './outline-store.js';
+import { numberOutline, renderOutlineMd, type Outline } from './outline-text.js';
 import { paperDir, paperOutlineFile, sectionDraft, SLUG_RE } from './paths.js';
 import { fileSha256 } from './verify/verification-record.js';
 
@@ -81,10 +81,14 @@ export function outlineUnderWay(root: string, record: GateRecord): OutlineUnderW
     outline = payload as Outline;
     md = mdNow;
   } else {
-    const proposal = ProposedOutlineSchema.safeParse(payload);
-    if (!proposal.success) return null;
-    outline = numberOutline(proposal.data);
-    md = renderOutlineMd(outline);
+    // The proposal the engine kept; the list it writes is read back by the schema every reader holds it to.
+    try {
+      outline = numberOutline(payload as Parameters<typeof numberOutline>[0]);
+      StoredOutlineSchema.parse({ $schemaVersion: 1, outline_md_sha256: '', ...outline });
+      md = renderOutlineMd(outline);
+    } catch {
+      return null;
+    }
   }
   // An OUTLINE.md edited since is the user's new table, not this decision's.
   if (mdNow !== null && outlineMdHash(mdNow) !== outlineMdHash(md)) return null;
