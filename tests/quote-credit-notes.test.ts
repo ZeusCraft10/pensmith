@@ -102,9 +102,55 @@ test('a citation right after the quotation wins over its note', () => {
     `"${INVENTED}" [@islands, p. 1][^1].\n\n[^1]: Compare @wrochna2022.`,
     `"${INVENTED}"[^1] [@islands, p. 1].\n\n[^1]: Compare @wrochna2022.`,
     `"${INVENTED}"^[Compare @wrochna2022.] [@islands, p. 1].`,
+    `"${INVENTED}".[^1] [@islands, p. 1]\n\n[^1]: Compare @wrochna2022.`,
+    `"${INVENTED}"^[Compare @wrochna2022, p. 1.] @islands, p. 1.`,
+    `"${INVENTED}"[^1] (@islands, p. 1).\n\n[^1]: Compare @wrochna2022.`,
+    `"${INVENTED}" (p. 1)[^1] [@islands].\n\n[^1]: Compare @wrochna2022.`,
+    `| Claim | Source |\n|---|---|\n| "${INVENTED}"[^1] [@islands] | x |\n\n[^1]: Compare @wrochna2022.`,
   ]) {
     assert.deepEqual(credited(md), [['islands', INVENTED]], md);
   }
+});
+
+// `@b` that opens the next clause, sentence or paragraph is that one's subject.
+// It took the quotation from its note: invented words were then "checked"
+// against a work nobody can read, and the note's words against another work.
+const NEXT_SUBJECT: ReadonlyArray<readonly [string, (q: string, note: string, next: string) => string]> = [
+  ['a new sentence', (q, note, next) => `The authors say "${q}".${note} ${next} take another view.`],
+  ['the mark before the stop', (q, note, next) => `The authors say "${q}"${note}. ${next} take another view.`],
+  ['a stop inside the marks', (q, note, next) => `The authors say "${q}."${note} ${next} take another view.`],
+  ['the mark inside the marks', (q, note, next) => `The authors say "${q}.${note}" ${next} take another view.`],
+  ['a question', (q, note, next) => `Do the authors say "${q}?"${note} ${next} take another view.`],
+  ['a semicolon', (q, note, next) => `The authors say "${q}"${note}; ${next} disagree with them.`],
+  ['a comma', (q, note, next) => `Although the authors say "${q}",${note} ${next} take another view.`],
+  ['no sign', (q, note, next) => `Where the authors say "${q}"${note} ${next} take another view.`],
+  ['words set off after the key', (q, note, next) => `The authors say "${q}".${note} ${next} --- in reply --- take another view.`],
+  ['a page after the key', (q, note, next) => `The authors say "${q}".${note} ${next} [p. 3] take another view.`],
+  ['a new paragraph', (q, note, next) => `The authors say "${q}".${note}\n\n${next} take another view.`],
+  ['a bracket that opens a new paragraph', (q, note, next) => `The authors say "${q}".${note}\n\n[${next}, p. 2] is another view.`],
+  ['a bracket after the stop', (q, note, next) => `The authors say "${q}"${note}. [${next}, p. 2] is another view.`],
+];
+
+test('a work that opens the next clause, sentence or paragraph does not take a quotation from its note', () => {
+  const read = (words: string, own: string, next: string): VerifiedSection => {
+    const typed = NEXT_SUBJECT.flatMap(([, form], i) => [form(words, `[^n${i}]`, next), form(words, `^[See @${own}, p. 1.]`, next)]);
+    const notes = NEXT_SUBJECT.map((_, i) => `[^n${i}]: @${own}, p. 1.`);
+    return verify([...typed, ...notes].join('\n\n'), BIB + VASWANI);
+  };
+  const all = NEXT_SUBJECT.flatMap(([what]) => [`${what}, footnote`, `${what}, inline note`]);
+  const told = (v: VerifiedSection): string[] => rows(v).map(([key, verdict], i) => `${all[i]}: ${key} ${verdict}`);
+  const want = (key: string, verdict: string): string[] => all.map((what) => `${what}: ${key} ${verdict}`);
+
+  const invented = read(INVENTED, 'islands', '@vaswani2017');
+  assert.deepEqual(told(invented), want('islands', 'NOT_FOUND'), invented.out);
+  assert.equal(invented.status, 2, invented.out);
+
+  const anothers = read(ISLANDS_SAYS, 'wrochna2022', '@islands');
+  assert.deepEqual(told(anothers), want('wrochna2022', 'NOT_FOUND'), anothers.out);
+
+  const real = read(ISLANDS_SAYS, 'islands', '@wrochna2022');
+  assert.deepEqual(told(real), want('islands', 'OK'), real.out);
+  assert.equal(real.status, 0, real.out);
 });
 
 test('a note that cites several works is read by its first citation', () => {

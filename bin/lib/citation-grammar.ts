@@ -7911,6 +7911,27 @@ const AFTER_MARK = new RegExp(String.raw`${MARKS_AFTER}(?:${SHORT_PAREN}[\s,.;:]
 const SHORT_PARENS = new RegExp(SHORT_PAREN, 'g');
 
 /**
+ * Whether the citation `c`, found right after a quotation that ends at `end`
+ * and carries a note, opens the next clause, sentence or paragraph: `"..."[^1]
+ * @b disagrees`, `"..."[^1]. [@b] is ...`. `last` is the mark the quoted words
+ * end in.
+ */
+function opensNextClause(md: string, end: number, c: Citation, last: string, noting: Noting): boolean {
+  if (goesOn(md, c)) return true;
+  // The text between them, the notes' own left out: before the last mark, and after it.
+  let from = end;
+  let before = '';
+  for (const mark of marksIn(noting, end, c.start)) {
+    before += md.slice(from, mark);
+    from = noting!.notes.marks.get(mark)!.end;
+  }
+  const endsClause = (text: string): boolean => /[.:;]|\n[ \t\r]*\n/.test(text.replace(SHORT_PARENS, ' '));
+  if (endsClause(md.slice(from, c.start))) return true;
+  // `"...".[^1] [@b]` sets both after the stop; `@b` there is the next sentence's subject.
+  return c.narrative && !c.items.some((i) => i.suppressAuthor) && (/[.?!\u2026]/.test(last) || endsClause(before));
+}
+
+/**
  * The citation an inline quotation is attributed to, and the one it is
  * ambiguous with. `quotes` are the quotations of the draft, the one asked
  * about among them.
@@ -7945,12 +7966,17 @@ function inlineAttribution(
     }
     return undefined;
   };
-  const bare = firstAt([after, ...pastNotes], citationAt);
-  const typed = bare ?? firstAt([beforeParen, after, ...pastNotes], openingParenthesis);
+  const beside = firstAt([after, ...pastNotes], citationAt);
+  const besideOrIn = beside ?? firstAt([beforeParen, after, ...pastNotes], openingParenthesis);
   const noted = marked.noted ?? markedAfter.noted ?? marksIn(noting, start, end)
     .filter((m) => ONLY_MARKS.test(md.slice(noting!.notes.marks.get(m)!.end, end)))
     .map((m) => noting!.cited.at.get(m))
     .find((c) => c !== undefined);
+  // A note that cites a work belongs to the quotation it stands at. A citation
+  // typed there too wins over it only as a citation: `"..."[^1] [@b]`.
+  const next = noted && besideOrIn && opensNextClause(md, end, besideOrIn, lastQuoted(md, start, end, secondReading), noting);
+  const bare = next ? undefined : beside;
+  const typed = next ? undefined : besideOrIn;
   const direct = typed ?? noted;
   // A bare `@b` that goes on as a sentence's subject is not this quotation's
   // where the quoted sentence ended before it and the writer's sentence names
