@@ -6991,14 +6991,15 @@ interface NotedCitations {
 // @b`, `My translation; see @b`, `Ibid., @b`). Any others make it a remark:
 // `Compare @b`, `See also @b`, `Not everyone agrees. See @b`, `@b` in a sentence.
 const BEFORE_NOTE_WORDS = String.raw`[\s([*_-]*`;
+const IBID = String.raw`ibid(?:em)?|ebd|ebenda`;
 const NOTE_ON_QUOTATION = String.raw`(?:(?:my|our|own|the|meine|eigene|ma|notre|la|mi)\s+|l['’])*` +
-  String.raw`(?:emphas[ei]s|emph\.|italics?|translat(?:ion|ed)|transl?\.|spelling|brackets|ellips[ei]s|ibid(?:em)?|ebd|ebenda` +
-  String.raw`|hervorhebung(?:en)?|herv\.|kursiv\p{L}*|übersetz\p{L}*|übers\.|soulign\p{L}*|italiques?|tradu\p{L}*|trad\.|énfasis|cursivas?` +
+  String.raw`(?:emphas[ei]s|emph\.|italics?|translat(?:ion|ed)|transl?\.|spelling|brackets|ellips[ei]s|${IBID}` +
+  String.raw`|hervorhebung(?:en)?|herv\.|kursiv\p{L}*|übersetz\p{L}*|übers\.|soulign\p{L}*|italiques?|tradu\p{L}*|trad\.|énfasis` +
   String.raw`|corsiv[oi]|enfasi|nadruk|cursi\p{L}*|vertal\p{L}*|vert\.)(?!\p{L})(?:\s+(?:(?:d|v|verfs?|orig)\.|[^\s.;:,()]{1,12})){0,3}`;
 const NOTE_SOURCE_LEAD = String.raw`(?:see(?:\s+(?:especially|esp\.))?|siehe|voir|vedi|véase|zie|from|in|aus|dans|en|sources?|quelle` +
   String.raw`|(?:as\s+)?(?:quoted|qtd\.|cited|cit\.|reported|printed)\s+(?:in|by|from)|(?:zitiert|zit\.)\s*(?:nach|in|n\.)` +
   String.raw`|cité\s+(?:dans|par)|citado\s+(?:en|por)|citato\s+in|geciteerd\s+(?:in|door))`;
-const SOURCE_NOTE = new RegExp(String.raw`^${BEFORE_NOTE_WORDS}(?:${NOTE_ON_QUOTATION}[\s)*_]*[.;:,—–-]+[\s)*_.,—–-]*[([]?){0,3}(?:${NOTE_SOURCE_LEAD}[\s:([*_-]*)?$`, 'iu');
+const SOURCE_NOTE = new RegExp(String.raw`^${BEFORE_NOTE_WORDS}(?:${NOTE_ON_QUOTATION}[\s)*_]*[.;:,—–-](?:[.,—–-]*[;:])*[.,—–-]*(?:[\s)*_][\s)*_.,—–-]*)?[([]?){0,3}(?:${NOTE_SOURCE_LEAD}[\s:([*_-]*)?$`, 'iu');
 // Longer than any of those: what stands before the citation is a remark.
 const SOURCE_NOTE_LENGTH = 200;
 
@@ -7805,7 +7806,7 @@ const REMARK_ENDS = new RegExp(String.raw`^${QUOTATION_REMARK}\s*(?:[.,;:)\]]|$)
 // clause: `S. 4.`, `pp. 4ff.`, `xii.`, `passim.` A roman numeral has two letters
 // at least: `c. 1999` and `v. Smith` are words.
 const ROMAN_PAGE = String.raw`(?=\p{L}{2})${ROMAN}(?!\p{L})`;
-const PLACE_WORDS = String.raw`(?:passim|ibid(?:em)?|ebd|ebenda|(?:\p{L}{1,8}(?:\.\s*|\s+))?(?:\p{L}{0,2}\d[\d\p{L}]{0,6}|${ROMAN_PAGE})(?:\s*[-–—]\s*[\d\p{L}]{1,8})?(?:\s*ff?\.?)?)`;
+const PLACE_WORDS = String.raw`(?:passim|${IBID}|(?:\p{L}{1,8}(?:\.\s*|\s+))?(?:\p{L}{0,2}\d[\d\p{L}]{0,6}|${ROMAN_PAGE})(?:\s*[-–—]\s*[\d\p{L}]{1,8})?(?:\s*ff?\.?)?)`;
 const OTHER_PLACE = new RegExp(String.raw`^${PLACE_WORDS}(?=[.;)\]|](?:[\s*_)\]|^[]|$)|[\^[]|\s*$|\s*\n\s*\n)`, 'iu');
 // What may stand before a place: `@b, esp. p. 4`.
 const PLACE_LEAD = /^(?:esp\.|especially|bes\.|here|hier|at|bei|v\.a\.)\s+/iu;
@@ -7828,7 +7829,7 @@ function goesOn(md: string, c: Citation): boolean {
   const rest = md.slice(c.end, c.end + 80);
   if (!c.narrative || !SENTENCE_GOES_ON.test(rest)) return false;
   const words = rest.replace(/^[*_~]*\s*,?\s*/, '');
-  return (/^\d/.test(words) || afterPlaces(words) === null) && !REMARK_ENDS.test(words);
+  return afterPlaces(words) === null && !REMARK_ENDS.test(words);
 }
 
 // What may follow the last of a quotation's words: its closing mark and what
@@ -7883,6 +7884,11 @@ function firstFrom(cites: readonly Citation[], at: number): number {
   return lo;
 }
 
+/** The citations of `cites`, in order, that start at or after `from` and before `to`. */
+function startingIn(cites: readonly Citation[], from: number, to: number): Citation[] {
+  return cites.slice(firstFrom(cites, from), firstFrom(cites, to));
+}
+
 /**
  * The citation in the paragraph before `at` that introduces what follows it:
  * the last one, where the paragraph ends in a colon or a comma
@@ -7919,7 +7925,7 @@ function blockAttribution(
   noting: Noting,
 ): { citation: Citation | null; rival?: Citation; rivalFromLine?: true } {
   // A citation inside the block, usually on its last line.
-  const inside = cites.slice(firstFrom(cites, start), firstFrom(cites, end));
+  const inside = startingIn(cites, start, end);
   if (inside.length > 0) {
     // One typed right before a note's mark is the block's own, not the note's.
     const last = inside.at(-1)!;
@@ -8091,14 +8097,14 @@ function inlineAttribution(
   const stopped = subject && (/\.|\n[ \t\r]*\n/.test(between) || last === '.' || last === '\u2026');
   const asked = !stopped && (last === '?' || last === '!');
   if (typed && !stopped && !asked) return { citation: typed };
-  const inner = cites.slice(firstFrom(cites, start + 1), firstFrom(cites, end)).filter((c) => c.end <= end);
+  const inner = startingIn(cites, start + 1, end).filter((c) => c.end <= end);
   const [s, e] = sentenceSpan(md, start, end, cites, breaks, quotes);
   // A footnote's mark in a table's row or a heading credits nothing on another
   // line. An inline note's citation (`^[@key]`) is typed there, like any other.
   const bound = lineOfRowOrHeading(md, start, end, noting);
   const near = (c: Citation): boolean =>
     !bound || !noting!.cited.note.has(c) || md[c.start] === '^' || (c.start >= bound[0] && c.start < bound[1]);
-  const preceding = cites.slice(firstFrom(cites, s), firstFrom(cites, start)).filter((c) => c.end <= start && near(c));
+  const preceding = startingIn(cites, s, start).filter((c) => c.end <= start && near(c));
   if (direct && !stopped && !asked) {
     // A note right after the quotation, and a work the sentence names as
     // the words' author that the note does not cite: two works could be the
@@ -8117,7 +8123,7 @@ function inlineAttribution(
     return asked && direct.items.some((i) => !named.has(i.key)) ? { citation: earlier, rival: direct } : { citation: earlier };
   }
   if (inner.length > 0) return { citation: inner.at(-1)! };
-  const following = cites.find((c) => c.start >= end && c.start < e && near(c));
+  const following = startingIn(cites, end, e).find(near);
   // A work the sentence names before the quotation as its author (`@key`,
   // `[-@key]`: the prose says who wrote the words) keeps it over a citation
   // that only comes later in the sentence, while the clause that names it

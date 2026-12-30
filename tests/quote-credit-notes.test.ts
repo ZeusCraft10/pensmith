@@ -227,8 +227,7 @@ test('a note that gives one source and a citation after its mark another leave t
 test('a page typed after a key in italics is the quotation\'s, as after a plain one', () => {
   for (const key of ['@islands', '*@islands*']) {
     assert.deepEqual(credited(`As @wrochna2022 says, "${INVENTED}." ${key}, p. 3.`), [['islands', INVENTED]], key);
-    // So are more of its pages, and words about them.
-    // and pages under a name the locators do not list.
+    // So are more of its pages, words about them, and pages under a name the locators do not list.
     for (const more of ['pp. 1 and 2', 'vol. 1, p. 2', 'p. 1, n. 2', 'p. 1, and p. 9', 'p. 1, emphasis added',
       'S. 4', 'S. 4 f.', 'S. 4–6', 'pp. 4ff', 'xii', 'passim', 'xl', 'cf. xii', 'ibid', 'ebd', 'loc. 233', 'l. 4', 'sig. A2', 'str. 12', 'esp. p. 4', 'here p. 4', 'bes. S. 4']) {
       assert.deepEqual(credited(`As @wrochna2022 says, "${INVENTED}." ${key}, ${more}.`), [['islands', INVENTED]], `${key}, ${more}`);
