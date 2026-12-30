@@ -93,10 +93,10 @@ import { keptSinceVerified, readVerificationRecord, sha256 } from './verify/veri
 import { assignedSourcesFrom } from './plan-status.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 import { reconcileWithRegistry } from './sources/reconcile.js';
-import { answerGate, canAskForApproval, closeGate, gateStillApplies, keptInstead, openGate, readGate, yoloSettles, type CapturedBy, type GateRecord } from './gates.js';
+import { answerGate, canAskForApproval, closeGate, gateStillApplies, openGate, readGate, yoloSettles, type CapturedBy, type GateRecord } from './gates.js';
 import { capturedByOf, recordApproval } from './approvals.js';
 import { gateAppliesNow, reviseBinding } from './gate-binding.js';
-import { repairApplied } from './gate-unfinished.js';
+import { keptInstead, lapsedReason, repairApplied } from './gate-unfinished.js';
 import { InsideClaudeCodeError } from './generator.js';
 import { insideClaudeCode } from './host.js';
 import { isNoLlmMode } from './placeholder.js';
@@ -1318,9 +1318,15 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     if (!accepted) {
       return { ...base, accepted: false, rejected: true, message: `${base.message} Proposal rejected at the approval gate — DRAFT.md unchanged.`.trim() };
     }
+    // A --yolo takes out a source the user gave a reason to keep, once the paper that reason was about has
+    // changed: that is said with the change, and the question it was given to goes.
+    const lapsed = how.capturedBy === 'yolo' ? lapsedReason(opts.paperRoot, opts.n, failing.citekey) : null;
+    const unrecorded = lapsed === null ? ''
+      : ` The reason you typed to keep [@${failing.citekey}] was not recorded: the paper it was given for had changed since.`;
     // `of` is the draft the approval makes, by which a run killed after writing it is told from one that never did.
     await recordApproval(opts.paperRoot, { gate: 'revise', n: opts.n, ref: how.ref, options: ['approve'], capturedBy: how.capturedBy, of: sha256(patch.patched) });
     await applyProposal(draftPath, planPath, patch.patched);
+    if (lapsed !== null) await closeGate(opts.paperRoot, 'ack', opts.n);
     const what = failing.misquoted ? 'the misquotation'
       : patch.removed.length === 1 ? 'the quotation it alone supported' : `${patch.removed.length} passages with quotations it alone supported`;
     const deleted = patch.removed.length === 0 ? '' : ` Deleted ${what}: "${excerpt(patch.removed[0]!)}".`;
@@ -1329,7 +1335,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     return {
       ...base,
       accepted: true,
-      message: appliedMessage(proposal, failing.citekey, `${deleted}${left}`),
+      message: appliedMessage(proposal, failing.citekey, `${deleted}${left}${unrecorded}`),
     };
   };
 

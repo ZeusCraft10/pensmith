@@ -9,7 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EnvelopeSchema, type AckAction, type Action, type AgentAction } from '../bin/lib/actions/types.js';
@@ -186,6 +186,141 @@ test('a --yolo typed after the reason does not take the source out before the re
   assert.deepEqual(approvalLines(root), []);
   inside(['gate', 'answer', ack]);
   assert.deepEqual(approvalsOf(root), [['ack', 'hook']]);
+});
+
+// ---- a reason whose question the paper has moved on from ----
+
+/** Another work added to CITATIONS.bib: the question about the source was bound to the file as it was. */
+function addEntry(root: string): void {
+  appendFileSync(join(root, '.paper', 'CITATIONS.bib'), '\n@article{other2001,\n  title = {Another work},\n  author = {Doe, Jane},\n  year = {2001},\n  doi = {10.1000/other}\n}\n');
+}
+
+/** What the paper holds, but for the logs and the work folders, which every step adds to. */
+function paperNow(root: string): string {
+  const paper = join(root, '.paper');
+  return (readdirSync(paper, { recursive: true, withFileTypes: true }))
+    .filter((f) => f.isFile() && !/\.(log|jsonl)$/.test(f.name))
+    .map((f) => join(f.parentPath, f.name))
+    .filter((f) => !f.includes(`${join(paper, 'work')}`))
+    .sort()
+    .map((f) => `${f}\n${readFileSync(f, 'utf8')}`)
+    .join('\n');
+}
+
+/**
+ * The stream taken from here as the skill takes it, and on after a lapsed
+ * reason as a user who says to continue, up to the first step that is not the
+ * engine's to run: no step comes twice in a row over a paper that
+ * did not change in between. Returns what was handed out.
+ */
+function walk(root: string, inside: (args: string[], status?: number) => CliRun, args: string[], env: Record<string, string>): Action[] {
+  const taken: Action[] = [];
+  let before = '';
+  for (let i = 0; i < 6; i += 1) {
+    const action = EnvelopeSchema.parse(JSON.parse(inside(['next', '--json', ...args]).stdout)).action;
+    // A written brief has a new folder each time it is issued, so the work is told by its id.
+    const step = action.type === 'agent' ? action.id : JSON.stringify(action);
+    const now = `${step}\n${paperNow(root)}`;
+    assert.notEqual(now, before, `the same step with nothing changed: ${JSON.stringify(action)}`);
+    before = now;
+    taken.push(action);
+    if (action.type === 'run') {
+      runCli([action.verb, ...action.args], root, env);
+    } else if (action.type !== 'stop' || action.code !== 'reason_no_longer_applies') {
+      // Only that stop is one the user goes on from with nothing to mend.
+      return taken;
+    }
+  }
+  return taken;
+}
+
+const named = (actions: Action[]): string[] => actions.map((a) => (a.type === 'run' ? [a.verb, ...a.args].join(' ') : a.type === 'stop' ? `stop ${a.code}` : a.type));
+const sessionEnv = (s: HooksSession): Record<string, string> => ({ ...s.env, PENSMITH_NO_LLM: '' });
+const draftNow = (root: string): string => readFileSync(join(sectionDir(root), 'DRAFT.md'), 'utf8');
+
+/** The stop that says what became of the user's reason, first of all the stream hands out. */
+function saysTheReasonLapsed(action: Action): void {
+  assert.equal(action.type === 'stop' ? action.code : action.type, 'reason_no_longer_applies', JSON.stringify(action));
+  assert.match((action as { message: string }).message, /reason you typed .*wakefield1998 .*not recorded.*keep the retracted source wakefield1998 in section 1/s);
+}
+
+for (const yoloFirst of [false, true]) {
+  test(`a reason whose question the bibliography has moved on from is said to have lapsed before anything else (--yolo typed ${yoloFirst ? 'before' : 'after'} the change)`, () => {
+    const { root, s, repair, next, inside } = reasonGiven();
+    if (yoloFirst) typedYolo(s);
+    addEntry(root);
+    if (!yoloFirst) typedYolo(s);
+    assert.match(afterCompaction(root, s), /reason .*can no longer be recorded.*\(ack-1\)/);
+    // Saying it is all the first call does: nothing is removed under the flag before the user has heard it.
+    saysTheReasonLapsed(next(['--yolo']));
+    assert.match(draftNow(root), /\[@wakefield1998\]/);
+    assert.deepEqual(approvalLines(root), []);
+    const after = walk(root, inside, ['--yolo'], sessionEnv(s));
+    assert.equal(named(after)[0], `gate answer ${repair}`, named(after).join(' | '));
+    assert.doesNotMatch(draftNow(root), /wakefield1998/);
+    assert.deepEqual(approvalsOf(root), [['revise', 'yolo']]);
+  });
+}
+
+test('with no --yolo, a lapsed reason is said once, and then the repair is asked about', () => {
+  const { root, s, inside } = reasonGiven();
+  addEntry(root);
+  const taken = walk(root, inside, [], sessionEnv(s));
+  assert.deepEqual(named(taken), ['stop reason_no_longer_applies', 'gate']);
+  assert.match(draftNow(root), /\[@wakefield1998\]/);
+});
+
+test('a reason typed after the bibliography changed is said to have lapsed too', () => {
+  const { root, s, next, inside } = reasonGiven();
+  addEntry(root);
+  const again = next(['--ack', '1', 'wakefield1998']) as AckAction;
+  chooseInDialog(again.ask, `keep because ${REASON}`, { project: root, session: s });
+  typedYolo(s);
+  // That question was asked of the paper as it now is, so this reason is taken in.
+  takesReason(next(['--yolo']), again.ref);
+  addEntry(root);
+  saysTheReasonLapsed(next(['--yolo']));
+  walk(root, inside, ['--yolo'], sessionEnv(s));
+});
+
+test('a repair step handed out before the change says the reason was not recorded when it applies the repair', () => {
+  const { root, s, repair, inside } = reasonGiven();
+  typedYolo(s);
+  addEntry(root);
+  const r = inside(['gate', 'answer', repair]);
+  assert.match(r.stdout, /Applied remove for \[@wakefield1998\].*reason you typed .*not recorded/s);
+  assert.doesNotMatch(named(walk(root, inside, ['--yolo'], sessionEnv(s))).join(), /reason_no_longer/);
+});
+
+test('a draft changed after the reason, instead of the bibliography, hands no step out twice', () => {
+  for (const draft of [`${PROSE}\nAnd another [@wakefield1998].\n`, PROSE]) {
+    const { root, s, ack, inside } = reasonGiven();
+    typedYolo(s);
+    writeFileSync(join(sectionDir(root), 'DRAFT.md'), draft);
+    const taken = walk(root, inside, ['--yolo'], sessionEnv(s));
+    assert.equal(named(taken)[0], `gate answer ${ack}`, named(taken).join(' | '));
+    // The walk goes on to the export, which the flag confirms; the source is the matter here.
+    assert.deepEqual(approvalsOf(root).filter(([gate]) => gate !== 'export'), draft === PROSE ? [] : [['ack', 'hook']]);
+  }
+});
+
+test('a section whose plan is gone is planned again, with its repair question left waiting', () => {
+  for (const reason of [true, false]) {
+    const { root, s, inside } = reasonGiven();
+    if (!reason) rmSync(join(root, '.paper', 'gates', 'ack-1.json'));
+    typedYolo(s);
+    rmSync(join(sectionDir(root), 'PLAN.md'), { force: true });
+    const taken = walk(root, inside, ['--yolo'], sessionEnv(s));
+    assert.equal(taken.at(-1)!.type, 'agent', named(taken).join(' | '));
+    assert.match(draftNow(root), /\[@wakefield1998\]/);
+  }
+});
+
+test('in a terminal, where no dialog holds a reason, the same paper goes through without repeating a step', () => {
+  const { root } = reasonGiven();
+  addEntry(root);
+  const r = runCli(['--yolo'], root);
+  assert.match(r.stdout, /Applied remove for \[@wakefield1998\]/, said(r));
 });
 
 // ---- a source the draft no longer cites ----

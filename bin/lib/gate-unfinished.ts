@@ -10,14 +10,15 @@
 // The sign is the approval's own line in APPROVALS.log: it names the decision
 // and holds the hash of what was approved. Reading only.
 
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { PaperLinkError, readFileOrNullSync } from './atomic-write.js';
 import { approvedOutline, readApprovals, type ApprovalLine } from './approvals.js';
 import { gateAppliesNow, outlineBinding, sectionOfGate } from './gate-binding.js';
-import { askedUnasked, listGates, reasonWaits, type GateRecord } from './gates.js';
+import { askedUnasked, listGates, readGate, reasonWaits, repairFlagged, type GateRecord } from './gates.js';
 import { outlineMdHash, StoredOutlineSchema, type StoredOutline } from './outline-read.js';
 import { proposalKept, type Outline } from './outline-text.js';
-import { paperDir, paperOutlineFile, sectionDraft } from './paths.js';
+import { paperDir, paperOutlineFile, sectionDraft, sectionPlan } from './paths.js';
 import { fileSha256 } from './verify/verification-record.js';
 
 /** The last approval recorded for the kept decision `record`; undefined for none. */
@@ -123,20 +124,60 @@ export function gateStands(root: string, record: GateRecord): boolean {
 }
 
 /**
+ * Whether the reason the user gave in the dialog, not taken in yet, is one for
+ * the paper as it was: the question it answers no longer stands, so nothing
+ * can record it. It keeps no source from then on, and is not dropped unsaid.
+ */
+export function reasonLapsed(root: string, record: GateRecord, sessionId?: string | null): boolean {
+  return reasonWaits(record, sessionId) && !gateStands(root, record);
+}
+
+/** The kept question of section `n` about the source cited as `citekey`, when the user's reason for it has lapsed. */
+export function lapsedReason(root: string, n: number, citekey: string): GateRecord | null {
+  const ack = readGate(root, 'ack', n);
+  return ack !== null && ack.args['citekey'] === citekey && reasonLapsed(root, ack) ? ack : null;
+}
+
+/**
+ * Whether the user's waiting reason keeps the very source the repair `record`
+ * would take out or replace: a --yolo typed since does not apply it. Only
+ * while the question it answers stands, which is also when the stream hands
+ * that reason out first; the two differing would hand out a step that refuses.
+ */
+export function keptInstead(root: string, record: GateRecord): boolean {
+  if (record.gate !== 'revise') return false;
+  const ack = readGate(root, 'ack', Number(record.args['n']));
+  return ack !== null && ack.args['citekey'] === repairFlagged(record) && reasonWaits(ack) && gateStands(root, ack);
+}
+
+/**
+ * Whether the repair `record` keeps can be made or finished: one asked of a
+ * section whose PLAN.md is gone changes nothing, however it is answered, so the
+ * section is planned first and the question waits.
+ */
+function repairReady(root: string, record: GateRecord): boolean {
+  if (record.gate !== 'revise') return true;
+  const section = sectionOfGate(record);
+  return section === null || existsSync(sectionPlan(section.n, section.slug, root)) || repairApplied(root, record);
+}
+
+/**
  * The kept decisions there are to act on, in the order they come: a reason to
  * keep a retracted source that the user gave in the dialog of session
- * `sessionId` and that is not taken in, then the oldest first of those put to
- * the user unasked. The action stream and the session-start text both read the
- * order here, so that the text names the decision the stream hands out.
+ * `sessionId` and that is not taken in (or that has lapsed, which is to be
+ * said), then the oldest first of those put to the user unasked. The action
+ * stream and the session-start text both read the order here, so that the text
+ * names the decision the stream hands out.
  */
 export function* decisionsInOrder(root: string, sessionId?: string | null): Generator<GateRecord, void, void> {
   const gates = listGates(root);
   // A reason typed and not taken in comes before every other step: any of them,
   // a repair a --yolo approves among them, could go on to take the source out.
-  const reason = gates.find((g) => reasonWaits(g, sessionId) && gateStands(root, g));
+  const waiting = gates.filter((g) => reasonWaits(g, sessionId));
+  const reason = waiting.find((g) => gateStands(root, g)) ?? waiting[0];
   if (reason !== undefined) yield reason;
   for (const record of gates) {
     // One killed after its effect was written is still its step's to finish.
-    if (askedUnasked(record) && gateStands(root, record)) yield record;
+    if (askedUnasked(record) && gateStands(root, record) && repairReady(root, record)) yield record;
   }
 }

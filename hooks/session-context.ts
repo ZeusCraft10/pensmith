@@ -23,7 +23,7 @@ import { lastRecord, openActionRecords } from '../bin/lib/actions/records.js';
 import { attentionStop, sectionWords } from '../bin/lib/actions/attention.js';
 import type { RoleName } from '../bin/lib/actions/roles.js';
 import { workAppliesNow } from '../bin/lib/gate-binding.js';
-import { decisionsInOrder } from '../bin/lib/gate-unfinished.js';
+import { decisionsInOrder, reasonLapsed } from '../bin/lib/gate-unfinished.js';
 import { insideCapture, reasonWaits, settledInsideClaudeCode, terminalOnlyWords, yoloAnswer, yoloSettles, type GateRecord } from '../bin/lib/gates.js';
 import { dialogCaptureRunning, yoloTypedIn } from '../bin/lib/host.js';
 import { readOutline, tableKind, unapprovedTableRead } from '../bin/lib/outline-read.js';
@@ -105,6 +105,7 @@ const WORK: Readonly<Record<RoleName, string>> = {
 function waitingDecision(paperRoot: string, sessionId: string | null, yolo: boolean): string | null {
   const record: GateRecord | void = decisionsInOrder(paperRoot, sessionId).next().value;
   if (record === undefined) return null;
+  if (reasonLapsed(paperRoot, record, sessionId)) return `The user gave a reason in the dialog for keeping a retracted source, and it can no longer be recorded because the paper changed since (${record.id}): the next action says so to the user.`;
   if (reasonWaits(record, sessionId)) return `The user gave a reason in the dialog for keeping a retracted source, and it is not taken in yet (${record.id}): the next action takes it in, before any other step.`;
   if (record.answer !== undefined) return `The user has answered a decision (${record.id}), and the step it decides is not finished yet.`;
   if (yoloSettles(record, yolo, sessionId) && yoloAnswer(record) !== null) {

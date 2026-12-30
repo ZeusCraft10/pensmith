@@ -48,6 +48,7 @@ stops of the loop:
 | `section_not_in_outline` | The section asked for is not in the outline. |
 | `nothing_to_retry` | No work had failed. |
 | `nothing_to_acknowledge` | No retracted citation of that key. |
+| `reason_no_longer_applies` | The paper changed after the user typed their reason to keep a retracted source, so it was not recorded. |
 | `gate_needs_terminal` | A decision no answer in this session can settle. |
 | `work_folder_refused` | The paper's folder is one the guard refuses (beneath a `.paper`-like folder, or a name with a backslash). |
 | `action_failed` | Every answer to a piece of work was refused. |

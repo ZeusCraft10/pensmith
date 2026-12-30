@@ -540,16 +540,6 @@ export function reasonWaits(record: GateRecord, id?: string | null): boolean {
   return record.gate === 'ack' && record.answer === undefined && chosenInDialog(record, id)?.[0] === 'reason';
 }
 
-/**
- * Whether the user's waiting reason keeps the very source the repair `record`
- * would take out or replace: a --yolo typed since does not apply it.
- */
-export function keptInstead(paperRoot: string, record: GateRecord): boolean {
-  if (record.gate !== 'revise') return false;
-  const ack = readGate(paperRoot, 'ack', Number(record.args['n']));
-  return ack !== null && ack.args['citekey'] === repairFlagged(record) && reasonWaits(ack);
-}
-
 /** The citation a kept repair question is about; null for another decision, or a record that names none. */
 export function repairFlagged(record: GateRecord | null): string | null {
   if (record?.gate !== 'revise') return null;
