@@ -34,14 +34,15 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFile, readFileGuardedSync, removePath } from '../lib/atomic-write.js';
 import { paperDir, paperOutlineFile, projectRoot } from '../lib/paths.js';
-import { canAskForApproval, closeGate, readGate, stopForAnswer, yoloSettles, type CapturedBy, type GateRecord } from '../lib/gates.js';
+import { answerGate, canAskForApproval, closeGate, readGate, stopForAnswer, yoloSettles, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { approvedOutline, capturedByOf, recordApproval } from '../lib/approvals.js';
+import { outlineUnderWay } from '../lib/gate-unfinished.js';
 import { modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode, refuseInsideClaudeCode, typedByUser, yoloEstablished } from '../lib/host.js';
 import { markPlaceholder, isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { APPROVE, checkTable, dropNote, isTableDecision, keepOutline, keptOutline, OUTLINE_PENDING, outlineGateApplies, type KeptOutline, type OutlineFlags, type TableCheck } from '../lib/outline-gate.js';
-import { hasOutline, outlineRequest, outlineRulesAt, type OutlineChecks } from '../lib/outline-request.js';
+import { hasOutline, outlineRequest, outlineRulesAt } from '../lib/outline-request.js';
 import { readOutline } from '../lib/outline-read.js';
 import { outlineProblems, writeOutline, type Outline } from '../lib/outline-store.js';
 import { takesOneStep } from '../lib/actions/one-step.js';
@@ -114,7 +115,7 @@ export function asksModel(args: Record<string, unknown>, root: string): boolean 
   const { flags } = flagsOf(args);
   const kept = readGate(root, 'outline');
   if (kept !== null) {
-    const applies = keptOutline(root, kept) !== null && outlineGateApplies(root, kept);
+    const applies = outlineUnderWay(root, kept) !== null || (keptOutline(root, kept) !== null && outlineGateApplies(root, kept));
     // An answered decision is applied or, once what it was about has changed,
     // refused, and one that is not answered is shown as it is until --force
     // asks for a new one in its place: neither asks the model.
@@ -173,6 +174,9 @@ export const outlineCommand = defineCommand({
     // only --force asks for a new proposal in its place.
     const pending = readGate(root, 'outline');
     if (pending) {
+      // One approved and already in OUTLINE.json is finished, whatever the run that was killed left to write.
+      const underWay = outlineUnderWay(root, pending);
+      if (underWay !== null) return decide(root, pending, underWay, { approved: true, written: true, noCounter: false, capturedBy: capturedByOf(pending) });
       const kept = keptOutline(root, pending);
       const applies = kept !== null && outlineGateApplies(root, pending);
       if (applies && (pending.answer !== undefined || !flags.force)) return settle(root, pending, kept, flags, yolo);
@@ -317,34 +321,36 @@ async function settle(root: string, pending: GateRecord, kept: KeptOutline, flag
     capturedBy = capturedByOf(pending);
   }
   const noCounter = flags['no-counter'] || pending.args['no-counter'] === true;
-  // The library and intake as they are after the user answered, not before the question waited.
-  const rules = outlineRulesAt(root, noCounter);
-  return decide(root, kept, approved, rules, readOutline(root).ok, { ref: pending.ref, capturedBy });
+  return decide(root, pending, kept, { approved, written: false, noCounter, capturedBy });
 }
 
 /**
- * Write the approved outline, checked again against the library and intake
- * as they are now; a rejected one writes nothing and exits 2. `replacing`
- * says whether a usable outline is already there (it is kept on a rejection).
- * `how` says how the answer was given, and the ref of the kept decision it
- * answers: that decision is closed whatever the answer, and an approval
- * leaves its line in APPROVALS.log before anything is written (the decision
- * stays kept when that line cannot be written). An approved one is closed
- * only once the outline is written: a run killed in between applies it again,
- * where a proposal removed first would be asked of the model again.
+ * Write the approved outline, checked again against the library and intake as
+ * they are now (one already written in part is only finished); a rejected one
+ * writes nothing and exits 2. An approval is kept with the decision `pending`
+ * and leaves its line in APPROVALS.log before anything is written (the
+ * decision stays kept when that line cannot be written). The decision is
+ * closed only once the outline is written: a run killed in between applies the
+ * answer again, where a proposal removed first would be asked of the model
+ * again.
  */
 async function decide(
   root: string,
+  pending: GateRecord,
   kept: KeptOutline,
-  approved: boolean,
-  rules: OutlineChecks,
-  replacing: boolean,
-  how: { ref: string; capturedBy: CapturedBy },
+  how: { approved: boolean; written: boolean; noCounter: boolean; capturedBy: CapturedBy },
 ): Promise<Record<string, unknown>> {
-  const problems = [...rules.problems, ...outlineProblems(kept.outline, rules)];
+  // The library and intake as they are after the user answered, not before the question waited.
+  const rules = how.written ? null : outlineRulesAt(root, how.noCounter);
+  // Whether a usable outline is already there, which a rejection keeps.
+  const replacing = readOutline(root).ok;
+  const problems = rules === null ? [] : [...rules.problems, ...outlineProblems(kept.outline, rules)];
   if (kept.outline.sections.length === 0) problems.push(kept.table ? 'the table has no sections' : 'the outline has no sections');
-  if (approved && problems.length === 0) await recordApproval(root, { gate: 'outline', ref: how.ref, options: [APPROVE], capturedBy: how.capturedBy, of: approvedOutline(kept.outline.sections) });
-  if (!approved) {
+  if (how.approved && problems.length === 0) {
+    if (!pending.answer) await answerGate(root, pending, [APPROVE], how.capturedBy);
+    await recordApproval(root, { gate: 'outline', ref: pending.ref, options: [APPROVE], capturedBy: how.capturedBy, of: approvedOutline(kept.outline.sections) });
+  }
+  if (!how.approved) {
     await closeGate(root, 'outline');
     process.stdout.write(kept.table
       ? 'pensmith outline: table not taken in — OUTLINE.md is not the paper\'s outline. Change the table and run `pensmith outline` again.\n'

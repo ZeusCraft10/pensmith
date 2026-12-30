@@ -1,0 +1,101 @@
+// bin/lib/gate-unfinished.ts — a decision whose effect is already on disk, and whose record is still there.
+//
+// The step that applies an approval records it, writes what was approved and
+// only then removes the kept decision. A process killed in between leaves the
+// decision behind a paper that already shows its effect, so the files it was
+// bound to have changed and it looks like one that was overtaken. The step
+// that owns it has to close it, so the action stream, `status` and the
+// session-start text have to know it is still that step's to finish.
+//
+// The sign is the approval's own line in APPROVALS.log: it names the decision
+// and holds the hash of what was approved. Reading only.
+
+import { join } from 'node:path';
+import { PaperLinkError, readFileOrNullSync } from './atomic-write.js';
+import { approvedOutline, readApprovals, type ApprovalLine } from './approvals.js';
+import { gateAppliesNow, outlineBinding } from './gate-binding.js';
+import type { GateRecord } from './gates.js';
+import { outlineMdHash, StoredOutlineSchema, type StoredOutline } from './outline-read.js';
+import { numberOutline, ProposedOutlineSchema, renderOutlineMd, type Outline } from './outline-store.js';
+import { paperDir, paperOutlineFile, sectionDraft, SLUG_RE } from './paths.js';
+import { fileSha256 } from './verify/verification-record.js';
+
+/** The last approval recorded for the kept decision `record`; undefined for none. */
+function approvalOf(root: string, record: GateRecord): ApprovalLine | undefined {
+  return readApprovals(root).filter((l) => l.gate === record.gate && l.ref === record.ref).at(-1);
+}
+
+/** Whether the citation repair `record` keeps was approved and is what the section's draft now holds. */
+export function repairApplied(root: string, record: GateRecord): boolean {
+  if (record.gate !== 'revise') return false;
+  const { n, slug } = record.args;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || typeof slug !== 'string' || !SLUG_RE.test(slug)) return false;
+  const of = approvalOf(root, record)?.of;
+  return of !== undefined && of === fileSha256(sectionDraft(n, slug, root));
+}
+
+/** An approved outline that is in the paper's files and not finished with: the list it writes and the text of its OUTLINE.md. */
+export interface OutlineUnderWay {
+  outline: Outline;
+  md: string;
+  /** The list is a table the user wrote, whose OUTLINE.md stays as they wrote it. */
+  table: boolean;
+}
+
+/** OUTLINE.json as stored; null when there is none that reads. */
+function storedOutline(root: string): StoredOutline | null {
+  const text = readFileOrNullSync(paperOutlineFile(root), 'utf8');
+  if (text === null) return null;
+  try {
+    return StoredOutlineSchema.parse(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The outline the decision `record` keeps, when it was approved and
+ * OUTLINE.json already lists it: the step has the rest of its files to write
+ * (STATE.json, the section folders) and the decision to close. Null otherwise.
+ */
+export function outlineUnderWay(root: string, record: GateRecord): OutlineUnderWay | null {
+  if (record.gate !== 'outline') return null;
+  const of = approvalOf(root, record)?.of;
+  if (of === undefined || outlineBinding(root).intake_sha256 !== record.binding['intake_sha256']) return null;
+  const table = record.args['table'] === true;
+  const mdNow = readFileOrNullSync(join(paperDir(root), 'OUTLINE.md'), 'utf8');
+  const payload = (record.payload as { proposal?: unknown } | null)?.proposal;
+  let outline: Outline;
+  let md: string;
+  if (table) {
+    // The user's own file, as it was when the question was about it.
+    if (mdNow === null || fileSha256(join(paperDir(root), 'OUTLINE.md')) !== record.binding['outline_md_sha256']) return null;
+    outline = payload as Outline;
+    md = mdNow;
+  } else {
+    const proposal = ProposedOutlineSchema.safeParse(payload);
+    if (!proposal.success) return null;
+    outline = numberOutline(proposal.data);
+    md = renderOutlineMd(outline);
+  }
+  const stored = storedOutline(root);
+  if (stored === null || stored.outline_md_sha256 !== outlineMdHash(md) || approvedOutline(stored.sections) !== of) return null;
+  // An OUTLINE.md edited since is the user's new table, not this decision's.
+  if (mdNow !== null && outlineMdHash(mdNow) !== stored.outline_md_sha256) return null;
+  return { outline, md, table };
+}
+
+/**
+ * Whether the kept decision `record` is still one for its step to act on: it
+ * is about the paper's files as they are, or its effect is in them and the
+ * step has not finished with it.
+ */
+export function gateStands(root: string, record: GateRecord): boolean {
+  if (gateAppliesNow(root, record)) return true;
+  try {
+    return repairApplied(root, record) || outlineUnderWay(root, record) !== null;
+  } catch (e) {
+    if (e instanceof PaperLinkError) throw e;
+    return false;
+  }
+}

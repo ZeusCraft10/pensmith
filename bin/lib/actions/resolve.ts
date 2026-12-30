@@ -91,6 +91,7 @@ import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { deepEqual } from '../deep-equal.js';
 import { ackBinding, gateAppliesNow, workAppliesNow } from '../gate-binding.js';
+import { gateStands } from '../gate-unfinished.js';
 import { askedUnasked, gateStep, insideCapture, listGates, newGateRecord, readGate, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, insideClaudeCode, yoloEstablished } from '../host.js';
 import { checkTable, type TableProblemKind } from '../outline-gate.js';
@@ -981,7 +982,8 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
 function waitingDecision(paperRoot: string, yolo: boolean): Resolved | null {
   const tier = insideClaudeCode() ? 1 : 2;
   for (const record of listGates(paperRoot)) {
-    if (!askedUnasked(record) || !gateAppliesNow(paperRoot, record)) continue;
+    // One killed after its effect was written is still its step's to finish.
+    if (!askedUnasked(record) || !gateStands(paperRoot, record)) continue;
     const resolved = gateActionFor(paperRoot, record, tier, yolo);
     if (resolved !== null) return resolved;
   }

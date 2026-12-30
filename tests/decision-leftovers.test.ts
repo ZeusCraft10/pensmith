@@ -11,8 +11,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { EnvelopeSchema } from '../bin/lib/actions/types.js';
+import { readGate } from '../bin/lib/gates.js';
 import { approvalLines } from './lib/approvals-log.js';
 import { runCli, type CliRun } from './lib/export-fixture.js';
+import { killAfterEachChange } from './lib/kill-sweep.js';
+import { sectionFolder } from './lib/paper-stages.js';
+import { flaggedPaper } from './lib/repair-script.js';
 import { retractedSection } from './lib/retracted-section.js';
 
 const REASON = 'This section is about the retraction itself.';
@@ -72,4 +77,45 @@ test('keeping the source closes the repair question about it, and records the re
   assert.deepEqual(gatesKept(root), []);
   assert.deepEqual(approvalLines(root), []);
   assert.doesNotMatch(cli(root, ['status']).stdout, /revise-1/);
+});
+
+// ---- a `gate answer` killed after its effect was written ----
+
+/** What the stream gives next, and it run for as long as it is a kept decision's step to finish. */
+function finishFromTheStream(root: string, label: string): void {
+  for (let i = 0; i < 3; i += 1) {
+    const r = runCli(['next', '--json'], root);
+    assert.equal(r.status, 0, `${label}: ${said(r)}`);
+    const { action } = EnvelopeSchema.parse(JSON.parse(r.stdout));
+    if (action.type !== 'run' || action.verb !== 'gate') return;
+    cli(root, [action.verb, ...action.args]);
+  }
+  assert.fail(`${label}: the same decision is handed out again and again`);
+}
+
+const approvalsOf = (root: string): Array<[unknown, unknown]> => approvalLines(root).map((l) => [l['gate'], l['captured_by']]);
+
+test('an approved repair killed after any of its writes is finished from the stream: applied once, approved once, nothing left', async () => {
+  const changes = await killAfterEachChange(
+    () => {
+      const root = flaggedPaper();
+      writeFileSync(join(sectionFolder(root, 1), 'DRAFT.md'), 'Section 1 rests on prior work [@a2020].\n');
+      const r = runCli(['plan', '1', '--revise'], root);
+      assert.equal(r.status, 3, said(r));
+      const { ref } = JSON.parse(r.stdout.trim().split('\n').at(-1)!) as { ref: string };
+      return { root, args: ['gate', 'answer', ref, 'Apply'] };
+    },
+    ({ root }, label) => {
+      // A run killed before it kept the answer has nothing to finish: the user's answer is given again.
+      const waiting = readGate(root, 'revise', 1);
+      if (waiting !== null && waiting.answer === undefined) cli(root, ['gate', 'answer', waiting.ref, 'Apply']);
+      finishFromTheStream(root, label);
+      assert.deepEqual(gatesKept(root), [], label);
+      assert.deepEqual(approvalsOf(root), [['revise', 'command_line']], label);
+      assert.doesNotMatch(readFileSync(join(sectionFolder(root, 1), 'DRAFT.md'), 'utf8'), /a2020/, label);
+      assert.match(readFileSync(join(sectionFolder(root, 1), 'PLAN.md'), 'utf8'), /verified_against_draft_hash: null/, label);
+      assert.doesNotMatch(cli(root, ['status']).stdout, /decisions waiting/, label);
+    },
+  );
+  assert.ok(changes >= 4, `the answer, the approval, the draft and the close are each a change (${changes})`);
 });

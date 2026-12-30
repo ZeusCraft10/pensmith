@@ -22,7 +22,8 @@ import path from 'node:path';
 import { lastRecord, openActionRecords } from '../bin/lib/actions/records.js';
 import { attentionStop, sectionWords } from '../bin/lib/actions/attention.js';
 import type { RoleName } from '../bin/lib/actions/roles.js';
-import { gateAppliesNow, workAppliesNow } from '../bin/lib/gate-binding.js';
+import { workAppliesNow } from '../bin/lib/gate-binding.js';
+import { gateStands } from '../bin/lib/gate-unfinished.js';
 import { askedUnasked, insideCapture, listGates, settledInsideClaudeCode, terminalOnlyWords, type GateRecord } from '../bin/lib/gates.js';
 import { dialogCaptureRunning } from '../bin/lib/host.js';
 import { readOutline, tableKind, unapprovedTableRead } from '../bin/lib/outline-read.js';
@@ -100,7 +101,7 @@ const WORK: Readonly<Record<RoleName, string>> = {
 
 /** A decision kept for the user that is still about the paper as it is, in the stream's words; null for none. */
 function waitingDecision(paperRoot: string): string | null {
-  const record: GateRecord | undefined = listGates(paperRoot).find((g) => askedUnasked(g) && gateAppliesNow(paperRoot, g));
+  const record: GateRecord | undefined = listGates(paperRoot).find((g) => askedUnasked(g) && gateStands(paperRoot, g));
   if (record === undefined) return null;
   if (record.answer !== undefined) return `The user has answered a decision (${record.id}), and the step it decides is not finished yet.`;
   if (insideCapture(record) === 'terminal_only') return `Pensmith tells the user: "${terminalOnlyWords(record)}"`;

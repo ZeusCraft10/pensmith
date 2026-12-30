@@ -89,13 +89,14 @@ import { addToLibrary, loadLibrary, type Library } from './library.js';
 import { renderSourceContext, sourceContext, type SourceContextEntry } from './source-context.js';
 import { stripFenceMarkers } from './untrusted-fence.js';
 import { sectionDraft, sectionPlan, sectionVerification, sectionVerificationRecord, sectionResearch, paperDir } from './paths.js';
-import { keptSinceVerified, readVerificationRecord } from './verify/verification-record.js';
+import { keptSinceVerified, readVerificationRecord, sha256 } from './verify/verification-record.js';
 import { assignedSourcesFrom } from './plan-status.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 import { reconcileWithRegistry } from './sources/reconcile.js';
-import { canAskForApproval, closeGate, gateStillApplies, openGate, readGate, yoloSettles, type CapturedBy, type GateRecord } from './gates.js';
+import { answerGate, canAskForApproval, closeGate, gateStillApplies, openGate, readGate, yoloSettles, type CapturedBy, type GateRecord } from './gates.js';
 import { capturedByOf, recordApproval } from './approvals.js';
 import { gateAppliesNow, reviseBinding } from './gate-binding.js';
+import { repairApplied } from './gate-unfinished.js';
 import { InsideClaudeCodeError } from './generator.js';
 import { insideClaudeCode } from './host.js';
 import { isNoLlmMode } from './placeholder.js';
@@ -893,8 +894,11 @@ function excerpt(text: string): string {
 
 async function applyProposal(draftPath: string, planPath: string, patched: string): Promise<void> {
   await atomicWriteFile(draftPath, patched);
+  await unbindVerification(planPath);
+}
 
-  // Reset verified_against_draft_hash → null under a per-PLAN.md lock.
+/** Reset verified_against_draft_hash → null under a per-PLAN.md lock. */
+async function unbindVerification(planPath: string): Promise<void> {
   await withLock(planPath, async () => {
     const cur = readFileGuardedSync(planPath, 'utf8');
     const next = updateFrontmatter(cur, (fm) => {
@@ -1265,12 +1269,28 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     return base;
   }
 
+  // An approved change already in the draft, by a run killed before it closed the question: the rest of it
+  // is done, and nothing is proposed, asked or recorded again.
+  const left = readGate(opts.paperRoot, 'revise', opts.n);
+  if (left !== null && repairApplied(opts.paperRoot, left)) {
+    if (existsSync(planPath)) await unbindVerification(planPath);
+    await closeGate(opts.paperRoot, 'revise', opts.n);
+    const done = (left.payload as { proposal: ReviseSwapProposal }).proposal;
+    return {
+      ...base,
+      action: done.action,
+      accepted: true,
+      flagged_citekey: done.flagged_citekey,
+      replacement_citekey: done.replacement_citekey,
+      message: `${base.message} Applied ${done.action} for [@${done.flagged_citekey}]${done.replacement_citekey ? ` → [@${done.replacement_citekey}]` : ''}. Verification hash reset — re-run verify.`.trim(),
+    };
+  }
+
   const read = await readRepair(opts.paperRoot, opts.n, opts.slug);
   if (!read.ok) {
     // A question kept for a section with nothing left to repair is closed: it would otherwise be listed as
     // waiting for ever. No approval or refusal is recorded, since the user gave none here. A section that
     // only lacks a file keeps a question that is still about its draft and report.
-    const left = readGate(opts.paperRoot, 'revise', opts.n);
     if (left !== null && (read.code !== 'section_incomplete' || !gateAppliesNow(opts.paperRoot, left))) {
       await closeGate(opts.paperRoot, 'revise', opts.n);
     }
@@ -1294,7 +1314,8 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     if (!accepted) {
       return { ...base, accepted: false, rejected: true, message: `${base.message} Proposal rejected at the approval gate — DRAFT.md unchanged.`.trim() };
     }
-    await recordApproval(opts.paperRoot, { gate: 'revise', n: opts.n, ref: how.ref, options: ['approve'], capturedBy: how.capturedBy });
+    // `of` is the draft the approval makes, by which a run killed after writing it is told from one that never did.
+    await recordApproval(opts.paperRoot, { gate: 'revise', n: opts.n, ref: how.ref, options: ['approve'], capturedBy: how.capturedBy, of: sha256(patch.patched) });
     await applyProposal(draftPath, planPath, patch.patched);
     const what = failing.misquoted ? 'the misquotation'
       : patch.removed.length === 1 ? 'the quotation it alone supported' : `${patch.removed.length} passages with quotations it alone supported`;
@@ -1329,6 +1350,8 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     if (!kept.answer && !skip && !interactive) return waits(proposal.action, kept, prepared);
     const accepted = kept.answer ? kept.answer.options[0] === 'approve' : skip || await approve(prepared.shown, prepared.context);
     const capturedBy = kept.answer ? capturedByOf(kept) : skip ? 'yolo' : 'terminal';
+    // An approval given here is kept with the question before the draft is written, so a killed run applies it again.
+    if (accepted && !kept.answer) await answerGate(opts.paperRoot, kept, ['approve'], capturedBy);
     const result = await settle(proposal, prepared, accepted, { ref: kept.ref, capturedBy });
     await closeGate(opts.paperRoot, 'revise', opts.n);
     return result;
