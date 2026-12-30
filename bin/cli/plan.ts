@@ -23,7 +23,7 @@
 import { defineCommand } from 'citty';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { sectionPlan, projectRoot } from '../lib/paths.js';
-import { runRevise } from '../lib/revise.js';
+import { runRevise, sayRevise } from '../lib/revise.js';
 import { InsideClaudeCodeError, MissingApiKeyError, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { yoloEstablished } from '../lib/host.js';
 import { outlineReadOnce, parseSectionNumber, printRefusal, resolveSectionSlug, sectionNumberOrWhy, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
@@ -163,7 +163,7 @@ export const planCommand = defineCommand({
           change: result.pendingChange ?? '',
         });
       }
-      process.stdout.write(`pensmith plan --revise: ${result.message}\n`);
+      await sayRevise(root, n, result, `pensmith plan --revise: ${result.message}\n`);
       // A change the user rejected, one that could not be applied, and a
       // proposal that could not be used are refused steps: DRAFT.md is unchanged.
       const refused = result.rejected === true || (!result.accepted && result.rejectedReason !== undefined);

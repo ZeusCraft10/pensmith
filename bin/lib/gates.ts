@@ -306,6 +306,16 @@ export async function closeGate(paperRoot: string, gate: GateName, n?: number): 
 }
 
 /**
+ * Write `text`, which tells the user that a reason of theirs was not recorded,
+ * to `out`, and only then remove the question of section `n` it was given to:
+ * a run killed between the two says it again instead of never.
+ */
+export async function sayThenCloseAck(paperRoot: string, n: number, out: NodeJS.WritableStream, text: string): Promise<void> {
+  const sent = await new Promise<boolean>((done) => { out.write(text, (e) => done(!e)); });
+  if (sent) await closeGate(paperRoot, 'ack', n);
+}
+
+/**
  * Write down the question about to be handed out for `record`: the text to
  * show before it (`shownText`, at `issued.show`), then the question word for
  * word in the record, and to whom it goes. A file already as given is not
@@ -538,6 +548,15 @@ export function askedUnasked(record: GateRecord): boolean {
 /** Whether the user gave a reason in the dialog of session `id` to keep the source `record` asks about, and it is not taken in yet. */
 export function reasonWaits(record: GateRecord, id?: string | null): boolean {
   return record.gate === 'ack' && record.answer === undefined && chosenInDialog(record, id)?.[0] === 'reason';
+}
+
+/**
+ * Whether `record` holds a reason of the user's to keep a source that may not
+ * be recorded yet: waiting in the dialog of session `id`, or taken in by a
+ * step that was killed before it finished.
+ */
+export function reasonHeld(record: GateRecord, id?: string | null): boolean {
+  return reasonWaits(record, id) || (record.gate === 'ack' && record.answer?.options[0] === 'reason');
 }
 
 /** The citation a kept repair question is about; null for another decision, or a record that names none. */

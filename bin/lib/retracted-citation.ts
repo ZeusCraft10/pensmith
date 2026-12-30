@@ -7,7 +7,8 @@
 
 import { join } from 'node:path';
 import { readFileOrNullSync } from './atomic-write.js';
-import { paperDir, sectionVerificationRecord } from './paths.js';
+import { citedKeys, findCitations } from './citation-grammar.js';
+import { paperDir, sectionDraft, sectionVerificationRecord } from './paths.js';
 import { parseBibForPass1, retractionNotice } from './verify/pass1.js';
 import { workBinding, type WorkBinding } from './verify/acknowledgements.js';
 import { bibEntryHashes, readVerificationRecord, type VerificationRecord } from './verify/verification-record.js';
@@ -25,8 +26,12 @@ export interface RetractedCitation {
 /** Verdicts an acknowledgement of a retraction applies to (a second ack replaces the reason). */
 const ACKNOWLEDGEABLE: ReadonlySet<VerificationRecord['citations'][number]['verdict']> = new Set(['RETRACTED', 'RETRACTED_ACKNOWLEDGED']);
 
-/** The citation `citekey` of section `n` (folder `slug`), or why it is not one to keep. Reads only. */
-export async function retractedCitation(paperRoot: string, n: number, slug: string, citekey: string): Promise<RetractedCitation | { refused: string }> {
+/**
+ * The citation `citekey` of section `n` (folder `slug`), or why it is not one
+ * to keep; `uncited` when that is because the draft no longer cites it. Reads
+ * only.
+ */
+export async function retractedCitation(paperRoot: string, n: number, slug: string, citekey: string): Promise<RetractedCitation | { refused: string; uncited?: true }> {
   // Read as Pass 1 reads it, so the acknowledgement binds the work Pass 1 checks.
   const bib = await parseBibForPass1(readFileOrNullSync(join(paperDir(paperRoot), 'CITATIONS.bib'), 'utf8') ?? '');
   const entry = bib.entries.get(citekey);
@@ -58,6 +63,13 @@ export async function retractedCitation(paperRoot: string, n: number, slug: stri
       refused: `the CITATIONS.bib entry for [@${citekey}] changed since verify found it RETRACTED, so this would acknowledge a work ` +
         `verify has not judged — run \`pensmith verify ${n}\` first, then acknowledge it if it is still RETRACTED.`,
     };
+  }
+
+  // A source the draft has since dropped (a repair applied, the sentence cut) needs no keeping: recording it
+  // would put a waiver and an approval on record for nothing the paper says.
+  const draft = readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8');
+  if (draft === null || !citedKeys(findCitations(draft)).includes(citekey)) {
+    return { refused: `section ${n}'s DRAFT.md no longer cites [@${citekey}], so there is no retracted source to keep and nothing was recorded.`, uncited: true };
   }
 
   const binding = workBinding(entry, bib.fields.get(citekey));

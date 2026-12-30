@@ -29,7 +29,7 @@ import { defineCommand } from 'citty';
 import { resolveNext } from './goal.js';
 import { runLoop } from './loop.js';
 import { projectRoot } from '../lib/paths.js';
-import { recordIssuedQuestion, YOLO_HELP } from '../lib/gates.js';
+import { recordIssuedQuestion, sayThenCloseAck, YOLO_HELP } from '../lib/gates.js';
 import { errnoOf, PaperLinkError } from '../lib/atomic-write.js';
 import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP, yoloEstablished } from '../lib/host.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
@@ -163,7 +163,9 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
     if (!(e instanceof ActionLogError)) throw e;
     return notIssued(e.message);
   }
-  process.stdout.write(`${JSON.stringify(envelope)}\n`);
+  const line = `${JSON.stringify(envelope)}\n`;
+  if (resolved.lapsed === undefined) process.stdout.write(line);
+  else await sayThenCloseAck(paperRoot, Number(resolved.lapsed.args['n']), process.stdout, line);
   return { ok: true, mode: 'json' };
 }
 
