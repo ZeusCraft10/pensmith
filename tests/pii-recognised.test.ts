@@ -50,14 +50,14 @@ test('`new --help` lists each kind by name and says anything else is stored and 
   assertNamesEveryKind('the help', line, line.slice(0, 700), 400);
 });
 
-test('`new --help` says the redaction is best effort, as README.md and PRIVACY.md do', () => {
+test('`new --help` says the redaction is best effort, as the configuration page and PRIVACY.md do', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pensmith-pii-help-'));
   const r = runCli(['new', '--help'], dir);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const help = flat((r.stdout + r.stderr).replace(/\u001b\[[0-9;]*m/g, ''));
   const line = help.slice(help.indexOf('--pii-redact'), help.indexOf('--pii-redact') + 700);
   assert.match(line, /best effort/i, line);
-  for (const doc of ['README.md', 'PRIVACY.md']) assert.match(flat(read(doc)), /best effort/i, `${doc} says it too`);
+  for (const doc of ['docs/guide/configuration.md', 'PRIVACY.md']) assert.match(flat(read(doc)), /best effort/i, `${doc} says it too`);
 });
 
 test('the check on the help finds a label anywhere after the option and the sentence about everything else only near it', () => {
@@ -82,12 +82,12 @@ test('PRIVACY.md lists each kind by name and says anything else is stored and se
   assert.match(text, /session log[\s\S]{0,200}same (kinds|list)/i, 'the session log is said to recognise the same list');
 });
 
-test('the README lists each kind by name and says anything else is stored and sent as written', () => {
-  const text = flat(read('README.md'));
+test('the configuration page lists each kind by name and says anything else is stored and sent as written', () => {
+  const text = flat(read('docs/guide/configuration.md'));
   const at = text.indexOf("Intake's opt-in `--pii-redact`");
-  assert.ok(at >= 0, 'the README describes --pii-redact in its privacy list');
+  assert.ok(at >= 0, 'the page describes --pii-redact in its privacy list');
   const bullet = text.slice(at, text.indexOf('See [PRIVACY.md]', at));
-  assertNamesEveryKind('the README', bullet);
+  assertNamesEveryKind('the configuration page', bullet);
 });
 
 test('PRIVACY.md names every title a name can start with, and each is a title the patterns read', () => {

@@ -36,6 +36,7 @@ import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { withEnv } from './lib/env.js';
 import { fileHashes } from './lib/files.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
+import { sessionWithHooks } from './lib/hooks-session.js';
 import { outlineTable } from './lib/outline-fixture.js';
 import { corpusEntries, FABRICATED_BIB } from './lib/verify-cli.js';
 
@@ -70,42 +71,26 @@ function bench(host: Record<string, string>, terminalModel = SCRIPTED): Bench {
   };
 }
 
-/**
- * Every file under .paper/ → its SHA-256, or null when there is no .paper/.
- * `withLog: false` leaves SESSION.log out, for a run given --yolo: its cost
- * estimate is made before any step runs, and SESSION.log notes the reads made
- * for it.
- */
-function snapshot(b: Bench, withLog = true): Map<string, string> | null {
-  if (!existsSync(b.paper)) return null;
-  const files = fileHashes(b.paper);
-  if (!withLog) files.delete('SESSION.log');
-  return files;
+/** Every file under .paper/ → its SHA-256, or null when there is no .paper/. */
+function snapshot(b: Bench): Map<string, string> | null {
+  return existsSync(b.paper) ? fileHashes(b.paper) : null;
 }
 
 /** `args` inside Claude Code is refused: exit 2, what to do instead on stderr, nothing on stdout, no model call, .paper/ unchanged. */
-function refusedInside(b: Bench, args: string[], inTerminal?: string): void {
+function refusedInside(b: Bench, args: string[]): void {
   const what = `pensmith ${args.join(' ')}`.trim();
-  const withLog = !args.includes('--yolo');
-  const before = snapshot(b, withLog);
+  const before = snapshot(b);
   const r = b.inside(b.root, args);
   const out = `${what}\n${r.stdout}${r.stderr}`;
   assert.equal(existsSync(b.trapLog), false, `${what} called the model inside Claude Code:\n${out}`);
   assert.equal(r.status, 2, out);
   assert.match(r.stderr, /inside Claude Code pensmith does not call a model, with or without an API key/, out);
-  if (inTerminal === undefined) {
-    assert.match(r.stderr, /\/pensmith\b/, `stderr says what the user types:\n${out}`);
-    assert.match(r.stderr, /`next --json`/, `stderr says what Claude runs:\n${out}`);
-  } else {
-    // A step the stream does not hand out yet is not Claude's to do: the user makes it in a terminal, and Claude is told to say so and not to look for a way.
-    assert.match(r.stderr, /in a terminal that Claude Code did not start/, `stderr says where the step is made:\n${out}`);
-    assert.ok(r.stderr.includes(`\`${inTerminal}\``), `stderr names the command to type there, ${inTerminal}:\n${out}`);
-    assert.doesNotMatch(r.stderr, /\/pensmith\b|`next --json`/, `stderr sends the user to no loop that does not make this step:\n${out}`);
-  }
+  assert.match(r.stderr, /\/pensmith\b/, `stderr says what the user types:\n${out}`);
+  assert.match(r.stderr, /`next --json`/, `stderr says what Claude runs:\n${out}`);
   assert.equal(r.stdout, '', out);
   // The key is not read, so nothing is said of it.
   assert.doesNotMatch(r.stderr, /ANTHROPIC_API_KEY|sk-ant|no LLM key/, out);
-  assert.deepEqual(snapshot(b, withLog), before, `${what} changed .paper/ although it was refused`);
+  assert.deepEqual(snapshot(b), before, `${what} changed .paper/ although it was refused`);
 }
 
 /** `args` in a terminal, or inside Claude Code for a step that needs no model, exits `status`. */
@@ -151,7 +136,10 @@ test('inside Claude Code no generator is called and no paper file changes', asyn
   // Intake with every answer given needs no model, and runs.
   runs(b.inside, b, ['new', '--answers', INTAKE_ANSWERS_JSON]);
   refusedInside(b, ['research']);
-  refusedInside(b, ['research', '--yolo']);
+  // A --yolo on a command line there is not the user's word, and is refused before the step is looked at.
+  const flagged = b.inside(b.root, ['research', '--yolo']);
+  assert.equal(flagged.status, 2, flagged.stdout + flagged.stderr);
+  assert.match(flagged.stderr, /could not confirm that you typed --yolo/);
   refusedInside(b, ['resume']);
 
   // A library, as `add` builds it: the outline can now be proposed, by a model.
@@ -204,8 +192,10 @@ test('inside Claude Code no generator is called and no paper file changes', asyn
   assert.doesNotMatch(verification(), /LLM error/, verification());
 
   // The repair is a model's proposal.
-  refusedInside(b, ['plan', '1', '--revise'], 'pensmith plan 1 --revise');
-  refusedInside(b, ['plan', '1', '--revise', '--yolo'], 'pensmith plan 1 --revise');
+  refusedInside(b, ['plan', '1', '--revise']);
+  // With the flag the user typed, too: it approves a proposal, and makes none.
+  const typed: Bench = { ...b, inside: scriptedCli(TRAP, { PENSMITH_TRAP_LOG: b.trapLog, ...sessionWithHooks({ record: { dialog_capture: true, yolo: true } }).env }) };
+  refusedInside(typed, ['plan', '1', '--revise', '--yolo']);
   refusedInside(b, ['next']);
 
   // A terminal with no one to ask keeps the proposed repair for the user's answer.
@@ -214,11 +204,10 @@ test('inside Claude Code no generator is called and no paper file changes', asyn
   // Showing the kept repair again asks no model, so it runs here too.
   const shown = runs(b.inside, b, ['plan', '1', '--revise'], 3);
   assert.match(shown.stdout, /"pending":\s*"revise-approval"/, shown.stdout + shown.stderr);
-  // --yolo would put a new proposal in its place: refused, and the kept one stays.
-  refusedInside(b, ['plan', '1', '--revise', '--yolo'], 'pensmith plan 1 --revise');
   // The draft changes under it, so it no longer applies and a new one would be a model's.
   writeFileSync(draft, `${readFileSync(draft, 'utf8').trimEnd()} More follows.\n`);
-  refusedInside(b, ['plan', '1', '--revise'], 'pensmith plan 1 --revise');
+  refusedInside(b, ['plan', '1', '--revise']);
+  refusedInside(typed, ['plan', '1', '--revise', '--yolo']);
   // In a terminal the repair is made again and applied.
   runs(b.terminal, b, ['plan', '1', '--revise', '--yolo']);
 
@@ -244,9 +233,9 @@ test('an outline kept for approval is still there after a refused run', async ()
   assert.match(shown.stdout, /"pending":\s*"outline-approval"/, shown.stdout + shown.stderr);
   // --force asks for a new proposal in its place: refused, and the kept one stays.
   refusedInside(b, ['outline', '--force']);
-  // --yolo typed inside Claude Code is not the user's word: the kept proposal is shown again, and nothing is approved.
-  const yolo = runs(b.inside, b, ['outline', '--yolo'], 3);
-  assert.equal(yolo.stdout, shown.stdout, 'the same proposal is shown');
+  // A --yolo on a command line inside Claude Code is not the user's word: it is refused, and nothing is approved.
+  const yolo = runs(b.inside, b, ['outline', '--yolo'], 2);
+  assert.match(yolo.stderr, /could not confirm that you typed --yolo/);
   assert.equal(existsSync(join(b.paper, 'APPROVALS.log')), false, 'nothing was approved');
   assert.equal(existsSync(join(b.paper, 'OUTLINE.json')), false, 'no outline was written');
   const still = runs(b.inside, b, ['outline'], 3);

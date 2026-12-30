@@ -52,8 +52,8 @@ export function hookInput(cwd: string, source = 'startup'): string {
   });
 }
 
-/** Where a tool hook runs from: the bundle the plugin ships (`dist/guard.mjs`), or a source entry in hooks/ (`guard.ts`). */
-export type HookScript = { built: string } | { source: string };
+/** Where a tool hook runs from: the bundle the plugin ships (`dist/guard.mjs`), a source entry in hooks/ (`guard.ts`), or a built hook at a path of the test's. */
+export type HookScript = { built: string } | { source: string } | { file: string };
 
 /**
  * Run a tool hook with `stdin`, the hook input as Claude Code gives it. The
@@ -63,9 +63,12 @@ export type HookScript = { built: string } | { source: string };
  * the shell this test runs from holds. `env` adds further variables.
  */
 export function runToolHook(script: HookScript, stdin: string, opts: { cwd?: string; pluginRoot?: string; env?: Record<string, string> } = {}): HookRun {
+  // `file` is a built hook elsewhere, such as in a copy of the plugin.
   const args = 'built' in script
     ? [builtPluginFile(PLUGIN_DIR, script.built)]
-    : ['--import', TSX_LOADER, join(HOOKS_DIR, script.source)];
+    : 'file' in script
+      ? [script.file]
+      : ['--import', TSX_LOADER, join(HOOKS_DIR, script.source)];
   const env: NodeJS.ProcessEnv = { ...process.env, ...opts.env };
   delete env['CLAUDE_PLUGIN_ROOT'];
   if (opts.pluginRoot !== undefined) env['CLAUDE_PLUGIN_ROOT'] = opts.pluginRoot;
@@ -114,4 +117,17 @@ export function workerGuardDecision(project: string, tool: keyof typeof WORKER_C
  */
 export function mainWriteDecision(project: string, file: string): ToolDecision['decision'] {
   return toolDecision(runToolHook({ built: 'dist/guard.mjs' }, JSON.stringify(withToolPath(hookPayload('pretooluse-write-main-answers.json', { project }), file)))).decision;
+}
+
+/** The context the SessionStart hook hands Claude Code: stdout is one line, the hook's JSON frame. */
+export function parseContext(stdout: string): string {
+  const lines = stdout.trim().split('\n');
+  assert.equal(lines.length, 1, `hook stdout must be exactly one JSON line, got:\n${stdout}`);
+  const frame = JSON.parse(lines[0]!) as {
+    hookSpecificOutput?: { hookEventName?: string; additionalContext?: string };
+  };
+  assert.equal(frame.hookSpecificOutput?.hookEventName, 'SessionStart');
+  const ctx = frame.hookSpecificOutput?.additionalContext;
+  assert.equal(typeof ctx, 'string', 'additionalContext must be a string');
+  return ctx!;
 }

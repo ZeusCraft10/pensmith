@@ -115,11 +115,10 @@ export function readBrief(brief: string, shape: PromptShape): { prompt: PromptPa
 }
 
 /**
- * The sentence a refused answer is sent back with, in either tier: by a
- * runner as the turn after it (bin/lib/structured-call.ts), and in the brief
- * of the attempt that follows it (repairPrompt).
+ * The sentence a refused answer is sent back with, in either tier, in the
+ * brief of the attempt that follows it (repairPrompt).
  */
-export function repairSentence(noun: string, problems: readonly string[]): string {
+function repairSentence(noun: string, problems: readonly string[]): string {
   return `This ${noun} cannot be used:\n${problems.map((p) => `- ${p}`).join('\n')}\nReturn the corrected ${noun}.`;
 }
 

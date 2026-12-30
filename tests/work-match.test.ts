@@ -16,6 +16,7 @@ import {
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
 import { recordRetraction } from '../bin/lib/verify/retraction.js';
 import type { WorkName, WorkRecord } from '../bin/lib/sources/work-record.js';
+import { cpuMs } from './lib/cpu-ms.js';
 
 function record(over: Partial<WorkRecord>): WorkRecord {
   return { registry: 'Crossref', title: '', authors: [], years: [], venues: [], journalArticle: false, raw: {}, ...over };
@@ -100,11 +101,12 @@ test('titles: a long run of whitespace beside a tag is read once, not once per c
   // A registry's title is read as it comes, so a run of 300,000 spaces next to
   // a tag must not cost a pass over the run for each of its characters.
   const run = ' '.repeat(300_000);
-  const started = Date.now();
-  stripMarkup(`CO${run}<b>2</b>${run}x`);
-  stripMarkup(`CO${run}<sub>2</sub>${run}x`);
-  assert.equal(stripMarkup(`CO${run}\n${run}<sub>2</sub>${run}\n${run}x`), 'CO2x');
-  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+  const ms = cpuMs(() => {
+    stripMarkup(`CO${run}<b>2</b>${run}x`);
+    stripMarkup(`CO${run}<sub>2</sub>${run}x`);
+    assert.equal(stripMarkup(`CO${run}\n${run}<sub>2</sub>${run}\n${run}x`), 'CO2x');
+  });
+  assert.ok(ms < 2000, `took ${ms} ms`);
 });
 
 test('titles: a registry that spaces a subscript out still names the same title', () => {
@@ -353,23 +355,24 @@ test('titles: a labelled record whose markup or ampersand is typed twice over st
 });
 
 test('titles: cutting a label from a title is linear in its length, whatever stands where the label would be', () => {
-  const t0 = Date.now();
-  for (const title of [
-    `RETRACTED${' '.repeat(300_000)}no colon`, `${' '.repeat(300_000)}Foo`, `${'<!--a-->'.repeat(30_000)}x`,
-    `${'<!--a--> '.repeat(30_000)}RETRACTED article`, `${'<i>'.repeat(30_000)}RETRACTED`, `<!--${' '.repeat(300_000)}`,
-  ]) {
-    assert.equal(withoutRetractionLabel(title), title);
-  }
-  // Labels that only the entity makes: the cut from the printed title fails after
-  // reading everything before the label.
-  for (const title of [
-    `${'<!--a-->'.repeat(30_000)}RETRACTED&#58; x`, `${'<!--a--> '.repeat(30_000)}Retracted Article&#58; x`,
-    `${' '.repeat(300_000)}RETRACTED&#58; x`, `RETRACTED${' '.repeat(300_000)}&#58; x`,
-    `RETRACTED article${'<i>'.repeat(30_000)}&#58;x`,
-  ]) {
-    assert.ok(!RETRACTION_LABEL.test(stripMarkup(withoutRetractionLabel(title))), title.slice(0, 40));
-  }
-  assert.ok(Date.now() - t0 < 4000, `took ${Date.now() - t0} ms`);
+  const ms = cpuMs(() => {
+    for (const title of [
+      `RETRACTED${' '.repeat(300_000)}no colon`, `${' '.repeat(300_000)}Foo`, `${'<!--a-->'.repeat(30_000)}x`,
+      `${'<!--a--> '.repeat(30_000)}RETRACTED article`, `${'<i>'.repeat(30_000)}RETRACTED`, `<!--${' '.repeat(300_000)}`,
+    ]) {
+      assert.equal(withoutRetractionLabel(title), title);
+    }
+    // Labels that only the entity makes: the cut from the printed title fails after
+    // reading everything before the label.
+    for (const title of [
+      `${'<!--a-->'.repeat(30_000)}RETRACTED&#58; x`, `${'<!--a--> '.repeat(30_000)}Retracted Article&#58; x`,
+      `${' '.repeat(300_000)}RETRACTED&#58; x`, `RETRACTED${' '.repeat(300_000)}&#58; x`,
+      `RETRACTED article${'<i>'.repeat(30_000)}&#58;x`,
+    ]) {
+      assert.ok(!RETRACTION_LABEL.test(stripMarkup(withoutRetractionLabel(title))), title.slice(0, 40));
+    }
+  });
+  assert.ok(ms < 4000, `took ${ms} ms`);
 });
 
 test('titles: the label comes off a title behind millions of spaces or tags, as far as the cut could read before the tag grammar was shared', () => {
@@ -396,19 +399,19 @@ test('titles: a run of self-closing tags before a label only an entity makes is 
   const hidden = (title: string): boolean => !RETRACTION_LABEL.test(stripMarkup(withoutRetractionLabel(title)));
   for (const tag of tags) {
     for (const title of [`${tag.repeat(26)}RETRACTED&#58; x`, `${tag.repeat(26)}Retracted Article&#58; x`, `RETRACTED${tag.repeat(26)}&#58; x`]) {
-      const start = Date.now();
-      assert.ok(hidden(title), title.slice(0, 40));
-      assert.ok(Date.now() - start < 1000, `${title.slice(0, 40)}: 26 tags took ${Date.now() - start} ms`);
+      const ms = cpuMs(() => assert.ok(hidden(title), title.slice(0, 40)));
+      assert.ok(ms < 1000, `${title.slice(0, 40)}: 26 tags took ${ms} ms`);
     }
   }
-  const t0 = Date.now();
-  for (const tag of ['<br />', '<a b/>']) {
-    for (const title of [`${tag.repeat(10_000)}RETRACTED&#58; x`, `RETRACTED${tag.repeat(10_000)}&#58; x`]) {
-      assert.ok(hidden(title), title.slice(0, 40));
-      assert.ok(sameWholeTitle('x', title), title.slice(0, 40));
+  const ms = cpuMs(() => {
+    for (const tag of ['<br />', '<a b/>']) {
+      for (const title of [`${tag.repeat(10_000)}RETRACTED&#58; x`, `RETRACTED${tag.repeat(10_000)}&#58; x`]) {
+        assert.ok(hidden(title), title.slice(0, 40));
+        assert.ok(sameWholeTitle('x', title), title.slice(0, 40));
+      }
     }
-  }
-  assert.ok(Date.now() - t0 < 4000, `took ${Date.now() - t0} ms`);
+  });
+  assert.ok(ms < 4000, `took ${ms} ms`);
 });
 
 test('titles: a retraction label the markup hides from the title as printed still comes off', () => {
@@ -727,12 +730,12 @@ test('authors: a consortium the title prints whole as a name, in ordinary capita
   }
 });
 
-test('authors: README lists exactly the small words that do not vote on a title\'s case, and none of them votes', () => {
-  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+test('authors: the verifier rules page lists exactly the small words that do not vote on a title\'s case, and none of them votes', () => {
+  const readme = readFileSync(new URL('../docs/guide/verifier-rules.md', import.meta.url), 'utf8');
   const listed = /These small words count neither way, since Title Case may leave them in lower case too: ([^.]+)\./.exec(readme)?.[1];
-  assert.ok(listed, 'README must list the small words that count neither way');
+  assert.ok(listed, 'the verifier rules page must list the small words that count neither way');
   const words = listed.split(/,\s+|\s+and\s+(?=\S+$)/);
-  assert.deepEqual([...words].sort(), [...WORDS_THAT_DO_NOT_VOTE].sort(), 'README must list exactly the words the code leaves out of the vote');
+  assert.deepEqual([...words].sort(), [...WORDS_THAT_DO_NOT_VOTE].sort(), 'the verifier rules page must list exactly the words the code leaves out of the vote');
   // A word that voted lower case would make the title sentence case, where
   // the name's own two capitals pass it; one that does not vote leaves the
   // title in Title Case, where they do not.
@@ -1456,21 +1459,22 @@ test('titles: a dollar sign that is a price, or a formula that Pandoc would not 
 });
 
 test('titles: reading TeX math and MathML takes time linear in the title', () => {
-  const t0 = Date.now();
-  const n = 30_000;
-  for (const title of [
-    '$'.repeat(300_000), `$\\${'{'.repeat(150)}`.repeat(2_000), `$x_{${'{'.repeat(190)}`.repeat(2_000), `${'$a_2 '.repeat(n)}`,
-    '<mml:math>'.repeat(n), `${'<mml:math><mml:mi>x</mml:mi>'.repeat(n)}`, `${mml('<mml:mi>x</mml:mi>').repeat(n)}`,
-    `<mml:math>${' '.repeat(300_000)}<mml:mi>x</mml:mi>`, `<mml:math>${'<mml:mi>x</mml:mi>\n  '.repeat(n)}</mml:math>`,
-    `<mml:math>${'<mml:mspace/>'.repeat(n)}</mml:math> y`,
-    '\\('.repeat(100_000), `\\(${'a'.repeat(190)}`.repeat(2_000), `\\(${'\\a'.repeat(95)}`.repeat(2_000),
-    `${'$a\n'.repeat(n)}`, `$a${' \n'.repeat(100_000)}`, `${'$a\n  '.repeat(n)}\n \n`, `${'\n'.repeat(200_000)}$x_2$`,
-  ]) {
-    stripMarkup(title);
-    texMathTitle(title);
-    matchTitle(title.slice(0, 1_500), { title: title.slice(0, 1_500) });
-  }
-  assert.ok(Date.now() - t0 < 6000, `took ${Date.now() - t0} ms`);
+  const ms = cpuMs(() => {
+    const n = 30_000;
+    for (const title of [
+      '$'.repeat(300_000), `$\\${'{'.repeat(150)}`.repeat(2_000), `$x_{${'{'.repeat(190)}`.repeat(2_000), `${'$a_2 '.repeat(n)}`,
+      '<mml:math>'.repeat(n), `${'<mml:math><mml:mi>x</mml:mi>'.repeat(n)}`, `${mml('<mml:mi>x</mml:mi>').repeat(n)}`,
+      `<mml:math>${' '.repeat(300_000)}<mml:mi>x</mml:mi>`, `<mml:math>${'<mml:mi>x</mml:mi>\n  '.repeat(n)}</mml:math>`,
+      `<mml:math>${'<mml:mspace/>'.repeat(n)}</mml:math> y`,
+      '\\('.repeat(100_000), `\\(${'a'.repeat(190)}`.repeat(2_000), `\\(${'\\a'.repeat(95)}`.repeat(2_000),
+      `${'$a\n'.repeat(n)}`, `$a${' \n'.repeat(100_000)}`, `${'$a\n  '.repeat(n)}\n \n`, `${'\n'.repeat(200_000)}$x_2$`,
+    ]) {
+      stripMarkup(title);
+      texMathTitle(title);
+      matchTitle(title.slice(0, 1_500), { title: title.slice(0, 1_500) });
+    }
+  });
+  assert.ok(ms < 6000, `took ${ms} ms`);
 });
 
 test('claimed work: the title of an entry with TeX math is read before citation-js reads it, and only that title', () => {

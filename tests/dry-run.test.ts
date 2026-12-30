@@ -35,7 +35,6 @@ import { actionStep, type Resolved } from '../bin/lib/actions/resolve.js';
 import { EnvelopeSchema, type Action } from '../bin/lib/actions/types.js';
 import { atomicAppendFile, atomicRename, atomicWriteFile, DryRunWriteError } from '../bin/lib/atomic-write.js';
 import { computeDraftHash } from '../bin/lib/draft-hash.js';
-import { routeNext } from '../bin/cli/goal-config.js';
 import { describeNext, describeStep, stepOf } from '../bin/lib/dry-run.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
 import { renderProjectMd } from '../bin/lib/intake-record.js';
@@ -651,10 +650,10 @@ test('inside Claude Code, `plan` and `verify` typed without a number speak the s
       const root = await stage.build();
       const action = await nextAction(root, flags, env);
       // The step that is next, as a command names it. Inside Claude Code a question's is the command that asks it at its
-      // prompt in a terminal. In a terminal these two verbs run the router's step, as a bare `pensmith` does, and a
-      // question waiting is asked at the prompt of its own command when that command runs.
+      // prompt in a terminal. In a terminal these two verbs follow the same stream, so a question waiting comes first
+      // there too, and is asked at the prompt of its own command.
       const expected = tier === 1 && stage.insideClaudeCode ? stage.insideClaudeCode : stage.expects;
-      const next = tier === 2 && action.type === 'gate' ? { verb: (await routeNext(root)).verb } : stepOf(action) ?? ('gate' in expected || 'agent' in expected || 'converse' in expected ? { verb: expected.terminal[0]! } : null);
+      const next = stepOf(action) ?? ('gate' in expected || 'agent' in expected || 'converse' in expected ? { verb: expected.terminal[0]! } : null);
       // Their own step runs, and says what it says; this is about the refusal.
       if (next?.verb === verb) continue;
       for (const dry of [true, false]) {
@@ -740,20 +739,21 @@ test('dry run: `next`, `resume` and a section verb typed without its number read
   }
 });
 
-test('in a terminal, `plan` and `verify` typed without a number take the router\'s step with and without --dry-run, also while a decision waits', async () => {
-  // A replacement outline waits for approval, and the router's next step is to plan section 1. The stream asks the
-  // decision first; in a terminal it is asked at the prompt of `pensmith outline`, and a section verb runs the router's step.
+test('in a terminal, a decision that waits comes before `plan` and `verify` typed without a number, with and without --dry-run', async () => {
+  // A replacement outline waits for approval. It is asked first, at the prompt of `pensmith outline`, as the stream asks
+  // it first; no section verb runs past it.
   const { root } = await replacementWaiting();
-  await assertDryRunChangesNothing(['plan', '--dry-run'], root, [/^pensmith --dry-run: the next step is `pensmith plan 1`, because /m]);
   const home = mkdtempSync(join(tmpdir(), 'pensmith-dry-run-home-'));
   const listener = await countingListener();
   try {
-    const refusal = (r: RunResult): string | undefined => r.stderr.split('\n').find((l) => l.startsWith('pensmith verify:'));
-    const dry = await runCli(['verify', '--dry-run'], root, home, listener.url);
-    const real = await runCli(['verify'], root, home, listener.url);
-    assert.deepEqual([dry.status, real.status], [2, 2], `${dry.stderr}\n${real.stderr}`);
-    assert.match(refusal(dry) ?? '', /no section is ready to verify right now — the next step is `pensmith plan 1` /, dry.stderr);
-    assert.equal(refusal(dry), refusal(real), 'the dry run refuses as the run does');
+    for (const verb of ['plan', 'verify']) {
+      const refusal = (r: RunResult): string | undefined => r.stderr.split('\n').find((l) => l.startsWith(`pensmith ${verb}:`));
+      const dry = await runCli([verb, '--dry-run'], root, home, listener.url);
+      const real = await runCli([verb], root, home, listener.url);
+      assert.deepEqual([dry.status, real.status], [2, 2], `${dry.stderr}\n${real.stderr}`);
+      assert.match(refusal(dry) ?? '', new RegExp(`no section is ready to ${verb} right now — the next step is \`pensmith outline\``), dry.stderr);
+      assert.equal(refusal(dry), refusal(real), 'the dry run refuses as the run does');
+    }
     assert.equal(listener.connections(), 0);
   } finally {
     await listener.close();
@@ -762,7 +762,9 @@ test('in a terminal, `plan` and `verify` typed without a number take the router\
   const repair = (await repairWaiting()).root;
   const bare = await assertDryRunChangesNothing(['--dry-run'], repair, [/the next step is `pensmith plan 1 --revise`, because a decision is waiting for your answer \(revise-1\)/]);
   const typed = await assertDryRunChangesNothing(['plan', '--dry-run'], repair, [/^ {2}Asks: {4}approve the proposed change$/m]);
-  assert.equal(typed.stdout, bare.stdout);
+  // The same account, but for what only the bare run does: it goes on after this step.
+  assert.equal(typed.stdout, bare.stdout.replace(' It is the first step: the run goes on after it until it needs you.', ''));
+  assert.notEqual(typed.stdout, bare.stdout);
 });
 
 test('dry run: in a terminal the next step keeps the router\'s reason and the step\'s own account', async () => {
@@ -771,7 +773,7 @@ test('dry run: in a terminal the next step keeps the router\'s reason and the st
   assert.equal(
     drafted.stdout,
     [
-      'pensmith --dry-run: the next step is `pensmith verify 1`, because section 1 (intro) is drafted and not verified yet.',
+      'pensmith --dry-run: the next step is `pensmith verify 1`, because section 1 (intro) is drafted and not verified yet. It is the first step: the run goes on after it until it needs you.',
       '  Check every citation and quote in this section against its source.',
       '  Reads:   .paper/sections/01-intro/DRAFT.md, .paper/CITATIONS.bib, .paper/sections/01-intro/PLAN.md, .paper/sections/01-intro/ACKNOWLEDGEMENTS.json',
       '  Writes:  .paper/sections/01-intro/VERIFICATION.json, .paper/sections/01-intro/VERIFICATION.md, .paper/sections/01-intro/PLAN.md (status)',
@@ -789,7 +791,7 @@ test('dry run: in a terminal the next step keeps the router\'s reason and the st
   assert.equal(
     planned.stdout,
     [
-      'pensmith --dry-run: the next step is `pensmith write 1`, because section 1 (intro) is planned and not drafted yet.',
+      'pensmith --dry-run: the next step is `pensmith write 1`, because section 1 (intro) is planned and not drafted yet. It is the first step: the run goes on after it until it needs you.',
       '  Draft this section from its plan and the sources it assigns (a section already drafted needs --force).',
       // This paper's outline is the table: there is no OUTLINE.json.
       '  Reads:   .paper/sections/01-intro/PLAN.md, .paper/OUTLINE.md, .paper/LIBRARY.json',

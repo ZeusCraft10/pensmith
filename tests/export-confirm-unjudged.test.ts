@@ -31,8 +31,8 @@ test('export confirmation: claims Pass 2 could not judge are reported as not che
   const d = runCli(['done', '--format', 'md'], v.root);
   assert.equal(d.status, 3, `${d.stdout}\n${d.stderr}`);
   const pending = pendingDecision(d.stdout) as { summary: string } & Record<string, unknown>;
-  assert.doesNotMatch(pending.summary, /No advisory issues were found/);
-  assert.match(pending.summary, /1 claim\(s\) Pass 2 could not judge/);
+  assert.doesNotMatch(pending.summary, /The checks found nothing to review/);
+  assert.match(pending.summary, /1 claim was not checked against its source/);
   assert.match(d.stdout, /"claims_not_judged":1/);
 });
 
@@ -117,25 +117,25 @@ test('export confirmation: a section compile re-checked after its draft changed 
   const { out, summary } = confirmation(await recheckedPaper());
   // Pass 2 lists one claim per cited key, so the one key is one claim.
   assert.match(out, /"claims_not_judged":1/);
-  assert.match(summary, /1 claim\(s\) Pass 2 could not judge/);
-  assert.doesNotMatch(summary, /No advisory issues were found/);
+  assert.match(summary, /1 claim was not checked against its source/);
+  assert.doesNotMatch(summary, /The checks found nothing to review/);
 });
 
-test('export confirmation: at a terminal the not-judged line names a change after verify as a cause, beside no model answering', async () => {
+test('export confirmation: at a terminal the not-judged line names a change after verify as the cause', async () => {
   const { root } = await recheckedPaper();
   const r = runAtTerminal(root, DONE, 'n\n');
   assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
   assert.match(r.stderr, /Export the paper\?/, 'the question was asked');
   assert.match(
     r.stdout,
-    /1 claim\(s\) Pass 2 could not judge \(no model answered, or the section, its sources or pensmith changed after verify\), so they do not show the claims are supported/,
+    /1 claim was not checked against its source \(pensmith, the section or its sources changed after verify\), so they are not shown to be supported/,
   );
 });
 
 test('export confirmation: a section that is not stale keeps the claims verify judged', async () => {
   const { out, summary } = confirmation(await judgedPaper(1));
   assert.match(out, /"claims_not_judged":0/);
-  assert.doesNotMatch(summary, /could not judge/);
+  assert.doesNotMatch(summary, /not checked against/);
 });
 
 // The record verify wrote still holds a row for the claim, and the reader
@@ -146,18 +146,20 @@ test('export confirmation: a section that is not stale keeps the claims verify j
 test('export confirmation: a re-checked section whose claim verify could not judge is counted once, not once more for the record', async () => {
   const { out, summary } = confirmation(await recheckedPaper('UNCLEAR'));
   assert.match(out, /"claims_not_judged":1[,}]/, 'the one claim, from the draft as it is now');
-  assert.match(summary, /1 claim\(s\) Pass 2 could not judge/);
+  assert.match(summary, /1 claim was not checked against its source/);
 });
 
 test('export confirmation: a recorded UNSUPPORTED verdict on a sentence that changed after verify is not reported as one', async () => {
   const { out, summary } = confirmation(await recheckedPaper('UNSUPPORTED'));
   assert.match(out, /"unsupported":\[\],"claims_not_judged":1[,}]/, 'the old verdict is not read, and the claim is not judged now');
-  assert.doesNotMatch(summary, /advisory issue\(s\) to review first/);
+  assert.doesNotMatch(summary, /To review first/);
 });
 
 test('export confirmation: a recorded UNSUPPORTED verdict still counts for a section that is not stale', async () => {
   const { out } = confirmation(await judgedPaper(1, 'UNSUPPORTED'));
   assert.match(out, /"unsupported":\["alpha2019"\],"claims_not_judged":0[,}]/);
+  // The sentence the verdict was given on is kept with the question, to be shown.
+  assert.match(out, /"unsupported_claims":\[\{"citekey":"alpha2019","sentence":"Barrages change estuaries[^"]*"\}\]/);
 });
 
 test('export confirmation: only the section compile re-checked loses its judged claims', async () => {

@@ -6,10 +6,6 @@
 //   (a) the dispatcher registers new, research, outline, plan, write, verify;
 //   (b) bin/lib/drafter-input.ts exports `assertDrafterInput`.
 //
-// The workflow markdown bodies are a source-tree artifact, not something the
-// installed CLI reads, so their structure is checked by the test suite
-// (tests/workflow-bodies.test.ts), not here.
-//
 // D-19 read-only: probe only imports modules; no filesystem writes, no .paper/
 // touches, no network I/O. A FAIL lists every missing piece so one
 // `pensmith doctor` run tells the operator exactly which wiring regressed.

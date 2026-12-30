@@ -24,26 +24,25 @@ import { defineCommand } from 'citty';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { runRevise } from '../lib/revise.js';
-import { proposeSwap } from '../lib/revise-swap.js';
-import { InsideClaudeCodeError, MissingApiKeyError, modelUnavailable, refuseNoModel, requireModel } from '../lib/anthropic.js';
+import { InsideClaudeCodeError, MissingApiKeyError, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
+import { yoloEstablished } from '../lib/host.js';
 import { outlineReadOnce, parseSectionNumber, printRefusal, resolveSectionSlug, sectionNumberOrWhy, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
 import { isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { readGate, stopForAnswer } from '../lib/gates.js';
 import { renderPlan } from '../lib/plan-store.js';
 import { plannerRequest, type PlannerRefusalCode } from '../lib/planner-request.js';
+import { takesOneStep } from '../lib/actions/one-step.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
 import { withoutAskAgain } from '../lib/actions/answer-file.js';
 
 /**
- * What `plan <N> --revise` says where it would ask a model and cannot: inside
- * Claude Code the repair is made in a terminal in this alpha (the stream does
- * not hand it out), and in a terminal with no key the no-key message is given.
+ * What `plan <N> --revise` says Claude does where this process would ask a
+ * model inside Claude Code: the proposal is work for the session's worker,
+ * handed out by `next --json`. In a terminal with no key the no-key message is
+ * given instead.
  */
-const repairInTerminal = (n: number): { what: string; typeIt: string } => ({
-  what: 'the repair of a flagged citation (a model proposes it and you approve the change)',
-  typeIt: `pensmith plan ${n} --revise`,
-});
+const CLAUDE_REPAIRS = 'proposes the repair of a flagged citation for you to approve';
 
 /** How the result of a plan that was not asked for names it. */
 const REFUSED_MODE: Record<PlannerRefusalCode, string> = {
@@ -55,7 +54,7 @@ const REFUSED_MODE: Record<PlannerRefusalCode, string> = {
 /**
  * Whether `plan` with `args` asks a model: planning a section always does,
  * and a citation repair does unless a change kept for the user's approval is
- * there to show or apply (one that no longer applies needs a new proposal,
+ * there to show or apply, --yolo or not (one that no longer applies needs a new proposal,
  * which asks then). Inside Claude Code a step that asks one is refused. A
  * repair asks this before it looks for a key, and `--dry-run` asks it for
  * both, so the two cannot come to say different things.
@@ -63,7 +62,7 @@ const REFUSED_MODE: Record<PlannerRefusalCode, string> = {
 export function asksModel(args: Record<string, unknown>, root: string): boolean {
   if (args['revise'] !== true) return true;
   const n = parseSectionNumber(args['n']);
-  return args['yolo'] === true || n === null || readGate(root, 'revise', n) === null;
+  return n === null || readGate(root, 'revise', n) === null;
 }
 
 /** The line that refuses `--research` (no final newline). */
@@ -142,26 +141,18 @@ export const planCommand = defineCommand({
     // the same two points refuse, before the key is looked for.
     if (args.revise === true) {
       const noModel = asksModel(args, root) ? await modelUnavailable() : null;
-      if (noModel !== null) return refuseNoModel('plan', noModel, repairInTerminal(n));
+      if (noModel !== null) return refuseNoModel('plan', noModel, CLAUDE_REPAIRS);
+      // The loop takes proposing a change and asking about it as two steps; with a change already kept, this step is the asking.
+      const proposingOnly = takesOneStep(args) && asksModel(args, root);
       let result: Awaited<ReturnType<typeof runRevise>>;
       try {
-        result = await runRevise({
-          paperRoot: root,
-          n,
-          slug,
-          yolo: args.yolo === true,
-          // The key is checked again before each proposal, so one removed
-          // between --yolo's attempts stops the next one. Inside Claude Code
-          // no proposal is asked for, and the key is not looked for.
-          proposeSwap: async (vars, paperRoot) => {
-            await requireModel();
-            return proposeSwap(vars, paperRoot);
-          },
-        });
+        // Inside Claude Code --yolo is what the user typed, whatever this line says.
+        result = await runRevise({ paperRoot: root, n, slug, yolo: yoloEstablished(args.yolo === true), keepOnly: proposingOnly });
       } catch (e) {
-        if (e instanceof InsideClaudeCodeError || e instanceof MissingApiKeyError) return refuseNoModel('plan', e, repairInTerminal(n));
+        if (e instanceof InsideClaudeCodeError || e instanceof MissingApiKeyError) return refuseNoModel('plan', e, CLAUDE_REPAIRS);
         throw e;
       }
+      if (result.pending && proposingOnly) return { ok: true, mode: 'revise-proposed' };
       if (result.pending) {
         // No terminal to ask in: the checked change waits for the user's answer.
         // The change is shown as revise prepares it now (with the replacement

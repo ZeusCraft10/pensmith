@@ -43,6 +43,7 @@ import { actionStep, modelWork, stepOf, stepOfResolved, type EngineStep, type Re
 import type { Envelope } from './actions/types.js';
 import { styleProfileFile } from './drafter-request.js';
 import { gptzeroConsentStage } from './honesty.js';
+import { dialogCaptureRunning, yoloEstablished } from './host.js';
 import { intakeFile } from './intake-record.js';
 import { realRunNetworkMode } from './network-mode.js';
 import { lastCheckedOutline, outlineListFile, readOutline, tableKind } from './outline-read.js';
@@ -291,21 +292,28 @@ export function describeStep(target: DryRunTarget, paperRoot: string, tier: Tier
   };
 }
 
+function consentAskedWhere(tier: Tier): string {
+  if (tier === 2) return '; --score gives it and --no-score skips the score';
+  return dialogCaptureRunning() ? ', in the question dialog' : ', in a terminal that Claude Code did not start';
+}
+
 /**
  * What `done` asks of the person: whether to send the paper text to GPTZero,
  * when a key is set and no answer is kept (a terminal asks, once per paper;
  * `--score` is the answer and `--no-score` skips the score; nothing is asked
  * offline), and then to confirm the export. A `--yolo` the user typed skips the
- * confirmation and never answers the consent question. Inside Claude Code a
- * `--yolo` is not the user's and no terminal asks anything, so the
- * confirmation is kept for a terminal.
+ * confirmation and never answers the consent question. Inside Claude Code no
+ * terminal asks anything: the consent and the export's confirmation are asked
+ * in the question dialog or, with no hook to record it, in a terminal.
  */
 function doneAsks(args: Record<string, unknown>, paperRoot: string, tier: Tier): { asks: string } | Record<string, never> {
-  const asksConsent = tier === 2 &&
+  const asksConsent =
     gptzeroConsentStage(paperRoot, { score: typeof args['score'] === 'boolean' ? args['score'] : undefined, offline: realRunNetworkMode() === 'offline' }) === 'ask';
   const asks = [
-    ...(asksConsent ? ['whether to send the paper text to GPTZero (asked once per paper; --score gives it and --no-score skips the score)'] : []),
-    ...(tier === 2 && args['yolo'] === true ? [] : ['confirm the export']),
+    ...(asksConsent
+      ? [`whether to send the paper text to GPTZero (asked once per paper${consentAskedWhere(tier)})`]
+      : []),
+    ...(yoloEstablished(args['yolo'] === true) ? [] : ['confirm the export']),
   ];
   return asks.length === 0 ? {} : { asks: asks.join('; then ') };
 }
@@ -585,7 +593,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         summary: writes.length === 0
           ? 'Report state only.'
           : `Report state only: the paper itself is not changed, and a line is added to the session log${verb === 'doctor' ? ' unless a probe fails' : ''}.`,
-        reads: [paper('STATE.json'), '.paper/'],
+        reads: [paper('STATE.json'), ...(verb === 'status' ? [paper('ACTIONS.log')] : []), '.paper/'],
         writes,
         model: NO_MODEL,
         network: verb === 'doctor' ? ['health probes'] : [],
@@ -600,8 +608,8 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
  * the `--dry-run`. The verb never runs, so it reads and writes nothing and
  * asks no model, no registry and no one.
  */
-export function refusedAtArguments(verb: string, words: readonly string[], line: string): string {
-  const command = ['pensmith', verb, ...words].map(shellQuote).join(' ');
+export function refusedAtArguments(verb: string | null, words: readonly string[], line: string): string {
+  const command = ['pensmith', ...(verb === null ? [] : [verb]), ...words].map(shellQuote).join(' ');
   const refused: DryRunStep = { command, summary: `Refused: ${line}`, reads: [], writes: [], model: NO_MODEL, network: 'none' };
   return renderDryRun(`${LEAD} \`${command}\` would be refused with exit 2 as typed, so it reads, writes and asks nothing.`, refused);
 }

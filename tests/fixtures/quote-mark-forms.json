@@ -1,0 +1,1744 @@
+[
+ {
+  "form": "right double",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that ”the model wins on every benchmark” [@islands, p. 2]."
+ },
+ {
+  "form": "right double, references",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that &rdquo;the model wins on every benchmark&rdquo; [@islands, p. 2]."
+ },
+ {
+  "form": "right double, over a line break",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that ”the model wins on\nevery benchmark” [@islands, p. 2]."
+ },
+ {
+  "form": "right double, opening a paragraph",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "”the model wins on every benchmark” is how the report puts it [@islands]."
+ },
+ {
+  "form": "right double, after a dash",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was blunt—”the model wins on every benchmark” [@islands]."
+ },
+ {
+  "form": "right double, in emphasis",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was *”the model wins on every benchmark”* [@islands]."
+ },
+ {
+  "form": "right double, after a colon",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so:”the model wins on every benchmark” [@islands]."
+ },
+ {
+  "form": "right double, in parentheses",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "A blunt verdict (”the model wins on every benchmark”) closed it [@islands]."
+ },
+ {
+  "form": "right double, stop inside",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so. ”the model wins on every benchmark.” [@islands]."
+ },
+ {
+  "form": "right guillemet",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that »the model wins on every benchmark» [@islands, p. 2]."
+ },
+ {
+  "form": "right guillemet, references",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that &raquo;the model wins on every benchmark&raquo; [@islands, p. 2]."
+ },
+ {
+  "form": "right guillemet, over a line break",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that »the model wins on\nevery benchmark» [@islands, p. 2]."
+ },
+ {
+  "form": "right guillemet, opening a paragraph",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "»the model wins on every benchmark» is how the report puts it [@islands]."
+ },
+ {
+  "form": "right guillemet, after a dash",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was blunt—»the model wins on every benchmark» [@islands]."
+ },
+ {
+  "form": "right guillemet, in emphasis",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was *»the model wins on every benchmark»* [@islands]."
+ },
+ {
+  "form": "right guillemet, after a colon",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so:»the model wins on every benchmark» [@islands]."
+ },
+ {
+  "form": "right guillemet, in parentheses",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "A blunt verdict (»the model wins on every benchmark») closed it [@islands]."
+ },
+ {
+  "form": "right guillemet, stop inside",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so. »the model wins on every benchmark.» [@islands]."
+ },
+ {
+  "form": "right single",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that ’the model wins on every benchmark’ [@islands, p. 2]."
+ },
+ {
+  "form": "right single, references",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that &rsquo;the model wins on every benchmark&rsquo; [@islands, p. 2]."
+ },
+ {
+  "form": "right single, over a line break",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that ’the model wins on\nevery benchmark’ [@islands, p. 2]."
+ },
+ {
+  "form": "right single, after a dash",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was blunt—’the model wins on every benchmark’ [@islands]."
+ },
+ {
+  "form": "right single, in emphasis",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was *’the model wins on every benchmark’* [@islands]."
+ },
+ {
+  "form": "right single, after a colon",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so:’the model wins on every benchmark’ [@islands]."
+ },
+ {
+  "form": "right single, in parentheses",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "A blunt verdict (’the model wins on every benchmark’) closed it [@islands]."
+ },
+ {
+  "form": "right single, stop inside",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so. ’the model wins on every benchmark.’ [@islands]."
+ },
+ {
+  "form": "doubled left double",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that “the model wins on every benchmark“ [@islands, p. 2]."
+ },
+ {
+  "form": "doubled left double, references",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that &ldquo;the model wins on every benchmark&ldquo; [@islands, p. 2]."
+ },
+ {
+  "form": "doubled left double, over a line break",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that “the model wins on\nevery benchmark“ [@islands, p. 2]."
+ },
+ {
+  "form": "doubled left double, opening a paragraph",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "“the model wins on every benchmark“ is how the report puts it [@islands]."
+ },
+ {
+  "form": "doubled left double, after a dash",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was blunt—“the model wins on every benchmark“ [@islands]."
+ },
+ {
+  "form": "doubled left double, in emphasis",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was *“the model wins on every benchmark“* [@islands]."
+ },
+ {
+  "form": "doubled left double, after a colon",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so:“the model wins on every benchmark“ [@islands]."
+ },
+ {
+  "form": "doubled left double, in parentheses",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "A blunt verdict (“the model wins on every benchmark“) closed it [@islands]."
+ },
+ {
+  "form": "doubled left double, stop inside",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so. “the model wins on every benchmark.“ [@islands]."
+ },
+ {
+  "form": "high reversed",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that ‟the model wins on every benchmark” [@islands, p. 2]."
+ },
+ {
+  "form": "high reversed, references",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that &#8223;the model wins on every benchmark&rdquo; [@islands, p. 2]."
+ },
+ {
+  "form": "high reversed, over a line break",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that ‟the model wins on\nevery benchmark” [@islands, p. 2]."
+ },
+ {
+  "form": "high reversed, opening a paragraph",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "‟the model wins on every benchmark” is how the report puts it [@islands]."
+ },
+ {
+  "form": "high reversed, after a dash",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was blunt—‟the model wins on every benchmark” [@islands]."
+ },
+ {
+  "form": "high reversed, in emphasis",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was *‟the model wins on every benchmark”* [@islands]."
+ },
+ {
+  "form": "high reversed, after a colon",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so:‟the model wins on every benchmark” [@islands]."
+ },
+ {
+  "form": "high reversed, in parentheses",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "A blunt verdict (‟the model wins on every benchmark”) closed it [@islands]."
+ },
+ {
+  "form": "high reversed, stop inside",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so. ‟the model wins on every benchmark.” [@islands]."
+ },
+ {
+  "form": "prime quotes, high",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that 〝the model wins on every benchmark〞 [@islands, p. 2]."
+ },
+ {
+  "form": "prime quotes, high, references",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that &#x301D;the model wins on every benchmark&#12318; [@islands, p. 2]."
+ },
+ {
+  "form": "prime quotes, high, over a line break",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that 〝the model wins on\nevery benchmark〞 [@islands, p. 2]."
+ },
+ {
+  "form": "prime quotes, high, opening a paragraph",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "〝the model wins on every benchmark〞 is how the report puts it [@islands]."
+ },
+ {
+  "form": "prime quotes, high, after a dash",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was blunt—〝the model wins on every benchmark〞 [@islands]."
+ },
+ {
+  "form": "prime quotes, high, in emphasis",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was *〝the model wins on every benchmark〞* [@islands]."
+ },
+ {
+  "form": "prime quotes, high, after a colon",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so:〝the model wins on every benchmark〞 [@islands]."
+ },
+ {
+  "form": "prime quotes, high, in parentheses",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "A blunt verdict (〝the model wins on every benchmark〞) closed it [@islands]."
+ },
+ {
+  "form": "prime quotes, high, stop inside",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so. 〝the model wins on every benchmark.〞 [@islands]."
+ },
+ {
+  "form": "prime quotes, low",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that 〝the model wins on every benchmark〟 [@islands, p. 2]."
+ },
+ {
+  "form": "prime quotes, low, references",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that &#x301D;the model wins on every benchmark&#12319; [@islands, p. 2]."
+ },
+ {
+  "form": "prime quotes, low, over a line break",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that 〝the model wins on\nevery benchmark〟 [@islands, p. 2]."
+ },
+ {
+  "form": "prime quotes, low, opening a paragraph",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "〝the model wins on every benchmark〟 is how the report puts it [@islands]."
+ },
+ {
+  "form": "prime quotes, low, after a dash",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was blunt—〝the model wins on every benchmark〟 [@islands]."
+ },
+ {
+  "form": "prime quotes, low, in emphasis",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was *〝the model wins on every benchmark〟* [@islands]."
+ },
+ {
+  "form": "prime quotes, low, after a colon",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so:〝the model wins on every benchmark〟 [@islands]."
+ },
+ {
+  "form": "prime quotes, low, in parentheses",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "A blunt verdict (〝the model wins on every benchmark〟) closed it [@islands]."
+ },
+ {
+  "form": "prime quotes, low, stop inside",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so. 〝the model wins on every benchmark.〟 [@islands]."
+ },
+ {
+  "form": "fullwidth",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that ＂the model wins on every benchmark＂ [@islands, p. 2]."
+ },
+ {
+  "form": "fullwidth, references",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that &#65282;the model wins on every benchmark&#65282; [@islands, p. 2]."
+ },
+ {
+  "form": "fullwidth, over a line break",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The authors report that ＂the model wins on\nevery benchmark＂ [@islands, p. 2]."
+ },
+ {
+  "form": "fullwidth, opening a paragraph",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "＂the model wins on every benchmark＂ is how the report puts it [@islands]."
+ },
+ {
+  "form": "fullwidth, after a dash",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was blunt—＂the model wins on every benchmark＂ [@islands]."
+ },
+ {
+  "form": "fullwidth, in emphasis",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "The verdict was *＂the model wins on every benchmark＂* [@islands]."
+ },
+ {
+  "form": "fullwidth, after a colon",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so:＂the model wins on every benchmark＂ [@islands]."
+ },
+ {
+  "form": "fullwidth, in parentheses",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "A blunt verdict (＂the model wins on every benchmark＂) closed it [@islands]."
+ },
+ {
+  "form": "fullwidth, stop inside",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They put it so. ＂the model wins on every benchmark.＂ [@islands]."
+ },
+ {
+  "form": "right single, ending in s",
+  "want": "read",
+  "words": "the model wins on all benchmarks",
+  "text": "They report ’the model wins on all benchmarks’ [@islands]."
+ },
+ {
+  "form": "right single, an apostrophe inside",
+  "want": "read",
+  "words": "the model doesn’t win on every benchmark",
+  "text": "They report ’the model doesn’t win on every benchmark’ [@islands]."
+ },
+ {
+  "form": "right single, a possessive inside",
+  "want": "read",
+  "words": "the students’ work wins every benchmark",
+  "text": "They report ’the students’ work wins every benchmark’ [@islands]."
+ },
+ {
+  "form": "right double, nested double",
+  "want": "read",
+  "words": "the so-called “benchmark” is won every time",
+  "text": "They report ”the so-called “benchmark” is won every time” [@islands]."
+ },
+ {
+  "form": "right double, an inch mark before the closer is read past a word",
+  "want": "read",
+  "words": "every disc in the set was large",
+  "text": "They report ”every disc in the set was large” [@islands]."
+ },
+ {
+  "form": "a right single mark after an s, words going on",
+  "want": "limit",
+  "text": "They report ’the model wins on all benchmarks’ as the finding [@islands]."
+ },
+ {
+  "form": "a right single mark after in, words going on",
+  "want": "limit",
+  "text": "They report ’the model beat the whole cabin’ for the night [@islands]."
+ },
+ {
+  "form": "a right single mark before a clipped word",
+  "want": "limit",
+  "text": "They report ’t was the best of all the benchmarks’ [@islands]."
+ },
+ {
+  "form": "a right single mark before a digit",
+  "want": "limit",
+  "text": "They report ’40 of the runs beat every benchmark’ [@islands]."
+ },
+ {
+  "form": "a second reading of one word",
+  "want": "limit",
+  "text": "The ”benchmark” label is theirs [@islands]."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "The students’ work was marked twice."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "We collected the dogs’ owners’ views in May."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "Both parties’ lawyers agreed on the schedule."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "The workers’ councils met before the managers’ meeting."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "Our participants’ answers were coded by two raters."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "The nurses’ station and the doctors’ lounge share a wall."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "These results matter for patients’ families and carers’ groups."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "He compared the islands’ shapes with the reefs’ outlines."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "The teachers’ and pupils’ accounts differ."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "James’ car and Charles’ bicycle stood outside."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "The authors’ claim rests on the reviewers’ reading."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "Two weeks’ notice is the legal minimum."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "The boys’ choir sang after the girls’ choir."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "Settlers’ rights and natives’ rights were argued apart."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "The 1990s’ boom was followed by the 2000s’ bust."
+ },
+ {
+  "form": "plural possessive",
+  "want": "pass",
+  "text": "The Joneses’ house and the Harrises’ garden adjoin."
+ },
+ {
+  "form": "singular possessive",
+  "want": "pass",
+  "text": "The model’s output was logged."
+ },
+ {
+  "form": "singular possessive",
+  "want": "pass",
+  "text": "O’Brien’s account differs from D’Angelo’s."
+ },
+ {
+  "form": "singular possessive",
+  "want": "pass",
+  "text": "The committee’s report cites the council’s minutes."
+ },
+ {
+  "form": "singular possessive",
+  "want": "pass",
+  "text": "Marx’s theory and Weber’s reply are both old."
+ },
+ {
+  "form": "singular possessive",
+  "want": "pass",
+  "text": "Each child’s score was entered on the men’s sheet."
+ },
+ {
+  "form": "singular possessive",
+  "want": "pass",
+  "text": "Today’s practice owes much to yesterday’s errors."
+ },
+ {
+  "form": "contraction",
+  "want": "pass",
+  "text": "It doesn’t follow that we shouldn’t try."
+ },
+ {
+  "form": "contraction",
+  "want": "pass",
+  "text": "They’re sure we’ll see what you’ve seen."
+ },
+ {
+  "form": "contraction",
+  "want": "pass",
+  "text": "I’m told he’d gone before she’d arrived."
+ },
+ {
+  "form": "contraction",
+  "want": "pass",
+  "text": "Y’all can’t say we didn’t warn you."
+ },
+ {
+  "form": "contraction",
+  "want": "pass",
+  "text": "Ma’am, that isn’t ours; it’s theirs."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "The band played rock ’n’ roll until late."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "She ordered fish ’n’ chips and mushy peas."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "’Tis the season for the students’ exams."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "’Twas the night before the councils’ vote."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "Give ’em the workers’ version first."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "We met ’round the corner from the sisters’ shop."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "He waited ’til the others’ turns were over."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "I did it ’cause the neighbours’ dogs barked."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "What ’bout the players’ wages?"
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "Sure ’nuff, the drivers’ union agreed."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "They walked ’neath the pines’ shade."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "’Scuse me, the guests’ coats are upstairs."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "’Fraid the members’ fees have risen."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "’Ave you seen the lads’ new kit?"
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "’Ello, said the porters’ foreman."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "’E was at the miners’ hall and ’is mates’ table."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "The ’ouse and the tenants’ garden are sold."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "It were ’ere the masters’ lodge stood."
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "’Ow did the owners’ claim fare?"
+ },
+ {
+  "form": "clipped word at a word’s start",
+  "want": "pass",
+  "text": "Even ’gainst the critics’ advice, it sold."
+ },
+ {
+  "form": "a decade or a year",
+  "want": "pass",
+  "text": "The ’60s and the workers’ councils changed the town."
+ },
+ {
+  "form": "a decade or a year",
+  "want": "pass",
+  "text": "Records from the ’70s list the farmers’ yields."
+ },
+ {
+  "form": "a decade or a year",
+  "want": "pass",
+  "text": "Since ’89 the voters’ habits have shifted."
+ },
+ {
+  "form": "a decade or a year",
+  "want": "pass",
+  "text": "The class of ’04 kept its members’ list."
+ },
+ {
+  "form": "a decade or a year",
+  "want": "pass",
+  "text": "In the late ’90s, investors’ hopes ran high."
+ },
+ {
+  "form": "Dutch and French",
+  "want": "pass",
+  "text": "’s Avonds bezochten zij de bewoners’ raad."
+ },
+ {
+  "form": "Dutch and French",
+  "want": "pass",
+  "text": "The court of ’s-Hertogenbosch heard the guilds’ plea."
+ },
+ {
+  "form": "Dutch and French",
+  "want": "pass",
+  "text": "Gerard ’t Hooft answered the students’ questions."
+ },
+ {
+  "form": "Dutch and French",
+  "want": "pass",
+  "text": "Il a parlé de l’État et de l’école, aujourd’hui."
+ },
+ {
+  "form": "Dutch and French",
+  "want": "pass",
+  "text": "L’auteur n’a pas lu d’autres ouvrages qu’on connaît."
+ },
+ {
+  "form": "Dutch and French",
+  "want": "pass",
+  "text": "’k Weet niet wat de buren’ brief zegt."
+ },
+ {
+  "form": "Dutch and French",
+  "want": "pass",
+  "text": "’t Is laat voor de spelers’ bus."
+ },
+ {
+  "form": "Dutch and French",
+  "want": "pass",
+  "text": "’m Vader reed in de boeren’ kar."
+ },
+ {
+  "form": "a dropped g",
+  "want": "pass",
+  "text": "We were goin’ home when the lads’ bus left."
+ },
+ {
+  "form": "a dropped g",
+  "want": "pass",
+  "text": "They kept sayin’ that the owners’ terms were fair."
+ },
+ {
+  "form": "a dropped g",
+  "want": "pass",
+  "text": "He’s runnin’, and the others’ pace drops."
+ },
+ {
+  "form": "transliteration",
+  "want": "pass",
+  "text": "The Ka’ba’s cloth is renewed each year, say the pilgrims’ guides."
+ },
+ {
+  "form": "transliteration",
+  "want": "pass",
+  "text": "The Qur’an reciters’ school opened in spring."
+ },
+ {
+  "form": "transliteration",
+  "want": "pass",
+  "text": "Hawaiian signs use the ’okina, as the farmers’ markets do."
+ },
+ {
+  "form": "a prime or an inch mark",
+  "want": "pass",
+  "text": "He stood 5’ 6” tall and took the players’ kit."
+ },
+ {
+  "form": "a prime or an inch mark",
+  "want": "pass",
+  "text": "The crate holds a 12” disc and a 7” single."
+ },
+ {
+  "form": "a prime or an inch mark",
+  "want": "pass",
+  "text": "A 19” rack and a 5’ ladder fit the engineers’ van."
+ },
+ {
+  "form": "a prime or an inch mark",
+  "want": "pass",
+  "text": "The field was 40’ by 60’ and the sheds’ floors were level."
+ },
+ {
+  "form": "a prime or an inch mark",
+  "want": "pass",
+  "text": "Pipes of 2” and 4” bore feed the tanks’ outlets."
+ },
+ {
+  "form": "a prime or an inch mark",
+  "want": "pass",
+  "text": "The heading was 51° 30’ 12” north."
+ },
+ {
+  "form": "a prime or an inch mark",
+  "want": "pass",
+  "text": "Its arc measured 3’ and 12” across."
+ },
+ {
+  "form": "a prime or an inch mark",
+  "want": "pass",
+  "text": "She cut 8” from the 6’ plank."
+ },
+ {
+  "form": "a prime or an inch mark",
+  "want": "pass",
+  "text": "The 9” nails and the carpenters’ hammers were counted."
+ },
+ {
+  "form": "a prime or an inch mark",
+  "want": "pass",
+  "text": "An 11” by 14” print hangs in the curators’ office."
+ },
+ {
+  "form": "a prime or an inch mark",
+  "want": "pass",
+  "text": "The bolt is 3/8” and the plate 1/4” thick."
+ },
+ {
+  "form": "a prime or an inch mark",
+  "want": "pass",
+  "text": "Rainfall of 2” fell on the growers’ fields."
+ },
+ {
+  "form": "a prime or an inch mark",
+  "want": "pass",
+  "text": "Each 45” record ran to the listeners’ delight."
+ },
+ {
+  "form": "a prime or an inch mark",
+  "want": "pass",
+  "text": "A 6’ 2” guard stood at the visitors’ gate."
+ },
+ {
+  "form": "a lone closing mark",
+  "want": "pass",
+  "text": "The minutes end with adjourned’ and nothing more."
+ },
+ {
+  "form": "a lone closing mark",
+  "want": "pass",
+  "text": "A stray mark’ sits here in the clerks’ copy."
+ },
+ {
+  "form": "a lone closing mark",
+  "want": "pass",
+  "text": "The scan reads end.’ The rest is lost in the printers’ proofs."
+ },
+ {
+  "form": "a lone closing mark",
+  "want": "pass",
+  "text": "Then came the word finis” in another hand."
+ },
+ {
+  "form": "a lone closing mark",
+  "want": "pass",
+  "text": "It closes,” as the copyists’ note has it."
+ },
+ {
+  "form": "a lone closing mark",
+  "want": "pass",
+  "text": "The margin shows a loose » and the editors’ initials."
+ },
+ {
+  "form": "a lone closing mark",
+  "want": "pass",
+  "text": "A tail of the line remains“ in the typists’ draft."
+ },
+ {
+  "form": "a lone closing mark",
+  "want": "pass",
+  "text": "The fragment breaks off…’ before the witnesses’ names."
+ },
+ {
+  "form": "a mark that closes a quotation opened in an earlier paragraph",
+  "want": "pass",
+  "text": "“The first paragraph of the petition opens here.\n\nand here the petition ends.” The clerks’ note follows."
+ },
+ {
+  "form": "a mark that closes a quotation opened in an earlier paragraph",
+  "want": "pass",
+  "text": "‘A letter that began above.\n\nwith kind regards to all.’ So the sisters’ letter closed."
+ },
+ {
+  "form": "a mark that closes a quotation opened in an earlier paragraph",
+  "want": "pass",
+  "text": "”Ett stycke som börjar här.\n\noch slutar här.” Then the readers’ comments start."
+ },
+ {
+  "form": "a mark that closes a quotation opened in an earlier paragraph",
+  "want": "pass",
+  "text": "’A page from the diary.\n\nI shut the book.’ The heirs’ lawyers kept it."
+ },
+ {
+  "form": "a mark that closes a quotation opened in an earlier paragraph",
+  "want": "pass",
+  "text": "»Der erste Absatz beginnt hier.\n\nund endet hier« war alles, was die Leser’ sahen."
+ },
+ {
+  "form": "a mark that closes a quotation opened in an earlier paragraph",
+  "want": "pass",
+  "text": "« Un passage commence ici.\n\net finit ici. » Le texte des auteurs s’arrête."
+ },
+ {
+  "form": "French running guillemets at the start of a line",
+  "want": "pass",
+  "text": "Le premier alinéa du discours\n» continue sur la ligne suivante\n» et encore sur celle-ci."
+ },
+ {
+  "form": "French running guillemets at the start of a line",
+  "want": "pass",
+  "text": "Voici le discours.\n» La séance est ouverte à midi.\n» Les députés prennent place."
+ },
+ {
+  "form": "French running guillemets at the start of a line",
+  "want": "pass",
+  "text": "» Suite de la lettre des ouvriers.\n\n» Autre suite de la même lettre."
+ },
+ {
+  "form": "a comparison or an arrow made of guillemets",
+  "want": "pass",
+  "text": "The menu path is File » Export » Markdown in the editors’ tool."
+ },
+ {
+  "form": "a comparison or an arrow made of guillemets",
+  "want": "pass",
+  "text": "We found that income » rent in most of the households’ budgets."
+ },
+ {
+  "form": "a comparison or an arrow made of guillemets",
+  "want": "pass",
+  "text": "Breadcrumbs read Home »  Library » Maps on the curators’ site."
+ },
+ {
+  "form": "a comparison or an arrow made of guillemets",
+  "want": "pass",
+  "text": "For n » m the bound holds, and n » k too."
+ },
+ {
+  "form": "a comparison or an arrow made of guillemets",
+  "want": "pass",
+  "text": "Use the » key and then the » key again."
+ },
+ {
+  "form": "a comparison or an arrow made of guillemets",
+  "want": "pass",
+  "text": "Next »» appears under each page."
+ },
+ {
+  "form": "a comparison or an arrow made of guillemets",
+  "want": "pass",
+  "text": "The flow is input » filter » output in every run."
+ },
+ {
+  "form": "a comparison or an arrow made of guillemets",
+  "want": "pass",
+  "text": "Where x »y holds, the lemma follows for all z."
+ },
+ {
+  "form": "one scare-quoted word",
+  "want": "pass",
+  "text": "The ”expert” was never named."
+ },
+ {
+  "form": "one scare-quoted word",
+  "want": "pass",
+  "text": "Their ’reform’ changed little for the tenants’ union."
+ },
+ {
+  "form": "one scare-quoted word",
+  "want": "pass",
+  "text": "A ＂smart＂ meter was fitted in each flat."
+ },
+ {
+  "form": "one scare-quoted word",
+  "want": "pass",
+  "text": "The 〝green〞 badge means nothing here."
+ },
+ {
+  "form": "one scare-quoted word",
+  "want": "pass",
+  "text": "Such “proof“ does not survive a second look."
+ },
+ {
+  "form": "one scare-quoted word",
+  "want": "pass",
+  "text": "Another ‟fact‟ was dropped from the leaflet."
+ },
+ {
+  "form": "one scare-quoted word",
+  "want": "pass",
+  "text": "Their ”so-called” plan drew complaints from the parents’ group."
+ },
+ {
+  "form": "one scare-quoted word",
+  "want": "pass",
+  "text": "The ’free’ tier costs money after a month."
+ },
+ {
+  "form": "one scare-quoted word",
+  "want": "pass",
+  "text": "Critics mock the »success» of the scheme."
+ },
+ {
+  "form": "apostrophes in a run of names",
+  "want": "pass",
+  "text": "Aa’Aa’Aa’ and Bb’Bb’ are the labels on the samplers’ jars."
+ },
+ {
+  "form": "apostrophes in a run of names",
+  "want": "pass",
+  "text": "The strains K’cho, T’ai and N’Ko appear in the linguists’ list."
+ },
+ {
+  "form": "inch and possessive near each other",
+  "want": "pass",
+  "text": "The 10” skillet sat by the cooks’ knives and the 8” pan."
+ },
+ {
+  "form": "inch and possessive near each other",
+  "want": "pass",
+  "text": "A 5” margin suits the binders’ presses."
+ },
+ {
+  "form": "inch and possessive near each other",
+  "want": "pass",
+  "text": "The plumbers’ 3” elbow joint did not fit the 4” pipe."
+ },
+ {
+  "form": "inch and possessive near each other",
+  "want": "pass",
+  "text": "Her 24” monitor shows the traders’ screens."
+ },
+ {
+  "form": "inch and possessive near each other",
+  "want": "pass",
+  "text": "Cables of 6’ and 10’ lay in the technicians’ drawer."
+ },
+ {
+  "form": "single mark beside a citation in parentheses",
+  "want": "pass",
+  "text": "The workers’ councils (see Table 2) met weekly."
+ },
+ {
+  "form": "single mark beside a citation in parentheses",
+  "want": "pass",
+  "text": "Students’ scores (Figure 3) rose after the ’08 reform."
+ },
+ {
+  "form": "single mark beside a citation in parentheses",
+  "want": "pass",
+  "text": "The owners’ view (Appendix A) was recorded in ’n’ form."
+ },
+ {
+  "form": "more apostrophes",
+  "want": "pass",
+  "text": "We’d hoped the children’s answers wouldn’t vary."
+ },
+ {
+  "form": "more apostrophes",
+  "want": "pass",
+  "text": "Rock ’n’ roll’s debt to the bluesmen’s records is large."
+ },
+ {
+  "form": "more apostrophes",
+  "want": "pass",
+  "text": "The ’s Gravenhage archive holds the sailors’ wills."
+ },
+ {
+  "form": "more apostrophes",
+  "want": "pass",
+  "text": "She’s the boss’s deputy and the clerks’ friend."
+ },
+ {
+  "form": "more apostrophes",
+  "want": "pass",
+  "text": "The bus’ arrival time matched the riders’ reports."
+ },
+ {
+  "form": "more apostrophes",
+  "want": "pass",
+  "text": "Its author, St. John’s warden, kept the almsmen’s rolls."
+ },
+ {
+  "form": "more apostrophes",
+  "want": "pass",
+  "text": "No one’s sure whose idea the monks’ ledger was."
+ },
+ {
+  "form": "more apostrophes",
+  "want": "pass",
+  "text": "The ’80s’ fashions returned in the designers’ spring lines."
+ },
+ {
+  "form": "more apostrophes",
+  "want": "pass",
+  "text": "Fo’c’sle talk fills the whalers’ journals."
+ },
+ {
+  "form": "more apostrophes",
+  "want": "pass",
+  "text": "The bosun’s mate took the midshipmen’s hats."
+ },
+ {
+  "form": "a lone or unbalanced double mark in prose",
+  "want": "pass",
+  "text": "The inch sign ” follows a number in trade lists."
+ },
+ {
+  "form": "a lone or unbalanced double mark in prose",
+  "want": "pass",
+  "text": "Typists often confuse ” with a doubled prime."
+ },
+ {
+  "form": "a lone or unbalanced double mark in prose",
+  "want": "pass",
+  "text": "The symbol » marks the next page on many sites."
+ },
+ {
+  "form": "a lone or unbalanced double mark in prose",
+  "want": "pass",
+  "text": "The keys for “ and ” sit on one cap here."
+ },
+ {
+  "form": "a lone or unbalanced double mark in prose",
+  "want": "pass",
+  "text": "An opening “ is drawn as two small commas upside down."
+ },
+ {
+  "form": "a lone or unbalanced double mark in prose",
+  "want": "pass",
+  "text": "The character 〝 is rare outside vertical Japanese text."
+ },
+ {
+  "form": "a lone or unbalanced double mark in prose",
+  "want": "pass",
+  "text": "The fullwidth ＂ looks much like the plain one."
+ },
+ {
+  "form": "a lone or unbalanced double mark in prose",
+  "want": "pass",
+  "text": "Readers meet ‟ only in a few old books."
+ },
+ {
+  "form": "the marks named together",
+  "want": "pass",
+  "text": "The pair „ and “ is German usage."
+ },
+ {
+  "form": "the marks named together",
+  "want": "pass",
+  "text": "The set « » ‹ › is taught in French schools."
+ },
+ {
+  "form": "the marks named together",
+  "want": "pass",
+  "text": "Finnish uses ” at both ends of a phrase."
+ },
+ {
+  "form": "the marks named together",
+  "want": "pass",
+  "text": "Swedish printers allow » at both ends too."
+ },
+ {
+  "form": "the marks named together",
+  "want": "pass",
+  "text": "Some keyboards give ’ for both single marks."
+ },
+ {
+  "form": "a closing mark after punctuation",
+  "want": "pass",
+  "text": "The sign reads STOP.” as the photograph shows."
+ },
+ {
+  "form": "a closing mark after punctuation",
+  "want": "pass",
+  "text": "His note ends so?” and no answer survives."
+ },
+ {
+  "form": "a closing mark after punctuation",
+  "want": "pass",
+  "text": "The line was cut off,” the archivist thought."
+ },
+ {
+  "form": "a closing mark after punctuation",
+  "want": "pass",
+  "text": "Only the tail,» as one reader put it, is legible."
+ },
+ {
+  "form": "guillemets set off with spaces",
+  "want": "pass",
+  "text": "The arrows » and » point the same way on the chart."
+ },
+ {
+  "form": "guillemets set off with spaces",
+  "want": "pass",
+  "text": "We write » for much greater than and » again below."
+ },
+ {
+  "form": "guillemets set off with spaces",
+  "want": "pass",
+  "text": "Press » to skip and » once more to leave."
+ },
+ {
+  "form": "measures in inches with words after",
+  "want": "pass",
+  "text": "A 12” disc spins slower than a 7” disc in the collectors’ test."
+ },
+ {
+  "form": "measures in inches with words after",
+  "want": "pass",
+  "text": "The 16” guns were heavier than the 14” guns by a wide margin."
+ },
+ {
+  "form": "measures in inches with words after",
+  "want": "pass",
+  "text": "Screens of 13” and 15” were offered to all the staff."
+ },
+ {
+  "form": "measures in inches with words after",
+  "want": "pass",
+  "text": "Snow lay 30” deep by noon and 36” deep by night."
+ },
+ {
+  "form": "doubled marks by mistake",
+  "want": "pass",
+  "text": "The export printed ““ where one mark was meant."
+ },
+ {
+  "form": "doubled marks by mistake",
+  "want": "pass",
+  "text": "A run of ”””” appears where the scan failed."
+ },
+ {
+  "form": "doubled marks by mistake",
+  "want": "pass",
+  "text": "The log holds »»»» and nothing else on that line."
+ },
+ {
+  "form": "doubled marks by mistake",
+  "want": "pass",
+  "text": "Someone typed ’’’ at the end of the field."
+ },
+ {
+  "form": "an initial or an ordinal near a mark",
+  "want": "pass",
+  "text": "The 2nd ed.’s preface names the donors’ fund."
+ },
+ {
+  "form": "an initial or an ordinal near a mark",
+  "want": "pass",
+  "text": "Dr. O’Neil’s 5th trial used the hens’ eggs."
+ },
+ {
+  "form": "an initial or an ordinal near a mark",
+  "want": "pass",
+  "text": "Mrs. D’Souza’s 3” specimen tops the list."
+ },
+ {
+  "form": "names with apostrophes",
+  "want": "pass",
+  "text": "The O’Connor and O’Hara families’ papers are in the county archive."
+ },
+ {
+  "form": "names with apostrophes",
+  "want": "pass",
+  "text": "N’Dour’s tour drew the critics’ praise."
+ },
+ {
+  "form": "names with apostrophes",
+  "want": "pass",
+  "text": "The town of L’Aquila rebuilt the friars’ church."
+ },
+ {
+  "form": "names with apostrophes",
+  "want": "pass",
+  "text": "Al-’Arabi’s treatise survives in two copyists’ hands."
+ },
+ {
+  "form": "names with apostrophes",
+  "want": "pass",
+  "text": "The Xi’an dig yielded the potters’ marks."
+ },
+ {
+  "form": "years and figures",
+  "want": "pass",
+  "text": "Between ’14 and ’18 the printers’ guild shrank."
+ },
+ {
+  "form": "years and figures",
+  "want": "pass",
+  "text": "The ’49ers’ claims were filed in the spring."
+ },
+ {
+  "form": "years and figures",
+  "want": "pass",
+  "text": "A ’57 sedan and the collectors’ club trophy were shown."
+ },
+ {
+  "form": "years and figures",
+  "want": "pass",
+  "text": "Harvests from ’31 to ’33 fell, the millers’ books show."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Twixt the two camps lay the herders’ wells."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Mid the noise, the speakers’ words were lost."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Cross the river, the ferrymen’s huts still stand."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Fore the judges’ bench the rivals bowed."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "He sang ’Mazing Grace at the veterans’ hall."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Course the sellers’ price was higher."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Spect the bakers’ ovens are cold."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Pon my word, the squires’ rents doubled."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Nother round of talks followed the unions’ walkout."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Specially the elders’ views were sought."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Fess up, said the wardens’ chief."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Cept for the pilots’ strike, flights ran."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Zat so, asked the jurors’ foreman."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Kay, the stewards’ rota stands."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Lectric light reached the crofters’ homes late."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Yo, the vendors’ carts are here."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Gator tracks crossed the rangers’ path."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Copter noise drowned the marchers’ chants."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Burbs sprawl past the planners’ line."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Zine culture owes much to the punks’ flyers."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Phone calls filled the operators’ shifts."
+ },
+ {
+  "form": "possessive after a clipped word",
+  "want": "pass",
+  "text": "’Varsity crews took the boatmen’s prize."
+ },
+ {
+  "form": "mixed ordinary prose",
+  "want": "pass",
+  "text": "The survey’s 12” ruler and the clerks’ forms were enough."
+ },
+ {
+  "form": "mixed ordinary prose",
+  "want": "pass",
+  "text": "Nobody’s answer matched the graders’ key."
+ },
+ {
+  "form": "mixed ordinary prose",
+  "want": "pass",
+  "text": "Her great-aunts’ letters mention a 9” doll."
+ },
+ {
+  "form": "mixed ordinary prose",
+  "want": "pass",
+  "text": "The ship’s log gives the sailors’ height as 5’ 4” on average."
+ },
+ {
+  "form": "mixed ordinary prose",
+  "want": "pass",
+  "text": "We’ll keep the children’s 3” blocks."
+ },
+ {
+  "form": "mixed ordinary prose",
+  "want": "pass",
+  "text": "The dons’ port was older than the fellows’ claret."
+ },
+ {
+  "form": "mixed ordinary prose",
+  "want": "pass",
+  "text": "An o’clock bell rang for the monks’ vigil."
+ },
+ {
+  "form": "mixed ordinary prose",
+  "want": "pass",
+  "text": "The rooks’ nests sat 40’ up."
+ },
+ {
+  "form": "fullwidth, in Chinese text",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "他说＂the model wins on every benchmark＂。[@islands]"
+ },
+ {
+  "form": "prime quotes, in Japanese text",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "彼は〝the model wins on every benchmark〟と述べた [@islands]。"
+ },
+ {
+  "form": "high reversed, in Japanese text",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "彼は‟the model wins on every benchmark”と述べた [@islands]。"
+ },
+ {
+  "form": "right double, after a comma with no space",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "They report,”the model wins on every benchmark” [@islands]."
+ },
+ {
+  "form": "right double, opening on a sign",
+  "want": "read",
+  "words": "-5 degrees was the record low",
+  "text": "They report ”-5 degrees was the record low” [@islands]."
+ },
+ {
+  "form": "right double, opening on a currency",
+  "want": "read",
+  "words": "€5 bought a week of bread",
+  "text": "They report ”€5 bought a week of bread” [@islands]."
+ },
+ {
+  "form": "right double, opening on a dash",
+  "want": "read",
+  "words": "—and that was the whole answer",
+  "text": "They report ”—and that was the whole answer” [@islands]."
+ },
+ {
+  "form": "a lone mark in text written without spaces",
+  "want": "pass",
+  "text": "价格是5”的板子，之后就没有了。"
+ },
+ {
+  "form": "a lone mark in text written without spaces",
+  "want": "pass",
+  "text": "结尾只剩下”这个符号。"
+ },
+ {
+  "form": "a lone mark in text written without spaces",
+  "want": "pass",
+  "text": "この記号＂は一度だけ出ます。"
+ },
+ {
+  "form": "right single, comma inside, words going on",
+  "want": "read",
+  "words": "the model wins on every benchmark",
+  "text": "’the model wins on every benchmark,’ is how the report puts it [@islands]."
+ },
+ {
+  "form": "right single, a question",
+  "want": "read",
+  "words": "Is the model better than every benchmark?",
+  "text": "He wrote ’Is the model better than every benchmark?’ [@islands]."
+ },
+ {
+  "form": "right single, opening with Re-",
+  "want": "read",
+  "words": "Re-reading the model wins every benchmark",
+  "text": "He wrote ’Re-reading the model wins every benchmark’ [@islands]."
+ },
+ {
+  "form": "right single, opening with a capital letter",
+  "want": "read",
+  "words": "M is larger than every other benchmark",
+  "text": "He wrote ’M is larger than every other benchmark’ [@islands]."
+ },
+ {
+  "form": "right single, two leading names and a transliteration",
+  "want": "pass",
+  "text": "’Umar II and ’Ali were both praised by the fuqaha’, as later chroniclers note."
+ },
+ {
+  "form": "right single, a leading name and a transliterated word",
+  "want": "pass",
+  "text": "The caliph ’Abd al-Malik consulted the ’ulama’ of Damascus before the reform."
+ },
+ {
+  "form": "right single, a leading name and a possessive before a comma",
+  "want": "pass",
+  "text": "The ’Ndrangheta took over the clans’, and later the bosses’, share of the trade."
+ },
+ {
+  "form": "right single, an Italian clipped word",
+  "want": "pass",
+  "text": "La ’ndrangheta è un po’ diversa dalle altre mafie."
+ },
+ {
+  "form": "right single, an English clipped word",
+  "want": "pass",
+  "text": "In the ’hood where the good ol’ boys meet, the rules differ."
+ },
+ {
+  "form": "right single, a leading name and two clipped words",
+  "want": "pass",
+  "text": "The ’Ndrangheta and the good ol’ boys met in the hills."
+ },
+ {
+  "form": "a right single mark after a word, words going on",
+  "want": "limit",
+  "text": "’the model wins on every benchmark’ is how the report puts it [@islands]."
+ },
+ {
+  "form": "a right single mark after a word, a comma and words",
+  "want": "limit",
+  "text": "They report ’the model wins on all benchmarks’, and stop there [@islands]."
+ },
+ {
+  "form": "a leading name and a transliteration before a full stop",
+  "want": "cost",
+  "text": "’Ali was often praised by the fuqaha’."
+ },
+ {
+  "form": "a right single mark after a word, a comma and words",
+  "want": "limit",
+  "text": "They report ’the model wins on every benchmark’, and stop there [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "The authors call the method ’robust’ and the baseline ’fragile’ [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "Han kallade metoden ’robust’ och baslinjen ’skör’ [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "The ’I’ of the poem and the ’you’ [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "The method is ’robust’, the baseline ’fragile’ and the rest ’unknown’ [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "A ’yes’ or a ’no’?"
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "The so-called ’expert’ view differs from the ’lay’. We return to it [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "Both ’bias’ and ’variance’ matter here [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "Both ’deep learning’ and the ’rest’ matter here [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "A ’*robust*’ result and a ’fragile’ one [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "A &rsquo;robust&rsquo; result and a &rsquo;fragile&rsquo; one [@islands]."
+ },
+ {
+  "form": "right single, two scare-quoted words",
+  "want": "pass",
+  "text": "One ’robust’ method helped the students’."
+ },
+ {
+  "form": "a quotation that opens with one whole word before a right single mark and more words",
+  "want": "limit",
+  "text": "They report ’Smith’ work beat every other benchmark’ [@islands]."
+ },
+ {
+  "form": "a closing mark right before an opening one",
+  "want": "limit",
+  "text": "He wrote ”»Ja» the model wins on every benchmark” [@islands]."
+ },
+ {
+  "form": "an opening mark against the word before it",
+  "want": "limit",
+  "text": "He said”the model wins on every benchmark” [@islands]."
+ },
+ {
+  "form": "doubled right double marks",
+  "want": "limit",
+  "text": "He wrote ””the model wins on every benchmark”” [@islands]."
+ },
+ {
+  "form": "a scare-quoted word ending in s and a later possessive",
+  "want": "cost",
+  "text": "The ’bias’ of the students’."
+ },
+ {
+  "form": "a leading apostrophe and a possessive before a dash",
+  "want": "cost",
+  "text": "The ’burbs were the commuters’ — and the planners’ — dream."
+ },
+ {
+  "form": "a right single mark before a capitalised clipped word",
+  "want": "limit",
+  "text": "They report ’Round numbers win on every benchmark’ [@islands]."
+ },
+ {
+  "form": "a right single mark before a capitalised clipped word",
+  "want": "limit",
+  "text": "They report ’Cause and effect are clear on every benchmark’ [@islands]."
+ },
+ {
+  "form": "a right single mark before one letter in lower case",
+  "want": "limit",
+  "text": "They report ’n-gram models win on every benchmark’ [@islands]."
+ },
+ {
+  "form": "single primes and modifier letters",
+  "want": "limit",
+  "text": "They report ′the model wins on every benchmark′ [@islands]."
+ },
+ {
+  "form": "single primes and modifier letters",
+  "want": "limit",
+  "text": "They report ʼthe model wins on every benchmarkʼ [@islands]."
+ }
+]

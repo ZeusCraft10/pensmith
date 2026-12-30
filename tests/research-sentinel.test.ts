@@ -1,7 +1,7 @@
 // tests/research-sentinel.test.ts — audit M1 regression.
 //
 // The research verb writes LIBRARY.json (+ CITATIONS.bib), its canonical output
-// per workflows/research.md §Outputs — NOT RESEARCH.md. But the router and the
+// NOT RESEARCH.md. But the router and the
 // list/status deriver gated "research done" on RESEARCH.md, so bare `pensmith`/
 // next/resume looped on `research` after a real research run, and `pensmith list`
 // mislabelled every post-research paper as 'intake'. The sentinel now accepts

@@ -3,7 +3,8 @@
 // readable, to plugin/dist/capture.mjs).
 //
 // Claude Code runs it before and after every AskUserQuestion call, with the
-// call as JSON on stdin. It is what makes an approval the user's own: inside
+// call as JSON on stdin, and when a slash command the user typed expands (for a
+// typed `--yolo`: onExpansion). It is what makes an approval the user's own: inside
 // Claude Code the session composes the commands, so `gate answer` takes a
 // decision pensmith asked only with what this hook saw the user choose
 // (bin/cli/gate.ts).
@@ -20,18 +21,19 @@
 // question, in a permission mode in which the dialog waits for the user, and
 // the answer is one the decision takes. Anything else leaves no answer, so
 // the decision stays waiting and is asked again. Each asking takes the
-// earlier answer with it.
+// earlier answer with it. Where an answer was kept, and only then, the hook
+// tells Claude the command that takes it in.
 //
 // It reads the paper's decision and writes only its own session record. It
 // never loads the network code. A shell command can write that record too:
 // what stands in the way of that is the user's own permission prompt.
 
-import { QuestionSchema } from '../bin/lib/actions/types.js';
-import { dialogAnswer, questionSha256, readGateByRef, refIn, type GateRecord } from '../bin/lib/gates.js';
+import { gateWords, QuestionSchema } from '../bin/lib/actions/types.js';
+import { askedHere, DIALOG_ANSWER_CHARS, dialogAnswer, questionSha256, readGateByRef, refIn, type GateRecord } from '../bin/lib/gates.js';
 import { isSessionId, paperOfHookFolder } from '../bin/lib/paths.js';
 import { callerOf } from './guard-rules.js';
 import { decidePreToolUse, readStdin } from './hook-io.js';
-import { mergeSessionRecord } from './session-record.js';
+import { mergeSessionRecord, removeUnclearedRecord, YOLO_MAY_STAND } from './session-record.js';
 
 /** The modes in which the dialog was seen to wait for the user. In any other, and in one not named, nothing is recorded. */
 const WAITS_FOR_THE_USER = ['default', 'acceptEdits', 'plan', 'bypassPermissions', 'auto'];
@@ -43,13 +45,33 @@ const WAITS_FOR_THE_USER = ['default', 'acceptEdits', 'plan', 'bypassPermissions
  */
 const waitingMode = (mode: unknown): string => (typeof mode === 'string' && WAITS_FOR_THE_USER.includes(mode) ? mode : '');
 
-/** How many dialogs and answers a record keeps, and how long an answer may be: far below what the record's reader takes. */
+/** How many dialogs and answers a record keeps: with the longest answer each, far below what the record's reader takes. */
 const ASKED_KEPT = 8;
 const ANSWERS_KEPT = 8;
-const ANSWER_CHARS = 4000;
+
+/** The slash command of pensmith's own skill, as Claude Code names it for `/pensmith` and `/pensmith:pensmith` alike. */
+const PENSMITH_COMMAND = 'pensmith:pensmith';
+
+/**
+ * Whether `--yolo` is a leading flag of `args`, the words typed after the
+ * command: among those before the first that does not start with `--`. Only
+ * ASCII blanks part words, and `--` ends the flags, so a word in a question or
+ * a pasted brief, and a dash that only looks like a hyphen, are not the flag.
+ */
+function leadingYolo(args: string): boolean {
+  for (const word of args.split(/[ \t\r\n\f\v]+/).filter((w) => w !== '')) {
+    if (word === '--yolo') return true;
+    if (word === '--' || !word.startsWith('--')) return false;
+  }
+  return false;
+}
 
 type Input = {
   hook_event_name?: unknown;
+  expansion_type?: unknown;
+  command_name?: unknown;
+  command_source?: unknown;
+  command_args?: unknown;
   tool_name?: unknown;
   tool_input?: unknown;
   tool_response?: unknown;
@@ -64,6 +86,11 @@ type Input = {
 type Fields = Record<string, unknown>;
 
 const fields = (v: unknown): Fields | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Fields : null);
+
+/** Print what a hook of the event `hookEventName` adds to Claude's context. */
+function addContext(hookEventName: string, additionalContext: string): void {
+  process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext } })}\n`);
+}
 
 /** The questions of a call or of its result, as objects. */
 function questionsOf(holder: unknown): Fields[] {
@@ -136,6 +163,15 @@ async function beforeTheDialog(input: Input, sessionId: string, toolUseId: strin
   }
 }
 
+/**
+ * What Claude is told once an answer is kept: the command that takes it in. It
+ * names the reference from the paper's own record and nothing of the dialog,
+ * whose answer may be words the user typed. Claude that composed this command
+ * itself added the option to it, which Claude Code asks the user about.
+ */
+const takeItIn = (ref: string): string =>
+  `pensmith has recorded the user's answer. The command that takes it in is \`${gateWords(ref)}\`, with nothing after the reference: the answer is not part of the command.`;
+
 /** The dialog is over: keep what the user chose, when everything about the call is as it was noted. */
 async function afterTheDialog(input: Input, sessionId: string, toolUseId: string, ref: string): Promise<void> {
   const [asked, ...more] = questionsOf(input.tool_input);
@@ -144,6 +180,7 @@ async function afterTheDialog(input: Input, sessionId: string, toolUseId: string
   const record = callerOf(input) === 'main' ? decisionFor(ref, input.cwd) : null;
   const issued = record?.issued;
   const answers = fields(response?.['answers']);
+  let taken = false;
   await mergeSessionRecord(sessionId, (r) => {
     const earlier = r.answers.filter((a) => a.ref !== ref);
     const none = { ...r, dialog_capture: true, answers: earlier };
@@ -153,10 +190,37 @@ async function afterTheDialog(input: Input, sessionId: string, toolUseId: string
     if (noted === undefined || noted.question_sha256 !== questionSha256(issued)) return none;
     if (!waitingMode(input.permission_mode) || !waitingMode(noted.mode)) return none;
     const answer = answers?.[issued.question];
-    if (typeof answer !== 'string' || answer === '' || answer.length > ANSWER_CHARS || dialogAnswer(record, answer) === null) return none;
+    if (typeof answer !== 'string' || answer === '' || answer.length > DIALOG_ANSWER_CHARS || dialogAnswer(record, answer) === null) return none;
     const kept = { tool_use_id: toolUseId, ref, question_sha256: noted.question_sha256, answer, answered_at: new Date().toISOString() };
+    // Kept either way, but the engine takes it only for a question handed to this session.
+    taken = askedHere(record, sessionId);
     return { ...none, answers: [...earlier, kept].slice(-ANSWERS_KEPT) };
   });
+  // Said only once the record is written: a write that failed throws above, and nothing was kept.
+  if (taken) addContext('PostToolUse', takeItIn(ref));
+}
+
+/**
+ * A slash command a person typed expanded. Claude Code sends this event for
+ * no prompt the session makes for itself, so it is the one thing that shows
+ * what the user typed: whether their `/pensmith` carries `--yolo`. A later one
+ * without it takes the flag back.
+ */
+async function onExpansion(input: Input): Promise<void> {
+  const { session_id: sessionId, command_args: args } = input;
+  if (input.expansion_type !== 'slash_command' || input.command_source !== 'plugin' || input.command_name !== PENSMITH_COMMAND) return;
+  if (callerOf(input) !== 'main' || !isSessionId(sessionId)) return;
+  // An event that carries no words after the command carries no flag.
+  const yolo = typeof args === 'string' && leadingYolo(args);
+  try {
+    await mergeSessionRecord(sessionId, (r) => ({ ...r, yolo }));
+  } catch (err) {
+    // A flag that was not saved approves nothing. One that was not taken back must not stay.
+    if (!yolo && (await removeUnclearedRecord(sessionId))) {
+      addContext('UserPromptExpansion', YOLO_MAY_STAND);
+    }
+    throw err;
+  }
 }
 
 async function main(): Promise<void> {
@@ -167,6 +231,7 @@ async function main(): Promise<void> {
   } catch {
     return;
   }
+  if (input.hook_event_name === 'UserPromptExpansion') return onExpansion(input);
   if (input.tool_name !== 'AskUserQuestion') return;
   const refs = [...questionsOf(input.tool_input), ...questionsOf(input.tool_response)].map((q) => (typeof q['question'] === 'string' ? refIn(q['question']) : null));
   const ref = refs.find((r): r is string => r !== null);
@@ -185,4 +250,5 @@ try {
 } catch (err) {
   process.stderr.write(`[pensmith capture] skipped: ${err instanceof Error ? err.message : String(err)}\n`);
 }
-process.exit(0);
+// Exit once what was written to stdout has left.
+process.stdout.write('', () => process.exit(0));

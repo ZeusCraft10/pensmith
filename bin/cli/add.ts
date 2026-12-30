@@ -37,6 +37,7 @@
 import { defineCommand } from 'citty';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { yoloEstablished } from '../lib/host.js';
 import { extractPdfText, PDF_DOWNLOAD_LIMITS } from '../lib/pdf-text.js';
 import { updateFrontmatter } from '../lib/frontmatter.js';
 import { atomicWriteFile, PaperLinkError, readFileGuarded } from '../lib/atomic-write.js';
@@ -374,7 +375,7 @@ export const addCommand = defineCommand({
     //     Without a terminal nothing is asked (stdin is not the user): the
     //     answer defaults to no, and add says how to remap.
     let doRemap = args.remap === true;
-    if (!doRemap && args.yolo !== true) {
+    if (!doRemap && !yoloEstablished(args.yolo === true)) {
       if (canAskInTerminal(process.stderr)) {
         doRemap = await confirmOrNo({
           id: 'add-remap',

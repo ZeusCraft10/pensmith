@@ -74,5 +74,5 @@ test('the facts of a first description stay apart: titles and scopes are numbere
   assert.equal(first.get('five scopes'), '1. a; 2. b; 3. c; 4. d; 5. e. To take a scope past the third, type its number.');
   assert.equal(first.get('sources'), '2 found, 2 recommended by the source evaluator. Recommended: wu2017, li2018. To keep others, type their ids with commas between them.');
   assert.equal(first.get('repair'), 'Old key: a2020. New key: b2021.');
-  assert.equal(first.get('export'), 'Format: docx. Blocking problems: 0. Advisory warnings: 1.');
+  assert.equal(first.get('export'), 'Format: docx. Blocking problems: 0. 1 claim is not supported by the source it cites.');
 });

@@ -21,6 +21,7 @@ import {
 } from './lib/typed-reference-forms.js';
 import { inBothReadings, needsTool } from './lib/export-fixture.js';
 import { rawKeys, verificationMd, verifySection, VISIBLE_ISLANDS_BIB } from './lib/verify-cli.js';
+import { cpuMs } from './lib/cpu-ms.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
@@ -114,11 +115,10 @@ test('a volume, issue and pages after one capitalised word that opens a line, or
 
 test('a line of many volumes is read with a window of context for each, not the whole line', () => {
   const line = 'Ghost Monthly 12(3), 45-67 '.repeat(8000);
-  const t0 = Date.now();
-  assert.equal(findRawCitations(`Text.\n\n${line}\n`).length, 8000);
+  const ms = cpuMs(() => assert.equal(findRawCitations(`Text.\n\n${line}\n`).length, 8000));
   // 8000 volumes in one line of 216 KB: each volume's context is a window of its own, not the line
   // (a few tenths of a second; a context read from the whole line takes about 10 s).
-  assert.ok(Date.now() - t0 < 4000, `${Date.now() - t0} ms`);
+  assert.ok(ms < 4000, `${ms} ms`);
 });
 
 test('a place typed with an abbreviation that reads as initials is no author and year', () => {

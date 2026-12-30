@@ -25,6 +25,7 @@ import { atomicWriteFile, PaperLinkError, readFileGuardedSync, readFileOrNullSyn
 import { networkMode } from '../network-mode.js';
 import { VERSION } from '../version.generated.js';
 import { computeDraftHash } from '../draft-hash.js';
+import { sectionAcknowledgements } from '../paths.js';
 import type { Bib, Pass1Result, Pass1Verdict } from './pass1.js';
 import type { Pass3Result, Pass3Verdict } from './pass3.js';
 import {
@@ -105,6 +106,18 @@ export const sha256 = (bytes: Buffer | string): string => createHash('sha256').u
 export function fileSha256(file: string): string | null {
   const bytes = readFileOrNullSync(file);
   return bytes === null ? null : sha256(bytes);
+}
+
+/**
+ * Whether section `n`'s ACKNOWLEDGEMENTS.json changed since `record` was made
+ * by a verify that checked the section: a source may have been kept that the
+ * report does not say is kept. The hash is the one verify and compile bind
+ * (readAcknowledgements' sha256: null when there is no file to read).
+ * acknowledgements.ts is not imported here: it would bring the registry
+ * adapters into the SessionStart hook's bundle.
+ */
+export function keptSinceVerified(record: VerificationRecord, n: number, slug: string, root: string): boolean {
+  return record.checked && record.acknowledgements_sha256 !== fileSha256(sectionAcknowledgements(n, slug, root));
 }
 
 /** `value` as JSON with every object's keys sorted, so equal data always hashes the same. */
@@ -258,7 +271,7 @@ export function renderVerificationMd(r: VerificationRecord): string {
     '',
     ...r.citations.map((c) => renderPass1VerdictRow(c.citekey, c.verdict, c.title_score, c.author_score, c.reason)),
     '',
-    '## Pass-3 (quote integrity, deterministic — word for word)',
+    '## Pass-3 (quote integrity, deterministic)',
     '',
     ...r.quotes.map((q) => renderPass3VerdictRow(q.citekey, q.quote, q.verdict, q.verdict === 'OK' ? 1 : 0, q.reason)),
     '',

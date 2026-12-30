@@ -313,7 +313,7 @@ test('a verified paper in the home folder is not compiled from a folder below it
 
   const own = runCli(['status'], home, env);
   assert.equal(own.status, 0, own.stdout + own.stderr);
-  assert.match(own.stdout, /paper: paper-stages/);
+  assert.match(own.stdout, /paper: Paper \(paper-stages\)/);
 });
 
 // `--version` is the version only as a flag that is on: after `--`, as an
@@ -376,7 +376,7 @@ test('a paper above that belongs to another user is named, and nothing but new s
   // The current folder's own .paper/ is used whoever owns it.
   const own = runCli(['status'], thesis, env);
   assert.equal(own.status, 0, own.stdout + own.stderr);
-  assert.match(own.stdout, /paper: paper-stages/);
+  assert.match(own.stdout, /paper: Paper \(paper-stages\)/);
 });
 
 /** A paper as a first `new` leaves it when it stops at its model step (.gitignore, PROJECT.md, an empty SESSION.log), with `notes/` in it. */

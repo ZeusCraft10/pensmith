@@ -1073,7 +1073,7 @@ const TITLE_CASE_SMALL: ReadonlySet<string> = new Set([
 
 /**
  * The small words that count neither way when a title's case is judged: the
- * stopwords and TITLE_CASE_SMALL. README lists exactly these.
+ * stopwords and TITLE_CASE_SMALL. docs/guide/verifier-rules.md lists exactly these.
  */
 export const WORDS_THAT_DO_NOT_VOTE: readonly string[] = [...TITLE_STOPWORDS, ...TITLE_CASE_SMALL];
 

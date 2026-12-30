@@ -2,8 +2,7 @@
 // MEDIUM #5, CYCLE-2 M-1) `new` ↔ `intake` filename/dispatcher reconciliation.
 //
 // Plan 03-07 Task 7.2 lands the verb under the canonical filename
-// `bin/cli/intake.ts` (matches workflows/intake.md and the canonical verb
-// name in the workflow body). The dispatcher key stays as `new` (UX02_VERBS
+// `bin/cli/intake.ts` (the step's own name). The dispatcher key stays as `new` (UX02_VERBS
 // canonical — README quick-start uses `pensmith new`), pointing to
 // `./cli/intake.js`.
 //

@@ -220,12 +220,12 @@ test('an answer that names an id the candidates on disk do not hold is refused',
   assert.equal(readGate(root, 'research-candidates') !== null, true, 'the candidates still go to the author');
 });
 
-test('the evaluator prompt keeps a retracted work for the author to see, as research.md says, rather than dropping it', () => {
+test('the evaluator prompt keeps a retracted work for the author to see, as the gates reference file says, rather than dropping it', () => {
   const text = readFileSync(new URL('../templates/prompts/source-evaluator.md', import.meta.url), 'utf8');
   assert.doesNotMatch(text, /NEVER `keep: true` a candidate with `retracted: true`/);
   assert.match(text, /retracted/);
-  const research = readFileSync(new URL('../workflows/research.md', import.meta.url), 'utf8');
-  assert.match(research, /Do \*\*NOT\*\* silently drop it/);
+  const gates = readFileSync(new URL('../plugin/skills/pensmith/reference/gates.md', import.meta.url), 'utf8');
+  assert.match(gates.replace(/\s+/g, ' '), /retracted stays in the list of candidates/);
 });
 
 // ---------------------------------------------------------------------------

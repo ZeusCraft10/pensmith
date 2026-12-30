@@ -73,19 +73,19 @@
 // reuses it, so nothing does a raw unguarded parse of a PLAN.md.
 
 import { existsSync } from 'node:fs';
-import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomic-write.js';
+import { PaperLinkError, readFileGuardedSync, readFileOrNullSync, refuseFolderAt } from './atomic-write.js';
 import { join } from 'node:path';
 import { hasAnsweredAction } from './actions/records.js';
 import { loadState, StateNotFoundError } from './state.js';
 import {
-  isFolder,
   paperDir,
   paperFinalFile,
-  sectionAcknowledgements,
   sectionDraft,
   sectionFolderName,
   sectionPlan,
   sectionVerificationRecord,
+  paperIntakePendingFile,
+  paperProjectFile,
 } from './paths.js';
 import { parseFrontmatter } from './frontmatter.js';
 import { readOutline } from './outline-read.js';
@@ -98,7 +98,7 @@ import { readCompileRefusal, refusalFor, type CompileRefusal } from './compile-r
 import { realRunNetworkMode } from './network-mode.js';
 import { isAuthorDraft, isPlaceholderParsed, isPlaceholderText, noModelInRealRun } from './placeholder.js';
 import { isBlockingVerdict, REPAIRABLE_VERDICTS, TEXT_VERDICTS } from './verify/verdict-rows.js';
-import { fileSha256, readVerificationRecord, sha256, UNCHECKED_QUOTE, type VerificationRecord } from './verify/verification-record.js';
+import { keptSinceVerified, readVerificationRecord, sha256, UNCHECKED_QUOTE, type VerificationRecord } from './verify/verification-record.js';
 import { VERSION } from './version.generated.js';
 
 type SectionRef = { n: number; slug: string };
@@ -273,9 +273,7 @@ export function sectionVerb(status: string, hasDraft = false): 'plan' | 'write' 
 export function readSectionDraft(paperRoot: string, n: number, slug: string): string | null {
   const file = sectionDraft(n, slug, paperRoot);
   const text = readFileOrNullSync(file, 'utf8');
-  if (text === null && isFolder(file)) {
-    throw new PaperLinkError(file, file, 'read', `refused to read ${file}: it is a folder, not a file, so no draft can be kept there. Move or remove it.`);
-  }
+  if (text === null) refuseFolderAt(file, 'draft');
   return text;
 }
 
@@ -463,10 +461,7 @@ function routeRecorded(
   if (record.checked && record.draft_hash !== computeDraftHash(draft, [...assignedSources])) {
     return { verb: 'verify', n, slug, why: `${where}'s assigned sources changed in PLAN.md since it was verified` };
   }
-  // The hash verify and compile bind (readAcknowledgements' sha256: null when
-  // there is no file to read). acknowledgements.ts is not imported here: it
-  // would bring the registry adapters into the SessionStart hook's bundle.
-  if (record.checked && record.acknowledgements_sha256 !== fileSha256(sectionAcknowledgements(n, slug, paperRoot))) {
+  if (keptSinceVerified(record, n, slug, paperRoot)) {
     return { verb: 'verify', n, slug, why: `${where}'s ACKNOWLEDGEMENTS.json changed since it was verified` };
   }
   if (record.verifier_version !== VERSION) {
@@ -544,7 +539,7 @@ function routeRecorded(
     }
     return {
       verb: 'plan', n, slug, revise: true,
-      why: `${failedOn} — \`pensmith plan ${n} --revise\` proposes a repair for the user to approve${ack}`,
+      why: `${failedOn} — this step proposes a repair for the user to approve${ack}`,
     };
   }
   if (blocking.every((b) => b.verdict === 'UNRESOLVED')) {
@@ -675,7 +670,11 @@ export async function resolveNextAction(
       await loadState(paperRoot);
     } catch (e) {
       if (e instanceof PaperLinkError) throw e;
-      if (e instanceof StateNotFoundError) return { verb: 'new', why: 'no paper has been started here' };
+      // Intake keeps the assignment or its pending answers before STATE.json is made.
+      if (e instanceof StateNotFoundError) {
+        const underWay = existsSync(paperProjectFile(paperRoot)) || existsSync(paperIntakePendingFile(paperRoot));
+        return { verb: 'new', why: underWay ? 'its intake is under way' : 'no paper has been started here' };
+      }
       diagnose(`[pensmith] STATE.json at ${paperRoot} is unreadable/corrupt: ${(e as Error).message}\n`);
       return { verb: 'status', reason: 'attention', code: 'state_unreadable', why: `STATE.json is unreadable or corrupt: ${(e as Error).message}` };
     }
@@ -697,7 +696,13 @@ export async function resolveNextAction(
     // yet, a placeholder, or a hand edit to check, the next step is outline.
     const outline = readOutline(paperRoot);
     if (!outline.ok) {
-      if (outline.problem !== 'invalid') return { verb: 'outline', why: outline.detail };
+      // The step is `outline` itself, so its reason names no command to run; outline-read.ts's does, for the commands that refuse.
+      if (outline.problem !== 'invalid') {
+        const why = outline.problem === 'missing' ? 'there is no outline yet'
+          : outline.problem === 'edited' ? 'OUTLINE.md was changed after the outline was written, and the change is not checked yet'
+          : outline.detail;
+        return { verb: 'outline', why };
+      }
       diagnose(`[pensmith] ${outline.detail}\n`);
       return { verb: 'status', reason: 'attention', code: 'outline_invalid', why: outline.detail };
     }

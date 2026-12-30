@@ -116,6 +116,15 @@ test('`write 1` in a terminal leaves one issued and one accepted line in ACTIONS
   assert.deepEqual(readdirSync(join(root, '.paper', 'work', 'sections', '01-arrays')), []);
 });
 
+test('the terminal\'s loop says which claims a draft left out, once', async () => {
+  const root = await newPaper();
+  const drafts = [{ draft: 'Array programming is the common ground of scientific Python [@{key}].\n', gaps: [{ claim: 'NumPy is the fastest library.', reason: 'No assigned source compares speeds.' }] }];
+  const r = cli(root, [], { PENSMITH_TEST_DRAFTS: JSON.stringify(drafts) });
+  const out = r.stdout + r.stderr;
+  assert.match(out, /pensmith write: wrote DRAFT\.md to /, out);
+  assert.equal(out.split('NumPy is the fastest library.').length - 1, 1, out);
+});
+
 test('the record\'s prompt_sha256 equals the hash of the system and user text the scripted generator received, and the brief prints those two texts under its two headings', async () => {
   const root = await newPaper();
   const calls = callsFile('write');

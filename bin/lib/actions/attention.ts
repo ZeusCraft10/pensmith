@@ -214,7 +214,7 @@ function wordsFor(d: AttentionDecision): Words {
         message:
           `${section} failed verification on ${cited(keys)}, and the last repair left the draft unchanged, ` +
           `so the same repair is not proposed again. Change the flagged citations in the draft yourself (DRAFT.md in the section's folder) and continue, or have the section drafted again.${keep}`,
-        userCan: [...forSection(redo, ...offered.map((key) => (m: number) => keepRetracted(m, key))), continueOn()],
+        userCan: [...forSection(redo, ...offered.map((key) => (m: number) => keepRetracted(m, key))), retry(), continueOn()],
         report: true,
       };
     }

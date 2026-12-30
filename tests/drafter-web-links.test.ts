@@ -14,6 +14,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { draftProblems } from '../bin/lib/drafter-input.js';
 import { FAR_DEFINITIONS } from './lib/far-definitions.js';
+import { cpuMs } from './lib/cpu-ms.js';
 
 const KEYS = ['he2016'];
 const CITED = 'Residual connections ease the training of very deep networks [@he2016].';
@@ -218,9 +219,7 @@ test('a problem that quotes a decoded address holds no control character and no 
 test('reading the three new printed shapes of a web address takes no time on a long run of dotted names', () => {
   const time = (md: string): number => {
     draftProblems({ draft: md, gaps: [] }, KEYS);
-    const t = performance.now();
-    draftProblems({ draft: md, gaps: [] }, KEYS);
-    return performance.now() - t;
+    return cpuMs(() => draftProblems({ draft: md, gaps: [] }, KEYS));
   };
   for (const md of [
     `${'a.'.repeat(25_000)}b:1`,

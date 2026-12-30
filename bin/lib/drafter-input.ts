@@ -18,6 +18,7 @@
 // would refuse as a trace. write.ts
 // sends a failing draft back once, then refuses.
 
+import { uncreditedQuotes } from './quote-extractor.js';
 import { z } from 'zod/v4';
 import {
   citedKeys,
@@ -31,6 +32,7 @@ import {
   findUnparseableCitations,
   lineAt,
   linkDestinations,
+  NOT_A_NOTE_REFERENCE,
   NOT_A_REFERENCE_LIST,
 } from './citation-grammar.js';
 import { findMetadataBlocks } from './metadata-block.js';
@@ -270,7 +272,9 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[], st
   }
   const raw = findRawCitations(d.draft, cites, { ...(style === undefined ? {} : { style }) });
   for (const r of raw) {
-    problems.push(r.kind === 'reference'
+    problems.push(r.note
+      ? `it types a reference list entry in a note, "${r.raw.slice(0, QUOTED)}"; cite the work as [@citekey] (a note may hold [@citekey, p. 45]); ${NOT_A_NOTE_REFERENCE}`
+      : r.kind === 'reference'
       ? `it types a reference list, "${r.raw.slice(0, QUOTED)}"; leave it out (the reference list is written from the sources) and cite each source as [@citekey] where it supports a claim; ${NOT_A_REFERENCE_LIST}`
       : `it writes a citation as text, "${r.raw.slice(0, QUOTED)}"; cite a source as [@citekey], or leave the claim out and list it in gaps${notACitation(r)}`);
   }
@@ -287,6 +291,10 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[], st
     problems.push(u.inner === undefined
       ? `"${u.raw.slice(0, QUOTED)}" is not a citation that can be read; write [@citekey] with a key from the list`
       : `"${u.raw.slice(0, QUOTED)}" holds a second key, @${u.inner}, inside one citation; cite several sources at once as [@a; @b], with a semicolon between them`);
+  }
+  // A quotation beside a citation that is not its source by any rule: verify blocks it.
+  for (const q of uncreditedQuotes(d.draft, cites)) {
+    problems.push(`it quotes "${q.text.slice(0, QUOTED)}": ${q.reason}`);
   }
   // The marks the export refuses whoever wrote them (pensmith-marks.ts): the
   // tool's name, the marker round the source data, a path in the paper folder.

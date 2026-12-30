@@ -18,7 +18,8 @@
 //      (bin/lib/verify/quote-match.ts).
 //
 // Verdicts:
-//   - OK               found word for word in the cited work's PDF
+//   - OK               found in the cited work's PDF; the reason says whether an
+//                      ellipsis or a bracket was bridged
 //   - NOT_FOUND        not in the source text (blocks compile and export),
 //                      also when the PDF could not be confirmed as the work:
 //                      a made-up quotation must not pass as unverifiable; also
@@ -42,6 +43,7 @@ import { arxivFromDoi } from '../doi.js';
 import { extractQuotes } from '../quote-extractor.js';
 import { andList, NO_CITATION_KEY } from './verdict-rows.js';
 import { quoteId } from './verification-record.js';
+import { NOTE_LABEL_PATTERN } from '../citation-grammar.js';
 import { claimedFromEntry } from './claimed-work.js';
 import type { CitedEntry } from './work-match.js';
 
@@ -128,6 +130,18 @@ export async function runPass3(
       NO_CITATION_KEY);
       continue;
     }
+    if (q.ambiguousWith && q.fromLine) {
+      push('NOT_FOUND', `${q.citekey} is cited where this quotation is introduced and ${andList(q.ambiguousWith)} on the source line under it, ` +
+        'so pensmith cannot tell which of them it is from and checked it against neither — cite its source at the end of the ' +
+        'quotation\'s own last line, as [@key, p. N]');
+      continue;
+    }
+    if (q.ambiguousWith && q.fromNote) {
+      push('NOT_FOUND', `the sentence names ${q.citekey} as the source of this quotation and its note cites ${andList(q.ambiguousWith)}, ` +
+        'so pensmith cannot tell which of them it is from and checked it against neither — cite its source right after the closing ' +
+        'quote mark, before any note mark, as "…" [@key, p. N]');
+      continue;
+    }
     if (q.ambiguousWith) {
       push('NOT_FOUND', `the sentence credits ${q.citekey} before this quotation and cites ${andList(q.ambiguousWith)} after it, with a ";", ` +
         'a joining word, a comma, a dash, another quotation or a "?" or "!" of the quoted words between, so pensmith cannot tell which of them it is from and checked it against ' +
@@ -165,19 +179,25 @@ export async function runPass3(
     }
     const match = matchQuote(q.text, got.source);
     // A footnote's mark is left out of the words only where its note surely is one (findQuotes).
-    const mark = match.found ? null : /\[\^[^\]\s]+\]/.exec(q.text);
+    const mark = match.found ? null : new RegExp(NOTE_LABEL_PATTERN).exec(q.text);
+    // Words a note was not written for (a title, a question asked) are checked
+    // against its work like any other, so the reason says how to set them apart.
+    const noted = !match.found && q.viaNote
+      ? ' — it is credited through a note: if these are not words of that work (a title, a question you asked), ' +
+        'move the note\'s mark to the sentence that work supports'
+      : '';
     if (got.doubt === undefined) {
       push(match.found ? 'OK' : 'NOT_FOUND', `quote ${match.reason}, checked against the ${got.via} ${got.url}` + (mark
         ? ` — the footnote mark ${mark[0]} was read as words of the quotation: put it after the quotation's citation, ` +
           'or write its note at the margin after a blank line, with no raw HTML, TeX command, or unclosed table, fence or rule line above it'
-        : ''));
+        : '') + noted);
     } else if (match.found) {
       push('PDF_UNAVAILABLE', `quote ${match.reason}, but in the ${got.via} ${got.url}, which pensmith could not confirm is the ` +
         `cited work (${got.doubt}) — check the quotation against the cited work yourself`);
     } else {
       push('NOT_FOUND', `quote ${match.reason}, checked against the ${got.via} ${got.url}, which pensmith could not confirm is ` +
         `the cited work (${got.doubt}) — if it is the work, correct the quotation; if it is not, check that CITATIONS.bib ` +
-        'gives the work\'s exact title, or paraphrase the passage');
+        'gives the work\'s exact title, or paraphrase the passage' + noted);
     }
   }
   return results;

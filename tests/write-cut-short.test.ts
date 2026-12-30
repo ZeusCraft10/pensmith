@@ -68,13 +68,13 @@ async function cutShort(): Promise<{ root: string; calls: string; draft: string 
   return { root, calls, draft };
 }
 
-/** What a picked-up draft leaves: the same draft, saved with its gaps, and one issued line and one accepted line. */
-function assertPickedUp(root: string, calls: string, draft: string): void {
-  assert.equal(statusOf(root, 1, 'arrays'), 'written');
+/** What a picked-up draft leaves: the same draft, saved with its gaps, and one issued line and one accepted line for the work. */
+function assertPickedUp(root: string, calls: string, draft: string, status = 'written'): void {
+  assert.equal(statusOf(root, 1, 'arrays'), status);
   assert.ok(statSync(join(section(root), 'GAPS.md')).isFile(), 'the gaps are saved');
   assert.equal(readFileSync(join(section(root), 'DRAFT.md'), 'utf8'), draft, 'the draft that was saved is the draft that stands');
   assert.ok(!existsSync(join(section(root), 'DRAFT.md.bak')), 'the draft was not kept beside itself');
-  assert.deepEqual(events(root), ['issued', 'accepted']);
+  assert.deepEqual(actionLines(root).filter((l) => l['type'] === 'agent').map((l) => l['event']), ['issued', 'accepted']);
   assert.equal(loggedCalls(calls).length, 1, 'the model was not asked again');
 }
 
@@ -98,9 +98,10 @@ test('a wave `write` takes the answer of a first draft whose saving was cut shor
 test('a bare `pensmith` in a terminal takes the answer of a first draft whose saving was cut short', async () => {
   const { root, calls, draft } = await cutShort();
   const r = cli(root, [], { PENSMITH_TEST_CALLS: calls });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stderr, /→ pensmith write 1 /, 'the router leads to the step that takes the answer');
-  assertPickedUp(root, calls, draft);
+  // The loop takes the answer in and goes on through verify and compile to the export's question.
+  assert.equal(r.status, 3, r.stdout + r.stderr);
+  assert.match(r.stderr, /→ pensmith submit section-drafter-01-arrays-[0-9a-f]{8} /, 'the loop leads to the step that takes the answer');
+  assertPickedUp(root, calls, draft, 'verified');
 });
 
 test('`status`, `--dry-run` and `next --json` lead to the work that takes the answer of a first draft whose saving was cut short, in both tiers', async () => {
@@ -108,7 +109,7 @@ test('`status`, `--dry-run` and `next --json` lead to the work that takes the an
   const id = openActionId(root);
   const status = cli(root, ['status']);
   assert.equal(status.status, 0, status.stderr);
-  assert.match(status.stdout, /next: write §1\n  why: section 1 \(arrays\)'s draft did not finish\n/, 'the draft is not called one written before the plan');
+  assert.ok(status.stdout.includes(`next: submit ${id}\n  why: An answer to the work for a model on section 1 (arrays) is written`), `the draft is not called one written before the plan\n${status.stdout}`);
   for (const env of [{}, INSIDE_CLAUDE_CODE]) {
     const dry = cli(root, ['--dry-run'], env);
     assert.equal(dry.status, 0, dry.stderr);
@@ -145,7 +146,7 @@ test('a `writing` section with a draft the author wrote and no action open is ve
   const r = cli(root, [], { PENSMITH_TEST_CALLS: calls });
   assert.match(r.stderr, /→ pensmith verify 1 /, r.stdout + r.stderr);
   assertAuthorsDraftKept(root, calls);
-  assert.deepEqual(events(root), [], 'no action was issued');
+  assert.deepEqual(actionLines(root).filter((l) => l['type'] === 'agent'), [], 'no work for a model was issued');
 });
 
 test('`write 1` without --force still refuses a `writing` section whose draft the author wrote, and a wave `write` skips it', async () => {

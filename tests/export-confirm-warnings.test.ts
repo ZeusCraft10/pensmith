@@ -21,7 +21,7 @@ import { runAtTerminal } from './lib/fake-terminal.js';
 import { sessionWithHooks } from './lib/hooks-session.js';
 import { OWN_WORDS, pandocNotices, plainPaper, quotePaper, UNCHECKED_QUOTE_WARNING } from './lib/quote-paper.js';
 
-const NO_ADVISORY_ISSUES = /No advisory issues were found/;
+const NO_ADVISORY_ISSUES = /The checks found nothing to review/;
 // The summary an older build kept for the question: it says nothing of a warning.
 const OLDER_SUMMARY = 'Export .paper/DRAFT.md as md? No advisory issues were found.';
 

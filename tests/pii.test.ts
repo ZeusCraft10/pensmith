@@ -19,6 +19,7 @@ import { existsSync } from 'node:fs';
 import { classifyPii, redactPii, redactKeys, deepRedactPii } from '../bin/lib/pii.js';
 import { POSITIVES, NEGATIVES, KEY_FIXTURES } from './fixtures/pii-corpus.js';
 import * as fc from 'fast-check';
+import { cpuMs } from './lib/cpu-ms.js';
 
 test('classifyPii: every positive fixture finds at least one matching span of the expected kind', () => {
   for (const c of POSITIVES) {
@@ -211,9 +212,7 @@ const COST_LIMIT_MS = 2_000;
 const COST_ALPHABET = ['A', 'a', 'Z', 'z', 'é', 'É', 'ß', '0', '1', '9', ' ', ' ', '-', "'", '’', '.', '+', '(', ')', ',', '#', ':', '@'];
 
 function timed(text: string): number {
-  const start = performance.now();
-  classifyPii(text);
-  return performance.now() - start;
+  return cpuMs(() => classifyPii(text));
 }
 
 test('classifyPii: 10,000 random characters of the patterns\' own alphabet finish inside the time bound', () => {

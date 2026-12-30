@@ -52,6 +52,7 @@ A JSON object with:
   or a DOI: headings are not checked against sources.
 - When a counterargument section is required, exactly one section has
   `counterargument: true`.
+- When it is `none`, the user wants no such section: no section has `counterargument: true`, and none is given over to objections.
 - Do not add a References or Bibliography section; the reference list is
   written for you.
 

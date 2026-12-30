@@ -52,7 +52,7 @@ const DETAILS = [
   'Component inventory',
   '  Skills (1)  pensmith',
   '  Agents (1)  worker',
-  '  Hooks (3)  SessionStart, PreToolUse, PostToolUse  (harness-only — no model context cost)',
+  '  Hooks (4)  SessionStart, PreToolUse, PostToolUse, UserPromptExpansion  (harness-only — no model context cost)',
   '  MCP servers (0)',
   '  LSP servers (0)',
   '',
@@ -134,13 +134,15 @@ test('the smoke accepts what Claude Code lists for this plugin: one skill, one a
   for (const passed of [
     'exactly 1 skill',
     'exactly 1 agent (worker)',
-    'hooks on SessionStart, PreToolUse, PostToolUse and on no other event',
+    'hooks on SessionStart, PreToolUse, UserPromptExpansion, PostToolUse and on no other event',
     'no MCP servers',
     // Run for real on the tree the stand-in named as installed.
     'the installed skill\'s command prints the version',
     'installed scripts/pensmith --version',
     'installed scripts/pensmith --version by a relative path with CDPATH set',
     'the installed guard denies a write under .paper/',
+    'the installed skill has its five reference files',
+    'the installed guard approves a Read of a reference file',
   ]) {
     assert.ok(r.stdout.split('\n').includes(`ok   ${passed}`), `the smoke did not pass "${passed}":\n${said}`);
   }
@@ -241,11 +243,36 @@ test('the smoke fails when the installed plugin has no agent, or another one', P
   }
 });
 
-test('the smoke fails when Claude Code loaded a hook on fewer events than hooks.json names, or on another one', POSIX_ONLY, (t) => {
-  for (const line of ['  Hooks (1)  SessionStart', '  Hooks (2)  SessionStart, PostToolUse', '  Hooks (2)  SessionStart, PreToolUse', '  Hooks (4)  SessionStart, PreToolUse, PostToolUse, Stop', '  Hooks (0)']) {
-    const r = runSmoke(t, ':', DETAILS.replace(/^ {2}Hooks \(3\).*$/m, line));
+test('the smoke fails when the installed skill lacks a reference file, or has one more', POSIX_ONLY, (t) => {
+  for (const change of ['rm "$3/skills/pensmith/reference/gates.md"', ': > "$3/skills/pensmith/reference/extra.md"']) {
+    const r = runSmoke(t, change, DETAILS);
     assert.equal(r.status, 1, r.stdout + r.stderr);
-    assert.match(r.stderr, /^FAIL hooks on SessionStart, PreToolUse, PostToolUse and on no other event$/m, r.stdout + r.stderr);
+    assert.match(r.stderr, /^FAIL the installed skill has its five reference files$/m, r.stdout + r.stderr);
+    assert.match(r.stdout, /^ok {3}the installed guard denies a write under \.paper\/$/m, 'the smoke must get as far as the reference check');
+  }
+});
+
+test('the smoke fails when the installed guard does not approve a Read of a reference file', POSIX_ONLY, (t) => {
+  // The guard of the written-out tree is replaced by one that refuses a Write, as the real one does, and says nothing of a Read.
+  const change = [
+    'cat > "$3/dist/guard.mjs" <<\'STUB\'',
+    'let input = "";',
+    'process.stdin.on("data", (d) => (input += d));',
+    'process.stdin.on("end", () => { if (input.includes(\'"Write"\')) console.log(JSON.stringify({ hookSpecificOutput: { permissionDecision: "deny" } })); });',
+    'STUB',
+    '',
+  ].join('\n');
+  const r = runSmoke(t, change, DETAILS);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /^FAIL the installed guard approves a Read of a reference file$/m, r.stdout + r.stderr);
+  assert.match(r.stdout, /^ok {3}the installed skill has its five reference files$/m);
+});
+
+test('the smoke fails when Claude Code loaded a hook on fewer events than hooks.json names, or on another one', POSIX_ONLY, (t) => {
+  for (const line of ['  Hooks (1)  SessionStart', '  Hooks (2)  SessionStart, PostToolUse', '  Hooks (2)  SessionStart, PreToolUse', '  Hooks (3)  SessionStart, PreToolUse, PostToolUse', '  Hooks (5)  SessionStart, PreToolUse, PostToolUse, UserPromptExpansion, Stop', '  Hooks (0)']) {
+    const r = runSmoke(t, ':', DETAILS.replace(/^ {2}Hooks \(4\).*$/m, line));
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /^FAIL hooks on SessionStart, PreToolUse, UserPromptExpansion, PostToolUse and on no other event$/m, r.stdout + r.stderr);
     assert.match(r.stdout, /^ok {3}exactly 1 agent \(worker\)$/m, 'the smoke must get as far as the hook check');
   }
 });

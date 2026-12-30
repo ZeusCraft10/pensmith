@@ -36,6 +36,7 @@
 // scores (0..1) for the record that was compared. `authorJW` is null (`n/a` in
 // a row) when no author was compared with anyone.
 
+import { uncreditedQuotes } from '../quote-extractor.js';
 import { parseBibByCitekey, parseBibFieldsByCitekey } from '../citations.js';
 import { existsSync } from 'node:fs';
 import { readFileGuardedSync } from '../atomic-write.js';
@@ -60,6 +61,8 @@ import {
   isIdentifierKind,
   LINE_MARKER,
   mdLines,
+  NOT_A_NOTE_REFERENCE,
+  bracketEscape,
   NOT_A_REFERENCE_LIST,
   OBJECT_MARK,
   QUOTE_MARKERS,
@@ -140,6 +143,12 @@ export interface Pass1Result {
    * as they are until the entry changes.
    */
   retryable?: true;
+  /**
+   * With `retryable`, the reason without its advice to run verify again, for
+   * a caller whose way on is another command (done, which asks every registry
+   * again itself).
+   */
+  retryReason?: string;
 }
 
 /** A bibliography entry as citation-js reads it (CSL-JSON). */
@@ -189,6 +198,14 @@ interface CiteContext {
   section: number | undefined;
 }
 
+/** How the advice after the registry's words starts, in a RETRACTED reason. */
+const RETRACTED_ADVICE = [' — remove the citation, or add', ' — cite another source;'] as const;
+
+/** A RETRACTED reason without its advice: what the registry said, for the user to read where the commands do not run. */
+export function retractionNotice(reason: string): string {
+  return RETRACTED_ADVICE.reduce((text, advice) => text.split(advice)[0]!, reason);
+}
+
 /**
  * The verdict for a citation of a retracted work: RETRACTED, or, when the
  * author acknowledged citing it here, RETRACTED_ACKNOWLEDGED with their reason.
@@ -202,12 +219,12 @@ function retractedResult(ctx: CiteContext, what: string, titleJW = 0, authorJW: 
   // an entry with none: say what will work instead.
   if (!ctx.binding) {
     return result(ctx.ck, 'RETRACTED',
-      `${what} — remove the citation, or add the work's DOI, PMID or arXiv ID to its CITATIONS.bib entry: ` +
+      `${what}${RETRACTED_ADVICE[0]} the work's DOI, PMID or arXiv ID to its CITATIONS.bib entry: ` +
       'with none, it can be neither looked up nor acknowledged', titleJW, authorJW);
   }
   return result(ctx.ck, 'RETRACTED',
-    `${what} — cite another source; if the paper discusses the retraction, acknowledge this citation with ` +
-    `\`pensmith ack ${ctx.section ?? '<N>'} ${ctx.ck} --reason "<why>"\``, titleJW, authorJW);
+    `${what}${RETRACTED_ADVICE[1]} if the paper discusses the retraction, acknowledge this citation with ` +
+    `\`pensmith ack ${ctx.section ?? '<N>'} ${ctx.ck} --reason "<why>"\` in a terminal, or inside Claude Code in the question pensmith asks there`, titleJW, authorJW);
 }
 
 /** A DOI OpenAlex is asked about for a work, with what a retraction listed under it says. */
@@ -404,7 +421,8 @@ async function checkIdentifiers(
   const r = await lookUpIds(ctx, claimed, fields, ids, work);
   const printedIn = ids[0]?.printedIn;
   if (!printedIn) return r;
-  return { ...r, reason: `${r.reason}; the entry has no identifier field of its own, so ${ids[0]!.shown} was read from its ${andList(printedIn)} ${printedIn.length > 1 ? 'fields' : 'field'}` };
+  const readFrom = `; the entry has no identifier field of its own, so ${ids[0]!.shown} was read from its ${andList(printedIn)} ${printedIn.length > 1 ? 'fields' : 'field'}`;
+  return { ...r, reason: `${r.reason}${readFrom}`, ...(r.retryReason === undefined ? {} : { retryReason: `${r.retryReason}${readFrom}` }) };
 }
 
 /** Ask the registries about `ids` in order and compare the first record found with the entry. */
@@ -420,7 +438,11 @@ async function lookUpIds(
   // pass an unchecked citation and FABRICATED would accuse a real one.
   if (isOfflineMode()) {
     const what = ids[0]?.shown ?? 'this entry';
-    return { ...result(ck, 'UNRESOLVED', `registry not queried (offline) — re-run verify with network access to check ${what}`), retryable: true };
+    return {
+      ...result(ck, 'UNRESOLVED', `registry not queried (offline) — re-run verify with network access to check ${what}`),
+      retryable: true,
+      retryReason: `registry not queried (offline), so ${what} is unchecked`,
+    };
   }
   if (ids.length === 0) {
     const book = containerIsbn(claimed, fields);
@@ -452,12 +474,11 @@ async function lookUpIds(
     const unchecked = misses[0];
     if (unchecked) {
       const later = misses.every((x) => x.r.kind === 'unavailable');
-      const r = result(ck, 'UNRESOLVED',
-        `${missDetail(unchecked.id, unchecked.r)}; ${id.shown} was found, but every identifier the entry ` +
-        `prints must be confirmed — ${later ? 're-run verify later' : 'correct or remove the one that cannot be'}`);
+      const found = `${missDetail(unchecked.id, unchecked.r)}; ${id.shown} was found, but every identifier the entry prints must be confirmed`;
+      const r = result(ck, 'UNRESOLVED', `${found} — ${later ? 're-run verify later' : 'correct or remove the one that cannot be'}`);
       // A registry that does not hold every work, or an agency with no
       // metadata, says the same next time.
-      return later ? { ...r, retryable: true } : r;
+      return later ? { ...r, retryable: true, retryReason: found } : r;
     }
     return verdictForRecord(ctx, work, id, r.record);
   }
@@ -477,7 +498,7 @@ async function lookUpIds(
     return result(ck, 'UNRESOLVED', `${detail} — ${NO_METADATA_ADVICE}`);
   }
   if (misses.some((x) => x.r.kind === 'unavailable')) {
-    return { ...result(ck, 'UNRESOLVED', `${detail} — re-run verify when the registry answers`), retryable: true };
+    return { ...result(ck, 'UNRESOLVED', `${detail} — re-run verify when the registry answers`), retryable: true, retryReason: detail };
   }
   return result(ck, 'UNRESOLVED', `${detail} — check the identifier, or cite an edition a registry lists`);
 }
@@ -529,6 +550,9 @@ const TYPED_WHAT: Readonly<Record<Exclude<RawCitationKind, 'reference'>, string>
 const REFERENCE_REASON = `a reference list typed into the draft, which nothing checks — cite each work it lists as [@key] ${FROM_BIB} ` +
   `and leave it out: pensmith writes the reference list from CITATIONS.bib; ${NOT_A_REFERENCE_LIST}`;
 
+const NOTE_REASON = `a reference typed in a note or under a heading of notes, which nothing checks — cite the work as [@key] ${FROM_BIB} ` +
+  `(a note may hold [@key, p. 45]); ${NOT_A_NOTE_REFERENCE}`;
+
 /**
  * Why `row`, a citation typed as text, blocks, and how to fix it. The way to
  * write text that only looks like one fits the row: backticks for an
@@ -536,8 +560,8 @@ const REFERENCE_REASON = `a reference list typed into the draft, which nothing c
  * bracket, a word between them; an escaped comma is advised only where it
  * clears the row (a name nothing marks as a work).
  */
-function rawReason(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork' | 'inFormula'>): string {
-  if (row.kind === 'reference') return REFERENCE_REASON;
+function rawReason(row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork' | 'inFormula' | 'note'>): string {
+  if (row.kind === 'reference') return row.note ? NOTE_REASON : REFERENCE_REASON;
   const what = TYPED_WHAT[row.kind];
   if (row.inFormula) return typedReason(what, 'take it out of the formula');
   return typedReason(what, escapeAdvice(row) ?? bareEscape(row));
@@ -687,6 +711,8 @@ interface DraftEscapes {
   bracketed: (printed: string) => boolean;
   /** Commas (`\,`), which say a name and year in a citation's own text is none. */
   commaed: (printed: string) => boolean;
+  /** Brackets, commas and full stops, any of which says a reference's shape in a note is none. */
+  noted: (printed: string) => boolean;
 }
 
 /** The escapes of `md`, each kind read when first asked about. */
@@ -699,6 +725,7 @@ function draftEscapes(md: string): DraftEscapes {
     stopped: lazy(escapedStops),
     bracketed: lazy((d) => escapedMarks(d, /\\[()[\]]/g)),
     commaed: lazy((d) => escapedMarks(d, /\\,/g)),
+    noted: lazy((d) => escapedMarks(d, /\\[()[\].,]/g)),
   };
 }
 
@@ -710,9 +737,12 @@ function draftEscapes(md: string): DraftEscapes {
  * bracket.
  */
 function clearedByEscape(row: RawCitation, printed: string, escapes: DraftEscapes): boolean {
+  if (row.note) return escapes.noted(printed);
   if (row.whole === true) return row.kind === 'reference' && escapes.stopped(printed);
   if (isIdentifierKind(row.kind)) return false;
   if (row.bare && !row.namesWork && escapes.commaed(printed)) return true;
+  // An entry with no bracket is escaped at its comma or full stop.
+  if (row.kind === 'reference' && bracketEscape(row.raw) === null) return escapes.noted(printed);
   return escapes.bracketed(printed);
 }
 
@@ -845,7 +875,7 @@ export async function runPass1(
   // the draft holds it or as Pandoc prints it. `passes` says whether one
   // that no row names is no citation all the same.
   const named = rawRows.map((r) => asPrinted(oneLine(r.raw)));
-  const report = (row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork' | 'inFormula'>, where: string, passes?: (printed: string) => boolean): void => {
+  const report = (row: Pick<RawCitation, 'kind' | 'raw' | 'bare' | 'namesWork' | 'inFormula' | 'note'>, where: string, passes?: (printed: string) => boolean): void => {
     const { raw } = row;
     const printed = asPrinted(oneLine(raw));
     const parts = printed.split(OBJECT_MARK).map((part) => part.trim());
@@ -905,6 +935,10 @@ export async function runPass1(
       // A character reference in the address made Pandoc's text: it may hold a control character, which a row never prints.
       report({ kind, raw: raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ') }, where, (printed) => named.some((n) => printed.includes(n)));
     }
+  }
+  for (const q of new Map(uncreditedQuotes(draftMd, cites).map((u) => [u.text, u])).values()) {
+    const shown = q.text.length > 80 ? `${q.text.slice(0, 80).trimEnd()}…` : q.text;
+    results.push({ citekey: oneLine(`“${shown}”`), verdict: 'UNPARSEABLE', titleJW: 0, authorJW: 0, reason: q.reason });
   }
   for (const u of findUnparseableCitations(draftMd, cites)) {
     results.push({

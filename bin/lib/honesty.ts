@@ -254,7 +254,7 @@ export function readGptzeroConsent(paperRoot: string): boolean | undefined {
   return typeof value === 'boolean' ? value : undefined;
 }
 
-async function keepGptzeroConsent(paperRoot: string, consent: boolean): Promise<void> {
+export async function keepGptzeroConsent(paperRoot: string, consent: boolean): Promise<void> {
   const why = await setConfigValues(paperConfigFile(paperRoot), CONSENT_TABLE, { [CONSENT_KEY]: consent });
   if (why) process.stderr.write(`pensmith: WARN — your GPTZero answer could not be kept in .paper/config.toml (${why}); it applies to this run only.\n`);
 }
@@ -285,7 +285,8 @@ export function gptzeroConsentStage(
  * only with GPTZERO_API_KEY set and the user's consent, which is asked once
  * per paper and kept (.paper/config.toml [honesty] gptzero_consent):
  *   - `--no-score` skips the score this run; offline nothing can be sent;
- *   - `--score` is the user's consent, kept for the paper;
+ *   - `--score`, typed at a terminal, is the user's consent, kept for the paper
+ *     (inside Claude Code done refuses it, and asks in the dialog instead);
  *   - a kept answer is used as it is;
  *   - otherwise, at a terminal the disclosure is shown and the question asked
  *     with "no" as the default, and the answer kept; with no terminal nothing
@@ -295,7 +296,7 @@ export function gptzeroConsentStage(
  */
 export async function decideGptzeroConsent(
   paperRoot: string,
-  opts: { score?: boolean; terminal: boolean },
+  opts: { score?: boolean; terminal: boolean; asking?: () => Promise<void> },
 ): Promise<GptzeroConsent> {
   switch (gptzeroConsentStage(paperRoot, { score: opts.score, offline: isOfflineMode() })) {
     case 'no-key': return { consent: false, skip: 'no-key' };
@@ -311,10 +312,11 @@ export async function decideGptzeroConsent(
   if (!opts.terminal) {
     process.stdout.write(
       'pensmith: GPTZero honesty score skipped: it needs your consent to send the paper text to GPTZero, and nothing was sent. ' +
-        'To allow it for this paper, run `pensmith done --score`.\n',
+        'Pensmith asks for it when you finish the paper at a terminal.\n',
     );
     return { consent: false, skip: 'no-consent' };
   }
+  await opts.asking?.();
   process.stdout.write(`pensmith: ${loadDisclosureNote()}\n`);
   const consent = await confirmOrNo({
     id: 'honesty-gptzero-consent',
@@ -530,8 +532,8 @@ const SKIP_TEXT: Readonly<Record<HonestySkip, string>> = {
   'no-key': 'skipped (no GPTZERO_API_KEY set).',
   'no-score': 'skipped (--no-score).',
   offline: `${OFFLINE_SKIP_NOTE}.`,
-  'no-consent': 'skipped: sending the paper to GPTZero needs your consent, and nothing was sent (`pensmith done --score` gives it for this paper).',
-  declined: 'skipped: you declined sending the paper to GPTZero, so nothing was sent (`pensmith done --score` allows it).',
+  'no-consent': 'skipped: sending the paper to GPTZero needs your consent, and nothing was sent.',
+  declined: 'skipped: you declined sending the paper to GPTZero, so nothing was sent.',
   'backend-error': 'skipped: GPTZero gave no usable answer (an error, a limit, or a response pensmith could not read). No score is shown.',
 };
 
