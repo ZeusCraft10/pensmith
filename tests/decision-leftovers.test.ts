@@ -9,17 +9,22 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EnvelopeSchema, type AckAction, type Action, type AgentAction } from '../bin/lib/actions/types.js';
 import { readGate } from '../bin/lib/gates.js';
+import { tryAcquire } from '../bin/lib/lock.js';
+import { readOutline } from '../bin/lib/outline-read.js';
+import { sectionPlan } from '../bin/lib/paths.js';
 import { approvalLines } from './lib/approvals-log.js';
 import { chooseInDialog } from './lib/dialog.js';
 import { parseContext, runHook } from './lib/hook.js';
 import { sessionWithHooks, type HooksSession } from './lib/hooks-session.js';
-import { runCli, type CliRun } from './lib/export-fixture.js';
+import { cliAsync, isolatedCliEnv } from './lib/cli-env.js';
+import { CLI_ON_CASSETTES, runCli, type CliRun } from './lib/export-fixture.js';
 import { killAfterEachChange } from './lib/kill-sweep.js';
-import { sectionFolder, writeApprovedOutline } from './lib/paper-stages.js';
+import { outlineWaiting, replacementWaiting, sectionFolder, started, writeApprovedOutline } from './lib/paper-stages.js';
 import { flaggedPaper } from './lib/repair-script.js';
 import { retractedSection } from './lib/retracted-section.js';
 import { answer } from './lib/worker-answer.js';
@@ -27,7 +32,7 @@ import { answer } from './lib/worker-answer.js';
 const REASON = 'This section is about the retraction itself.';
 const PROSE = '# Introduction\n\nOne claim here rests on no work.\n';
 
-const said = (r: CliRun): string => `${r.stdout}${r.stderr}`;
+const said = (r: { stdout: string; stderr: string }): string => `${r.stdout}${r.stderr}`;
 const sectionDir = (root: string): string => join(root, '.paper', 'sections', '01-intro');
 const gatesKept = (root: string): string[] =>
   (existsSync(join(root, '.paper', 'gates')) ? readdirSync(join(root, '.paper', 'gates')).filter((f) => f.endsWith('.json')).sort() : []);
@@ -121,7 +126,7 @@ test('an approved repair killed after any of its writes is finished from the str
       assert.doesNotMatch(cli(root, ['status']).stdout, /decisions waiting/, label);
     },
   );
-  assert.ok(changes >= 4, `the answer, the approval, the draft and the close are each a change (${changes})`);
+  assert.ok(changes >= 5, `the answer, the approval, the draft, the plan and the close are each a change (${changes})`);
 });
 
 // ---- a reason to keep a retracted source, given in the dialog and not taken in ----
@@ -196,4 +201,73 @@ test('ack refuses a citation the section\'s draft no longer cites, records nothi
   assert.match(typed.stderr, /no longer cites \[@wakefield1998\]/);
   assert.equal(existsSync(join(sectionDir(root), 'ACKNOWLEDGEMENTS.json')), false);
   assert.deepEqual(approvalLines(root), []);
+});
+
+// ---- an approved outline, killed between its files ----
+
+const PROPOSED = ['Introduction', 'Methods'];
+
+/** The paper has the approved outline and nothing left of the question: one approval, and no table to ask about. */
+function outlineApplied(root: string, by: string, label: string): void {
+  finishFromTheStream(root, label);
+  assert.deepEqual(gatesKept(root), [], label);
+  assert.deepEqual(approvalsOf(root), [['outline', by]], label);
+  const read = readOutline(root);
+  assert.ok(read.ok && read.source === 'json', `${label}: ${JSON.stringify(read)}`);
+  assert.deepEqual(read.outline.sections.map((s) => s.title), PROPOSED, label);
+  const state = JSON.parse(readFileSync(join(root, '.paper', 'STATE.json'), 'utf8')) as { sections: Array<{ slug: string }> };
+  assert.deepEqual(state.sections.map((s) => s.slug), ['part-1', 'part-2'], label);
+  for (const s of read.outline.sections) assert.ok(existsSync(sectionPlan(s.n, s.slug, root)), `${label}: ${s.slug} has its PLAN.md`);
+}
+
+for (const [what, waiting] of [['a first outline', outlineWaiting], ['a replacement outline', replacementWaiting]] as const) {
+  test(`${what} approved with gate answer and killed after any of its writes is written from the kept answer, never asked about as a table`, async () => {
+    const changes = await killAfterEachChange(
+      async () => {
+        const { root, record } = await waiting(PROPOSED);
+        return { root, args: ['gate', 'answer', record.ref, 'approve'] };
+      },
+      ({ root }, label) => {
+        const kept = readGate(root, 'outline');
+        if (kept !== null && kept.answer === undefined) cli(root, ['gate', 'answer', kept.ref, 'approve']);
+        outlineApplied(root, 'command_line', label);
+      },
+    );
+    assert.ok(changes >= 5, `${changes} changes`);
+  });
+}
+
+test('an outline approved by --yolo and killed after any of its writes is written once, and approved once', async () => {
+  await killAfterEachChange(
+    async () => ({ root: (await outlineWaiting(PROPOSED)).root, args: ['outline', '--yolo'] }),
+    ({ root }, label) => {
+      const kept = readGate(root, 'outline');
+      if (kept !== null && kept.answer === undefined) cli(root, ['outline', '--yolo']);
+      outlineApplied(root, 'yolo', label);
+    },
+  );
+});
+
+// ---- a command that waits for a lock ----
+
+test('a command that waits for another process\'s lock says so once on stderr, and nothing of it on stdout', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'pensmith-lock-home-'));
+  const env = isolatedCliEnv(CLI_ON_CASSETTES);
+  for (const k of ['HOME', 'XDG_DATA_HOME', 'LOCALAPPDATA', 'USERPROFILE']) env[k] = home;
+  const before = { ...process.env };
+  Object.assign(process.env, env);
+  try {
+    const root = started();
+    const release = await tryAcquire(join(root, '.paper', 'STATE.json'));
+    const held = setTimeout(() => void release(), 8_000);
+    const r = await cliAsync(root, ['status'], env);
+    clearTimeout(held);
+    await release().catch(() => {});
+    assert.equal(r.status, 0, said(r));
+    assert.equal(r.stderr.split('\n').filter((l) => /waiting for another pensmith process/.test(l)).length, 1, r.stderr);
+    assert.doesNotMatch(r.stdout, /waiting for another/);
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in before)) delete process.env[k];
+    Object.assign(process.env, before);
+  }
 });

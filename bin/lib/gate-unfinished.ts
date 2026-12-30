@@ -40,6 +40,8 @@ export interface OutlineUnderWay {
   md: string;
   /** The list is a table the user wrote, whose OUTLINE.md stays as they wrote it. */
   table: boolean;
+  /** OUTLINE.json lists it already; false while only OUTLINE.md holds it. */
+  written: boolean;
 }
 
 /** OUTLINE.json as stored; null when there is none that reads. */
@@ -54,9 +56,15 @@ function storedOutline(root: string): StoredOutline | null {
 }
 
 /**
- * The outline the decision `record` keeps, when it was approved and
- * OUTLINE.json already lists it: the step has the rest of its files to write
- * (STATE.json, the section folders) and the decision to close. Null otherwise.
+ * The outline the decision `record` keeps, when it was approved and the
+ * paper's files hold some of it: the step has the rest to write and the
+ * decision to close. Null otherwise.
+ *
+ * An outline is written as OUTLINE.md, then OUTLINE.json, then STATE.json and
+ * the section folders. Between the first two, OUTLINE.md beside no
+ * OUTLINE.json (or the one being replaced) would read as a table the user
+ * typed: while the decision is kept, it is the approved outline not applied
+ * yet.
  */
 export function outlineUnderWay(root: string, record: GateRecord): OutlineUnderWay | null {
   if (record.gate !== 'outline') return null;
@@ -78,11 +86,16 @@ export function outlineUnderWay(root: string, record: GateRecord): OutlineUnderW
     outline = numberOutline(proposal.data);
     md = renderOutlineMd(outline);
   }
-  const stored = storedOutline(root);
-  if (stored === null || stored.outline_md_sha256 !== outlineMdHash(md) || approvedOutline(stored.sections) !== of) return null;
   // An OUTLINE.md edited since is the user's new table, not this decision's.
-  if (mdNow !== null && outlineMdHash(mdNow) !== stored.outline_md_sha256) return null;
-  return { outline, md, table };
+  if (mdNow !== null && outlineMdHash(mdNow) !== outlineMdHash(md)) return null;
+  const stored = storedOutline(root);
+  if (stored !== null && stored.outline_md_sha256 === outlineMdHash(md) && approvedOutline(stored.sections) === of) {
+    return { outline, md, table, written: true };
+  }
+  // Half written: the approved OUTLINE.md is there, and OUTLINE.json is still the one the question was about.
+  const half = !table && mdNow !== null && approvedOutline(outline.sections) === of &&
+    outlineBinding(root).outline_json_sha256 === record.binding['outline_json_sha256'];
+  return half ? { outline, md, table, written: false } : null;
 }
 
 /**

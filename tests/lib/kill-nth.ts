@@ -42,7 +42,7 @@ if (nth > 0 || seenFile !== undefined) {
   };
   fsp.open = (async (file: fs.PathLike, flags?: string | number, mode?: fs.Mode) => {
     const handle = await open(file, flags, mode);
-    if (flags === 'a') {
+    if (flags === 'a' || (typeof flags === 'number' && (flags & fs.constants.O_APPEND) !== 0)) {
       const close = handle.close.bind(handle);
       handle.close = async () => {
         await close();

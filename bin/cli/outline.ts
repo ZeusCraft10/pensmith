@@ -174,9 +174,12 @@ export const outlineCommand = defineCommand({
     // only --force asks for a new proposal in its place.
     const pending = readGate(root, 'outline');
     if (pending) {
-      // One approved and already in OUTLINE.json is finished, whatever the run that was killed left to write.
+      // One approved and partly in the paper's files is finished from what is kept, whatever this run's flags.
       const underWay = outlineUnderWay(root, pending);
-      if (underWay !== null) return decide(root, pending, underWay, { approved: true, written: true, noCounter: false, capturedBy: capturedByOf(pending) });
+      if (underWay !== null) {
+        const noCounter = flags['no-counter'] || pending.args['no-counter'] === true;
+        return decide(root, pending, underWay, { approved: true, written: underWay.written, noCounter, capturedBy: capturedByOf(pending) });
+      }
       const kept = keptOutline(root, pending);
       const applies = kept !== null && outlineGateApplies(root, pending);
       if (applies && (pending.answer !== undefined || !flags.force)) return settle(root, pending, kept, flags, yolo);

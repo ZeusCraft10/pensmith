@@ -140,6 +140,20 @@ export function buildPlfOpts(opts: LockOptions): import('proper-lockfile').LockO
   };
 }
 
+/** How long a command waits for another process's lock before it says so: a killed run's lock is waited out for most of a minute. */
+const WAIT_NOTICE_MS = 5_000;
+
+/** The lock stubs this process holds, and whether it has said that it is waiting. */
+const held = new Set<string>();
+let noticed = false;
+
+/** Say once, on stderr only (stdout carries a verb's lines and the action stream), why nothing is happening. */
+function sayWaiting(): void {
+  if (noticed) return;
+  noticed = true;
+  process.stderr.write('pensmith: waiting for another pensmith process to release a lock on a file (the lock of one that was killed is taken over within 45 seconds).\n');
+}
+
 /**
  * Acquire the lock for `resource` and return a release function. If the
  * lock is held elsewhere, this waits up to `opts.timeoutMs` (default 60s)
@@ -153,8 +167,19 @@ export async function tryAcquire(
   opts: LockOptions = {},
 ): Promise<() => Promise<void>> {
   const stub = await stubFor(resource);
-  const release = await lockfile.lock(stub, buildPlfOpts(opts));
-  return release;
+  // A wait for a lock this process holds itself is its own work taking turns, and says nothing.
+  const notice = held.has(stub) || noticed ? undefined : setTimeout(sayWaiting, WAIT_NOTICE_MS);
+  let release: () => Promise<void>;
+  try {
+    release = await lockfile.lock(stub, buildPlfOpts(opts));
+  } finally {
+    clearTimeout(notice);
+  }
+  held.add(stub);
+  return async () => {
+    held.delete(stub);
+    await release();
+  };
 }
 
 /**
