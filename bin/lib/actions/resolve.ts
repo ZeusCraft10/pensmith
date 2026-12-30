@@ -890,15 +890,19 @@ function shownFile(record: GateRecord, ask: Omit<IssuedQuestion, 'show'>, sectio
 /**
  * The stop for a reason the user typed that nothing can record any more. It is
  * a stop, so that nothing is removed, by a --yolo either, before they have it.
+ * A terminal meets it where a killed step inside Claude Code had taken the
+ * reason in; there the source is kept with a command, not by asking for it.
  */
-function reasonNotRecorded(paperRoot: string, record: GateRecord): StopAction {
+function reasonNotRecorded(paperRoot: string, record: GateRecord, tier: 1 | 2): StopAction {
   const n = Number(record.args['n']);
   const key = String(record.args['citekey']);
   // A repair may have taken the source out already: there is nothing left to type a reason for.
   const draft = readFileOrNullSync(sectionDraft(n, String(record.args['slug']), paperRoot), 'utf8');
   const next = draft !== null && !citedKeys(findCitations(draft)).includes(key)
     ? `The section's draft no longer cites it, so there is no source left to keep.`
-    : `To keep the source, say "keep the retracted source ${key} in section ${n}" and type your reason again; if that is refused, ` +
+    : (tier === 1
+      ? `To keep the source, say "keep the retracted source ${key} in section ${n}" and type your reason again; if that is refused, `
+      : `To keep the source, run \`pensmith ack ${n} ${key} --reason "<why the paper cites it>"\`; if that is refused, `) +
       'have the section verified again first. If you go on without doing that, a repair of that citation can be approved, by you or by a --yolo you typed.';
   return {
     type: 'stop',
@@ -921,7 +925,7 @@ function reasonNotRecorded(paperRoot: string, record: GateRecord): StopAction {
 function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo: boolean): Resolved | null {
   const section = gateSection(paperRoot, record);
   const finish = (why: string): Resolved => ({ action: run('gate', ['answer', record.ref], why), section, decision: null });
-  if (reasonLapsed(paperRoot, record)) return { action: reasonNotRecorded(paperRoot, record), section, decision: null, lapsed: record };
+  if (reasonLapsed(paperRoot, record)) return { action: reasonNotRecorded(paperRoot, record, tier), section, decision: null, lapsed: record };
   // A reason cannot be recorded in a file that does not read or take a write: said before it is
   // asked for, and instead of handing out a step that would refuse every time.
   if (record.gate === 'ack') {

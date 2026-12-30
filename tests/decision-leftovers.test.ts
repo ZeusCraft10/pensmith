@@ -483,6 +483,24 @@ test('a reason taken in, killed and then overtaken by the bibliography is said t
   assert.equal(seen.size, 2, 'kills came both before and after the reason was recorded');
 });
 
+test('a terminal that says a reason has lapsed names the command that keeps the source there', async () => {
+  let said = 0;
+  await killAfterEachChange(
+    () => yoloTyped(false, ({ ack }) => ['gate', 'answer', ack]),
+    ({ root }) => {
+      if (reasonsKept(root).includes(REASON)) return;
+      addEntry(root);
+      const r = runCli([], root);
+      const out = `${r.stdout}${r.stderr}`;
+      if (!/reason you typed/.test(out)) return;
+      said += 1;
+      assert.match(out, /pensmith ack 1 wakefield1998 --reason "<why the paper cites it>"/);
+      assert.doesNotMatch(out, /say "keep the retracted source/);
+    },
+  );
+  assert.ok(said >= 1, 'a killed step had taken the reason in');
+});
+
 // ---- a source the draft no longer cites ----
 
 test('ack refuses a citation the section\'s draft no longer cites, records nothing and closes the question', () => {
