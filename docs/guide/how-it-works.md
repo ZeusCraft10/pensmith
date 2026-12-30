@@ -166,7 +166,7 @@ Some forms cannot be taken apart so. Then nothing changes, the message names the
 - a block quotation that holds a table
 - a list item with items under it, or one that goes on with a code block
 - a block quotation inside a note that holds more than it
-- a sentence that cannot go without leaving half of a formula, a LaTeX environment, a comment or a code block.
+- a sentence inside a comment, or one that cannot go without leaving half of a formula, a LaTeX environment, a comment or a code block.
 
 A section that is unverifiable only because a quoted source has no open-access text is compiled, with a warning.
 

@@ -3102,8 +3102,10 @@ const PARTS_WORDS = /^(?:#{2,6}[ \t].*|-{3,}|={3,}|\*{3,}|_{3,}|:{3}.*|<\/?div\b
 const FIGURE_LINE = /^!\[.*\)(?:\{[^{}]*\})?$/;
 // A line in bold or italics alone, which is a heading where a paragraph starts with it.
 const EMPHASISED_LINE = /^([*_]{1,3})(?:(?!\1).)+\1$/;
-// What may open a block, a formula or code, wherever it stands; and a line that opens a code block.
-const MAY_OPEN_BLOCK = /`+|~{3,}|\$\$?|<!--|!\[|\\begin\{([^{}\n]+)\}/g;
+// What may open a block, a formula or code, wherever it stands; either end of a
+// LaTeX environment, or a comment; and a line that opens a code block.
+const MAY_OPEN_BLOCK = /`+|~{3,}|\$\$?|<!--|!\[|\\begin\{[^{}\n]+\}/g;
+const ENVIRONMENT_MARK = /<!--|\\(begin|end)\{([^{}\n]+)\}/g;
 const OPENS_CODE = /^(?:`{3,}(?!`)(?!.*`)|~{3,}(?!~)(?!.*~))/;
 // The label or the number of a formula, after its closing mark.
 const BLOCK_LABEL = /^[ \t]*(?:\{[^{}]*\}|\(\w{1,6}(?:\.\w{1,6}){0,3}\))?$/;
@@ -3174,12 +3176,33 @@ function wordsOfLine(md: string, start: number, end: number): number {
   return Math.min(end, TASK_BOX.test(md) ? TASK_BOX.lastIndex : marker.lastIndex);
 }
 
+/** The end of each LaTeX environment of `md` by its start, each `\end{...}` read with the last open `\begin{...}` of its name. */
+function environmentsOf(md: string, code: readonly Range[]): ReadonlyMap<number, number> {
+  const ends = new Map<number, number>();
+  const begun = new Map<string, number[]>();
+  const lastComment = md.lastIndexOf('-->');
+  const marks = new RegExp(ENVIRONMENT_MARK);
+  for (let m = marks.exec(md); m !== null; m = marks.exec(md)) {
+    const [mark, end, name] = m;
+    const next = m.index + mark.length;
+    if (inSorted(code, m.index)) continue;
+    if (name === undefined) {
+      if (next <= lastComment) marks.lastIndex = md.indexOf('-->', next);
+    } else if (end === 'end') {
+      const from = begun.get(name)?.pop();
+      if (from !== undefined) ends.set(from, next);
+    } else if (begun.has(name)) begun.get(name)!.push(m.index);
+    else begun.set(name, [m.index]);
+  }
+  return ends;
+}
+
 /**
  * Where a draft's blocks stand, whole and with blank lines inside: a formula or
  * code as Pandoc reads one, a LaTeX environment, a comment, and a fence or a
- * figure on lines of its own. A mark that nothing closes opens none. Where
- * Pandoc reads two of them as no block, as a formula or an environment that
- * holds a blank line, they are only a pair of marks.
+ * figure on lines of its own. A mark that nothing closes opens none. Two marks
+ * are only a pair where they stand inside an environment or a caption, or hold
+ * a blank line: `$$` is no formula then, and an environment is paragraphs.
  */
 function blocksOf(md: string, lines: readonly TypedLine[]): { blocks: TypedBlock[]; pairs: Range[] } {
   const { math, code } = structureOf(md);
@@ -3187,9 +3210,10 @@ function blocksOf(md: string, lines: readonly TypedLine[]): { blocks: TypedBlock
   const blocks: TypedBlock[] = [];
   const pairs: Range[] = [];
   // Where each closing mark stands next, the shortest fence of each kind that
-  // nothing closes, and a mark of each kind that opens no block and waits for
-  // another like it.
+  // nothing closes, a mark of each kind that opens no block and waits for
+  // another like it, and where the environment or the caption around ends.
   const nextAt = new Map<string, number>();
+  let around = 0;
   const unclosed = new Map<string, number>();
   const waiting = new Map<string, number>();
   const closing = (mark: string, from: number): number => {
@@ -3205,29 +3229,32 @@ function blocksOf(md: string, lines: readonly TypedLine[]): { blocks: TypedBlock
       waiting.delete(kind);
     }
   };
+  const environments = environmentsOf(md, code);
   const open = new RegExp(MAY_OPEN_BLOCK);
   let i = 0;
   for (let m = open.exec(md); m !== null; m = open.exec(md)) {
-    const [mark, environment] = m;
+    const [mark] = m;
     const from = m.index;
     const inside = from + mark.length;
     while (lines[i]!.end < from) i += 1;
     const alone = lines[i]!.words === from;
-    const line = md.slice(from, lines[i]!.end);
+    const line = alone ? md.slice(from, lines[i]!.end) : '';
     let to = known.get(from) ?? -1;
     let inline = false;
     let prose = false;
     let text = '';
     if (to !== -1) {
-      inline = mark === '$' || !(mark === '$$' || (alone && OPENS_CODE.test(line)));
+      inline = mark === '$' || !(mark === '$$' || OPENS_CODE.test(line));
       to = from + md.slice(from, to).trimEnd().length;
-      const close = mark === '$$' ? to - 2 : md.lastIndexOf('\n', to - 1);
-      if (!inline) text = md.slice(Math.max(inside, close - LINE_TAIL), close);
+      if (!inline) {
+        const close = mark === '$$' ? to - 2 : md.lastIndexOf('\n', to - 1);
+        text = md.slice(Math.max(inside, close - LINE_TAIL), close);
+      }
     } else if (mark === '![') {
-      if (alone && FIGURE_LINE.test(line)) to = lines[i]!.end;
+      if (FIGURE_LINE.test(line)) to = lines[i]!.end;
       prose = true;
     } else if (mark[0] === '`' || mark[0] === '~') {
-      if (alone && OPENS_CODE.test(line) && mark.length < (unclosed.get(mark[0]) ?? Infinity)) {
+      if (OPENS_CODE.test(line) && mark.length < (unclosed.get(mark[0]) ?? Infinity)) {
         let j = i + 1;
         while (j < lines.length && !closesFence(md.slice(lines[j]!.words, lines[j]!.end), mark[0], mark.length)) j += 1;
         if (j === lines.length) unclosed.set(mark[0], mark.length);
@@ -3250,19 +3277,23 @@ function blocksOf(md: string, lines: readonly TypedLine[]): { blocks: TypedBlock
           open.lastIndex = inside;
         }
       }
-    } else if (!inSorted(code, from)) {
-      const closer = environment === undefined ? '-->' : `\\end{${environment}}`;
-      const at = closing(closer, inside);
-      if (at !== -1 && environment !== undefined && at > nextBlankLine(md, from)) pairs.push([from, at + closer.length]);
-      else if (at !== -1) {
-        to = at + closer.length;
-        prose = environment !== undefined;
-        if (prose) text = md.slice(Math.max(inside, at - LINE_TAIL), at);
+    } else if (mark === '<!--') {
+      const at = inSorted(code, from) ? -1 : closing('-->', inside);
+      if (at !== -1) to = at + 3;
+    } else {
+      const end = environments.get(from) ?? -1;
+      if (end > nextBlankLine(md, from)) pairs.push([from, end]);
+      else if (end !== -1) {
+        to = end;
+        prose = true;
+        text = md.slice(Math.max(inside, end - LINE_TAIL), end);
       }
     }
     if (to === -1) continue;
-    blocks.push({ from, to, inline, prose, text, ends: false });
-    open.lastIndex = to;
+    if (from < around) pairs.push([from, to]);
+    else blocks.push({ from, to, inline, prose, text, ends: false });
+    if (prose) around = Math.max(around, to);
+    else open.lastIndex = to;
   }
   return { blocks, pairs };
 }
@@ -3354,12 +3385,32 @@ function blockAround({ blocks, starts }: TypedBlocks, at: number): TypedBlock | 
   return block !== undefined && at < block.to ? block : undefined;
 }
 
+// A mark that comes in twos, whatever a reader makes of it.
+const HALF_MARK = /\$\$|(`|~)\1{2,}|<!--|-->|\\(?:begin|end)\{[^{}\n]+\}/g;
+
+/** The kinds of mark that `text` holds without their other half. */
+function halvesIn(text: string): Set<string> {
+  const count = new Map<string, number>();
+  for (const [mark, fence] of text.matchAll(HALF_MARK)) {
+    const kind = fence ?? mark.replace(/^\\(?:begin|end)|^<!--$|^-->$/, '');
+    const n = count.get(kind) ?? 0;
+    count.set(kind, fence !== undefined || mark === '$$' ? 1 - n : /^(?:<|\\b)/.test(mark) ? n + 1 : n - 1);
+  }
+  return new Set([...count].filter(([, n]) => n !== 0).map(([kind]) => kind));
+}
+
 /**
  * Whether taking [s, e) out of `md` would leave one end of a block, a formula or
  * an environment without the other, or is a cut inside code, a comment or a
- * formula: the verifier reads no quotation there, so it read the marks otherwise.
+ * formula. The marks themselves are counted too, so that one the reader pairs
+ * with the wrong one is not left alone where `md` has them all in twos.
  */
 export function splitsBlock(md: string, [s, e]: readonly [number, number]): boolean {
+  const cut = halvesIn(md.slice(s, e));
+  if (cut.size > 0) {
+    const whole = halvesIn(md);
+    for (const kind of cut) if (!whole.has(kind)) return true;
+  }
   const { blocks, pairs } = typedBlocks(md);
   const splits = (from: number, to: number): boolean => (from >= s && from < e) !== (to > s && to <= e);
   return blocks.some(({ from, to, prose }) => splits(from, to) || (!prose && from < s && to > e)) || pairs.some(([from, to]) => splits(from, to));

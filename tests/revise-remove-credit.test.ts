@@ -907,6 +907,12 @@ ROWS.push(
     gone: [`We read that ${Q} [@${K}].`],
   })),
   {
+    name: 'the sentence after a LaTeX list with a list of its own kind in it',
+    draft: `${OLD}\n\n\\begin{itemize}\n\\item One.\n\\begin{itemize}\n\\item A point.\n\\end{itemize}\n\\item Two.\n\\end{itemize}\nWe read that ${Q} [@${K}]. ${NEXT}\n`,
+    after: `${OLD}\n\n\\begin{itemize}\n\\item One.\n\\begin{itemize}\n\\item A point.\n\\end{itemize}\n\\item Two.\n\\end{itemize}\n${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
     name: 'the sentence after a formula indented by a tab',
     draft: `${OLD} We obtain\n\n\t$$\n\tx = 1.\n\t$$\nWe read that ${Q} [@${K}]. ${NEXT}\n`,
     after: `${OLD} We obtain\n\n\t$$\n\tx = 1.\n\t$$\n${NEXT}\n`,
@@ -1331,6 +1337,7 @@ const REFUSED: ReadonlyArray<readonly [name: string, draft: string, named: strin
   ['an item that goes on with a fenced code block', `- Smith wrote ${Q} [@${K}].\n\n  \`\`\`\n  code here\n  \`\`\`\n\n- ${NEXT}\n`, '- Smith wrote'],
   ['the first sentence of a LaTeX environment', `${OLD}\n\n\\begin{quote}\nSmith wrote ${Q} [@${K}]. The rest follows.\n\\end{quote}\n\n${NEXT}\n`, 'Smith wrote'],
   ['a sentence that a LaTeX environment of paragraphs runs into', `${OLD} Smith wrote ${Q} [@${K}] in\n\\begin{proof}\none part\n\nand another.\n\\end{proof}\n\n${NEXT}\n`, `${OLD} Smith wrote`],
+  ['the last sentence of a LaTeX list inside another', `${OLD}\n\n\\begin{itemize}\n\\item One.\n\\begin{itemize}\n\\item A start. Smith wrote ${Q} [@${K}].\n\\end{itemize}\n\\item Two.\n\\end{itemize}\n\n${NEXT}\n`, 'Smith wrote'],
   ['a sentence between two fences that have words after them', `${OLD}[^1]\n\n[^1]: We ran\n    \`\`\`\n    code.\n    \`\`\` twice\n\n    Smith wrote ${Q} [@${K}]. ${NEXT}\n\n    \`\`\`\n    code.\n    \`\`\` twice\n`, 'Smith wrote'],
   ['an item with a fenced code block right under it', `- Smith wrote ${Q} [@${K}].\n  \`\`\`\n  code here\n  \`\`\`\n- ${NEXT}\n`, '- Smith wrote'],
 ];
@@ -1344,6 +1351,10 @@ test('no removal leaves one end of a formula, an environment, a comment or a cod
     `\\begin{align}\n${text}\n\\end{align}`, `\\begin{align}\n${text}\n\\end{align} words`, `\\begin{quote}\n${text}\n\\end{quote}`,
     `<!-- ${text} -->`, `<!--\n${text}\n-->`, `<!--\n${text}\n--> words`,
     `${fence}\n${text}\n${fence}`, `~~~\n${text}\n~~~`, `${fence}{.r}\n${text}\n${fence}`,
+    // No fence opens after words, so the closing one opens a code block that runs on to the next.
+    `A sample ${fence}\n${text}\n${fence}`, `\\begin{quote}\nA sample ${fence}\n${text}\n${fence}\n\\end{quote}`,
+    `\\begin{quote}\n${text}\n\\begin{quote}\n${text}\n\\end{quote}\n${text}\n\\end{quote}`,
+    `\\begin{quote}\nA start.\n$$\n${text}\n$$\n<!-- ${text} -->\n${text}\n\\end{quote}`,
   ]);
   const cited = `${Q} [@${K}]`;
   const shapes: Array<(block: string) => string> = [
@@ -1355,6 +1366,8 @@ test('no removal leaves one end of a formula, an environment, a comment or a cod
     (b) => `${OLD}\n${b}\nThey call it ${cited}.\n${b}\n${NEXT}\n`,
     (b) => `${OLD}\n\n${b}\n${b}\nThey call it ${cited}`,
     (b) => `${b}\n${b}\nthey call ${cited}\n${b}`,
+    (b) => `${OLD}\n\\begin{quote}\n${b}\nThey call it ${cited}. ${NEXT}\n${b}\n\\end{quote}\n${NEXT}\n`,
+    (b) => `${OLD}\n\\begin{quote}\nOne. They call it ${cited}.\n${b}\nThree.\n\\end{quote}\n${NEXT}\n`,
   ];
   const starts = ['', '- ', '- [ ] ', '1. ', 'a) ', ':   ', '> ', '[^1]: '];
   const apart = (text: string, mark: string): number => text.split(mark).length - 1;
@@ -1378,7 +1391,7 @@ test('no removal leaves one end of a formula, an environment, a comment or a cod
     assert.deepEqual(ends(out.text), ends(md), `${JSON.stringify(md)}\nbecame\n${JSON.stringify(out.text)}`);
   }
   // Refused: a formula or an environment that holds a blank line, and a fence that opens after words.
-  assert.ok(removed > 4300 && refused < 700, `${removed} removed, ${refused} refused`);
+  assert.ok(removed > 6000 && refused < 1800, `${removed} removed, ${refused} refused`);
 });
 
 for (const [name, draft, named] of REFUSED) {

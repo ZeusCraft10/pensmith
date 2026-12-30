@@ -603,15 +603,15 @@ test('the bundles are minified, keep their names and carry the bundled licence n
   // Each release commits the built payload to the release branch, so the
   // bundle size is what every release adds to that branch's history. Each
   // budget sits between the minified and the unminified size, so a build that
-  // skips minifying fails here. Unminified, the CLI is 8.8 MiB and the hook
-  // 0.72 MiB (the hook routes through the outline reader, which carries the
-  // citation grammar); minified, 4.1 MiB and 0.36 MiB.
+  // skips minifying fails here. Unminified, the CLI is 9.6 MiB and the hook
+  // 0.96 MiB (the hook routes through the outline reader, which carries the
+  // citation grammar); minified, 4.5 MiB and 0.5 MiB.
   //
   // The CLI's budget is also kept below 5 MiB, the file size at which the
   // plugin directory's validation stops. The change that would push the
   // bundle over then fails here, where it is made, and not at a submission.
   const MiB = 1024 * 1024;
-  const budgets: Array<[string, number]> = [['dist/pensmith.mjs', 4.75 * MiB], ['dist/hook.mjs', 0.5 * MiB]];
+  const budgets: Array<[string, number]> = [['dist/pensmith.mjs', 4.75 * MiB], ['dist/hook.mjs', 0.6 * MiB]];
   for (const [f, max] of budgets) {
     const size = statSync(built(f)).size;
     assert.ok(size <= max, `plugin/${f} is ${(size / MiB).toFixed(2)} MiB, over its ${(max / MiB).toFixed(2)} MiB budget: build it minified`);
