@@ -11,9 +11,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { findCitations } from '../bin/lib/citation-grammar.js';
 import { withoutQuotations } from '../bin/lib/revise.js';
 import { renderPass1VerdictRow, renderPass3VerdictRow } from '../bin/lib/verify/verdict-rows.js';
+import { isolatedCliEnv } from './lib/cli-env.js';
 import { draftOf, revise, seed } from './lib/revise-fixture.js';
 
 const K = 'numpy-braced';
@@ -236,6 +240,151 @@ const ROWS: Row[] = [
   },
   ...['no. 5', 'No. IV', 'no. A-12', 'nos. 3 and 4', 'no. “B-12”'].map((n) =>
     stays(`"${n}" is one sentence with what is around it`, `In room ${n} Smith wrote “${W}” [@${K}].`)),
+  // A quotation inside a note goes from inside it: the note's mark, label and
+  // bracket stay with what else it holds, and the note goes with its mark where
+  // it held nothing else. The sentence the note hangs on is not the quotation's.
+  {
+    name: 'inside an inline note that says more',
+    draft: `${OLD} The survey was blunt.^[It said ${Q} [@${K}, p. 3]. It was right about the dates.] ${NEXT}\n`,
+    after: `${OLD} The survey was blunt.^[It was right about the dates.] ${NEXT}\n`,
+    gone: [`It said ${Q} [@${K}, p. 3].`],
+  },
+  {
+    name: 'at the end of an inline note',
+    draft: `${OLD} The survey was blunt.^[A first remark. It said ${Q} [@${K}, p. 3].] ${NEXT}\n`,
+    after: `${OLD} The survey was blunt.^[A first remark.] ${NEXT}\n`,
+    gone: [`It said ${Q} [@${K}, p. 3].`],
+  },
+  {
+    name: 'the whole of an inline note',
+    draft: `${OLD} The survey was blunt.^[It said ${Q} [@${K}, p. 3].] ${NEXT}\n`,
+    after: `${OLD} The survey was blunt. ${NEXT}\n`,
+    gone: [`^[It said ${Q} [@${K}, p. 3].]`],
+  },
+  {
+    name: 'inside a footnote that says more',
+    draft: `${OLD} The survey was blunt.[^1] ${NEXT}\n\n[^1]: It said ${Q} [@${K}, p. 3]. It was right about the dates.\n`,
+    after: `${OLD} The survey was blunt.[^1] ${NEXT}\n\n[^1]: It was right about the dates.\n`,
+    gone: [`It said ${Q} [@${K}, p. 3].`],
+  },
+  {
+    name: 'at the end of a footnote',
+    draft: `${OLD} The survey was blunt.[^1] ${NEXT}\n\n[^1]: A first remark. It said ${Q} [@${K}, p. 3].\n`,
+    after: `${OLD} The survey was blunt.[^1] ${NEXT}\n\n[^1]: A first remark.\n`,
+    gone: [`It said ${Q} [@${K}, p. 3].`],
+  },
+  {
+    name: 'the whole of a footnote',
+    draft: `${OLD} The survey was blunt.[^1] ${NEXT}\n\n[^1]: It said ${Q} [@${K}, p. 3].\n`,
+    after: `${OLD} The survey was blunt. ${NEXT}\n`,
+    gone: ['[^1]', `[^1]: It said ${Q} [@${K}, p. 3].`],
+  },
+  // In a table the row goes: the heading row and the other rows stay.
+  {
+    name: 'a row of a table',
+    draft: `${OLD}\n\n| Claim | Kind |\n| --- | --- |\n| ${Q} [@${K}, p. 3] | survey |\n| Other | none |\n\n${NEXT}\n`,
+    after: `${OLD}\n\n| Claim | Kind |\n| --- | --- |\n| Other | none |\n\n${NEXT}\n`,
+    gone: [`| ${Q} [@${K}, p. 3] | survey |`],
+  },
+  {
+    name: 'the last row of a table, credited through a note',
+    draft: `${OLD}\n\n| Claim | Kind |\n| --- | --- |\n| Other | none |\n| ${Q}[^1] | survey |\n\n${NEXT}\n\n${NOTE}`,
+    after: `${OLD}\n\n| Claim | Kind |\n| --- | --- |\n| Other | none |\n\n${NEXT}\n`,
+    gone: [`| ${Q}[^1] | survey |`, NOTE.trimEnd()],
+  },
+  // A list marker goes with an item that is left empty.
+  {
+    name: 'a numbered item that goes whole',
+    draft: `${OLD}\n\n1. Smith wrote ${Q} [@${K}, p. 3].\n\n${NEXT}\n`,
+    after: `${OLD}\n\n${NEXT}\n`,
+    gone: [`1. Smith wrote ${Q} [@${K}, p. 3].`],
+  },
+  {
+    name: 'a numbered item before another',
+    draft: `${OLD}\n\n1. Smith wrote ${Q} [@${K}, p. 3].\n2. Another thing.\n`,
+    after: `${OLD}\n\n2. Another thing.\n`,
+    gone: [`1. Smith wrote ${Q} [@${K}, p. 3].`],
+  },
+  {
+    name: 'the middle item of a tight list',
+    draft: `- First thing.\n- Smith wrote ${Q} [@${K}].\n- Last thing.\n`,
+    after: `- First thing.\n- Last thing.\n`,
+    gone: [`- Smith wrote ${Q} [@${K}].`],
+  },
+  {
+    name: 'an item with a second paragraph',
+    draft: `1. Smith wrote ${Q} [@${K}].\n\n   ${NEXT}\n`,
+    after: `1. ${NEXT}\n`,
+    gone: [`Smith wrote ${Q} [@${K}].`],
+  },
+  // A comma introduction goes with the block it introduces, as a colon one does.
+  block('a comma introduction before a block with its own citation', 'As the surveyors put it,\n\n', ` [@${K}, p. 3]`,
+    ['As the surveyors put it,', `> ${W} [@${K}, p. 3]`]),
+  block('a comma introduction before a block with a source line', 'As the surveyors put it,\n\n', `\n\n--- [@${K}, p. 3]`,
+    ['As the surveyors put it,', `> ${W}`, `--- [@${K}, p. 3]`]),
+  block('a comma introduction before a block credited through a note', 'As the surveyors put it,\n\n', '[^1]',
+    ['As the surveyors put it,', `> ${W}[^1]`], NOTE),
+  {
+    name: 'a comma introduction that shares its paragraph, before a block with its own citation',
+    draft: `${OLD} As the surveyors put it,\n\n> ${W} [@${K}, p. 3]\n\n${NEXT}\n`,
+    after: `${OLD}\n\n${NEXT}\n`,
+    gone: ['As the surveyors put it,', `> ${W} [@${K}, p. 3]`],
+  },
+  // An item of an enumeration in a sentence loses its own words only.
+  {
+    name: 'an enumeration item that is a sentence',
+    draft: `${OLD} We did two things. (1) We read that ${Q} [@${K}, p. 3]. (2) We checked it. ${NEXT}\n`,
+    after: `${OLD} We did two things. (2) We checked it. ${NEXT}\n`,
+    gone: [`(1) We read that ${Q} [@${K}, p. 3].`],
+  },
+  {
+    name: 'the last enumeration item that is a sentence',
+    draft: `${OLD} We did two things. (1) We checked it. (2) We read that ${Q} [@${K}, p. 3]. ${NEXT}\n`,
+    after: `${OLD} We did two things. (1) We checked it. ${NEXT}\n`,
+    gone: [`(2) We read that ${Q} [@${K}, p. 3].`],
+  },
+  {
+    name: 'an enumeration item credited through a note',
+    draft: `${OLD} We did two things. (1) We read that ${Q}.[^1] (2) We checked it. ${NEXT}\n\n${NOTE}`,
+    after: `${OLD} We did two things. (2) We checked it. ${NEXT}\n`,
+    gone: [`(1) We read that ${Q}.[^1]`, NOTE.trimEnd()],
+  },
+  {
+    name: 'the first enumeration item of one sentence',
+    draft: `${OLD} We did two things: (1) we read that ${Q} [@${K}, p. 3], and (2) we checked it. ${NEXT}\n`,
+    after: `${OLD} We did two things: (2) we checked it. ${NEXT}\n`,
+    gone: [`(1) we read that ${Q} [@${K}, p. 3], and`],
+  },
+  {
+    name: 'the middle enumeration item of one sentence',
+    draft: `${OLD} We did three things: (1) we looked; (2) we read that ${Q} [@${K}]; and (3) we left. ${NEXT}\n`,
+    after: `${OLD} We did three things: (1) we looked; and (3) we left. ${NEXT}\n`,
+    gone: [`(2) we read that ${Q} [@${K}];`],
+  },
+  {
+    name: 'the last enumeration item of one sentence',
+    draft: `${OLD} We did two things: (1) we checked it and (2) we read that ${Q} [@${K}, p. 3]. ${NEXT}\n`,
+    after: `${OLD} We did two things: (1) we checked it. ${NEXT}\n`,
+    gone: [`and (2) we read that ${Q} [@${K}, p. 3]`],
+  },  // What a removal leaves around itself keeps its space and its indent.
+  {
+    name: 'the words before an enumeration',
+    draft: `${OLD} We read ${Q} [@${K}]. (1) We looked. (2) We left.\n`,
+    after: `${OLD} (1) We looked. (2) We left.\n`,
+    gone: [`We read ${Q} [@${K}].`],
+  },
+  {
+    name: 'the first paragraph of a longer footnote',
+    draft: `${OLD}[^1]\n\n[^1]: It said ${Q} [@${K}].\n\n    It was right about the dates.\n`,
+    after: `${OLD}[^1]\n\n[^1]: It was right about the dates.\n`,
+    gone: [`It said ${Q} [@${K}].`],
+  },
+  {
+    name: 'a middle paragraph of a longer footnote',
+    draft: `${OLD}[^1]\n\n[^1]: A first remark.\n\n    It said ${Q} [@${K}].\n\n    A last one.\n`,
+    after: `${OLD}[^1]\n\n[^1]: A first remark.\n\n    A last one.\n`,
+    gone: [`It said ${Q} [@${K}].`],
+  },
 ];
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
@@ -248,6 +397,16 @@ function assertNoLeftover(text: string): void {
   assert.doesNotMatch(text, /\^\[[^\p{L}\p{N}\]]*\]/u, 'no empty inline note');
   assert.doesNotMatch(text, /^[>\s]*(?:-{2,3}|—|–|&mdash;)\s*$/m, 'no lone dash line');
   assert.doesNotMatch(text, / [,.]/, 'no space before a comma or a full stop');
+  // A repair inside a note leaves no bracket of it behind in the body.
+  const open = text.replace(/\\[[\]]/g, '').split(/\n[ \t]*\n/);
+  for (const paragraph of open) assert.equal(paragraph.split('[').length, paragraph.split(']').length, `every bracket is closed: ${paragraph}`);
+  assert.doesNotMatch(text, /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]*$/m, 'no empty list item');
+  assert.doesNotMatch(text, /(?<!\b(?:However|Moreover)),[ \t]*(?:\n[ \t]*\n(?![ \t]*>)|\n?$)/, 'no introduction left with nothing to introduce');
+  // A table keeps its heading row right above its rule.
+  const lines = text.split('\n');
+  lines.forEach((line, i) => {
+    if (/^\|(?:[ \t]*:?-+:?[ \t]*\|)+$/.test(line)) assert.match(lines[i - 1] ?? '', /^\|/, 'a table keeps its heading row');
+  });
 }
 
 const misquoted = (foundInOther?: true): string[] => ['## Pass-3', '',
@@ -281,6 +440,77 @@ for (const row of ROWS) {
     for (const passage of row.gone) assert.ok(shown[0]!.p.patch.before_excerpt.includes(oneLine(passage)), `shown: ${passage}`);
   });
 }
+
+// A form the repair cannot take apart is left as it is, and the words name the
+// passage and say to edit it by hand.
+const REFUSED: ReadonlyArray<readonly [name: string, draft: string, named: string]> = [
+  ['the heading row of a table', `| ${Q} [@${K}] | Kind |\n| --- | --- |\n| Other | none |\n`, `| “the reefs`],
+  ['a grid table', `+---------+------+\n| ${Q} [@${K}] | s |\n+---------+------+\n| Other | none |\n+---------+------+\n`, `| “the reefs`],
+  ['a table drawn with dashes', `  Claim      Kind\n  ---------- ------\n  ${Q} [@${K}]   survey\n  Other      none\n`, '“the reefs'],
+  ['a full stop that is the quotation’s own, at the end of a list in a sentence',
+    `We did two things: (1) we left and (2) we read “${W}.” [@${K}] ${NEXT}\n`, '(2) we read'],
+  ['a block quotation inside a note that says more', `${OLD}[^1]\n\n[^1]: A remark.\n\n    > ${W} [@${K}]\n`, '> the reefs'],
+  ['an item with items under it', `- Smith wrote ${Q} [@${K}].\n    - A point under it.\n`, '- Smith wrote'],
+];
+
+for (const [name, draft, named] of REFUSED) {
+  test(`removing a misquotation is refused, to be done by hand: ${name}`, async () => {
+    const root = seed(draft, misquoted());
+    const { res, shown } = await revise(root, REMOVE);
+    assert.equal(res.accepted, false);
+    assert.equal(draftOf(root), draft);
+    assert.equal(shown.length, 0, 'nothing is put to the user');
+    assert.match(res.message, /edit DRAFT\.md by hand/);
+    assert.ok(res.message.includes(named), res.message);
+  });
+}
+
+/** `pensmith plan 1 --revise --yolo` offline on a failed section holding `draft`: what it printed, and the draft after. */
+function reviseByCommand(draft: string): { out: string; status: number | null; after: string } {
+  const root = seed(draft, misquoted());
+  const r = spawnSync(
+    process.execPath,
+    ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url)), 'plan', '1', '--slug', 'arrays', '--revise', '--yolo'],
+    { cwd: root, env: isolatedCliEnv({ PENSMITH_NO_LLM: '1', PENSMITH_OFFLINE: '1' }), encoding: 'utf8' },
+  );
+  return { out: `${r.stdout}\n${r.stderr}`, status: r.status, after: draftOf(root) };
+}
+
+test('pensmith plan --revise takes a quotation out of a footnote and leaves the note', () => {
+  const r = reviseByCommand(`${OLD} The survey was blunt.[^1]\n\n[^1]: It said ${Q} [@${K}, p. 3]. It was right about the dates.\n`);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(r.after, `${OLD} The survey was blunt.[^1]\n\n[^1]: It was right about the dates.\n`, r.out);
+});
+
+test('pensmith plan --revise names the passage it cannot take out, and leaves the draft', () => {
+  const draft = `| ${Q} [@${K}] | Kind |\n| --- | --- |\n| Other | none |\n`;
+  const r = reviseByCommand(draft);
+  assert.equal(r.after, draft);
+  assert.match(r.out, /the heading row of a table \("\| “the reefs[^]*edit DRAFT\.md by hand/);
+});
+
+// The same helper over the recorded corpus of quotation forms: whatever a
+// repair takes from one of them, it leaves none of the above behind.
+test('a repair of any form in the corpus leaves nothing broken behind', () => {
+  const rows = ['quote-credit-forms.json', 'quote-mark-forms.json'].flatMap((file) =>
+    JSON.parse(readFileSync(new URL(`./fixtures/${file}`, import.meta.url), 'utf8')) as Array<{ md: string }>);
+  let repaired = 0;
+  const wrong: string[] = [];
+  for (const { md } of rows) {
+    try { assertNoLeftover(md); } catch { continue; }
+    const cites = findCitations(md);
+    for (const key of new Set(cites.flatMap((c) => c.items.map((i) => i.key)))) {
+      for (const misquote of [{ start: '', foundIn: [] }, undefined]) {
+        const { text } = withoutQuotations(md, key, misquote, cites);
+        if (text === md) continue;
+        repaired += 1;
+        try { assertNoLeftover(text); } catch (e) { wrong.push(`${JSON.stringify(md)} -> ${JSON.stringify(text)}: ${(e as Error).message.split('\n')[0]}`); }
+      }
+    }
+  }
+  assert.ok(repaired >= 200, `${repaired} repairs made`);
+  assert.deepEqual(wrong, []);
+});
 
 test('the sentence shown for a citation that changes starts after a "no." that ends one', async () => {
   const root = seed(`The chair said no. Smith wrote “${W}” [@${K}; @${B}].\n`, misquoted(true));
