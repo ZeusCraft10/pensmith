@@ -3013,6 +3013,28 @@ const BLANK_RUN = new RegExp(String.raw`${BLANK_LINE.source}\s*`, 'g');
 // further than any abbreviation or initial reaches.
 const WORD_LOOKBACK = 32;
 
+// Titles, which a name follows, capital or not.
+const TITLES: ReadonlySet<string> = new Set(['dr', 'mr', 'mrs', 'ms', 'prof', 'st']);
+
+/**
+ * Whether a number typed after `before` numbers what an abbreviation there
+ * names (`p. (i)`, `no. 1)`, `Dr. (1) Smith`) and so opens no list. `after` is
+ * what follows the number. An initialism (`U.S.`) may end a sentence before a
+ * list, so it, like any abbreviation but a title, counts only where the words
+ * go on in lower case.
+ */
+export function numbersAfterAbbreviation(before: string, after: string): boolean {
+  const word = /([\p{L}.]+)\.\s*$/u.exec(before)?.[1]?.toLowerCase() ?? '';
+  if (TITLES.has(word)) return true;
+  return (ABBREVIATIONS.has(word) || word.includes('.')) && /^[\s*_~"“‘'[]*\p{Ll}/u.test(after);
+}
+
+/** Whether `line` opens a list item. */
+export function opensListItem(line: string): boolean {
+  ITEM_FIRST.lastIndex = 0;
+  return ITEM_FIRST.test(line);
+}
+
 /** Whether the words `before` end in an abbreviation or an initial, which a full stop after them does not end a sentence at. */
 function isAbbreviation(before: string): boolean {
   const word = /([\p{L}.]+)$/u.exec(before)?.[1] ?? '';

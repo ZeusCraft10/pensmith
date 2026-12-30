@@ -156,12 +156,13 @@ It never replaces a draft on its own. A draft that cites none of its assigned so
 - an entry with no identifier of its own to look up, such as a chapter that gives only its book's ISBN
 - a DOI whose registration agency gives no metadata pensmith can read.
 
-Removing a quotation leaves what is around it in place. In a note it is taken out inside the note, and the note goes with its mark only where nothing else is in it. In a table its row goes. A list marker goes with an item left empty, a comma introduction goes with the block it introduces, and an item of a list in a sentence loses its own words. Some forms are not taken apart: a table's heading row is one. The repair then names the line, and you edit it yourself.
+Removing a quotation leaves what is around it in place. In a note it is taken out inside the note, and the note goes with its mark only where nothing else is in it. In a table its row goes. A list marker goes with an item left empty, a comma introduction goes with the block it introduces, and an item of a list in a sentence loses its own words.
 
 Some forms cannot be taken apart so. Then nothing changes, the message names the passage, and you edit `DRAFT.md` by hand:
 
-- a quotation in a table's heading row, or in a table whose rows are not lines of their own (a grid table, a table drawn with dashes)
-- a list item with items under it
+- a quotation in a table's heading row, or in a table whose rows are not lines of their own (a grid table, a table drawn with dashes, an HTML table)
+- a block quotation that holds a table
+- a list item with items under it, or one that goes on with a code block
 - a block quotation inside a note that holds more than it
 - the last item of a list in a sentence, where the quoted words hold the sentence's full stop.
 

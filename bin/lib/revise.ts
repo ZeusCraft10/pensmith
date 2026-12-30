@@ -83,6 +83,9 @@ import {
   renameCitedKey,
   sentenceSpan,
   afterItemMarker,
+  DASHED_LINE,
+  numbersAfterAbbreviation,
+  opensListItem,
   stopClosingQuotation,
   tableSpans,
   type Citation,
@@ -534,8 +537,16 @@ function sourceLineSpan(md: string, q: Quote, c: Citation, cites: readonly Citat
   return named ? [from, to] : null;
 }
 
-// What opens a heading's or a list item's line, and nothing more.
-const HEADING_OR_ITEM = /^[ \t]*(?:(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]+)?$/;
+// An item of an example list, `(@)` or `(@label)`, which the sentence reader
+// does not read as one.
+const EXAMPLE_ITEM = /^[ \t]*\(@[\w-]*\)[ \t]+/;
+
+/** Whether `line` opens a list item, whatever marks it: the same answer wherever the repair asks. */
+const opensItem = (line: string): boolean => opensListItem(line) || EXAMPLE_ITEM.test(line);
+
+// What may stand before the first word of a heading's or a list item's line:
+// its one marker.
+const ONLY_MARKER = /^[ \t]*(?:\S+[ \t]+)?$/;
 
 /**
  * Whether the sentence from `start` to `end` is a heading or a list item from
@@ -545,7 +556,8 @@ const HEADING_OR_ITEM = /^[ \t]*(?:(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]+)?$/;
 function opensHeadingOrItem(md: string, start: number, end: number): boolean {
   const first = start + /^\s*/.exec(md.slice(start, end))![0].length;
   const line = md.lastIndexOf('\n', first - 1) + 1;
-  return /^[ \t]*(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]/.test(md.slice(line, end)) && HEADING_OR_ITEM.test(md.slice(line, first));
+  const text = md.slice(line, end);
+  return (/^[ \t]*#{1,6}[ \t]/.test(text) || opensItem(text)) && ONLY_MARKER.test(md.slice(line, first));
 }
 
 // A comma line that only links what is before it to what follows: it names no
@@ -575,6 +587,12 @@ const ITEM_LABEL = new RegExp(String.raw`(?<!\S)(?:\((?:${ITEM_NUMBER}|@[\w-]*)\
 const STOP_BEFORE_ITEM = /[.!?…][)\]*_~"'”’»]*(?:\[\^[^\]\s]+\])*(?:[ \t]*\[[^\]\n]*\])?\s+$/;
 const STOPPED_SHORT = /(?<!\p{L})(?:al|cf|ch|e\.g|eqs?|figs?|i\.e|sec|vs)\.\s+$/iu;
 
+/** Whether the number at `at` numbers what an abbreviation before it names, and so is no item's label. */
+function numbersAbbreviation(md: string, at: number): boolean {
+  const close = md.indexOf(')', at);
+  return close >= 0 && numbersAfterAbbreviation(md.slice(Math.max(0, at - 60), at), md.slice(close + 1, close + 40));
+}
+
 /**
  * `span` cut at the items of a list that follow a stop: the sentence reader can
  * run over an item's number, and the items that do not hold `q` stay.
@@ -593,7 +611,7 @@ function withinSentenceItems(
   let to = e;
   for (const at of labels) {
     const before = md.slice(Math.max(s, at - 60), at);
-    if (!STOP_BEFORE_ITEM.test(before) || STOPPED_SHORT.test(before) || quotes.some((x) => at > x.start && at < x.end)) continue;
+    if (!STOP_BEFORE_ITEM.test(before) || STOPPED_SHORT.test(before) || numbersAbbreviation(md, at) || quotes.some((x) => at > x.start && at < x.end)) continue;
     if (at <= Math.min(q.start, c.start)) from = at;
     else if (at >= q.end && at >= c.end) {
       to = from + md.slice(from, at).trimEnd().length;
@@ -647,7 +665,10 @@ function withinItem(
   const starts = itemStarts(md.slice(from, to))
     .map((at) => at + from)
     .filter((at) => !quotes.some((x) => at >= x.start && at < x.end));
-  if (starts.length === 0) return [[s, e]];
+  // Where the sentence's first number follows an abbreviation, its numbers are
+  // no list: it goes whole.
+  const first = starts.find((at) => at >= s);
+  if (starts.length === 0 || (first !== undefined && numbersAbbreviation(md, first))) return [[s, e]];
   const index = starts.filter((at) => at <= q.start).length - 1;
   const next = starts.find((at) => at >= q.end);
   const own = starts[index];
@@ -684,6 +705,30 @@ function withinItem(
 const PIPE_RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:[|+][ \t]*:?-+:?[ \t]*)*\|?[ \t\r]*$/;
 
 /**
+ * Whether `q` stands in an HTML table, or between the rules of a table drawn
+ * with dashes. A table of several lines a row (a multiline one) has rows apart
+ * by blank lines, which the reader of table spans stops short of: the dashed
+ * line above `q` is one that opens rows, and the next one below closes them.
+ */
+function inUncuttableTable(md: string, q: Quote): boolean {
+  if ([...md.matchAll(/<table[\s>][^]*?<\/table>/gi)].some((m) => q.start > m.index && q.start < m.index + m[0].length)) return true;
+  const lines = md.split('\n');
+  const at = md.slice(0, q.start).split('\n').length - 1;
+  const blank = (i: number): boolean => (lines[i] ?? '').trim() === '';
+  const dashed = (i: number): boolean => DASHED_LINE.test((lines[i] ?? '').trimEnd());
+  for (let i = at - 1; i >= 0; i -= 1) {
+    if (!dashed(i)) continue;
+    // Followed by a blank line, it closed what was above it.
+    if (blank(i + 1)) return false;
+    // A column rule, or a table's top line; else a heading's underline, so look further up.
+    if (!COLUMNS_RULE.test(lines[i]!.trimEnd()) && !blank(i - 1)) continue;
+    const below = lines.findIndex((_, j) => j > at && dashed(j));
+    return below >= 0 && blank(below + 1);
+  }
+  return false;
+}
+
+/**
  * The row of a table that holds the quotation `q`, as a span to delete;
  * undefined where no table holds it; 'heading' where it stands in a heading row
  * and 'table' where the table is not one whose rows are lines of their own.
@@ -702,9 +747,6 @@ function tableRow(md: string, q: Quote, tables: ReadonlyArray<readonly [number, 
     || lines.some((line) => GRID_TABLE_RULE.test(line) || COLUMNS_RULE.test(line))) return 'table';
   return row > rule ? [start, newline === -1 ? md.length : newline + 1] : 'heading';
 }
-
-// A line that opens an item under another.
-const OPENS_ITEM = /^[ \t]*(?:[-*+]|\d{1,9}[.)]|[a-z][.)]|\((?:\w{1,3}|@[\w-]*)\))[ \t]/;
 
 /**
  * `deletion` widened to the marker of a list item it would leave empty, or
@@ -725,13 +767,13 @@ function withItemMarker(md: string, [s, e]: readonly [number, number], breaks: r
   const next = /^((?:[ \t\r]*\n)*)([ \t]*)(?=\S)/.exec(rest);
   const indent = /^[ \t]*/.exec(md.slice(line))![0].length;
   if (next && next[2]!.length > indent) {
-    if (OPENS_ITEM.test(rest.slice(next[1]!.length))) return 'a list item with items under it';
+    if (opensItem(rest.slice(next[1]!.length))) return 'a list item with items under it';
     // Four columns past the item's words is a code block inside the item.
     if (next[1] !== '' && next[2]!.length >= words - line + 4) return 'a list item that goes on with code';
     return [words, md.length - rest.length + next[0].length];
   }
   // Before a sibling item the line break goes too, so a tight list stays one.
-  return [line, next && next[1] === '' && OPENS_ITEM.test(rest) ? md.length - rest.length : e];
+  return [line, next && next[1] === '' && opensItem(rest) ? md.length - rest.length : e];
 }
 
 /** Why a removal is left to the author: what `passage`, a line of the draft, stands in. */
@@ -807,8 +849,9 @@ export function withoutQuotations(
     // A block quotation that holds a table is the whole table. A note that
     // stands in a cell is not a row: the quotation goes from inside the note.
     const inCell = note !== undefined && md.lastIndexOf('\n', q.start - 1) + 1 < note.start;
-    const row = q.kind === 'inline' ? (inCell ? undefined : tableRow(unquoted, q, tables))
-      : tables.some(([a, b]) => q.start < b && q.end > a) ? 'table' : undefined;
+    const row = !inCell && inUncuttableTable(unquoted, q) ? 'table'
+      : q.kind === 'inline' ? (inCell ? undefined : tableRow(unquoted, q, tables))
+        : tables.some(([a, b]) => q.start < b && q.end > a) ? 'table' : undefined;
     if (row === 'heading') return refused('the heading row of a table', q.start);
     if (row === 'table') return refused('a table that cannot lose a row by itself', q.start);
     if (row) {
