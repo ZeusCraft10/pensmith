@@ -57,6 +57,7 @@ import { withLock } from './lock.js';
 import { runConsistencyScan, type SectionSpan } from './consistency-scan.js';
 import { computeCitationDensity } from './citation-density.js';
 import { readIntake } from './intake-record.js';
+import { styleForChecks } from './citation-style.js';
 import {
   citationsInFragment,
   citedKeys,
@@ -485,6 +486,7 @@ export async function runCompile(opts: RunCompileOpts): Promise<CompileResult> {
         assignedSources: sec.assignedSources,
         bib,
         acknowledgementsSha256: readAcknowledgements(sectionAcknowledgements(os.n, os.slug, opts.paperRoot)).sha256,
+        citationStyle: styleForChecks(opts.paperRoot) ?? null,
       });
       if (stale.length > 0) {
         warn(`WARN: ${where} stale (${stale.join('; ')}) — re-verifying (Pass 1+3)`);
