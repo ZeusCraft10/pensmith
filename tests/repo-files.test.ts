@@ -173,7 +173,7 @@ test('references/doctor-output.md hash-pin (D-18)', () => {
   const hash = createHash('sha256').update(bytes).digest('hex');
   // PINNED-HASH below: regenerate by running `node -e "console.log(require('node:crypto').createHash('sha256').update(require('node:fs').readFileSync('references/doctor-output.md')).digest('hex'))"`
   // after every intentional edit. The PR diff makes the change visible.
-  const PINNED = '7a79e51566d6006b2bfce79a3a0660c38924eb5df2742d4963b1e43207d8b040';
+  const PINNED = 'fc0208d1b4e8b52f9a09365962680c43819275582dd6a6e1132d9eb09211ebf1';
   assert.equal(hash, PINNED, `references/doctor-output.md drifted from locked copy. Update PINNED to ${hash} if the edit was intentional.`);
 });
 
