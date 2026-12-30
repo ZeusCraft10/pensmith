@@ -118,3 +118,16 @@ export function workerGuardDecision(project: string, tool: keyof typeof WORKER_C
 export function mainWriteDecision(project: string, file: string): ToolDecision['decision'] {
   return toolDecision(runToolHook({ built: 'dist/guard.mjs' }, JSON.stringify(withToolPath(hookPayload('pretooluse-write-main-answers.json', { project }), file)))).decision;
 }
+
+/** The context the SessionStart hook hands Claude Code: stdout is one line, the hook's JSON frame. */
+export function parseContext(stdout: string): string {
+  const lines = stdout.trim().split('\n');
+  assert.equal(lines.length, 1, `hook stdout must be exactly one JSON line, got:\n${stdout}`);
+  const frame = JSON.parse(lines[0]!) as {
+    hookSpecificOutput?: { hookEventName?: string; additionalContext?: string };
+  };
+  assert.equal(frame.hookSpecificOutput?.hookEventName, 'SessionStart');
+  const ctx = frame.hookSpecificOutput?.additionalContext;
+  assert.equal(typeof ctx, 'string', 'additionalContext must be a string');
+  return ctx!;
+}

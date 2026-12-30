@@ -19,7 +19,7 @@ import { fileSha256 } from '../bin/lib/verify/verification-record.js';
 import { claudeCodeClis, scriptedCli, type CliStreams } from './lib/cli-env.js';
 import { approvalTuples } from './lib/approvals-log.js';
 import { actionLines } from './lib/files.js';
-import { runToolHook, toolDecision, workerGuardDecision } from './lib/hook.js';
+import { parseContext, runToolHook, toolDecision, workerGuardDecision } from './lib/hook.js';
 import { hookPayload } from './lib/hook-payload.js';
 import { asAgent, asGate, asStop, nextAction } from './lib/next-action.js';
 import { PLUGIN_ROOT_VARIABLE, SKILL_COMMAND } from './lib/skill.js';
@@ -50,7 +50,7 @@ function contextOf(project: string, s: HooksSession): string {
   const input = hookPayload('sessionstart-compact.json', { project, sessionId: s.session });
   const r = runToolHook({ built: 'dist/hook.mjs' }, JSON.stringify(input), { env: s.env });
   assert.equal(r.status, 0, r.stderr);
-  return (JSON.parse(r.stdout) as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput.additionalContext;
+  return parseContext(r.stdout);
 }
 
 /** A paper past its outline whose one section cites a retracted work, as the real verify recorded it. */

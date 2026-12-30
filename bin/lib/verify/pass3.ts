@@ -43,6 +43,7 @@ import { arxivFromDoi } from '../doi.js';
 import { extractQuotes } from '../quote-extractor.js';
 import { andList, NO_CITATION_KEY } from './verdict-rows.js';
 import { quoteId } from './verification-record.js';
+import { NOTE_LABEL_PATTERN } from '../citation-grammar.js';
 import { claimedFromEntry } from './claimed-work.js';
 import type { CitedEntry } from './work-match.js';
 
@@ -178,7 +179,7 @@ export async function runPass3(
     }
     const match = matchQuote(q.text, got.source);
     // A footnote's mark is left out of the words only where its note surely is one (findQuotes).
-    const mark = match.found ? null : /\[\^[^\]\s]+\]/.exec(q.text);
+    const mark = match.found ? null : new RegExp(NOTE_LABEL_PATTERN).exec(q.text);
     // Words a note was not written for (a title, a question asked) are checked
     // against its work like any other, so the reason says how to set them apart.
     const noted = !match.found && q.viaNote

@@ -537,7 +537,7 @@ export function askedUnasked(record: GateRecord): boolean {
 }
 
 /** Whether `record` is still about files whose hashes are `now`. */
-export function gateStillApplies(record: GateRecord, now: GateRecord['binding']): boolean {
+export function gateStillApplies(record: Pick<GateRecord, 'binding'>, now: GateRecord['binding']): boolean {
   const keys = new Set([...Object.keys(record.binding), ...Object.keys(now)]);
   return [...keys].every((k) => (record.binding[k] ?? null) === (now[k] ?? null));
 }

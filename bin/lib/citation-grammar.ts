@@ -787,7 +787,7 @@ const BULLET_RULE = /^(?:(?:\* *){3,}|(?:- *){3,}|(?:_ *){3,})$/;
 const DEFINITION_MARKER = /^[:~] /;
 // A definition's marker, or one alone on its line, which may open a definition too.
 const DEFINITION_OPENS = /^[:~](?: |$)/;
-const NOTE_LABEL_PATTERN = String.raw`\[\^[^\]\s]+\]`;
+export const NOTE_LABEL_PATTERN = String.raw`\[\^[^\]\s]+\]`;
 const NOTE_LABEL = new RegExp(`^${NOTE_LABEL_PATTERN}`);
 const NOTE_OPENS = new RegExp(`${NOTE_LABEL.source}:`);
 // A `[^label]:` wherever it stands in a line. No `[` in the label, so that the innermost of nested `[^` marks is
@@ -5854,6 +5854,12 @@ const STAND_INS = /[\u0001\uFFFC\uFFFE\uFFFF]/g;
  */
 export const withoutStandIns = (text: string): string => text.replace(STAND_INS, '\uFFFD');
 
+/**
+ * Whether a string in `json` may hold one of them. Pandoc writes each as it is
+ * but U+0001, which it escapes.
+ */
+export const jsonMayHoldStandIns = (json: string): boolean => /[\uFFFC\uFFFE\uFFFF]|\\u0001/.test(json);
+
 // OBJECT_MARK, and what a typed stand-in became.
 const NOT_OF_A_NUMBER = /[\uFFFC\uFFFD]/g;
 
@@ -6017,12 +6023,13 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     headingLines.sort((a, b) => a.start - b.start);
   }
   const headable = headingLines.filter((h) => r.mayHead(h.start) && opensBlock(text, h.start, h.line) && namesAList(text, h.end, h.line));
+  const headings = headable
+    .map((h) => ({ start: h.start, raw: text.slice(h.start, h.end), sure: !MAYBE_REFERENCE_HEADING.test(h.line), notes: NOTES_HEADING.test(h.line) }));
   for (const p of patterns.raw) {
     if (p.numberedStylesOnly && !numbered) continue;
     // The heading's own row: one that surely heads a list is reported.
     const matches = p.heading
-      ? headable.filter((h) => !MAYBE_REFERENCE_HEADING.test(h.line))
-        .map((h) => ({ index: h.start, raw: text.slice(h.start, h.end) }))
+      ? headings.filter((h) => h.sure).map((h) => ({ index: h.start, raw: h.raw }))
       : [...text.matchAll(p.re)].map((m) => ({ index: m.index, raw: m[0] }));
     for (const m of matches) {
       const within = r.inCitation(m.index);
@@ -6036,9 +6043,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   // heading that may name something else is a reference list's only when an
   // entry follows it: a list item, or a line shaped like an entry, which an
   // entry's pattern may already have found. A heading that surely heads one
-  // was reported with the patterns above.
-  const headings = headable
-    .map((h) => ({ start: h.start, raw: text.slice(h.start, h.end), sure: !MAYBE_REFERENCE_HEADING.test(h.line), notes: NOTES_HEADING.test(h.line) }));
+  // is reported with the patterns below.
   // For each heading, the next one that ends what stands under it, found from
   // the end, so that a run of headings is not searched again from each.
   const next: Array<(typeof headings)[number] | undefined> = [];
@@ -6052,6 +6057,9 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     if (!h.notes) listAfter = h;
     if (!h.notes && h.sure) sureListAfter = h;
   }
+  const addNoted = (start: number, end: number): void => {
+    for (const [a, b] of typedInNote(start, end)) add('reference', a, text.slice(a, b), { whole: true, note: true });
+  };
   for (const [hi, h] of headings.entries()) {
     const from = h.start + h.raw.length;
     // Up to the next heading, or the next reference list's heading, whose
@@ -6077,9 +6085,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     // words' start to its last line's end: a reference may run over its lines.
     let block: { from: number; to: number } | undefined;
     const readBlock = (): void => {
-      for (const [a, b] of block === undefined ? [] : typedInNote(block.from, block.to)) {
-        add('reference', a, text.slice(a, b), { whole: true, note: true });
-      }
+      if (block !== undefined) addNoted(block.from, block.to);
       block = undefined;
     };
     for (const [i, line] of rows.entries()) {
@@ -6143,9 +6149,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     if (!isReferenceItem(patterns.authorUnit, m.groups!['authors']!, m.groups!['rest']!)) continue;
     add('reference', m.index + m[0].indexOf(entry), entry, { whole: true });
   }
-  for (const [start, end] of r.notes) {
-    for (const [a, b] of typedInNote(start, end)) add('reference', a, text.slice(a, b), { whole: true, note: true });
-  }
+  for (const [start, end] of r.notes) addNoted(start, end);
   for (const [a, b] of numbered ? r.superscripts : []) {
     // Neither what Pandoc prints as no words nor a typed mark of the readers'
     // own (withoutStandIns) is part of the number.
@@ -6636,7 +6640,7 @@ export function findRawCitations(
   // and they are enough to check: elsewhere the marker is all that names a
   // source.
   const credited = (q: Quote): boolean =>
-    q.citation !== null && wordCount(q.text.replace(/\[[^\]]*\]|\.{3}|…/g, ' ')) >= CHECKED_WORDS;
+    q.citation !== null && wordCount(q.text.replace(/\[[^\]]*\]|\.{3}|…/g, ' ')) >= MIN_SHORT_WORDS;
   const quotations = (): Range[] => findQuotes(md, cites)
     .filter((q) => !SECOND_READINGS.has(q) || credited(q))
     .filter((q) => q.kind === 'inline' || mayOpenBlockQuote(md, q.start, code))
@@ -6783,9 +6787,8 @@ function secondKeyAround(md: string, pair: BracketPair, keys: ReturnType<typeof 
  * quotation is read as another quotation, not a term set off in marks.
  */
 export const MIN_WORDS = 10;
-// The fewest quoted words Pass 3 checks against a cited work, as
-// verify/quote-match.ts has it (which imports this module).
-const CHECKED_WORDS = 3;
+/** The fewest quoted words Pass 3 checks against a cited work. */
+export const MIN_SHORT_WORDS = 3;
 
 // An ellipsis marking words left out: `...`, `…` or `[...]`.
 const WORD_BREAK = /\s+|\[?(?:\.{3,}|…)\]?/;
@@ -7778,8 +7781,9 @@ function goesOn(md: string, c: Citation): boolean {
 // What may follow the last of a quotation's words: its closing mark and what
 // stands with it. A second reading may close with a mark that in a first
 // reading's words is one of the words' own.
-const AFTER_LAST_WORD = /(?:\[\^[^\]]*\]|[\s*_~)\]"'“”‘’«»‹›])+$/u;
-const AFTER_LAST_WORD_LATER = /(?:\[\^[^\]]*\]|[\s*_~)\]"'“”‘’«»‹›‟〝〞〟＂])+$/u;
+const afterLastWord = (more: string): RegExp => new RegExp(String.raw`(?:\[\^[^\]]*\]|[\s*_~)\]"'“”‘’«»‹›${more}])+$`, 'u');
+const AFTER_LAST_WORD = afterLastWord('');
+const AFTER_LAST_WORD_LATER = afterLastWord('‟〝〞〟＂');
 
 /**
  * The mark that ends the quoted words of the inline quotation at [start, end):
@@ -7841,6 +7845,17 @@ function introducedBy(md: string, at: number, cites: readonly Citation[], breaks
   return undefined;
 }
 
+/**
+ * The sentence of `md` that ends where the text before the quotation at
+ * `start` does, its introduction; `forRemoval` as sentenceSpan takes it.
+ */
+export function introductionSpan(
+  md: string, start: number, cites: readonly Citation[], breaks: readonly number[], forRemoval = false,
+): [number, number] {
+  const end = md.slice(0, start).trimEnd().length;
+  return sentenceSpan(md, end - 1, end, cites, breaks, [], forRemoval);
+}
+
 /** The citation a block quotation is attributed to. */
 function blockAttribution(
   md: string,
@@ -7867,8 +7882,7 @@ function blockAttribution(
     // could be the source. A citation in an earlier sentence introduces nothing.
     const intro = introducedBy(md, start, cites, breaks, noting);
     const other = intro && !intro.items.some((i) => named.items.some((n) => n.key === i.key));
-    const words = md.slice(0, start).trimEnd().length;
-    return other && intro.start >= sentenceSpan(md, words - 1, words, cites, breaks)[0]
+    return other && intro.start >= introductionSpan(md, start, cites, breaks)[0]
       ? { citation: intro, rival: named, rivalFromLine: true }
       : { citation: named };
   }

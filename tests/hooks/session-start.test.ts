@@ -31,7 +31,7 @@ import { pensmithDataDir } from '../../bin/lib/paths.js';
 import { EnvelopeSchema, type Action } from '../../bin/lib/actions/types.js';
 import { PLUGIN_DIR } from '../lib/built-plugin.js';
 import { claudeCodeClis } from '../lib/cli-env.js';
-import { BARE_PENSMITH_COMMAND, hookInput, mainWriteDecision, runHook, runToolHook, type HookRun } from '../lib/hook.js';
+import { BARE_PENSMITH_COMMAND, hookInput, mainWriteDecision, parseContext, runHook, runToolHook, type HookRun } from '../lib/hook.js';
 import { hookPayload } from '../lib/hook-payload.js';
 import { sessionWithHooks } from '../lib/hooks-session.js';
 import { exportWaiting, outlineWaiting, TABLE_MD } from '../lib/paper-stages.js';
@@ -52,18 +52,6 @@ async function paperWorkspace(sections: number): Promise<string> {
   writeFileSync(join(root, '.paper', 'OUTLINE.md'), '# Outline\n');
   for (let n = 1; n <= sections; n++) await initSection(root, n, `section-${n}`);
   return root;
-}
-
-function parseContext(stdout: string): string {
-  const lines = stdout.trim().split('\n');
-  assert.equal(lines.length, 1, `hook stdout must be exactly one JSON line, got:\n${stdout}`);
-  const frame = JSON.parse(lines[0]!) as {
-    hookSpecificOutput?: { hookEventName?: string; additionalContext?: string };
-  };
-  assert.equal(frame.hookSpecificOutput?.hookEventName, 'SessionStart');
-  const ctx = frame.hookSpecificOutput?.additionalContext;
-  assert.equal(typeof ctx, 'string', 'additionalContext must be a string');
-  return ctx!;
 }
 
 test('outside a paper workspace the hook prints nothing and creates nothing', () => {

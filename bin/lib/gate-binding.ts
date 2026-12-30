@@ -100,8 +100,10 @@ function repairNow(paperRoot: string, n: number, slug: string): ReturnType<typeo
 export function workAppliesNow(paperRoot: string, record: Pick<ActionRecord, 'role' | 'section' | 'binding'>): boolean {
   if (record.role !== 'revise-swap' || record.section === null) return true;
   const now = repairNow(paperRoot, record.section.n, record.section.slug);
-  return now !== null
-    && (['draft_sha256', 'verification_sha256', 'acknowledgements_sha256'] as const).every((key) => record.binding[key] === now[key]);
+  if (now === null) return false;
+  // An action binds its sources and its prompt too; the rest is the repair's, compared as a kept question's is.
+  const repair = Object.fromEntries(Object.entries(record.binding).filter(([key]) => key !== 'assigned_sources' && key !== 'first_prompt'));
+  return gateStillApplies({ binding: repair }, now);
 }
 
 /** The binding of `record` as the paper's files are now; null when a file it is about is not there to read. */

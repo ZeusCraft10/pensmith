@@ -78,13 +78,13 @@
 // substring search on the source key followed by a check of word boundaries.
 // That stays close to linear on a book-length source.
 
-import { sentenceEnds, upperBound } from '../citation-grammar.js';
+import { MIN_SHORT_WORDS, sentenceEnds, upperBound } from '../citation-grammar.js';
 
 /**
  * A quotation of fewer quoted words than this is a term, not a quotation, and
  * is not checked. Words in a spaced bracket are the author's, not quoted.
  */
-export const MIN_SHORT_WORDS = 3;
+export { MIN_SHORT_WORDS };
 /** Each part around an ellipsis needs this many quoted words, or it is found almost anywhere. */
 const MIN_PART_WORDS = 2;
 /** The most source text an ellipsis may stand for within one sentence. */

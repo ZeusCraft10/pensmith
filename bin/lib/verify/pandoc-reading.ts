@@ -36,7 +36,7 @@
 import { tmpdir } from 'node:os';
 import { lastLines, PANDOC_READER, PandocError, runPandoc } from '../pandoc.js';
 import {
-  apostropheTerm, citedKeys, findCitations, findQuotes, inSorted, lineAt, markShape, mergeRanges, nonProseRanges, OBJECT_MARK, quotationHolds, quotationsInPlainMarks, upperBound, withoutStandIns,
+  apostropheTerm, citedKeys, findCitations, findQuotes, inSorted, jsonMayHoldStandIns, lineAt, markShape, mergeRanges, nonProseRanges, NOTE_LABEL_PATTERN, OBJECT_MARK, quotationHolds, quotationsInPlainMarks, upperBound, withoutStandIns,
   type Citation, type PlainQuotation, type PrintedProse, type Quote,
 } from '../citation-grammar.js';
 import { decodeEntities } from '../csl-html.js';
@@ -632,8 +632,9 @@ export async function readWithPandoc(md: string): Promise<PandocReading> {
   let doc: unknown;
   try {
     // Any character the grammar uses as a mark of its own is taken out of all
-    // Pandoc prints, a character reference's too.
-    doc = JSON.parse(stdout, (_key, value: unknown) => (typeof value === 'string' ? withoutStandIns(value) : value));
+    // Pandoc prints, a character reference's too. The reviver that does it is
+    // slow over a whole document, so it runs only when the JSON can hold one.
+    doc = JSON.parse(stdout, jsonMayHoldStandIns(stdout) ? (_key, value: unknown) => (typeof value === 'string' ? withoutStandIns(value) : value) : undefined);
   } catch {
     doc = undefined;
   }
@@ -800,7 +801,7 @@ function draftWords(md: string, unprinted: ReadonlyArray<readonly [number, numbe
 // taking in too much here only lets a quotation's words skip such spans.
 const UNPRINTED = [
   /@[\p{L}\p{N}_][\p{L}\p{N}_:.#$%&\-+?<>~/]*/gu,
-  /\[\^[^\]\s]+\]/g,
+  new RegExp(NOTE_LABEL_PATTERN, 'gu'),
   /\{[^{}\n]*\}/g,
   /\][ \t]?\[[^\]\n]*\]/g,
   /\]\((?:[^()\n]|\([^()\n]*\))*\)/g,

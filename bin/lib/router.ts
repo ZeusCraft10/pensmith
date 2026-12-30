@@ -80,7 +80,6 @@ import { loadState, StateNotFoundError } from './state.js';
 import {
   paperDir,
   paperFinalFile,
-  sectionAcknowledgements,
   sectionDraft,
   sectionFolderName,
   sectionPlan,
@@ -99,7 +98,7 @@ import { readCompileRefusal, refusalFor, type CompileRefusal } from './compile-r
 import { realRunNetworkMode } from './network-mode.js';
 import { isAuthorDraft, isPlaceholderParsed, isPlaceholderText, noModelInRealRun } from './placeholder.js';
 import { isBlockingVerdict, REPAIRABLE_VERDICTS, TEXT_VERDICTS } from './verify/verdict-rows.js';
-import { fileSha256, readVerificationRecord, sha256, UNCHECKED_QUOTE, type VerificationRecord } from './verify/verification-record.js';
+import { keptSinceVerified, readVerificationRecord, sha256, UNCHECKED_QUOTE, type VerificationRecord } from './verify/verification-record.js';
 import { VERSION } from './version.generated.js';
 
 type SectionRef = { n: number; slug: string };
@@ -462,10 +461,7 @@ function routeRecorded(
   if (record.checked && record.draft_hash !== computeDraftHash(draft, [...assignedSources])) {
     return { verb: 'verify', n, slug, why: `${where}'s assigned sources changed in PLAN.md since it was verified` };
   }
-  // The hash verify and compile bind (readAcknowledgements' sha256: null when
-  // there is no file to read). acknowledgements.ts is not imported here: it
-  // would bring the registry adapters into the SessionStart hook's bundle.
-  if (record.checked && record.acknowledgements_sha256 !== fileSha256(sectionAcknowledgements(n, slug, paperRoot))) {
+  if (keptSinceVerified(record, n, slug, paperRoot)) {
     return { verb: 'verify', n, slug, why: `${where}'s ACKNOWLEDGEMENTS.json changed since it was verified` };
   }
   if (record.verifier_version !== VERSION) {

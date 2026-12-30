@@ -72,6 +72,8 @@ import {
   findCitations,
   afterSourceDash,
   findQuotes,
+  introductionSpan,
+  NOTE_LABEL_PATTERN,
   noteBodies,
   paragraphBreaks,
   renameCitedKey,
@@ -86,8 +88,8 @@ import { oneLine, parseVerdictRowDetails, REPAIRABLE_VERDICTS, type VerdictRow }
 import { addToLibrary, loadLibrary, type Library } from './library.js';
 import { renderSourceContext, sourceContext, type SourceContextEntry } from './source-context.js';
 import { stripFenceMarkers } from './untrusted-fence.js';
-import { sectionAcknowledgements, sectionDraft, sectionPlan, sectionVerification, sectionVerificationRecord, sectionResearch, paperDir } from './paths.js';
-import { fileSha256, readVerificationRecord } from './verify/verification-record.js';
+import { sectionDraft, sectionPlan, sectionVerification, sectionVerificationRecord, sectionResearch, paperDir } from './paths.js';
+import { keptSinceVerified, readVerificationRecord } from './verify/verification-record.js';
 import { assignedSourcesFrom } from './plan-status.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 import { reconcileWithRegistry } from './sources/reconcile.js';
@@ -284,7 +286,7 @@ function unrepairableRows(rows: readonly VerdictRow[]): VerdictRow[] {
  * A swap changes the citations in this sentence and nowhere else.
  */
 function shownSentence(draftMd: string, failing: FailingCitation, cites: readonly Citation[]): [number, number] | null {
-  const q = failing.misquoted && quotationsOf(draftMd, failing.citekey, failing.misquoted.start, cites)[0];
+  const q = failing.misquoted && quotationsOf(findQuotes(draftMd, cites), failing.citekey, failing.misquoted.start)[0];
   if (q?.citation) return sentenceSpan(draftMd, Math.min(q.start, q.citation.start), Math.max(q.end, q.citation.end), cites);
   const c = citationsOf(draftMd, failing.citekey, cites)[0];
   return c ? sentenceSpan(draftMd, c.start, c.end, cites) : null;
@@ -331,7 +333,7 @@ function quotationASwapWouldMove(draftMd: string, failing: FailingCitation, cite
   if (!span) return undefined;
   // Every quotation here is attributed to a citation of the key.
   // A quotation credited through a note has a second citation, in the note.
-  return quotationsOf(draftMd, failing.citekey, undefined, cites)
+  return quotationsOf(findQuotes(draftMd, cites), failing.citekey, undefined)
     .find((q) => inside(span)(q.citation!) || (q.noteCitation !== undefined && inside(span)(q.noteCitation))
       || (q.start < span[1] && q.end > span[0]));
 }
@@ -415,8 +417,8 @@ function sentenceChanges(
  * The quotations attributed to a citation of `key`; with `start`, only those
  * whose text begins with it (the snippet a Pass-3 row shows).
  */
-function quotationsOf(md: string, key: string, start: string | undefined, cites: readonly Citation[]): Quote[] {
-  return findQuotes(md, cites).filter((q) =>
+function quotationsOf(quotes: readonly Quote[], key: string, start: string | undefined): Quote[] {
+  return quotes.filter((q) =>
     q.citation?.items.some((i) => i.key === key) && (start === undefined || q.text.startsWith(start)));
 }
 
@@ -449,7 +451,8 @@ const definitionStart = (md: string, note: NoteBody): number => md.lastIndexOf('
 // What may stand between a quotation and a note's mark or citation set after
 // it: space on one line or a wrapped one, punctuation and a page note.
 const TRAILER_GAP = /(?:[ \t.,;:!?…]|\r?\n(?![ \t]*\r?\n)|\([^()\n]{0,40}\))*/y;
-const TRAILER_MARK = /\[\^[^\]\s]+\]/y;
+const TRAILER_MARK = new RegExp(NOTE_LABEL_PATTERN, 'y');
+const NOTE_MARKS = new RegExp(NOTE_LABEL_PATTERN, 'g');
 const CLOSING_STOP = /[ \t]*[.!?…]+/y;
 // The quoted words end in a stop of their own, inside the closing mark.
 const STOP_INSIDE = /[.!?…][*_~)\]"'”’»]+$/;
@@ -493,12 +496,6 @@ function endOfTrailer(md: string, q: Quote, cites: readonly Citation[], notes: r
   return stop && SENTENCE_FOLLOWS.test(md.slice(end, end + 80)) ? end : null;
 }
 
-/** The sentence of `md` that ends where the text before the quotation at `start` does: its introduction. */
-function introductionSpan(md: string, start: number, cites: readonly Citation[], breaks: readonly number[]): [number, number] {
-  const end = md.slice(0, start).trimEnd().length;
-  return sentenceSpan(md, end - 1, end, cites, breaks, [], true);
-}
-
 // Words a source line may hold in lower case; every other word of one starts
 // with a capital, unless it stands in a title set off by emphasis or marks.
 const SOURCE_WORDS: ReadonlySet<string> = new Set([
@@ -523,7 +520,7 @@ function sourceLineSpan(md: string, q: Quote, c: Citation, cites: readonly Citat
   const own = [c, ...cites].filter((x) => x.start >= words && x.end <= to)
     .map((x): Edit => ({ s: x.start - words, e: x.end - words, text: ' ' }));
   const rest = applyEdits(md.slice(words, to), own.filter((x, i) => own.findIndex((y) => y.s === x.s) === i))
-    .replace(/\[\^[^\]\s]+\]/g, ' ').replace(SET_OFF_TITLE, ' ');
+    .replace(NOTE_MARKS, ' ').replace(SET_OFF_TITLE, ' ');
   const named = (rest.match(/\p{L}[\p{L}\p{M}'’-]*/gu) ?? []).every((w) => /^\p{Lu}/u.test(w) || SOURCE_WORDS.has(w.toLowerCase()));
   return named ? [from, to] : null;
 }
@@ -559,7 +556,7 @@ export function withoutQuotations(
   const rewrites: Array<{ s: number; e: number; text: string }> = [];
   const notes = noteBodies(md);
   const quotes = findQuotes(md, cites);
-  for (const q of quotationsOf(md, key, misquoted?.start, cites)) {
+  for (const q of quotationsOf(quotes, key, misquoted?.start)) {
     const c = q.citation!;
     if (!misquoted && c.items.some((i) => i.key !== key)) continue;
     if (misquoted && c.items.some((i) => i.key !== key && misquoted.foundIn.includes(i.key))) {
@@ -593,7 +590,7 @@ export function withoutQuotations(
       if (c.start >= own[0] && c.end <= own[1]) {
         spans.push(own);
       } else if (c.end <= own[0] && /\n[ \t\r]*\n/.test(md.slice(introEnd, q.start))) {
-        const intro = introductionSpan(md, q.start, cites, breaks);
+        const intro = introductionSpan(md, q.start, cites, breaks, true);
         spans.push(intro, own);
         earlier(intro);
       } else {
@@ -605,7 +602,7 @@ export function withoutQuotations(
     // Before the block, the citation is one the introduction credits it
     // through, whether that ends in a colon or a comma.
     if (colon || c.end <= q.start) {
-      const intro = introductionSpan(md, q.start, cites, breaks);
+      const intro = introductionSpan(md, q.start, cites, breaks, true);
       spans.push(intro);
       earlier(intro);
     }
@@ -1069,7 +1066,7 @@ export async function readRepair(paperRoot: string, n: number, slug: string, qui
   // The flagged source may be the one the user has kept since: the report does not say so until the section is
   // verified again, which is what the router asks for too.
   const recorded = readVerificationRecord(sectionVerificationRecord(n, slug, paperRoot));
-  if (recorded.ok && recorded.record.checked && recorded.record.acknowledgements_sha256 !== fileSha256(sectionAcknowledgements(n, slug, paperRoot))) {
+  if (recorded.ok && keptSinceVerified(recorded.record, n, slug, paperRoot)) {
     return none('kept_since_verified', `Section ${n}'s ACKNOWLEDGEMENTS.json changed since it was verified, so no repair is made from its report. Run \`pensmith verify ${n}\` first.`, failing.citekey);
   }
   if (!existsSync(planPath) || !existsSync(draftPath)) {
