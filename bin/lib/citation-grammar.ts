@@ -7027,10 +7027,11 @@ interface NotedCitations {
 const NOTE_OPENER = String.raw`[\s([*_-]`;
 const BEFORE_NOTE_WORDS = String.raw`${NOTE_OPENER}*(?!${NOTE_OPENER})`;
 // Words that compare are none of the writer's own. `compare` and `contra` do so
-// where the note's words open or end with them: `Does not compare to it: @b`.
+// where they open the note's words, or are the whole of their last clause
+// (`Emphasis added; compare @b`): `Hard to compare: @b` compares nothing.
 const NOTE_COMPARES = String.raw`(?:cfr?|vgl|e\.\s*g|z\.\s*b|s\.\s*a|but\s+see|see\s+also|siehe\s+auch|voir\s+aussi|véase\s+también|vedi\s+anche|zie\s+ook)(?![\p{L}\p{N}])`;
 const NOTE_OPPOSES = String.raw`(?:but\s+)?(?:compare|contra)(?![\p{L}\p{N}])`;
-const NOTE_OWN_WORD = String.raw`(?![([*_"“„«]*(?:${NOTE_COMPARES}|${NOTE_OPPOSES}[\s.;:,)\]([*_-]*$))[^\s.;:]+`;
+const NOTE_OWN_WORD = String.raw`(?![([*_"“„«]*(?:${NOTE_COMPARES}|(?<=[.;:,)—–-][\s)\]([*_-]*)${NOTE_OPPOSES}[\s.;:,)\]([*_-]*$))[^\s.;:]+`;
 const NOTE_OWN_WORDS = String.raw`(?:${NOTE_OWN_WORD}(?:[.;:]+,?)?\s+){0,3}${NOTE_OWN_WORD}[.;:]+,?[\s)\]([*_-]*`;
 const NOTE_SOURCE_LEAD = String.raw`(?:see(?:\s+(?:especially|esp\.))?|siehe|voir|vedi|véase|zie|from|in|aus|dans|en|n\.|sources?|quelle` +
   String.raw`|(?:as\s+)?(?:quoted|qtd\.|cited|reported|printed)\s+(?:in|by|from)|(?:zitiert|zit\.)\s+(?:nach|in)` +

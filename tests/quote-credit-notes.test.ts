@@ -192,7 +192,9 @@ test('a note that gives one source and a citation after its mark another leave t
     'Emphasis added, ', '(Emphasis added.) ', 'Emphasis added --- ', 'Trans. mine. ', 'Emphasis added. Ibid., ', 'Übersetzung d. Verf.; ', 'Hervorhebung im Original. Siehe ', 'Source: ', 'Zit. nach ',
     // A few words and a stop before it, in any language, leave it the source.
     'Fuente: ', 'Fonte: ', 'Bron: ', 'Ref.: ', 'S. ', 'Author’s translation. ', 'Original emphasis. ', 'Nous soulignons. ', 'C’est nous qui soulignons. ', 'El énfasis es mío. ', 'Il corsivo è mio. ', 'Mijn vertaling. ', 'Sic. ', 'Not everyone agrees. See ',
-    'Abridged, but verbatim. ', 'Shortened but unchanged: ', 'Nothing but this. See ', 'Con buona pace: ', 'Last but not least: ']) {
+    'Abridged, but verbatim. ', 'Shortened but unchanged: ', 'Nothing but this. See ', 'Con buona pace: ', 'Last but not least: ',
+    // A compare word that ends the writer's own clause compares nothing.
+    'Hard to compare: ', 'To compare. ', 'Pro and contra: ', 'Abridged; hard to compare: ']) {
     const note = `${lead}@islands, p. 1${lead.startsWith('[') ? ']' : ''}.`;
     assert.deepEqual(credited(`"${INVENTED}"^[${note}] [@wrochna2022].`), both, note);
     assert.deepEqual(credited(`"${INVENTED}"[^1] [@wrochna2022] and more.\n\n[^1]: ${note}`), both, note);
@@ -214,6 +216,7 @@ test('a note that gives one source and a citation after its mark another leave t
   for (const note of ['Compare @wrochna2022.', 'See also @wrochna2022, p. 4.', '[cf. @wrochna2022].', '(But see @wrochna2022.)', 'But cf. @wrochna2022.', 'Vgl. @wrochna2022.',
     'Cfr. @wrochna2022.', 'Z. B. @wrochna2022.', 'S. a. @wrochna2022.', 'Contra: @wrochna2022.', 'Compare: @wrochna2022.', 'But contra: @wrochna2022.', 'Emphasis added. (Cf. @wrochna2022.)', 'Emphasis added. Cf. Smith. @wrochna2022.', 'See also: @wrochna2022.', 'Siehe auch: @wrochna2022.', 'But see: @wrochna2022.', 'The emphasis on size is disputed. See @wrochna2022.',
     'Hervorhebung im Original. Vgl. @wrochna2022.', 'Emphasis added. Cf. @wrochna2022.', 'Emphasis added. See also: @wrochna2022.',
+    'Emphasis added; compare @wrochna2022.', 'Emphasis added. But compare: @wrochna2022.', 'Emphasis added, contra @wrochna2022.', 'Abridged — compare: @wrochna2022.', '(Emphasis added.) (Compare @wrochna2022.)', '*Compare*: @wrochna2022.',
     'The emphasis on size, @wrochna2022 notes, is new.', 'Translation, @wrochna2022 notes, is always a compromise.',
     'The same point is made by @wrochna2022.', 'This was long thought impossible. See @wrochna2022.']) {
     const v = verify(`They say "${ISLANDS_SAYS}"^[${note}] [@islands, p. 1], which is a modest aim.`);
