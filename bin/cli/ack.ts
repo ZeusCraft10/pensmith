@@ -8,8 +8,8 @@
 // with the author's reason. The next `pensmith verify <n>` then reports
 // RETRACTED_ACKNOWLEDGED, which compile and done pass with a warning.
 //
-// It acknowledges one citation in one section, and only one verify found
-// RETRACTED, of the work verify judged: when the citation's CITATIONS.bib
+// It acknowledges one citation in one section, one its DRAFT.md still cites,
+// and only one verify found RETRACTED, of the work verify judged: when the citation's CITATIONS.bib
 // entry changed since, it refuses until verify has judged the entry as it is
 // now. --yolo never acknowledges anything.
 //
@@ -21,7 +21,9 @@
 // label of that question acknowledges nothing.
 
 import { defineCommand } from 'citty';
-import { sectionAcknowledgements, projectRoot } from '../lib/paths.js';
+import { readFileOrNullSync } from '../lib/atomic-write.js';
+import { citedKeys, findCitations } from '../lib/citation-grammar.js';
+import { sectionAcknowledgements, sectionDraft, projectRoot } from '../lib/paths.js';
 import { printRefusal, sectionNumberArg, sectionSlugArg, type ArgumentChecks } from '../lib/section-slug.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { readAcknowledgements, recordAcknowledgement } from '../lib/verify/acknowledgements.js';
@@ -129,6 +131,13 @@ export const ackCommand = defineCommand({
     const found = await retractedCitation(root, n, slug, citekey);
     if ('refused' in found) return refuse(found.refused);
     const { binding } = found;
+    // A source the draft has since dropped (a repair applied, the sentence cut) needs no keeping: recording it
+    // would put a waiver and an approval on record for nothing the paper says.
+    const draft = readFileOrNullSync(sectionDraft(n, slug, root), 'utf8');
+    if (draft === null || !citedKeys(findCitations(draft)).includes(citekey)) {
+      if (readGate(root, 'ack', n)?.args['citekey'] === citekey) await closeGate(root, 'ack', n);
+      return refuse(`section ${n}'s DRAFT.md no longer cites [@${citekey}], so there is no retracted source to keep and nothing was recorded.`);
+    }
     const ackPath = sectionAcknowledgements(n, slug);
     const unreadable = `${ackPath} could not be read; fix or remove it before adding to it.`;
     if (readAcknowledgements(ackPath).unreadable) return refuse(asked === null ? unreadable : `${unreadable} Your reason is kept, and is recorded once the file is fixed.`);

@@ -182,3 +182,18 @@ test('a --yolo typed after the reason does not take the source out before the re
   inside(['gate', 'answer', ack]);
   assert.deepEqual(approvalsOf(root), [['ack', 'hook']]);
 });
+
+// ---- a source the draft no longer cites ----
+
+test('ack refuses a citation the section\'s draft no longer cites, records nothing and closes the question', () => {
+  const { root, ack, inside } = reasonGiven();
+  writeFileSync(join(sectionDir(root), 'DRAFT.md'), PROSE);
+  const r = inside(['gate', 'answer', ack], 2);
+  assert.match(r.stderr, /^pensmith ack: section 1's DRAFT\.md no longer cites \[@wakefield1998\][^\n]*$/m);
+  assert.ok(!gatesKept(root).includes('ack-1.json'), gatesKept(root).join());
+  // At a terminal, with the reason on the command line, the same.
+  const typed = cli(root, ['ack', '1', 'wakefield1998', '--reason', REASON], 2);
+  assert.match(typed.stderr, /no longer cites \[@wakefield1998\]/);
+  assert.equal(existsSync(join(sectionDir(root), 'ACKNOWLEDGEMENTS.json')), false);
+  assert.deepEqual(approvalLines(root), []);
+});
