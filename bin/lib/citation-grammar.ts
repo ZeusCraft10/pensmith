@@ -6987,19 +6987,20 @@ interface NotedCitations {
 
 // What stands before the first citation of a note that gives a source: nothing
 // (`[^1]: @b, p. 3.`), or words that introduce one (`See @b`, `Qtd. in @b`,
-// `zitiert nach @b`), after words about the quotation at most (`Emphasis added.
-// @b`, `My translation; see @b`, `Ibid., @b`). Any others make it a remark:
-// `Compare @b`, `See also @b`, `Not everyone agrees. See @b`, `@b` in a sentence.
-const BEFORE_NOTE_WORDS = String.raw`[\s([*_-]*`;
+// `zitiert nach @b`), after a few of the writer's own at most: up to four that a
+// stop ends (`My translation; see @b`, `Fuente: @b`), or a remark on the
+// quotation (`Emphasis added, @b`). Any others make it a remark: `Compare @b`,
+// `See also @b`, `@b` in a sentence.
 const IBID = String.raw`ibid(?:em)?|ebd|ebenda`;
-const NOTE_ON_QUOTATION = String.raw`(?:(?:my|our|own|the|meine|eigene|ma|notre|la|mi)\s+|l['’])*` +
-  String.raw`(?:emphas[ei]s|emph\.|italics?|translat(?:ion|ed)|transl?\.|spelling|brackets|ellips[ei]s|${IBID}` +
-  String.raw`|hervorhebung(?:en)?|herv\.|kursiv\p{L}*|übersetz\p{L}*|übers\.|soulign\p{L}*|italiques?|tradu\p{L}*|trad\.|énfasis` +
-  String.raw`|corsiv[oi]|enfasi|nadruk|cursi\p{L}*|vertal\p{L}*|vert\.)(?!\p{L})(?:\s+(?:(?:d|v|verfs?|orig)\.|[^\s.;:,()]{1,12})){0,3}`;
-const NOTE_SOURCE_LEAD = String.raw`(?:see(?:\s+(?:especially|esp\.))?|siehe|voir|vedi|véase|zie|from|in|aus|dans|en|sources?|quelle` +
-  String.raw`|(?:as\s+)?(?:quoted|qtd\.|cited|cit\.|reported|printed)\s+(?:in|by|from)|(?:zitiert|zit\.)\s*(?:nach|in|n\.)` +
-  String.raw`|cité\s+(?:dans|par)|citado\s+(?:en|por)|citato\s+in|geciteerd\s+(?:in|door))`;
-const SOURCE_NOTE = new RegExp(String.raw`^${BEFORE_NOTE_WORDS}(?:${NOTE_ON_QUOTATION}[\s)*_]*[.;:,—–-](?:[.,—–-]*[;:])*[.,—–-]*(?:[\s)*_][\s)*_.,—–-]*)?[([]?){0,3}(?:${NOTE_SOURCE_LEAD}[\s:([*_-]*)?$`, 'iu');
+const BEFORE_NOTE_WORDS = String.raw`[\s([*_-]*`;
+const NOTE_COMPARES = String.raw`(?:but|compare|cfr?|vgl|contra|pace|e\.\s*g|z\.\s*b|see\s+also|siehe\s+auch|voir\s+aussi|véase\s+también|vedi\s+anche|zie\s+ook)(?![\p{L}\p{N}])`;
+const NOTE_OWN_WORD = String.raw`(?!${NOTE_COMPARES})[^\s.;:]+`;
+const NOTE_OWN_WORDS = String.raw`(?:${NOTE_OWN_WORD}(?:[.;:]+,?)?\s+){0,3}${NOTE_OWN_WORD}[.;:]+,?[\s)\]([*_-]*`;
+const NOTE_SOURCE_LEAD = String.raw`(?:see(?:\s+(?:especially|esp\.))?|siehe|voir|vedi|véase|zie|from|in|aus|dans|en|n\.|sources?|quelle` +
+  String.raw`|(?:as\s+)?(?:quoted|qtd\.|cited|reported|printed)\s+(?:in|by|from)|(?:zitiert|zit\.)\s+(?:nach|in)` +
+  String.raw`|cité\s+(?:dans|par)|citado\s+(?:en|por)|citato\s+in|geciteerd\s+(?:in|door))[\s:([*_-]*`;
+const SOURCE_NOTE = new RegExp(
+  String.raw`^${BEFORE_NOTE_WORDS}(?![\s([*_-])(?:${NOTE_OWN_WORDS}|${QUOTATION_REMARK}[\s,)\]([*_—–-]+)?(?:${NOTE_SOURCE_LEAD})?$`, 'iu');
 // Longer than any of those: what stands before the citation is a remark.
 const SOURCE_NOTE_LENGTH = 200;
 
@@ -7802,22 +7803,38 @@ const SENTENCE_GOES_ON = /^[*_~]*(?:['’]s)?[ \t\r]*,?[ \t\r]*\n?[ \t]*[*_~]*\p
 // Words about the quotation after its source, which end there: `@b, emphasis added.`
 const REMARK_ENDS = new RegExp(String.raw`^${QUOTATION_REMARK}\s*(?:[.,;:)\]]|$)`, 'iu');
 
-// A place in a work under a name the locators do not list, up to the end of its
-// clause: `S. 4.`, `pp. 4ff.`, `xii.`, `passim.` A roman numeral has two letters
-// at least: `c. 1999` and `v. Smith` are words.
-const ROMAN_PAGE = String.raw`(?=\p{L}{2})${ROMAN}(?!\p{L})`;
-const PLACE_WORDS = String.raw`(?:passim|${IBID}|(?:\p{L}{1,8}(?:\.\s*|\s+))?(?:\p{L}{0,2}\d[\d\p{L}]{0,6}|${ROMAN_PAGE})(?:\s*[-–—]\s*[\d\p{L}]{1,8})?(?:\s*ff?\.?)?)`;
-const OTHER_PLACE = new RegExp(String.raw`^${PLACE_WORDS}(?=[.;)\]|](?:[\s*_)\]|^[]|$)|[\^[]|\s*$|\s*\n\s*\n)`, 'iu');
-// What may stand before a place: `@b, esp. p. 4`.
-const PLACE_LEAD = /^(?:esp\.|especially|bes\.|here|hier|at|bei|v\.a\.)\s+/iu;
+// The end of the clause a place in a work stands in.
+const PLACE_ENDS = String.raw`(?=(?:\.(?!\s+\p{Ll})|[;)\]|])(?:[\s*_)\]|^[]|$)|[\^[]|\s*$|\s*\n\s*\n)`;
+// A place the locators do not read, up to the end of its clause: `S. 4.`,
+// `pp. 4ff.`, `xii.`, `passim.` The names are a closed list, and a roman numeral
+// with none is a small one of two letters at least: any other word before a
+// number is the sentence's (`in 1999.`, `found 12.`, `c. 1999.`).
+const PLACE_NAME = String.raw`(?:(?:S|Ss|pp?|p[áa]gs?|fols?|Bl|Sp|Rn|Rz|Abb|Anm|Kap|Bd|cap|locs?|sigs?|str|blz|ll?|vv?|nn?|art)\.|§§?|¶¶?|(?:Seiten?|Blatt|pages?|p[áa]ginas?|pagin[ae]|bladzijden?)(?!\p{L}))`;
+// `f.` and `ff.`, whose stop may stand before another mark.
+const PLACE_FOLLOWING = String.raw`\s*ff?(?!\p{L})(?:\.(?=;))?`;
+const PLACE_NUMBER = String.raw`(?:\p{Lu}{0,2}\d{1,5}[a-z]{0,2}|${ROMAN})(?![\p{L}\p{N}])`;
+const OTHER_PLACE = new RegExp(
+  String.raw`^(?:passim|${IBID}|(?:${PLACE_NAME}\s*|(?=\d|[a-z]{2}))${PLACE_NUMBER}(?:\s*[-–—,&]\s*${PLACE_NUMBER})*(?:${PLACE_FOLLOWING})?)${PLACE_ENDS}`, 'u');
+// What may stand before a place that is no bare number: `@b, esp. p. 4`.
+const PLACE_LEAD = /^(?:esp\.|especially|bes\.|besonders|here|hier|at)\s+(?!\d)/u;
+const PLACE_CLOSES = new RegExp(String.raw`^${PLACE_ENDS}`, 'u');
+const FOLLOWING_PAGES = new RegExp(String.raw`^${PLACE_FOLLOWING}${PLACE_ENDS}`, 'u');
 
-/** What is left of `text`, which follows a citation and its comma, after the places in the work it opens with; null where it opens with none. */
-function afterPlaces(text: string): string | null {
+/** What is left of `text`, which follows a citation, after the place in the work it opens with; null where it opens with none. `comma`: a comma stood before it. */
+function afterPlace(text: string, comma: boolean): string | null {
+  const typed = splitLabel(text);
+  if (typed.value !== '') return typed.remainder.replace(FOLLOWING_PAGES, '');
+  if (!comma) return null;
   const words = text.replace(PLACE_LEAD, '');
-  const { value, remainder } = splitLabel(words);
-  if (value !== '') return remainder;
+  const { label, remainder } = splitLabel(words);
+  if (label !== undefined && PLACE_CLOSES.test(remainder)) return remainder;
   const other = OTHER_PLACE.exec(words);
   return other ? words.slice(other[0].length) : null;
+}
+
+/** Where a bare citation that ends at `end` is over: past the marks of its emphasis, and past a locator in brackets that they part from its key (`*@b* [p. 4]`). */
+function pastKey(md: string, end: number): number {
+  return end + /^(?:[*_~]+(?:[ \t]*\[(?!\^)[^\]@\n]{0,60}\](?!\())?)?/.exec(md.slice(end, end + 80))![0].length;
 }
 
 /**
@@ -7826,10 +7843,12 @@ function afterPlaces(text: string): string | null {
  * is none, and neither are words about the quotation (`@b [p. 4], emphasis added.`).
  */
 function goesOn(md: string, c: Citation): boolean {
-  const rest = md.slice(c.end, c.end + 80);
-  if (!c.narrative || !SENTENCE_GOES_ON.test(rest)) return false;
-  const words = rest.replace(/^[*_~]*\s*,?\s*/, '');
-  return afterPlaces(words) === null && !REMARK_ENDS.test(words);
+  if (!c.narrative) return false;
+  const past = pastKey(md, c.end);
+  const rest = md.slice(past, past + 80);
+  if (!SENTENCE_GOES_ON.test(rest)) return false;
+  const words = rest.replace(/^\s*,?\s*/, '');
+  return afterPlace(words, /^\s*,/.test(rest)) === null && !REMARK_ENDS.test(words);
 }
 
 // What may follow the last of a quotation's words: its closing mark and what
@@ -7981,10 +8000,10 @@ function endsItsClause(md: string, end: number, breaks: readonly number[], notin
   // No further than a locator and the marks after a note's mark may reach.
   const last = paragraphBreakAfter(breaks, end, md.length);
   const to = Math.min(last, end + CLAUSE_LOOKAHEAD);
-  let at = end + /^[*_~]*/.exec(md.slice(end, to))![0].length;
+  let at = Math.min(last, pastKey(md, end));
   const rest = md.slice(at, to);
   const typed = rest.replace(/^\s*,\s*/, '');
-  const left = typed === rest ? null : afterPlaces(typed);
+  const left = typed === rest ? null : afterPlace(typed, true);
   if (left !== null) at += rest.length - left.length;
   for (let mark = noting?.notes.marks.get(at); mark; mark = noting?.notes.marks.get(at)) at = mark.end;
   // Where the look ends before the paragraph does, its end is no clause's.
