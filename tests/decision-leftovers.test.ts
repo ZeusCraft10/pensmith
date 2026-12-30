@@ -399,6 +399,7 @@ test('ack refuses a citation the section\'s draft no longer cites, records nothi
   const { root, ack, inside } = reasonGiven();
   writeFileSync(join(sectionDir(root), 'DRAFT.md'), PROSE);
   const r = inside(['gate', 'answer', ack], 2);
+  assert.doesNotMatch(r.stderr, /recorded/);
   assert.match(r.stderr, /^pensmith ack: section 1's DRAFT\.md no longer cites \[@wakefield1998\][^\n]*$/m);
   assert.ok(!gatesKept(root).includes('ack-1.json'), gatesKept(root).join());
   // At a terminal, with the reason on the command line, the same.

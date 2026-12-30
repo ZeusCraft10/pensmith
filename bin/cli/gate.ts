@@ -231,8 +231,9 @@ export const gateCommand = defineCommand({
     const { options } = taken;
     await answerGate(root, record, options, taken.capturedBy);
     // A typed reason is the user's own text, up to thousands of characters: it is not printed back.
-    const said = record.gate === 'ack' && options[0] === 'reason' ? 'your reason' : options.length > 0 ? options.join(', ') : 'none';
-    return finish(`recorded ${said} for ${record.ref}; finishing \`pensmith ${GATE_VERBS[record.gate]}\`.`);
+    // `ack` may yet refuse a reason (the draft no longer cites the source), so nothing here reads as recorded.
+    if (record.gate === 'ack' && options[0] === 'reason') return finish(`took your reason for ${record.ref} from the dialog; checking it.`);
+    return finish(`recorded ${options.length > 0 ? options.join(', ') : 'none'} for ${record.ref}; finishing \`pensmith ${GATE_VERBS[record.gate]}\`.`);
   },
 });
 
