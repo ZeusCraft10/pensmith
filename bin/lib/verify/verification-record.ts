@@ -361,13 +361,16 @@ export interface SectionNow {
   knownStyles: readonly string[];
 }
 
-const STYLE_CHANGED = 'the citation style changed since verify';
-const NO_STYLE = 'its record names no citation style';
+/** One reason a record no longer describes its section: what changed, and the words that say so. */
+export interface Staleness {
+  cause: 'verifier' | 'no-style' | 'style' | 'content';
+  text: string;
+}
 
-/** How a refusal says why a section was checked again, from verificationStaleness's reasons. */
-export function reverifiedBecause(why: readonly string[]): string {
-  const style = why.some((w) => w.startsWith(STYLE_CHANGED));
-  const other = why.some((w) => !w.startsWith(STYLE_CHANGED) && w !== NO_STYLE);
+/** How a refusal says why a section was checked again. */
+export function reverifiedBecause(why: readonly Staleness[]): string {
+  const style = why.some((w) => w.cause === 'style');
+  const other = why.some((w) => w.cause === 'verifier' || w.cause === 'content');
   if (style) return other ? 're-verified since it and the citation style changed' : 're-verified since the citation style changed';
   return other ? 're-verified since it changed' : 're-verified because its record names no citation style';
 }
@@ -378,33 +381,36 @@ export function reverifiedBecause(why: readonly string[]): string {
  * assigned sources, a cited CITATIONS.bib entry, or its acknowledgements
  * changed since verify. Empty when they still apply.
  */
-export function verificationStaleness(record: VerificationRecord, now: SectionNow): string[] {
-  const why: string[] = [];
+export function verificationStaleness(record: VerificationRecord, now: SectionNow): Staleness[] {
+  const why: Staleness[] = [];
+  const stale = (cause: Staleness['cause'], text: string): void => {
+    why.push({ cause, text });
+  };
   // An older verifier may have passed what this one blocks, so its verdicts
   // are checked again rather than trusted.
   if (record.verifier_version !== VERSION) {
-    why.push(`verified by pensmith ${record.verifier_version}, not by this verifier (${VERSION})`);
+    stale('verifier', `verified by pensmith ${record.verifier_version}, not by this verifier (${VERSION})`);
   }
   // What one style reads as text another reads as a citation typed by hand.
   if (record.citation_style === undefined) {
-    why.push(NO_STYLE);
+    stale('no-style', 'its record names no citation style');
   } else if (record.citation_style !== now.citationStyle) {
     const named = (style: string | null): string => (style === null ? 'none' : now.knownStyles.includes(style) ? style : 'another style');
-    why.push(`${STYLE_CHANGED} (${named(record.citation_style)}, now ${named(now.citationStyle)})`);
+    stale('style', `the citation style changed since verify (${named(record.citation_style)}, now ${named(now.citationStyle)})`);
   }
   // draft_hash binds the draft and the assigned sources together, as verify
   // hashed them; draft_sha256 only says which of the two changed.
   if (record.draft_hash !== computeDraftHash(now.draftBytes, [...now.assignedSources])) {
     const draftNow = sha256(now.draftBytes);
-    why.push(record.draft_sha256 === draftNow
+    stale('content', record.draft_sha256 === draftNow
       ? "PLAN.md's assigned sources changed since verify"
       : `DRAFT.md changed since verify (${(record.draft_sha256 ?? 'none').slice(0, 12)} → ${draftNow.slice(0, 12)})`);
     return why;
   }
   const current = bibEntryHashes(Object.keys(record.bib_entries), now.bib);
   for (const [key, hash] of Object.entries(record.bib_entries)) {
-    if (current[key] !== hash) why.push(`the CITATIONS.bib entry for [@${key}] changed since verify`);
+    if (current[key] !== hash) stale('content', `the CITATIONS.bib entry for [@${key}] changed since verify`);
   }
-  if (record.acknowledgements_sha256 !== now.acknowledgementsSha256) why.push('ACKNOWLEDGEMENTS.json changed since verify');
+  if (record.acknowledgements_sha256 !== now.acknowledgementsSha256) stale('content', 'ACKNOWLEDGEMENTS.json changed since verify');
   return why;
 }

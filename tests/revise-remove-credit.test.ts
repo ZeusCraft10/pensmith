@@ -11,13 +11,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { findCitations } from '../bin/lib/citation-grammar.js';
 import { withoutQuotations } from '../bin/lib/revise.js';
 import { renderPass1VerdictRow, renderPass3VerdictRow } from '../bin/lib/verify/verdict-rows.js';
-import { isolatedCliEnv } from './lib/cli-env.js';
+import { runCli } from './lib/export-fixture.js';
 import { draftOf, revise, seed } from './lib/revise-fixture.js';
 
 const K = 'numpy-braced';
@@ -626,11 +624,7 @@ test('a note that held only a failed citation goes without the mark typed in cod
 /** `pensmith plan 1 --revise --yolo` offline on a failed section holding `draft`: what it printed, and the draft after. */
 function reviseByCommand(draft: string): { out: string; status: number | null; after: string } {
   const root = seed(draft, misquoted());
-  const r = spawnSync(
-    process.execPath,
-    ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url)), 'plan', '1', '--slug', 'arrays', '--revise', '--yolo'],
-    { cwd: root, env: isolatedCliEnv({ PENSMITH_NO_LLM: '1', PENSMITH_OFFLINE: '1' }), encoding: 'utf8' },
-  );
+  const r = runCli(['plan', '1', '--slug', 'arrays', '--revise', '--yolo'], root, { PENSMITH_NO_LLM: '1', PENSMITH_OFFLINE: '1' });
   return { out: `${r.stdout}\n${r.stderr}`, status: r.status, after: draftOf(root) };
 }
 

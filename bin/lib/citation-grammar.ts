@@ -8238,7 +8238,7 @@ const CLEAN_BEFORE = /[\s([{«‹—–/'‘]/u;
 // multiline table of two or more columns (`---- ------`), which splits by
 // column, so that one space can end a cell.
 export const GRID_TABLE_RULE = /^[ \t]*\+(?:[-=:]+\+)+[ \t]*$/;
-const PIPE_TABLE_RULE = new RegExp(String.raw`^[ \t]*\|?${PIPE_RULE_CELL}(?:[|+]${PIPE_RULE_CELL})*\|?[ \t]*$`);
+export const PIPE_TABLE_RULE = new RegExp(String.raw`^[ \t]*\|?${PIPE_RULE_CELL}(?:[|+]${PIPE_RULE_CELL})*\|?[ \t]*$`);
 export const COLUMNS_RULE = /^[ \t]*-+(?:[ \t]+-+)+[ \t]*$/;
 export const DASHED_LINE = /^[ \t]*-+(?:[ \t]+-+)*[ \t]*$/;
 

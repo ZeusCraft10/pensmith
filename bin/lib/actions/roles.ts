@@ -853,7 +853,7 @@ const reviseSwap: Role<ReviseSwapProposal, Repair> = {
     const { n, slug } = sectionOf(request);
     await recordReviseOutcome(paperRoot, n, slug, {
       citekey: repair.failing.citekey, outcome: 'refused', reason: 'no proposal for it could be used',
-      byHand: removalLeftToAuthor(paperRoot, n, slug),
+      byHand: removalLeftToAuthor(repair),
     });
   },
 };
