@@ -103,7 +103,7 @@ In a terminal each is `pensmith <verb>`. In Claude Code the user says what they 
 pensmith new                start a new paper
 pensmith next               do the next thing (same as bare /pensmith)
 pensmith status             where am I, what's done, what's next, per-section status
-pensmith research           re-run research (with --refresh) or first time
+pensmith research           re-run research or first time (a `--refresh` that re-pulls is not built)
 pensmith outline            re-run outline; opens approval gate
 pensmith plan <N>           plan section N (or --revise an existing plan)
 pensmith write <N>          write section N
@@ -174,7 +174,7 @@ Pensmith maintains a global library of all your papers across folders, with opti
 
 - `~/.pensmith/library/index.json` (or platform equivalent — see §13) maps name → folder path → status → class
 - `pensmith list` shows all papers, grouped by class, with status
-- `pensmith list --class "PHIL 101"` filters by class
+- `pensmith list --class "PHIL 101"` filters by class (not built)
 - `pensmith open <name>` records the paper as the active one and prints its folder; a command cannot change the shell's or the session's working folder, and no other command reads the record yet
 - `pensmith new` prompts for class assignment at intake (optional; "Unfiled" if skipped)
 - Class names are free-form strings (`PHIL 101`, `ENGL-250`, `Senior Thesis`, etc.)
@@ -463,7 +463,7 @@ Override examples:
 At intake, the user can specify a folder of PDFs they've already read:
 
 ```
-pensmith new --pdfs ~/Documents/cs101-readings/
+pensmith new --pdfs ~/Documents/cs101-readings/     (not built; `pensmith add <file.pdf>` takes one at a time)
 ```
 
 Or interactively: "I have a folder of assigned readings — want me to use those?" → pasted path.

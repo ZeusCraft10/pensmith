@@ -547,7 +547,7 @@ What else a bracket may hold:
 
 - A bracket such as `[the authors]` may stand for up to three words, never a number.
 - It holds "much" or "many" only where the words it stands for hold one of the two.
-- It holds no un-, in-, im-, il-, ir-, non- or dis- form of a word it replaces, nor the word such a form replaces. `[unintuitive]` for "intuitive" is refused, and so is `[important]` for "significant".
+- It holds no un-, in-, im-, il-, ir-, non- or dis- form of a word it replaces, nor the word such a form replaces. `[unintuitive]` for "intuitive" is refused, and so is `[important]` for "unimportant".
 - It holds no "un", "im", "il", "ir", "non" or "dis" on its own where the source prints none: `[un] successful`.
 
 A bracket at the start or end of a quote stands for the source words of its clause beside the quoted ones.
@@ -601,7 +601,7 @@ In a note style the source of a quotation is in a note.
 
 - A quotation may be followed by a footnote mark `[^1]` or an inline note `^[…]`, right after it or later in its sentence.
 - It is checked against the first citation of that note, at any length from three words, whichever paragraph of the note holds it. It is as if that citation were typed where the mark stands.
-- A citation typed right after the quotation still wins.
+- A citation typed right after the quotation still wins: `"…"[^1] [@k, p. 3]`. One that opens the next clause, sentence or paragraph does not, as in `"…".[^1] @j disagrees`, so the note's work keeps the quotation.
 - A sentence may name one work before the quotation as the author of the words, `@a` or `[-@a]`, while the note right after them cites another. The quotation is then checked against neither and blocks.
 - Where a work is named only after the quotation, as in `"…"[^1], as @j argues`, the quotation is checked against the note's work.
 - A note with no citation leaves the quotation as it was, listed as `UNATTRIBUTED` from three words.
@@ -819,7 +819,7 @@ Under one of those three headings, a list item or a paragraph is read with the l
 Not read in a note:
 
 - a short note with no year, or with `forthcoming` in its place: `Smith, *Title*, 47.`
-- a surname alone before a title without a whole imprint: `Smith, *Title* (2021)`
+- a surname alone before a title of several words without a whole imprint: `Smith, *The Long Way Home* (2021)`. Where Pandoc is installed, one with a one-word title is read as an author and year
 - a book review: `Gary Ghost, review of *Title*, …`
 - a note whose words between the title and the year are ones the reader does not know in an imprint, such as `reissued`
 - an author and year with no title and no bracket: `Ghost 2021, 45.`

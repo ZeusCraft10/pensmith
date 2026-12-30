@@ -24,7 +24,8 @@ a time.
 A stop's `reason` is `done` (nothing is left), `blocked` (something stands in
 the way), `needs_user` (a file or a choice is theirs to fix), `needs_terminal`
 (the step runs in their terminal) or `failed` (every answer the model gave was
-refused). Its `message` says it in words; `code` says which stop it is:
+refused). Its `message` says it in words, and `code` names it. These are the
+stops of the loop:
 
 | Code | What stopped |
 | --- | --- |
@@ -53,7 +54,8 @@ refused). Its `message` says it in words; `code` says which stop it is:
 | `router_error` | The next step could not be worked out. |
 
 A step asked for by name can also stop because it is not due (the section is
-already planned or drafted, or has no plan yet); the `message` says which.
+already planned or drafted, or has no plan yet), with a `code` that is not in the
+table; the `message` says which, and `user_can` what the user can do.
 
 ## Hooks switched off
 
