@@ -465,6 +465,12 @@ const ROWS: Row[] = [
     after: `- pears,\n\n${NEXT}\n`,
     gone: [`> ${W} [@${K}]`],
   },
+  {
+    name: 'an inline note in a cell of a table',
+    draft: `| Claim | Kind |\n| --- | --- |\n| Blunt^[It said ${Q} [@${K}]. It was right.] | survey |\n`,
+    after: `| Claim | Kind |\n| --- | --- |\n| Blunt^[It was right.] | survey |\n`,
+    gone: [`It said ${Q} [@${K}].`],
+  },
   // A mark typed inside code is text, not a mark.
   {
     name: 'a note whose mark is also typed in code',
@@ -570,6 +576,13 @@ test('removing what a failed key was quoted for is refused where a block quotati
   assert.equal(draftOf(root), draft);
   assert.equal(shown.length, 0, 'nothing is put to the user');
   assert.match(res.message, /a table that cannot lose a row by itself[^]*edit DRAFT\.md by hand/);
+});
+
+test('a note that held only a failed citation goes without the mark typed in code', async () => {
+  const root = seed(`Code \`x[^1]\` stays. A claim.[^1]\n\n[^1]: [@${K}].\n`, failedKey());
+  const { res } = await revise(root, REMOVE);
+  assert.equal(res.accepted, true, res.message);
+  assert.equal(draftOf(root), 'Code `x[^1]` stays. A claim.\n');
 });
 
 /** `pensmith plan 1 --revise --yolo` offline on a failed section holding `draft`: what it printed, and the draft after. */

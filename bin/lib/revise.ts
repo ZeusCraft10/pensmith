@@ -534,9 +534,19 @@ function sourceLineSpan(md: string, q: Quote, c: Citation, cites: readonly Citat
   return named ? [from, to] : null;
 }
 
-// A line that is a heading or a list item: ending in a comma, it is still not
-// the introduction of the block under it.
-const HEADING_OR_ITEM = /^[ \t]*(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]/;
+// What opens a heading's or a list item's line, and nothing more.
+const HEADING_OR_ITEM = /^[ \t]*(?:(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]+)?$/;
+
+/**
+ * Whether the sentence from `start` to `end` is a heading or a list item from
+ * its first word: ending in a comma, it is still not the introduction of the
+ * block under it.
+ */
+function opensHeadingOrItem(md: string, start: number, end: number): boolean {
+  const first = start + /^\s*/.exec(md.slice(start, end))![0].length;
+  const line = md.lastIndexOf('\n', first - 1) + 1;
+  return /^[ \t]*(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]/.test(md.slice(line, end)) && HEADING_OR_ITEM.test(md.slice(line, first));
+}
 
 // A comma line that only links what is before it to what follows: it names no
 // one and introduces nothing, so it stays when the block under it goes.
@@ -794,8 +804,10 @@ export function withoutQuotations(
     // Inside a note the quotation is taken out of the note's own text.
     const note = notes.find((n) => q.start >= n.start && q.end <= n.end);
     const first = spans.length;
-    // A block quotation that holds a table is the whole table.
-    const row = q.kind === 'inline' ? tableRow(unquoted, q, tables)
+    // A block quotation that holds a table is the whole table. A note that
+    // stands in a cell is not a row: the quotation goes from inside the note.
+    const inCell = note !== undefined && md.lastIndexOf('\n', q.start - 1) + 1 < note.start;
+    const row = q.kind === 'inline' ? (inCell ? undefined : tableRow(unquoted, q, tables))
       : tables.some(([a, b]) => q.start < b && q.end > a) ? 'table' : undefined;
     if (row === 'heading') return refused('the heading row of a table', q.start);
     if (row === 'table') return refused('a table that cannot lose a row by itself', q.start);
@@ -844,7 +856,7 @@ export function withoutQuotations(
       const intro = introductionSpan(md, q.start, cites, breaks, true);
       const introducing = md.slice(0, introEnd).replace(/(?:\[\^[^\]\s]+\])+$/, '').endsWith(',')
         && !LINKING_WORDS.test(md.slice(...intro).replace(/[*_~]+/g, '').trim()) && !/^\s*>/.test(md.slice(...intro))
-        && !HEADING_OR_ITEM.test(md.slice(md.lastIndexOf('\n', introEnd - 1) + 1, introEnd));
+        && !opensHeadingOrItem(md, intro[0], introEnd);
       // Before the block, the citation is one the introduction credits it
       // through, whether that ends in a colon or a comma.
       if (colon || introducing || c.end <= q.start) {
@@ -1147,6 +1159,7 @@ function patchFor(
  */
 function withoutEmptiedNotes(md: string, edits: readonly Edit[]): { all: Edit[]; patched: string } {
   const notes = noteBodies(md);
+  const code = codeRanges(md);
   const whole: Edit[] = [];
   const definitions = new Set<Edit>();
   for (const note of notes) {
@@ -1164,6 +1177,7 @@ function withoutEmptiedNotes(md: string, edits: readonly Edit[]): { all: Edit[];
     if (notes.filter((n) => n.label === note.label).at(-1) !== note) continue;
     const mark = `[^${note.label}]`;
     for (let at = md.indexOf(mark); at !== -1; at = md.indexOf(mark, at + 1)) {
+      if (code.some(([a, b]) => at >= a && at < b)) continue;
       if (!notes.some((n) => n.label === note.label && definitionStart(md, n) === at)) whole.push({ s: spaceBefore(md, at), e: at + mark.length, text: '' });
     }
   }
