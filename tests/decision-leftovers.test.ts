@@ -161,7 +161,7 @@ const takesReason = (action: Action, ref: string): void => {
 
 /** What the SessionStart hook says after a compaction; it is given the session's id in its input only. */
 function afterCompaction(root: string, s: HooksSession): string {
-  const { CLAUDECODE: _inside, CLAUDE_CODE_SESSION_ID: _id, ...home } = s.env;
+  const home = Object.fromEntries(Object.entries(s.env).filter(([k]) => k !== 'CLAUDECODE' && k !== 'CLAUDE_CODE_SESSION_ID'));
   const r = runHook({ processCwd: root, stdin: JSON.stringify({ session_id: s.session, cwd: root, hook_event_name: 'SessionStart', source: 'compact' }), env: home });
   assert.equal(r.status, 0, r.stderr);
   return parseContext(r.stdout);
