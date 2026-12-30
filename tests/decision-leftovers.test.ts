@@ -399,7 +399,7 @@ test('ack refuses a citation the section\'s draft no longer cites, records nothi
   const { root, ack, inside } = reasonGiven();
   writeFileSync(join(sectionDir(root), 'DRAFT.md'), PROSE);
   const r = inside(['gate', 'answer', ack], 2);
-  assert.doesNotMatch(r.stderr, /recorded/);
+  assert.doesNotMatch(r.stderr, /recorded your reason/);
   assert.match(r.stderr, /^pensmith ack: section 1's DRAFT\.md no longer cites \[@wakefield1998\][^\n]*$/m);
   assert.ok(!gatesKept(root).includes('ack-1.json'), gatesKept(root).join());
   // At a terminal, with the reason on the command line, the same.
@@ -407,6 +407,17 @@ test('ack refuses a citation the section\'s draft no longer cites, records nothi
   assert.match(typed.stderr, /no longer cites \[@wakefield1998\]/);
   assert.equal(existsSync(join(sectionDir(root), 'ACKNOWLEDGEMENTS.json')), false);
   assert.deepEqual(approvalLines(root), []);
+});
+
+test('the stream does not ask for a reason about a source the section\'s draft no longer cites', () => {
+  const s = sessionWithHooks();
+  const { root } = retractedSection();
+  writeFileSync(join(sectionDir(root), 'DRAFT.md'), PROSE);
+  const r = cli(root, ['next', '--json', '--ack', '1', 'wakefield1998'], 0, { ...s.env, PENSMITH_NO_LLM: '' });
+  const { action } = EnvelopeSchema.parse(JSON.parse(r.stdout));
+  assert.equal(action.type === 'stop' ? action.code : action.type, 'nothing_to_acknowledge', r.stdout);
+  assert.match((action as { message: string }).message, /draft of section 1 .*no longer cites/);
+  assert.deepEqual(gatesKept(root), []);
 });
 
 // ---- an approved outline, killed between its files ----

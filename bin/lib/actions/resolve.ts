@@ -568,13 +568,16 @@ async function ackStep(paperRoot: string, n: number, key: string): Promise<Resol
   const section = outlineSection(paperRoot, n);
   if (section === null) return withoutDecision(notInOutline(paperRoot, n));
   const found = await retractedCitation(paperRoot, n, section.slug, key);
+  const uncited = 'refused' in found && found.uncited === true;
   if ('refused' in found || found.verdict !== 'RETRACTED') {
     return withoutDecision({
       type: 'stop',
       reason: 'blocked',
       code: 'nothing_to_acknowledge',
-      message: `The verifier's recorded verdicts have no retracted citation of that key in ${sectionWords(n, section.slug)} that can be kept, so there is nothing to ask. ` +
-        'Verify the section again if its sources changed since.',
+      message: uncited
+        ? `The draft of ${sectionWords(n, section.slug)} no longer cites that key, so there is no retracted source to keep and nothing to ask.`
+        : `The verifier's recorded verdicts have no retracted citation of that key in ${sectionWords(n, section.slug)} that can be kept, so there is nothing to ask. ` +
+          'Verify the section again if its sources changed since.',
       report: null,
       user_can: [continueOn(), whereAmI()],
     }, section.folder);
