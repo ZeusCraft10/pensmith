@@ -3095,6 +3095,21 @@ export function paragraphBreaks(md: string): number[] {
   return [...md.matchAll(BLANK_LINE)].map((m) => m.index + m[0].length);
 }
 
+// A line that is a heading, a rule, a figure or a formula, or that opens or
+// closes a block; or the end of a line of words with a list right under it. A
+// list numbered `1)` may go on inside a sentence, so it is not one here.
+const BLOCK_LINE = /^[ \t]*(?:#{1,6}[ \t].*|(?:`{3}|~{3}|:{3})[^`\n]*|(?:-{3,}|={3,}|\*{3,}|_{3,})[ \t]*|!\[.*\)[ \t]*|\$\$(?:.*\$\$)?[ \t]*|<!--.*-->[ \t]*|<\/?div\b[^>\n]*>[ \t]*)\r?\n|[.:!?…\])”"][*_]*[ \t]*\r?\n(?=[ \t]*(?:[-*+]|\d{1,2}\.)[ \t])/gm;
+
+/**
+ * paragraphBreaks for the repair that takes a sentence out: what is typed right
+ * under a heading or another such line, with no blank line, is a paragraph of
+ * its own too, and so is a list's item. The verifier reads these with the line above.
+ */
+export function removalBreaks(md: string): number[] {
+  const under = [...md.matchAll(BLOCK_LINE)].map((m) => m.index + m[0].length);
+  return [...paragraphBreaks(md), ...under].sort((a, b) => a - b);
+}
+
 /** Index of the first value of ascending `a` greater than `x` (`a.length` when none is). */
 export function upperBound(a: ArrayLike<number>, x: number): number {
   let lo = 0;
@@ -3160,6 +3175,20 @@ function sentenceStart(md: string, i: number, to: number): 'sure' | 'runs-on' | 
   if (!emphasised && OPENS_SENTENCE.test(char)) return 'sure';
   if (RUNS_ON.test(char)) return 'runs-on';
   return 'unsure';
+}
+
+// How a line opens a block or shows a figure.
+const BLOCK_UNDER = /[ \t]*\r?\n[ \t]*((?:[-*+]|#{1,6})[ \t]|`{3}|~{3}|:{3}|\$\$|!\[|<!--|<\/?div|[>|])/y;
+
+/**
+ * Whether the line that ends at `at` has a block typed right under it, with no
+ * blank line. One that goes on with the mark its own line opens with (`>`, `|`)
+ * is the same block.
+ */
+export function blockUnder(md: string, at: number): boolean {
+  BLOCK_UNDER.lastIndex = at;
+  const block = BLOCK_UNDER.exec(md)?.[1];
+  return block !== undefined && md.slice(md.lastIndexOf('\n', at - 1) + 1, at).trimStart()[0] !== block[0];
 }
 
 /** A footnote's mark, `[^label]`, which Pandoc prints after the stop it follows. */
@@ -3294,7 +3323,7 @@ function* sentenceStops(md: string, from: number, to: number, closing: ReadonlyS
       if (boundary >= to || md[boundary] !== '<') continue;
     } else {
       if (next >= to) continue;
-      const start = sentenceStart(md, next, to);
+      const start = forRemoval && blockUnder(md, boundary) ? 'sure' : sentenceStart(md, next, to);
       if (start === 'runs-on') continue;
       unsure = start === 'unsure' && !(forRemoval && OPENS_SET_OFF.test(md.slice(next, next + 8)));
     }
@@ -3410,8 +3439,10 @@ function nextBlankLine(md: string, from: number): number {
   return blankLines.at[upperBound(blankLines.at, from - 1)] ?? md.length;
 }
 
+// What may number an item: digits, a letter or a roman numeral.
+export const ITEM_NUMBER = String.raw`\d{1,3}|[ivxl]{1,6}|[a-z]`;
 // A list number's one bracket (`1)`) is read with its number.
-const BRACKETS = /\\[^]|\^?\[|[()\]]|(?<!\S)(?:\d{1,3}|[ivxl]{1,6}|[a-z])\)(?=\s)/gi;
+const BRACKETS = new RegExp(String.raw`\\[^]|\^?\[|[()\]]|(?<!\S)(?:${ITEM_NUMBER})\)(?=\s)`, 'gi');
 let lastBrackets: { md: string; pairs: readonly Range[] } | null = null;
 
 /**
@@ -3425,7 +3456,8 @@ export function bracketsWithStops(md: string, cites: readonly Citation[], breaks
   const skip = structureOf(md).notProse;
   const cited = new Set(cites.map((c) => c.start));
   const pairs: Range[] = [];
-  let open: Array<{ at: number; closes: string }> = [];
+  // `items`: whether a list numbered with one bracket has started inside it.
+  let open: Array<{ at: number; closes: string; items: boolean }> = [];
   let paragraph = 0;
   for (const { index: at, 0: mark } of md.matchAll(BRACKETS)) {
     if (mark.startsWith('\\') || inSorted(skip, at)) continue;
@@ -3434,13 +3466,22 @@ export function bracketsWithStops(md: string, cites: readonly Citation[], breaks
       open = [];
     }
     if (/[[(]$/.test(mark)) {
-      open.push({ at, closes: mark === '(' ? ')' : ']' });
+      open.push({ at, closes: mark === '(' ? ')' : ']', items: false });
       continue;
     }
-    // `(see section 2)` closes with what looks like a list's number.
+    // `(see section 2)` and `(2019, p. 4)` close with what looks like a list's
+    // number. Inside a parenthesis a list starts after a mark, with its first.
     const last = open.at(-1);
-    if (mark.length > 1 && (last?.closes !== ')' || /[.,:;!?\n]/.test(md.slice(last.at, at)))) continue;
-    const opener = open.map((o) => o.closes).lastIndexOf(mark.slice(-1));
+    if (mark.length > 1) {
+      if (last?.closes !== ')') continue;
+      const before = md.slice(Math.max(last.at, at - 60), at);
+      if (!numbersAfterAbbreviation(before, ' a') && (last.items || (/^[1ai]\)/i.test(mark) && /[.,:;!?\n]\s*$/.test(before)))) {
+        last.items = true;
+        continue;
+      }
+    }
+    let opener = open.length - 1;
+    while (opener >= 0 && open[opener]!.closes !== mark.at(-1)) opener -= 1;
     if (opener < 0) continue;
     const from = open[opener]!.at;
     open.length = opener;
@@ -3483,13 +3524,15 @@ export function sentenceSpan(
   let e = paraEnd;
   // Looked for outwards from the span, so that a paragraph of thousands of
   // quotations is not walked from its start for each of them.
-  // They stand in order, and their boundaries need not: that of a stop with an
-  // inline note after it lies past the stops inside the note.
+  // Their boundaries need not stand in order: that of a stop with an inline
+  // note after it lies past the stops inside the note. So the repair searches by
+  // where the stops stand. The verifier's search is by boundary, as it was, so
+  // that no verdict changes with the repair.
   const stops = paragraphStops(md, paraStart, paraEnd, index?.closing ?? NONE_CLOSING, forRemoval);
   let after = 0;
   for (let hi = stops.length; after < hi;) {
     const mid = (after + hi) >> 1;
-    if (stops[mid]!.at < start) after = mid + 1;
+    if (forRemoval ? stops[mid]!.at < start : stops[mid]!.boundary <= start) after = mid + 1;
     else hi = mid;
   }
   const brackets = forRemoval ? bracketsWithStops(md, cites, breaks) : [];
@@ -3497,7 +3540,7 @@ export function sentenceSpan(
     !unsure && !masked(at) && !(index !== null && inQuotationWords(index, at, boundary))
     && !brackets.some(([o, c]) => at > o && (boundary < c || (boundary === c && /,\^/.test(md.slice(o - 1, o + 1)))) && (start < o || end > c));
   for (let k = after - 1; k >= 0; k -= 1) {
-    if (stops[k]!.boundary <= start && ends(stops[k]!)) { s = stops[k]!.boundary; break; }
+    if ((!forRemoval || stops[k]!.boundary <= start) && ends(stops[k]!)) { s = stops[k]!.boundary; break; }
   }
   for (let k = after; k < stops.length; k += 1) {
     if (stops[k]!.at >= end && ends(stops[k]!)) { e = stops[k]!.boundary; break; }

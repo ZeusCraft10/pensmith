@@ -469,10 +469,13 @@ function assertNoLeftover(text: string, draft?: string): void {
   assert.doesNotMatch(text, /^[>\s]*(?:-{2,3}|—|–|&mdash;)\s*$/m, 'no lone dash line');
   assert.doesNotMatch(text, /[^\s([]\((?:\d|[a-z]\))/, 'no number against the word before it');
   assert.doesNotMatch(text, / [,.;]/, 'no space before a comma, a semicolon or a full stop');
-  assert.doesNotMatch(text, /[,;][,;.]|:\s*(?:$|\n[ \t]*\n(?=\p{L}))/u, 'no comma or colon left with nothing after it');
+  assert.doesNotMatch(text.replace(/^:{3,}.*$/gm, ''), /[,;][,;.]|:\s*(?:$|\n[ \t]*\n(?=\p{L}))/u, 'no comma or colon left with nothing after it');
   // A repair inside a note leaves no bracket of it behind in the body.
   const open = text.replace(/\\[[\]]/g, '').split(/\n[ \t]*\n/);
   for (const paragraph of open) assert.equal(paragraph.split('[').length, paragraph.split(']').length, `every bracket is closed: ${paragraph}`);
+  // Nor does any repair part two parentheses. A list's `1)` has only the one.
+  const parted = (md: string): number => md.split('(').length - md.split(')').length;
+  if (draft !== undefined && !/(?<!\S)\w{1,5}\)(?=\s)/.test(draft)) assert.equal(parted(text), parted(draft), 'every parenthesis is closed');
   assert.doesNotMatch(text, /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]*$/m, 'no empty list item');
   assert.doesNotMatch(text, /^(?![#-]|(?:[a-z]|[ivx]{2,4}|#)\. |\(@\) ).*(?<!\b(?:However|Moreover)),[ \t]*(?:\n[ \t]*\n(?![ \t]*>)|\n?(?![\s\S]))/m, 'no introduction left with nothing to introduce');
   // A table keeps its heading row right above its rule.
@@ -661,6 +664,133 @@ ROWS.push(
     draft: `${OLD} We did two things: (1) they say ${Q},^[See @${K}, p. 4.] @${B}, S. 4 and (2) we read on. ${NEXT}\n`,
     after: `${OLD} ${NEXT}\n`,
     gone: [`We did two things: (1) they say ${Q},^[See @${K}, p. 4.] @${B}, S. 4 and (2) we read on.`],
+  },
+  // A page or a year in brackets closes its own bracket, and is no list number.
+  {
+    name: 'the first sentence of a parenthesis with a page in brackets in it',
+    draft: `${OLD} (We read that ${Q} [@${K}]. It ended in May. Smith (p. 4) agrees.) ${NEXT}\n`,
+    after: `${OLD} (It ended in May. Smith (p. 4) agrees.) ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the first sentence of a parenthesis with a year and a page in brackets in it',
+    draft: `${OLD} (We read that ${Q} [@${K}]. See Jones (2019, p. 4) for more.) ${NEXT}\n`,
+    after: `${OLD} (See Jones (2019, p. 4) for more.) ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the first sentence of a parenthesis with a year and a bare page in it',
+    draft: `${OLD} (We read that ${Q} [@${K}]. See Jones (2019, 4) for more.) ${NEXT}\n`,
+    after: `${OLD} (See Jones (2019, 4) for more.) ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the last sentence of a parenthesis that holds a list numbered with one bracket',
+    draft: `${OLD} (We did two things: 1) we ate, and 2) we slept. We read that ${Q} [@${K}].) ${NEXT}\n`,
+    after: `${OLD} (We did two things: 1) we ate, and 2) we slept.) ${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  // The marker stays for what is left of the item, indented under it or not.
+  {
+    name: 'a bullet whose second line is not indented',
+    draft: `- First one.\n- We read that ${Q} [@${K}].\nIts second line.\n- Third one.\n`,
+    after: `- First one.\n- Its second line.\n- Third one.\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'a numbered item whose second line is not indented',
+    draft: `1. First one.\n2. We read that ${Q} [@${K}].\nIts second line.\n3. Third one.\n`,
+    after: `1. First one.\n2. Its second line.\n3. Third one.\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'a bullet whose second line is not indented, with a second paragraph',
+    draft: `- First one.\n- We read that ${Q} [@${K}].\nIts second line.\n\n  A second paragraph.\n- Third one.\n`,
+    after: `- First one.\n- Its second line.\n\n  A second paragraph.\n- Third one.\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'a bullet whose second line is not indented, with Windows line ends',
+    draft: `- First one.\r\n- We read that ${Q} [@${K}].\r\nIts second line.\r\n- Third one.\r\n`,
+    after: `- First one.\r\n- Its second line.\r\n- Third one.\r\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  // A block typed right under the paragraph, with no blank line, is no part of its last sentence.
+  ...[
+    ['bullets', '- We ate.\n- We slept.'],
+    ['starred bullets', '* We ate.\n* We slept.'],
+    ['a code block', '```\nx = 1\n```'],
+    ['a heading', '## Methods'],
+    ['a block quotation', '> We ate.'],
+    ['a numbered list', '1. We ate.\n2. We slept.'],
+    ['a figure', '![Reefs](reefs.png)'],
+    ['a formula', '$$x = 1$$'],
+    ['a div', '::: note\nWe ate.\n:::'],
+  ].map(([what, block]): Row => ({
+    name: `the last sentence of a paragraph with ${what} right under it`,
+    draft: `${OLD} We read that ${Q} [@${K}].\n${block}\n\n${NEXT}\n`,
+    after: `${OLD}\n${block}\n\n${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  })),
+  ...[
+    ['a heading', '## Methods'],
+    ['an underlined heading', 'Methods\n-------'],
+    ['a code block', '```\nx = 1\n```'],
+    ['the line that opens a div', '::: note'],
+    ['a rule', '***'],
+    ['a figure', '![Reefs](reefs.png)'],
+    ['a formula', '$$x = 1$$'],
+    ['a comment', '<!-- to do -->'],
+  ].flatMap(([what, block]): Row[] => [
+    {
+      name: `the first sentence of a paragraph with ${what} right above it`,
+      draft: `${OLD}\n\n${block}\nWe read that ${Q} [@${K}]. ${NEXT}\n${what!.includes('div') ? ':::\n' : ''}`,
+      after: `${OLD}\n\n${block}\n${NEXT}\n${what!.includes('div') ? ':::\n' : ''}`,
+      gone: [`We read that ${Q} [@${K}].`],
+    },
+    {
+      name: `the only sentence of a paragraph with ${what} right above it`,
+      draft: `${block}\nWe read that ${Q} [@${K}].\n${what!.includes('div') ? ':::\n' : ''}\n${NEXT}\n`,
+      after: `${block}\n${what!.includes('div') ? ':::\n' : ''}\n${NEXT}\n`,
+      gone: [`We read that ${Q} [@${K}].`],
+    },
+  ]),
+  // So does a list right under a heading, or under a line of words.
+  ...['## Findings', 'We found three things:', '**We found three things:**', OLD].flatMap((above): Row[] => [
+    ['an item', `- We ate.\n- We read that ${Q} [@${K}].\n- We left.`, '- We ate.\n- We left.'],
+    ['the first item', `- We read that ${Q} [@${K}].\n- We ate.\n- We left.`, '- We ate.\n- We left.'],
+    ['a sentence of an item', `- We ate.\n- We read that ${Q} [@${K}]. It was old.\n- We left.`, '- We ate.\n- It was old.\n- We left.'],
+    ['a sentence of a nested item', `- We ate.\n  - It was old. We read that ${Q} [@${K}].\n- We left.`, '- We ate.\n  - It was old.\n- We left.'],
+    ['a numbered item', `1. We ate.\n2. We read that ${Q} [@${K}].\n3. We left.`, '1. We ate.\n3. We left.'],
+  ].map(([what, list, left]) => ({
+    name: `${what} of a list right under "${above}"`,
+    draft: `${above}\n${list}\n\n${NEXT}\n`,
+    after: `${above}\n${left}\n\n${NEXT}\n`,
+    gone: [`${what!.includes('sentence') ? '' : what!.includes('number') ? '2. ' : '- '}We read that ${Q} [@${K}].`],
+  }))),
+  {
+    name: 'the last sentence of a div',
+    draft: `::: note\n${OLD} We read that ${Q} [@${K}].\n:::\n\n${NEXT}\n`,
+    after: `::: note\n${OLD}\n:::\n\n${NEXT}\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'a quotation that holds its stop, with bullets right under it',
+    draft: `${OLD} We read “${W}.” [@${K}]\n- We ate.\n- We slept.\n\n${NEXT}\n`,
+    after: `${OLD}\n- We ate.\n- We slept.\n\n${NEXT}\n`,
+    gone: [`We read “${W}.” [@${K}]`],
+  },
+  {
+    name: 'the thirteenth item of a list in roman numerals',
+    draft: `${OLD} (xii) We ate. (xiii) We read that ${Q} [@${K}]. It was old. (xiv) We left.\n`,
+    after: `${OLD} (xii) We ate. (xiii) It was old. (xiv) We left.\n`,
+    gone: [`We read that ${Q} [@${K}].`],
+  },
+  {
+    name: 'the last sentence of a draft with Windows line ends',
+    draft: `${OLD}\r\n\r\n${NEXT} We read that ${Q} [@${K}].\r\n`,
+    after: `${OLD}\r\n\r\n${NEXT}\r\n`,
+    gone: [`We read that ${Q} [@${K}].`],
   },
   // The number stays for the item's other sentences, and goes where none is left.
   {

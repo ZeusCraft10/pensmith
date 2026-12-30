@@ -83,9 +83,11 @@ import {
   introductionSpan,
   NOTE_LABEL_PATTERN,
   noteBodies,
-  paragraphBreaks,
+  removalBreaks,
   renameCitedKey,
+  blockUnder,
   bracketsWithStops,
+  ITEM_NUMBER,
   sentenceSpan,
   afterItemMarker,
   DASHED_LINE,
@@ -407,7 +409,7 @@ function sentenceChanges(
   md: string,
   edits: readonly Edit[],
   cites: readonly Citation[],
-  breaks: readonly number[] = paragraphBreaks(md),
+  breaks: readonly number[] = removalBreaks(md),
 ): Array<PassageChange & { at: number }> {
   const spans: Array<{ s: number; e: number; edits: Edit[] }> = [];
   for (const ed of [...edits].sort((a, b) => a.s - b.s)) {
@@ -443,8 +445,9 @@ function quotationsOf(quotes: readonly Quote[], key: string, start: string | und
 /** `md` without [s, e), leaving no space dangling and no empty paragraph behind. */
 function cut(md: string, s: number, e: number): string {
   let before = md.slice(0, s);
-  // Words left before it on the line keep the line's end.
-  const ending = /(?:^|\n)[ \t]*$/.test(before) ? '' : /\r?\n$/.exec(md.slice(Math.max(s, e - 2), e))?.[0] ?? '';
+  // Words left before it on the line keep the line's end; an item's marker takes the next line's.
+  const own = before.slice(before.lastIndexOf('\n') + 1).trim();
+  const ending = own === '' || (!/\s/.test(own) && opensItem(`${own} `)) ? '' : /\r?\n$/.exec(md.slice(Math.max(s, e - 2), e))?.[0] ?? '';
   let after = ending + md.slice(e);
   const ended = ending === '' && md[e - 1] === '\n';
   // Whole lines gone: the line after them keeps its indent, which may be what
@@ -524,7 +527,7 @@ function endOfTrailer(md: string, q: Quote, cites: readonly Citation[], notes: r
     stop = true;
     end += closing[0].length;
   }
-  return stop && SENTENCE_FOLLOWS.test(md.slice(end, end + 80)) ? end : null;
+  return stop && (SENTENCE_FOLLOWS.test(md.slice(end, end + 80)) || blockUnder(md, end)) ? end : null;
 }
 
 // Words a source line may hold in lower case; every other word of one starts
@@ -593,9 +596,7 @@ const LINKING_WORDS = new RegExp(
 
 // A closing mark or one of emphasis, which may stand after a sentence's stop.
 const CLOSING = String.raw`[)\]*_~"'”’»]`;
-// What may number an item: digits, a letter, a roman numeral or an example
-// list's `@`.
-const ITEM_NUMBER = String.raw`\d{1,3}|[ivxl]{1,6}|[a-z]`;
+// An item's number (ITEM_NUMBER) or an example list's `@`, with its brackets.
 const ITEM_LABEL = new RegExp(String.raw`(?<!\S)(?:\((?:${ITEM_NUMBER}|@[\w-]*)\)|(?:${ITEM_NUMBER})\))(?=\s)`, 'gi');
 // A stop, with what may stand between it and the next item's number.
 const STOP_BEFORE_ITEM = new RegExp(String.raw`[.!?…]${CLOSING}*(?:\[\^[^\]\s]+\])*(?:[ \t]*\[[^\]\n]*\])?\s+$`);
@@ -607,7 +608,10 @@ function numbersAbbreviation(md: string, at: number): boolean {
   return close >= 0 && numbersAfterAbbreviation(md.slice(Math.max(0, at - 60), at), md.slice(close + 1, close + 40));
 }
 
-const ROMAN = ['', 'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x', 'xi', 'xii'];
+const ROMAN = [
+  '', 'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x',
+  'xi', 'xii', 'xiii', 'xiv', 'xv', 'xvi', 'xvii', 'xviii', 'xix', 'xx',
+];
 
 /** Whether the item labelled `b` is the one after the item labelled `a` in one list: `(2)` after `(1)`, `c)` after `b)`, any `(@)` after another. */
 function follows(a: string, b: string): boolean {
@@ -799,6 +803,10 @@ function withItemMarker(md: string, [s, e]: readonly [number, number], breaks: r
     if (next[1] !== '' && next[2]!.length >= words - line + 4) return 'a list item that goes on with code';
     return [words, md.length - rest.length + next[0].length];
   }
+  // So does a line of the item that is not indented under it.
+  if (next && next[1] === '' && !opensItem(rest) && !blockUnder(md, md.length - rest.length - 1)) {
+    return [words, md.length - rest.length + next[0].length];
+  }
   // Before a sibling item the line break goes too, so a tight list stays one.
   return [line, next && next[1] === '' && opensItem(rest) ? md.length - rest.length : e];
 }
@@ -866,7 +874,7 @@ export function withoutQuotations(
   misquoted: { start: string; foundIn: readonly string[] } | undefined,
   cites: readonly Citation[],
 ): { text: string; removed: string[]; changes: PassageChange[]; refused?: string; hand?: LeftToAuthor } {
-  const breaks = paragraphBreaks(md);
+  const breaks = removalBreaks(md);
   const refused = (what: HandForm, at: number): ReturnType<typeof withoutQuotations> => ({
     text: md, removed: [], changes: [],
     refused: byHand(what, md.slice(md.lastIndexOf('\n', at - 1) + 1).split('\n', 1)[0]!),
@@ -941,10 +949,10 @@ export function withoutQuotations(
         ? own
         : sentenceSpan(md, Math.min(q.start, c.start), Math.max(q.end, c.end), cites, breaks, [], true);
       // Of a pair of brackets around the quotation the sentence takes both or neither.
-      for (const [o, c] of brackets) {
-        if (q.start < o || q.end > c) continue;
-        if (holding[0] > o) holding[1] = Math.min(holding[1], c - 1);
-        else if (holding[1] < c) holding[0] = o + (md[o] === '^' ? 2 : 1);
+      for (const [open, close] of brackets) {
+        if (q.start < open || q.end > close) continue;
+        if (holding[0] > open) holding[1] = Math.min(holding[1], close - 1);
+        else if (holding[1] < close) holding[0] = open + (md[open] === '^' ? 2 : 1);
       }
       const limit = Math.min(note?.end ?? md.length, breaks.find((at) => at > q.end) ?? md.length);
       spans.push(sentenceInList(md, holding, q, c, numbers, going, Math.max(limit, holding[1])));
@@ -993,9 +1001,9 @@ export function withoutQuotations(
     if (/[\p{L}\p{N}]/u.test(without(note.start, note.end, within))) continue;
     spans.push(...wholeNoteSpans(md, note, notes, code));
   }
-  for (const [o, c] of brackets) {
-    const within = spans.filter(([s, e]) => s > o && e < c);
-    if (within.length > 0 && !/[\p{L}\p{N}]/u.test(without(o + 1, c, within))) spans.push([o, c]);
+  for (const [open, close] of brackets) {
+    const within = spans.filter(([s, e]) => s > open && e < close);
+    if (within.length > 0 && !/[\p{L}\p{N}]/u.test(without(open + 1, close, within))) spans.push([open, close]);
   }
   // A footnote with no mark left goes too: Pandoc prints none, and its
   // citation of the key would stand in no sentence.
