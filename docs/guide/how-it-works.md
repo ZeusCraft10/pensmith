@@ -156,6 +156,18 @@ It never replaces a draft on its own. A draft that cites none of its assigned so
 - an entry with no identifier of its own to look up, such as a chapter that gives only its book's ISBN
 - a DOI whose registration agency gives no metadata pensmith can read.
 
+Removing a quotation leaves what is around it in place. In a note it is taken out inside the note, and the note goes with its mark only where nothing else is in it. In parentheses that hold several sentences only its own goes. In a table its row goes. A heading typed right above the sentence stays. So does a list right below it, unless the sentence introduces it. A list marker goes with an item left empty, and a comma introduction goes with the block it introduces.
+
+A list written inside one sentence, as in `we (1) looked, and (2) left`, goes whole with that sentence. Where the items of a list are sentences of their own, only the one that holds the quotation goes.
+
+Some forms cannot be taken apart so. Then nothing changes, the message names the passage, and you edit `DRAFT.md` by hand:
+
+- a quotation in a table's heading row, or in a table whose rows are not lines of their own (a grid table, a table drawn with dashes, an HTML table)
+- a block quotation that holds a table
+- a list item with items under it, or one that goes on with a code block
+- a block quotation inside a note that holds more than it
+- a sentence inside a comment, or one that cannot go without leaving half of a formula, a LaTeX environment, a comment or a code block.
+
 A section that is unverifiable only because a quoted source has no open-access text is compiled, with a warning.
 
 Compile runs again whenever a section, the outline or the bibliography changed since the last compile. The paper counts as done only once the current compile is exported, as `.paper/FINAL.md` and `.paper/EXPORT.json`.

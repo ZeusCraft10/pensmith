@@ -26,7 +26,7 @@
 import { z } from 'zod';
 import { atomicAppendFile, errnoOf, PaperLinkError, readFileOrNullSync } from './atomic-write.js';
 import { EXIT_ERROR } from './exit-codes.js';
-import { cut } from './actions/show.js';
+import { cut } from './actions/cut.js';
 import { CAPTURED_BY, GATE_NAMES, gateId, type CapturedBy, type GateName, type GateRecord } from './gates.js';
 import { paperApprovalsLog } from './paths.js';
 import { canonicalJson, HEX64, sha256 } from './verify/verification-record.js';
@@ -46,7 +46,7 @@ const ApprovalLineSchema = z.object({
   /** How many options were chosen, when that is more than `options` names. */
   chosen: z.number().int().min(0).optional(),
   captured_by: z.enum(CAPTURED_BY),
-  /** What was approved, hashed; absent for a repair, and in a line from an earlier version. */
+  /** What was approved, hashed (a repair's: the draft it makes); absent in a line from an earlier version. */
   of: HEX64.optional(),
 }).strict();
 export type ApprovalLine = z.infer<typeof ApprovalLineSchema>;
@@ -70,7 +70,7 @@ export interface Approval {
   ref: string | null;
   options: readonly string[];
   capturedBy: CapturedBy;
-  /** The hash of what is approved (approvedOutline, approvedResearch, approvedSources, or the compiled draft's). */
+  /** The hash of what is approved (approvedOutline, approvedResearch, approvedSources, the draft a repair makes, or the compiled draft's). */
   of?: string;
 }
 
@@ -115,6 +115,11 @@ export function capturedByOf(record: GateRecord): CapturedBy {
   return record.answer ? (record.answer.captured_by ?? 'command_line') : 'terminal';
 }
 
+/** Whether two lines record one answer to one kept decision: everything but when it was written. */
+function sameApproval(a: ApprovalLine, b: ApprovalLine): boolean {
+  return canonicalJson({ ...a, time: '' }) === canonicalJson({ ...b, time: '' });
+}
+
 /** Append the line for `approval`. Call it before the approval is applied: a line that cannot be written throws ApprovalLogError. */
 export async function recordApproval(paperRoot: string, approval: Approval): Promise<void> {
   const line: ApprovalLine = {
@@ -129,6 +134,8 @@ export async function recordApproval(paperRoot: string, approval: Approval): Pro
   };
   // Each option is a gate's own word or a citation key; the cap keeps a line within one atomic append.
   const text = `${JSON.stringify(line)}\n`;
+  // A step killed after this line and before it finished applies the same answer again: it is one approval.
+  if (line.ref !== null && readApprovals(paperRoot).some((l) => sameApproval(l, line))) return;
   try {
     if (Buffer.byteLength(text) > 4096) throw new Error('line too long');
     await atomicAppendFile(paperApprovalsLog(paperRoot), text);

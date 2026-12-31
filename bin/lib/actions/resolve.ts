@@ -89,14 +89,17 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
+import { readFileOrNullSync } from '../atomic-write.js';
+import { citedKeys, findCitations } from '../citation-grammar.js';
 import { deepEqual } from '../deep-equal.js';
 import { ackBinding, gateAppliesNow, workAppliesNow } from '../gate-binding.js';
-import { askedUnasked, gateStep, insideCapture, listGates, newGateRecord, readGate, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
+import { decisionsInOrder, reasonLapsed } from '../gate-unfinished.js';
+import { gateStep, insideCapture, newGateRecord, readGate, reasonWaits, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, insideClaudeCode, yoloEstablished } from '../host.js';
 import { checkTable, type TableProblemKind } from '../outline-gate.js';
 import { intakeStage } from '../intake-stage.js';
 import { lastCheckedOutline, readOutline, tableKind, unapprovedTableRead, type OutlineRead } from '../outline-read.js';
-import { paperApprovalsLog, paperDir, sectionAcknowledgements, sectionFolderName, sectionPlan, sectionVerification, workFolderNames } from '../paths.js';
+import { paperApprovalsLog, paperDir, sectionAcknowledgements, sectionDraft, sectionFolderName, sectionPlan, sectionVerification, workFolderNames } from '../paths.js';
 import { MODEL_ROLES, modelRoleOf, researchStep } from '../research-store.js';
 import {
   needsRealPlan,
@@ -228,6 +231,12 @@ export interface Resolved {
    * passed over: closeOutdated closes it when the step is handed out or taken.
    */
   outdated?: RoleRecord[];
+  /**
+   * The question of a reason of the user's that has lapsed, which the stop says:
+   * whoever prints the stop closes it after (sayThenCloseAck), so that it is
+   * said once, and never dropped unsaid.
+   */
+  lapsed?: GateRecord;
 }
 
 /** A step as the engine names one: a verb and its arguments, never a command line. */
@@ -562,13 +571,16 @@ async function ackStep(paperRoot: string, n: number, key: string): Promise<Resol
   const section = outlineSection(paperRoot, n);
   if (section === null) return withoutDecision(notInOutline(paperRoot, n));
   const found = await retractedCitation(paperRoot, n, section.slug, key);
+  const uncited = 'refused' in found && found.uncited === true;
   if ('refused' in found || found.verdict !== 'RETRACTED') {
     return withoutDecision({
       type: 'stop',
       reason: 'blocked',
       code: 'nothing_to_acknowledge',
-      message: `The verifier's recorded verdicts have no retracted citation of that key in ${sectionWords(n, section.slug)} that can be kept, so there is nothing to ask. ` +
-        'Verify the section again if its sources changed since.',
+      message: uncited
+        ? `The draft of ${sectionWords(n, section.slug)} no longer cites that key, so there is no retracted source to keep and nothing to ask.`
+        : `The verifier's recorded verdicts have no retracted citation of that key in ${sectionWords(n, section.slug)} that can be kept, so there is nothing to ask. ` +
+          'Verify the section again if its sources changed since.',
       report: null,
       user_can: [continueOn(), whereAmI()],
     }, section.folder);
@@ -876,6 +888,35 @@ function shownFile(record: GateRecord, ask: Omit<IssuedQuestion, 'show'>, sectio
 }
 
 /**
+ * The stop for a reason the user typed that nothing can record any more. It is
+ * a stop, so that nothing is removed, by a --yolo either, before they have it.
+ * A terminal meets it where a killed step inside Claude Code had taken the
+ * reason in; there the source is kept with a command, not by asking for it.
+ */
+function reasonNotRecorded(paperRoot: string, record: GateRecord, tier: 1 | 2): StopAction {
+  const n = Number(record.args['n']);
+  const key = String(record.args['citekey']);
+  // A repair may have taken the source out already: there is nothing left to type a reason for.
+  const draft = readFileOrNullSync(sectionDraft(n, String(record.args['slug']), paperRoot), 'utf8');
+  const next = draft !== null && !citedKeys(findCitations(draft)).includes(key)
+    ? `The section's draft no longer cites it, so there is no source left to keep.`
+    : (tier === 1
+      ? `To keep the source, say "keep the retracted source ${key} in section ${n}" and type your reason again; if that is refused, `
+      : `To keep the source, run \`pensmith ack ${n} ${key} --reason "<why the paper cites it>"\`; if that is refused, `) +
+      'have the section verified again first. If you go on without doing that, a repair of that citation can be approved, by you or by a --yolo you typed.';
+  return {
+    type: 'stop',
+    reason: 'needs_user',
+    code: 'reason_no_longer_applies',
+    message:
+      `The reason you typed in the dialog to keep the retracted source cited as ${key} in section ${n} was not recorded: the question it answers ` +
+      'was about the paper before it changed (the section\'s verdicts, CITATIONS.bib or the outline). ' + next,
+    report: null,
+    user_can: [continueOn(), whereAmI()],
+  };
+}
+
+/**
  * The action for the decision `record` keeps, which is still about the
  * paper's files as they are; null when it is not one to ask about (what it
  * keeps cannot be read as its gate's proposal: the step that owns it deals
@@ -884,6 +925,7 @@ function shownFile(record: GateRecord, ask: Omit<IssuedQuestion, 'show'>, sectio
 function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo: boolean): Resolved | null {
   const section = gateSection(paperRoot, record);
   const finish = (why: string): Resolved => ({ action: run('gate', ['answer', record.ref], why), section, decision: null });
+  if (reasonLapsed(paperRoot, record)) return { action: reasonNotRecorded(paperRoot, record, tier), section, decision: null, lapsed: record };
   // A reason cannot be recorded in a file that does not read or take a write: said before it is
   // asked for, and instead of handing out a step that would refuse every time.
   if (record.gate === 'ack') {
@@ -903,7 +945,7 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
           type: 'stop',
           reason: 'blocked',
           code: unwritable !== undefined ? 'acknowledgement_unwritable' : 'acknowledgements_unreadable',
-          message: `${problem}, so no retracted source can be kept in that section.${record.answer === undefined ? '' : ' Your reason is kept.'} ` +
+          message: `${problem}, so no retracted source can be kept in that section.${record.answer === undefined && !reasonWaits(record) ? '' : ' Your reason is kept.'} ` +
             'Fix or remove it, then go on.',
           report: null,
           user_can: [continueOn(), whereAmI()],
@@ -916,6 +958,7 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
   if (record.answer !== undefined) {
     return finish(`Your answer to a decision (${record.id}) is recorded, and the step it decides has not been finished with it.`);
   }
+  if (reasonWaits(record)) return finish(`The reason you gave in the dialog for keeping a retracted source (${record.id}) is not taken in yet.`);
   if (yolo && yoloAnswer(record) !== null) {
     return finish(`A --yolo you typed settles this decision (${record.id}): what was kept for it is applied as it is.`);
   }
@@ -980,8 +1023,7 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
 /** The action for the oldest decision kept for the user that is still about the paper as it is; null when there is none to give. */
 function waitingDecision(paperRoot: string, yolo: boolean): Resolved | null {
   const tier = insideClaudeCode() ? 1 : 2;
-  for (const record of listGates(paperRoot)) {
-    if (!askedUnasked(record) || !gateAppliesNow(paperRoot, record)) continue;
+  for (const record of decisionsInOrder(paperRoot)) {
     const resolved = gateActionFor(paperRoot, record, tier, yolo);
     if (resolved !== null) return resolved;
   }

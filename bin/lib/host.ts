@@ -54,7 +54,11 @@ export function typedByUser(flag: boolean): boolean {
  */
 export function yoloEstablished(typed: boolean = false): boolean {
   if (!insideClaudeCode()) return typed;
-  const id = claudeSessionId();
+  return yoloTypedIn(claudeSessionId());
+}
+
+/** Whether session `id`'s record shows that the user typed `--yolo`; no session, or no record to believe, is no. */
+export function yoloTypedIn(id: string | null): boolean {
   return id !== null && readSessionRecord(id)?.yolo === true;
 }
 

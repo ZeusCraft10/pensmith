@@ -15,6 +15,21 @@ import { readJsonRecord, writeJsonRecord } from './json-record.js';
 import { sectionDraft, sectionReviseOutcome, sectionVerificationRecord } from './paths.js';
 import { fileSha256, HEX64 } from './verify/verification-record.js';
 
+/** The forms a quotation is not removed from. The words are pensmith's own, never the draft's. */
+export const HAND_FORMS = [
+  'the heading row of a table',
+  'a table that cannot lose a row by itself',
+  'a block quotation inside a note',
+  'a list item with items under it',
+  'a list item that goes on with code',
+  'a sentence joined to a formula, a comment or code',
+] as const;
+export type HandForm = (typeof HAND_FORMS)[number];
+
+/** A passage the author has to edit: what the quotation stands in, and its line of DRAFT.md. */
+const LeftToAuthorSchema = z.object({ what: z.enum(HAND_FORMS), line: z.number().int().min(1) }).strict();
+export type LeftToAuthor = z.infer<typeof LeftToAuthorSchema>;
+
 export const ReviseOutcomeSchema = z.object({
   $schemaVersion: z.literal(1),
   recorded_at: z.string().min(1),
@@ -27,6 +42,8 @@ export const ReviseOutcomeSchema = z.object({
   /** refused: the change could not be applied or used; rejected: the user said no. */
   outcome: z.enum(['refused', 'rejected']),
   reason: z.string().min(1),
+  /** Set when removing the flagged quotation is left to the author. */
+  by_hand: LeftToAuthorSchema.optional(),
 }).strict();
 
 export type ReviseOutcome = z.infer<typeof ReviseOutcomeSchema>;
@@ -42,7 +59,7 @@ export async function recordReviseOutcome(
   paperRoot: string,
   n: number,
   slug: string,
-  outcome: { citekey: string; outcome: ReviseOutcome['outcome']; reason: string },
+  outcome: { citekey: string; outcome: ReviseOutcome['outcome']; reason: string; byHand?: LeftToAuthor | undefined },
 ): Promise<void> {
   const draft = fileSha256(sectionDraft(n, slug, paperRoot));
   if (draft === null) return;
@@ -54,6 +71,7 @@ export async function recordReviseOutcome(
     citekey: outcome.citekey,
     outcome: outcome.outcome,
     reason: short(outcome.reason) || 'no reason was given',
+    ...(outcome.byHand ? { by_hand: outcome.byHand } : {}),
   };
   await writeJsonRecord(sectionReviseOutcome(n, slug, paperRoot), ReviseOutcomeSchema, record);
 }

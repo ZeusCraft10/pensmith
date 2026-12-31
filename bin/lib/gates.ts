@@ -306,6 +306,21 @@ export async function closeGate(paperRoot: string, gate: GateName, n?: number): 
 }
 
 /**
+ * Write `text` to `out`. With `n`, `text` tells the user that a reason of theirs
+ * was not recorded, and only once it is written is the question of section `n`
+ * it was given to removed: a run killed between the two says it again instead
+ * of never. A null `n` closes nothing.
+ */
+export async function sayThenCloseAck(paperRoot: string, n: number | null, out: NodeJS.WritableStream, text: string): Promise<void> {
+  if (n === null) {
+    out.write(text);
+    return;
+  }
+  const sent = await new Promise<boolean>((done) => { out.write(text, (e) => done(!e)); });
+  if (sent) await closeGate(paperRoot, 'ack', n);
+}
+
+/**
  * Write down the question about to be handed out for `record`: the text to
  * show before it (`shownText`, at `issued.show`), then the question word for
  * word in the record, and to whom it goes. A file already as given is not
@@ -416,9 +431,8 @@ export function askedHere(record: GateRecord, id: string | null = claudeSessionI
 }
 
 /** The options the user chose for `record`'s question in this session's dialog, as pensmith's hook kept them; null when it kept none. */
-export function chosenInDialog(record: GateRecord): string[] | null {
-  const id = claudeSessionId();
-  if (id === null || !askedHere(record)) return null;
+export function chosenInDialog(record: GateRecord, id: string | null = claudeSessionId()): string[] | null {
+  if (id === null || !askedHere(record, id)) return null;
   // The later of two answers to one question is the one that stands.
   const kept = readSessionRecord(id)?.answers.filter((a) => a.ref === record.ref).at(-1);
   return kept === undefined || kept.question_sha256 !== questionSha256(record.issued) ? null : dialogAnswer(record, kept.answer);
@@ -429,8 +443,8 @@ export function chosenInDialog(record: GateRecord): string[] | null {
  * the user has answered, whether the answer is taken in or still in this
  * session's record of the dialog. What they chose says more than the flag.
  */
-export function yoloSettles(record: GateRecord, yolo: boolean): boolean {
-  return yolo && record.answer === undefined && chosenInDialog(record) === null;
+export function yoloSettles(record: GateRecord, yolo: boolean, id?: string | null): boolean {
+  return yolo && record.answer === undefined && chosenInDialog(record, id) === null;
 }
 
 /**
@@ -534,6 +548,27 @@ export function gateStep(record: GateRecord): { verb: (typeof GATE_VERBS)[GateNa
 export function askedUnasked(record: GateRecord): boolean {
   if (record.answer !== undefined) return true;
   return record.gate !== 'ack' && (record.gate !== 'gptzero-consent' || Boolean(process.env['GPTZERO_API_KEY']));
+}
+
+/** Whether the user gave a reason in the dialog of session `id` to keep the source `record` asks about, and it is not taken in yet. */
+export function reasonWaits(record: GateRecord, id?: string | null): boolean {
+  return record.gate === 'ack' && record.answer === undefined && chosenInDialog(record, id)?.[0] === 'reason';
+}
+
+/**
+ * Whether `record` holds a reason of the user's to keep a source that may not
+ * be recorded yet: waiting in the dialog of session `id`, or taken in by a
+ * step that was killed before it finished.
+ */
+export function reasonHeld(record: GateRecord, id?: string | null): boolean {
+  return reasonWaits(record, id) || (record.gate === 'ack' && record.answer?.options[0] === 'reason');
+}
+
+/** The citation a kept repair question is about; null for another decision, or a record that names none. */
+export function repairFlagged(record: GateRecord | null): string | null {
+  if (record?.gate !== 'revise') return null;
+  const flagged = (record.payload as { proposal?: { flagged_citekey?: unknown } } | null)?.proposal?.flagged_citekey;
+  return typeof flagged === 'string' ? flagged : null;
 }
 
 /** Whether `record` is still about files whose hashes are `now`. */

@@ -57,6 +57,8 @@ import { withLock } from './lock.js';
 import { runConsistencyScan, type SectionSpan } from './consistency-scan.js';
 import { computeCitationDensity } from './citation-density.js';
 import { readIntake } from './intake-record.js';
+import { styleForChecks } from './citation-style.js';
+import { SUPPORTED_STYLES } from './citations.js';
 import {
   citationsInFragment,
   citedKeys,
@@ -83,6 +85,7 @@ import {
   sha256,
   verificationGate,
   verificationStaleness,
+  type Staleness,
 } from './verify/verification-record.js';
 import { bibFileSha256, manifestBibEntries, writeCompileManifest, type ManifestSection } from './compile-manifest.js';
 import { writeCompileRefusal, type RefusedSection } from './compile-refusal.js';
@@ -111,6 +114,8 @@ export interface ReVerifyInput {
   slug: string;
   /** The section's DRAFT.md as compile read it: the text it will compile. */
   draft: string;
+  /** Why the recorded verdicts no longer apply (verificationStaleness). */
+  why: Staleness[];
   /** Present ONLY so a test can prove Pass 2/4 are never wired here. */
   runPass2?: () => void;
   runPass4?: () => void;
@@ -438,6 +443,8 @@ export async function runCompile(opts: RunCompileOpts): Promise<CompileResult> {
       return refuse(opts.paperRoot, warn, { refused: true, refuseReasons: reasons, sectionsCount: loaded.length, staleResolvedCount: stalenessResolved.length });
     };
 
+    // The same for every section, so read once.
+    const citationStyle = styleForChecks(opts.paperRoot) ?? null;
     for (const os of ordered) {
       const where = `section ${os.n} (${os.slug})`;
       const sec = await loadSection(opts.paperRoot, os);
@@ -485,15 +492,18 @@ export async function runCompile(opts: RunCompileOpts): Promise<CompileResult> {
         assignedSources: sec.assignedSources,
         bib,
         acknowledgementsSha256: readAcknowledgements(sectionAcknowledgements(os.n, os.slug, opts.paperRoot)).sha256,
+        citationStyle,
+        knownStyles: SUPPORTED_STYLES,
       });
       if (stale.length > 0) {
-        warn(`WARN: ${where} stale (${stale.join('; ')}) — re-verifying (Pass 1+3)`);
+        const staleText = stale.map((w) => w.text);
+        warn(`WARN: ${where} stale (${staleText.join('; ')}) — re-verifying (Pass 1+3)`);
         // Without a seam a stale section is a re-verify failure: it never
         // escapes unverified. The seam checks the text compile will use.
         const reVerify =
           opts.reVerify ??
           (async () => ({ passed: false, failingCitekeys: [] } as ReVerifyResult));
-        const result = await reVerify({ n: os.n, slug: os.slug, draft: sec.draftBytes.toString('utf8') });
+        const result = await reVerify({ n: os.n, slug: os.slug, draft: sec.draftBytes.toString('utf8'), why: stale });
         for (const w of result.warnings ?? []) warn(`WARN: ${w}`);
         if (!result.passed) {
           const reasons = result.reasons && result.reasons.length > 0
@@ -506,7 +516,7 @@ export async function runCompile(opts: RunCompileOpts): Promise<CompileResult> {
         }
         stalenessResolved.push({
           section: `${os.n} (${os.slug})`,
-          why: stale,
+          why: staleText,
           re_verify_passed: true,
         });
       }

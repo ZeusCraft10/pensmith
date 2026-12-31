@@ -52,11 +52,11 @@ Neither a dismissed dialog nor a question the session worded itself approves any
 
 What this does not stop: the record is a file in pensmith's data folder, which Claude's file tools cannot write and a shell command can. So a session whose shell command you allow could write it, or could answer in the dialog's place by other means. Only your permission prompt for that command stands in the way of it, because `gate answer` with no option, which takes the recorded answer, runs without one.
 
-A recorded answer that was not passed on stays through a resume or a compaction, until that question is asked again or the session gets a new id (as after `/clear`), and that command still takes it.
+A recorded answer that was not passed on stays through a resume or a compaction, until that question is asked again or the session gets a new id (as after `/clear`), and that command still takes it. A reason to keep a retracted source that was not passed on comes before every other step: the next `/pensmith` takes it in first, and a `--yolo` typed meanwhile does not take that source out. The paper can change first: the section's verdicts, `CITATIONS.bib` or the outline. Then nothing can record the reason. The next `/pensmith` stops and says so before anything is removed. Ask to keep the source again if you still want to.
 
 Where no hook records the dialog (the plugin's hooks are turned off), Claude passes your answer on. `gate answer` then takes it for the outline, research's search scope, the sources research keeps and a citation repair, recorded as relayed by Claude, not confirmed. Three decisions are then not settled inside Claude Code, and you give them in a terminal: the export confirmation, consent to send the text to GPTZero and keeping a retracted source. Nothing there can show that they came from you (what leaves the paper is confirmed by you or not at all). For the first two, `pensmith done` there keeps the question for the terminal run, prints no JSON, says to answer in a terminal and exits 2.
 
-A rejection writes nothing and exits 2.
+A rejection writes nothing and exits 2. An outline or a citation repair that you approved and that a killed run left partly written takes no other answer: `pensmith gate answer <ref>` finishes it.
 
 Only a `--yolo` you type yourself skips the outline approval, the scope and source choices, the repair approval and the export confirmation. You type it on a command line in a terminal, or as `/pensmith --yolo` in Claude Code (see [below](#--yolo-in-claude-code) and [Flags](configuration.md#flags)). It never waives a citation verdict.
 

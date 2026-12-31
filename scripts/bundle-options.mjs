@@ -172,7 +172,17 @@ function readableOptions({ entry, commonjs }) {
   };
 }
 
+/**
+ * What changes for a bundle that takes yaml's ES module build (`esmYaml` in
+ * scripts/release-tree.mjs): Node is given its CommonJS one, which esbuild can
+ * only inline whole, writer and all.
+ */
+function esmYamlOptions({ esmYaml }) {
+  if (!esmYaml) return {};
+  return { alias: { ...BUILD_OPTIONS.alias, yaml: path.join(repoRoot, 'node_modules/yaml/browser/index.js') } };
+}
+
 /** The options one entry `b` of BUNDLES (scripts/release-tree.mjs) is built with. The caller adds `outfile`. */
 export function bundleOptions(b) {
-  return { ...BUILD_OPTIONS, ...(b.readable ? readableOptions(b) : {}), entryPoints: [b.entry] };
+  return { ...BUILD_OPTIONS, ...esmYamlOptions(b), ...(b.readable ? readableOptions(b) : {}), entryPoints: [b.entry] };
 }

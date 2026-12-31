@@ -8,7 +8,7 @@
 // Not a test file (the runner collects only *.test.ts).
 
 import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   bibEntryHashes,
   buildVerificationRecord,
@@ -21,6 +21,7 @@ import {
 import { parseBibForPass1, pass1CitedKeys, readBibText, type Pass1Result, type Pass1Verdict } from '../../bin/lib/verify/pass1.js';
 import type { Pass3Result, Pass3Verdict } from '../../bin/lib/verify/pass3.js';
 import { isBlockingVerdict } from '../../bin/lib/verify/verdict-rows.js';
+import { styleForChecks } from '../../bin/lib/citation-style.js';
 import { bibFileSha256, manifestBibEntries, writeCompileManifest } from '../../bin/lib/compile-manifest.js';
 import { paperDir, sectionDraft, sectionVerificationRecord } from '../../bin/lib/paths.js';
 
@@ -56,6 +57,8 @@ export interface VerificationSpec {
   /** Cited key → CITATIONS.bib entry hash (fixtureBibHashes); none recorded by default. */
   bibEntries?: Record<string, string | null>;
   acknowledgementsSha256?: string | null;
+  /** The style the record names; by default what verify would read in the paper the section folder is in. Null when there is none. */
+  citationStyle?: string | null;
   /** The advisory sections VERIFICATION.md shows (freshness, Pass 2, Pass 4). */
   advisoryMarkdown?: string;
 }
@@ -84,6 +87,7 @@ export function verificationRecord(spec: VerificationSpec): VerificationRecord {
     assignedSources: spec.assignedSources ?? [],
     bibEntries: spec.bibEntries ?? {},
     acknowledgementsSha256: spec.acknowledgementsSha256 ?? null,
+    citationStyle: spec.citationStyle ?? null,
     pass1,
     pass3,
     ...(spec.advisoryMarkdown !== undefined ? { advisoryMarkdown: spec.advisoryMarkdown } : {}),
@@ -92,7 +96,8 @@ export function verificationRecord(spec: VerificationSpec): VerificationRecord {
 
 /** Write `spec`'s record into the section folder `dir`: VERIFICATION.json and the VERIFICATION.md rendered from it. */
 export function writeVerificationFixture(dir: string, spec: VerificationSpec): VerificationRecord {
-  const record = verificationRecord(spec);
+  const citationStyle = spec.citationStyle !== undefined ? spec.citationStyle : (styleForChecks(resolve(dir, '..', '..', '..')) ?? null);
+  const record = verificationRecord({ ...spec, citationStyle });
   writeFileSync(join(dir, 'VERIFICATION.json'), `${JSON.stringify(record, null, 2)}\n`);
   writeFileSync(join(dir, 'VERIFICATION.md'), renderVerificationMd(record));
   return record;

@@ -89,6 +89,7 @@ the text to GPTZero given to the kept question, in that dialog or with
 A line also
 holds a hash of what was approved (the outline's sections, the intake a search
 scope was chosen for, the works the library held once the sources were kept,
+the draft a citation repair wrote,
 or the exported draft). Inside Claude Code the plugin's capture hook keeps the
 question's reference, a hash of the question and your answer (the option you
 chose, or what you typed to name a scope, by its number or label, or the

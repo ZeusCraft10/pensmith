@@ -152,6 +152,7 @@ A paper about a retraction has to cite the retracted work.
 - `pensmith ack <n> <citekey> --reason "…"` records your reason in that section's folder.
 - The reason is bound to that key and to the DOI of the work that verify found retracted.
 - `ack` refuses once the entry has changed since, until verify has judged it again.
+- `ack` also refuses a citation the section's `DRAFT.md` no longer cites (a repair took it out, say): nothing is left to keep, and nothing is recorded.
 - `--yolo` never does this.
 - Inside Claude Code, ask `/pensmith` to keep the source. Pensmith asks in the question dialog, and only an answer you type there, on one line, that begins with `keep because` (or `keep it because`) and gives your reason keeps it. Any other text, picking an option or dismissing the dialog keeps nothing.
 - Picking an option or dismissing the dialog keeps nothing.
@@ -604,7 +605,7 @@ In a note style the source of a quotation is in a note.
 - A citation typed right after the closing quote mark wins over the note: `"…" [@k, p. 3][^1]`.
 - One typed after the note's mark wins if the note only remarks on another work: `"…"[^1] [@k, p. 3]` with `[^1]: Compare @j`.
 - A note that gives a source of its own (`@j, p. 4`, `See @j`, `Quoted in @j`) is different. With another work typed after its mark, the quotation is checked against neither and blocks.
-- Up to four words of your own may stand before that source, as in `Emphasis added. @j, p. 4` and `My translation; see @j`.
+- Up to four words of your own may stand before that source, with a stop after them, as in `Emphasis added. @j, p. 4` and `My translation; see @j`. More words, or one that compares (`cf.`, `see also`, `but see`, `compare`, `contra`), make the note a remark. After `Emphasis added`, `My translation` or `Italics in the original` a comma or a dash will do.
 - A `@j` that opens the next clause does not take the quotation, as in `"…",[^1] @j disagrees` or `"…",[^1] @j, @k and others`. The note's work keeps it. A `@j` ends its own clause where a stop, a `;`, a table cell's edge, the next list item, a heading or the end of the paragraph follows it.
 - A citation after a full stop, a `:`, a `;` or a blank line that follows the note's mark does not take it either.
 - A bracket after a full stop and the mark, with the sentence going on after it, leaves the quotation to neither: `"…".[^1] [@k] is another view.`
@@ -694,7 +695,7 @@ A quote left unread this way is not checked. So put its full stop or its citatio
 
 With Pandoc installed, three or more words between any other two typographic marks that open and close this way block as `UNPARSEABLE`:
 
-- a mismatched pair: `”…“`
+- a mismatched pair: `”…“`, or a curly mark closed by a straight one, `”…"` and `’…'`
 - a pair of another kind: `❝…❞`, `‚…‛`, `″…″`, `｢…｣`
 - a single mark closed by a double one, or the other way round: `“…’`.
 

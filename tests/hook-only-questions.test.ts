@@ -244,7 +244,8 @@ test('the words after "keep because" are the reason, otherwise as typed, and are
     const r = s.cli(root, ['gate', 'answer', action.ref]);
     assert.equal(r.status, 0, `${words}: ${r.stdout}${r.stderr}`);
     assert.deepEqual(reasonsKept(ackFile), [reason]);
-    assert.match(r.stderr, /recorded your reason for ack-1-/);
+    // The gate's line says only that the reason is taken and being checked: `ack` may still refuse it.
+    assert.match(r.stderr, /^pensmith gate: took your reason for ack-1-\S+ from the dialog; checking it\.$/m);
     assert.equal(r.stderr.includes(reason), false, r.stderr);
   }
 });

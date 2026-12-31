@@ -19,7 +19,8 @@ import { gateStillApplies, openGate, type GateRecord } from './gates.js';
 import { outlineRulesAt, type OutlineChecks } from './outline-request.js';
 import { parseOutline } from './outline-parse.js';
 import { readOutline, StoredOutlineSchema, type OutlineRead, type StoredOutline, tableKind } from './outline-read.js';
-import { droppedWork, numberOutline, outlineProblemList, ProposedOutlineSchema, renderOutlineMd, type Outline, type ProposedOutline } from './outline-store.js';
+import { droppedWork, outlineProblemList, ProposedOutlineSchema, type Outline, type ProposedOutline } from './outline-store.js';
+import { proposalKept } from './outline-text.js';
 import { paperDir, SLUG_MAX } from './paths.js';
 import path from 'node:path';
 
@@ -154,12 +155,6 @@ export interface KeptOutline {
   outline: Outline;
   md: string;
   table: boolean;
-}
-
-/** A proposal as an approval would write it: numbered, and rendered. */
-function proposalKept(proposal: ProposedOutline): { outline: Outline; md: string } {
-  const outline = numberOutline(proposal);
-  return { outline, md: renderOutlineMd(outline) };
 }
 
 /**

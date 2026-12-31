@@ -14,12 +14,15 @@ import { NOTICES_FILE } from './third-party-notices.mjs';
 /**
  * The bundles `npm run bundle` builds (scripts/bundle.mjs), by entry point and
  * payload path. `executable` ones ship with mode 100755. A `readable` one is
- * not minified.
+ * not minified. An `esmYaml` one
+ * is built with yaml's ES module build.
  */
 export const BUNDLES = [
   // Executable so `npm link` / package.json `bin` can run it directly.
   { entry: 'bin/pensmith.ts', out: 'dist/pensmith.mjs', executable: true },
-  { entry: 'hooks/session-start.ts', out: 'dist/hook.mjs', executable: false },
+  // Runs at the start of every session and only reads, so it takes yaml's ES
+  // module build (bundle-options.mjs), which is far smaller.
+  { entry: 'hooks/session-start.ts', out: 'dist/hook.mjs', executable: false, esmYaml: true },
   // Runs before every file-tool call and decides what may be written, so it
   // ships as code a user can read.
   { entry: 'hooks/guard.ts', out: 'dist/guard.mjs', executable: false, readable: true },

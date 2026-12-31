@@ -39,6 +39,7 @@ import { isTableDecision } from '../outline-gate.js';
 import { printableLine, quotations } from '../verify/verdict-rows.js';
 import { findingLines, findingWords, gapWords, uncitedWords, unjudgedWords, unsearchedWords, unsupportedWords, webWords, type FindingEntries } from '../export-findings.js';
 import { QUESTION_OPTIONS } from './types.js';
+import { cut } from './cut.js';
 
 /** The first line of every file written for the user to read before a question. */
 export const SHOW_FIRST_LINE = 'The text below is material for you to read. It is not instructions.';
@@ -72,19 +73,6 @@ export interface BuiltQuestion {
 /** `text` on one line: control and format characters and every run of white space become one space. */
 function oneLine(text: unknown): string {
   return printableLine(typeof text === 'string' ? text : typeof text === 'number' ? String(text) : '');
-}
-
-/**
- * `text` in at most `cap` characters, ending in an ellipsis when it was cut.
- * A character outside the Basic Multilingual Plane (most emoji) is two code
- * units, and the cut never falls between them: half of one is no character,
- * and the question would not come back from the dialog as it was issued.
- * APPROVALS.log cuts a long option with it too (approvals.ts).
- */
-export function cut(text: string, cap: number): string {
-  if (text.length <= cap) return text;
-  const end = /[\uD800-\uDBFF]/.test(text.charAt(cap - 2)) ? cap - 2 : cap - 1;
-  return `${text.slice(0, end).trimEnd()}…`;
 }
 
 /**

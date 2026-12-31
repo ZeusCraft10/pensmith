@@ -27,7 +27,7 @@
 // that makes it a verb. tests/revise-command.test.ts holds the rest.
 
 import { defineCommand } from 'citty';
-import { runRevise } from '../lib/revise.js';
+import { runRevise, sayRevise } from '../lib/revise.js';
 import { keyMissing, refuseNoKey } from '../lib/anthropic.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { projectRoot } from '../lib/paths.js';
@@ -85,7 +85,7 @@ export const reviseCommand = defineCommand({
       ...(research ? { research } : {}),
     });
 
-    process.stdout.write(`pensmith revise: ${result.message}\n`);
+    await sayRevise(root, n, result, `pensmith revise: ${result.message}\n`);
     return { ok: !result.retryExhausted, ...result };
   },
 });

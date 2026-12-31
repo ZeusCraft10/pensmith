@@ -51,7 +51,7 @@ import { EvaluationSchema, evaluationProblems, ScopesAnswerSchema, scopeProblems
 import { keepEvaluation, keepFallbackScope, keepScopes } from '../research-gate.js';
 import { disambiguatorInputs, disambiguatorRequest, evaluatorInputs, evaluatorRequest, researchContext } from '../research-request.js';
 import { readCandidates, readEvaluation, readScopes, type CandidatesFile } from '../research-store.js';
-import { checkRepair, keepRepair, readRepair, reviseAttempts, ReviseSwapSchema, type NoRepairCode, type Repair, type ReviseSwapProposal } from '../revise.js';
+import { checkRepair, keepRepair, readRepair, reviseAttempts, ReviseSwapSchema, type NoRepairCode, type Repair, type ReviseSwapProposal, removalLeftToAuthor } from '../revise.js';
 import { clearReviseOutcome, recordReviseOutcome } from '../revise-outcome.js';
 import { reviseSwapRequest } from '../revise-swap.js';
 import { fileSha256, sha256 } from '../verify/verification-record.js';
@@ -851,7 +851,10 @@ const reviseSwap: Role<ReviseSwapProposal, Repair> = {
   // No proposal could be used: the same draft and verdicts are not asked about again unasked. No verdict is written.
   async exhausted(paperRoot, request, repair) {
     const { n, slug } = sectionOf(request);
-    await recordReviseOutcome(paperRoot, n, slug, { citekey: repair.failing.citekey, outcome: 'refused', reason: 'no proposal for it could be used' });
+    await recordReviseOutcome(paperRoot, n, slug, {
+      citekey: repair.failing.citekey, outcome: 'refused', reason: 'no proposal for it could be used',
+      byHand: removalLeftToAuthor(repair),
+    });
   },
 };
 

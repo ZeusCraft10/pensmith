@@ -22,7 +22,7 @@ import { runCompile, type ReVerifyInput, type ReVerifyResult } from '../lib/comp
 import { parseBibForPass1 } from '../lib/verify/pass1.js';
 import { styleForChecks } from '../lib/citation-style.js';
 import { checkCitationsAndQuotes } from '../lib/verify/check-text.js';
-import { buildVerificationRecord, decideStatus, verificationGate } from '../lib/verify/verification-record.js';
+import { buildVerificationRecord, decideStatus, reverifiedBecause, verificationGate } from '../lib/verify/verification-record.js';
 import { sectionAcknowledgements, sectionPlan, paperDir, projectRoot } from '../lib/paths.js';
 import { parseFrontmatter } from '../lib/frontmatter.js';
 import { assignedSourcesFrom } from '../lib/plan-status.js';
@@ -59,7 +59,7 @@ async function productionReVerify(paperRoot: string, input: ReVerifyInput): Prom
     ...(decided.reason ? { reason: decided.reason } : {}),
     draftBytes: Buffer.from(draft, 'utf8'), assignedSources, pass1, pass3,
   });
-  const gate = verificationGate(record, `section ${n} (${slug}), re-verified since it changed`);
+  const gate = verificationGate(record, `section ${n} (${slug}), ${reverifiedBecause(input.why)}`);
   // The gate names every blocking verdict, so the reasons replace the citekey list.
   return { passed: gate.reasons.length === 0, failingCitekeys: [], reasons: gate.reasons, warnings: gate.warnings };
 }

@@ -112,7 +112,7 @@ async function main(): Promise<void> {
   // CLI does when it runs from the paper's folder.
   process.chdir(root);
   const { buildSessionContext } = await import('./session-context.js');
-  const stands = await buildSessionContext(root, source, process.env['CLAUDE_PLUGIN_ROOT']);
+  const stands = await buildSessionContext(root, source, process.env['CLAUDE_PLUGIN_ROOT'], isSessionId(input.session_id) ? input.session_id : null);
   await say(warning === null ? stands : `${warning} ${stands}`);
 }
 

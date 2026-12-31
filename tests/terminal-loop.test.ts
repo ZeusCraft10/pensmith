@@ -182,7 +182,7 @@ test('a run killed as an approved outline is written does not ask the model for 
   // The killed run leaves its lock in the data folder, which is this run's own so that it can be cleared.
   const home = mkdtempSync(path.join(tmpdir(), 'pensmith-loop-home-'));
   const own = { HOME: home, XDG_DATA_HOME: home, LOCALAPPDATA: home, USERPROFILE: home, APPDATA: home };
-  const kill = `--import ${new URL('./lib/kill-after.ts', import.meta.url).href}`;
+  const kill = `--import ${new URL('./lib/kill-nth.ts', import.meta.url).href}`;
   const killed = p.run(['--yolo'], { ...own, NODE_OPTIONS: `--import ${TSX} ${kill}`, PENSMITH_TEST_KILL_AFTER: 'gates/outline.json' });
   assert.notEqual(killed.status, 0, killed.stdout + killed.stderr);
   assert.equal(modelCalls(p.log).filter((c) => c.step === 'outline').length, 1, killed.stderr);

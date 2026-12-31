@@ -12,6 +12,8 @@
 //     keeps as verified_against_draft_hash);
 //   - bib_entries: a hash of each cited CITATIONS.bib entry, as verify read it;
 //   - acknowledgements_sha256: the section's ACKNOWLEDGEMENTS.json;
+//   - citation_style: the style the draft was read under, which decides what
+//     typed text is a citation;
 //   - verifier_version and network_mode: which verifier ran (compile checks a
 //     record from another version again), and whether it could reach the
 //     registries.
@@ -91,6 +93,8 @@ export const VerificationRecordSchema = z.object({
   /** Each key the draft cites → the hash of its CITATIONS.bib entry, or null when it has none. */
   bib_entries: z.record(z.string(), HEX64.nullable()),
   acknowledgements_sha256: HEX64.nullable(),
+  /** Null when verify could read none; absent from a record made before it was kept. */
+  citation_style: z.string().nullable().optional(),
   citations: z.array(CitationVerdictSchema),
   quotes: z.array(QuoteVerdictSchema),
   /** The advisory sections (freshness, Pass 2, Pass 4) as rendered; nothing gates on them. */
@@ -222,6 +226,7 @@ export interface VerificationInput {
   assignedSources: readonly string[];
   bibEntries?: Record<string, string | null>;
   acknowledgementsSha256?: string | null;
+  citationStyle?: string | null;
   pass1?: readonly Pass1Result[];
   pass3?: readonly Pass3Result[];
   advisoryMarkdown?: string;
@@ -245,6 +250,7 @@ export function buildVerificationRecord(input: VerificationInput): VerificationR
     assigned_sources: [...input.assignedSources],
     bib_entries: input.bibEntries ?? {},
     acknowledgements_sha256: input.acknowledgementsSha256 ?? null,
+    ...(input.citationStyle !== undefined ? { citation_style: input.citationStyle } : {}),
     citations: (input.pass1 ?? []).map((r) => ({
       citekey: r.citekey, verdict: r.verdict, reason: r.reason, title_score: clamp(r.titleJW),
       author_score: r.authorJW === null ? null : clamp(r.authorJW),
@@ -349,34 +355,62 @@ export interface SectionNow {
   assignedSources: readonly string[];
   bib: Bib;
   acknowledgementsSha256: string | null;
+  /** The paper's citation style as the checks read it, or null when none can be read. */
+  citationStyle: string | null;
+  /** The styles there are. A record's own word for its style is repeated only when it is one. */
+  knownStyles: readonly string[];
+}
+
+/** One reason a record no longer describes its section: what changed, and the words that say so. */
+export interface Staleness {
+  cause: 'verifier' | 'no-style' | 'style' | 'content';
+  text: string;
+}
+
+/** How a refusal says why a section was checked again. */
+export function reverifiedBecause(why: readonly Staleness[]): string {
+  const style = why.some((w) => w.cause === 'style');
+  const other = why.some((w) => w.cause === 'verifier' || w.cause === 'content');
+  if (style) return other ? 're-verified since it and the citation style changed' : 're-verified since the citation style changed';
+  return other ? 're-verified since it changed' : 're-verified because its record names no citation style';
 }
 
 /**
  * Why the record's verdicts no longer describe the section: another version of
- * the verifier recorded them, or its draft or assigned sources, a cited
- * CITATIONS.bib entry, or its acknowledgements changed since verify. Empty
- * when they still apply.
+ * the verifier recorded them, or the paper's citation style, its draft or
+ * assigned sources, a cited CITATIONS.bib entry, or its acknowledgements
+ * changed since verify. Empty when they still apply.
  */
-export function verificationStaleness(record: VerificationRecord, now: SectionNow): string[] {
-  const why: string[] = [];
+export function verificationStaleness(record: VerificationRecord, now: SectionNow): Staleness[] {
+  const why: Staleness[] = [];
+  const stale = (cause: Staleness['cause'], text: string): void => {
+    why.push({ cause, text });
+  };
   // An older verifier may have passed what this one blocks, so its verdicts
   // are checked again rather than trusted.
   if (record.verifier_version !== VERSION) {
-    why.push(`verified by pensmith ${record.verifier_version}, not by this verifier (${VERSION})`);
+    stale('verifier', `verified by pensmith ${record.verifier_version}, not by this verifier (${VERSION})`);
+  }
+  // What one style reads as text another reads as a citation typed by hand.
+  if (record.citation_style === undefined) {
+    stale('no-style', 'its record names no citation style');
+  } else if (record.citation_style !== now.citationStyle) {
+    const named = (style: string | null): string => (style === null ? 'none' : now.knownStyles.includes(style) ? style : 'another style');
+    stale('style', `the citation style changed since verify (${named(record.citation_style)}, now ${named(now.citationStyle)})`);
   }
   // draft_hash binds the draft and the assigned sources together, as verify
   // hashed them; draft_sha256 only says which of the two changed.
   if (record.draft_hash !== computeDraftHash(now.draftBytes, [...now.assignedSources])) {
     const draftNow = sha256(now.draftBytes);
-    why.push(record.draft_sha256 === draftNow
+    stale('content', record.draft_sha256 === draftNow
       ? "PLAN.md's assigned sources changed since verify"
       : `DRAFT.md changed since verify (${(record.draft_sha256 ?? 'none').slice(0, 12)} → ${draftNow.slice(0, 12)})`);
     return why;
   }
   const current = bibEntryHashes(Object.keys(record.bib_entries), now.bib);
   for (const [key, hash] of Object.entries(record.bib_entries)) {
-    if (current[key] !== hash) why.push(`the CITATIONS.bib entry for [@${key}] changed since verify`);
+    if (current[key] !== hash) stale('content', `the CITATIONS.bib entry for [@${key}] changed since verify`);
   }
-  if (record.acknowledgements_sha256 !== now.acknowledgementsSha256) why.push('ACKNOWLEDGEMENTS.json changed since verify');
+  if (record.acknowledgements_sha256 !== now.acknowledgementsSha256) stale('content', 'ACKNOWLEDGEMENTS.json changed since verify');
   return why;
 }

@@ -3013,9 +3013,32 @@ const BLANK_RUN = new RegExp(String.raw`${BLANK_LINE.source}\s*`, 'g');
 // further than any abbreviation or initial reaches.
 const WORD_LOOKBACK = 32;
 
+// Titles, which a name follows, capital or not.
+const TITLES: ReadonlySet<string> = new Set(['dr', 'mr', 'mrs', 'ms', 'prof', 'st']);
+
+/**
+ * Whether a number typed after `before` numbers what an abbreviation there
+ * names (`p. (i)`, `no. 1)`, `Dr. (1) Smith`) and so opens no list. `after` is
+ * what follows the number. An initialism (`U.S.`) may end a sentence before a
+ * list, so it, like any abbreviation but a title, counts only where the words
+ * go on in lower case.
+ */
+export function numbersAfterAbbreviation(before: string, after: string): boolean {
+  const word = /([\p{L}.]+)\.\s*$/u.exec(before)?.[1]?.toLowerCase() ?? '';
+  if (TITLES.has(word)) return true;
+  return (ABBREVIATIONS.has(word) || word.includes('.')) && /^[\s*_~"“‘'[]*\p{Ll}/u.test(after);
+}
+
+/** Whether `line` opens a list item. */
+export function opensListItem(line: string): boolean {
+  ITEM_FIRST.lastIndex = 0;
+  return ITEM_FIRST.test(line);
+}
+
 /** Whether the words `before` end in an abbreviation or an initial, which a full stop after them does not end a sentence at. */
 function isAbbreviation(before: string): boolean {
-  const word = /([\p{L}.]+)$/u.exec(before)?.[1] ?? '';
+  // Every abbreviation is shorter than WORD_LOOKBACK, so a longer word cut to that is still none.
+  const word = /([\p{L}.]+)$/u.exec(before.slice(-WORD_LOOKBACK))?.[1] ?? '';
   return word.length === 1 || ABBREVIATIONS.has(word.toLowerCase());
 }
 
@@ -3071,6 +3094,344 @@ export function sentenceEnds(text: string): number[] {
  */
 export function paragraphBreaks(md: string): number[] {
   return [...md.matchAll(BLANK_LINE)].map((m) => m.index + m[0].length);
+}
+
+// A line no sentence runs through: a rule, a line of a div, or a heading of two or more marks.
+const PARTS_WORDS = /^(?:#{2,6}[ \t].*|-{3,}|={3,}|\*{3,}|_{3,}|:{3}.*|<\/?div\b[^>]*>)$/;
+// A figure on a line of its own.
+const FIGURE_LINE = /^!\[.*\)(?:\{[^{}]*\})?$/;
+// A line in bold or italics alone, which is a heading where a paragraph starts with it.
+const EMPHASISED_LINE = /^([*_]{1,3})(?:(?!\1).)+\1$/;
+// What may open a block, a formula or code, wherever it stands; either end of a
+// LaTeX environment, or a comment; and a line that opens a code block.
+const MAY_OPEN_BLOCK = /`+|~{3,}|\$\$?|<!--|!\[|\\begin\{[^{}\n]+\}/g;
+const ENVIRONMENT_MARK = /<!--|\\(begin|end)\{([^{}\n]+)\}/g;
+const OPENS_CODE = /^(?:`{3,}(?!`)(?!.*`)|~{3,}(?!~)(?!.*~))/;
+// The label or the number of a formula, after its closing mark.
+const BLOCK_LABEL = /^[ \t]*(?:\{[^{}]*\}|\(\w{1,6}(?:\.\w{1,6}){0,3}\))?$/;
+// The end of words that have ended, with the marks and the notes that close
+// them; of a line that a list may stand right under; and of a formula or a
+// code block that ends its sentence.
+const WORDS_ENDED = /[.!?…][)\]”"’'*_]*(?:[ \t]*\[[^\]]*\])*$/;
+const LIST_MAY_FOLLOW = /[.:!?…\])”"][*_]*$/;
+const BLOCK_ENDS_SENTENCE = /[.!?…]\s*(?:\\end\{[^{}]*\}\s*)*$/;
+// A list numbered `1)` may go on inside a sentence, so it is not one here.
+const LIST_LINE = /^[ \t]*(?:[-*+]|\d{1,2}\.)[ \t]/;
+// What ITEM_FIRST does not know: an example's number, the mark of a definition
+// and the label of a note; and the box of a task.
+const OTHER_MARKER = /[ \t]*(?:\(@[\w-]*\)|[:~]|\[\^[^\]\s]+\]:)[ \t]+/y;
+const TASK_BOX = /\[[ xX]\][ \t]+/y;
+// A year or a page, which numbers no item.
+const NO_ITEM = /^[ \t]*(?:\(\d{3}|\d{4})/;
+// The first character of a line that goes on with the words above it.
+const WORD_RUNS_ON = /^[\p{Ll}(,;]/u;
+// How much of a line's end tells how its words end.
+const LINE_TAIL = 300;
+
+/** A figure, a formula, a LaTeX environment, a comment or code, [from, to), its label included. */
+interface TypedBlock {
+  from: number;
+  to: number;
+  /** A formula or code that stands among words. */
+  inline: boolean;
+  /** Set where its words are the draft's own: a figure's caption or an environment. */
+  prose: boolean;
+  /** The end of a formula's or a code block's own text. */
+  text: string;
+  /** Set where no sentence goes on after it. */
+  ends: boolean;
+}
+
+/** A line of a draft: where it starts, where its words do past an item's marker, and where they end. */
+interface TypedLine {
+  start: number;
+  words: number;
+  end: number;
+  marked: boolean;
+}
+
+/** The blocks of a draft, in order. */
+interface TypedBlocks {
+  blocks: readonly TypedBlock[];
+  /** The start of each block. */
+  starts: readonly number[];
+}
+
+/** What typedBlocks reads: the paragraphs too, and the pairs of marks that are no block, from the first's start to the second's end. */
+interface TypedDraft extends TypedBlocks {
+  breaks: readonly number[];
+  pairs: readonly Range[];
+}
+
+let lastTyped: (TypedDraft & { md: string }) | null = null;
+
+/** Where the words of the line from `start` start, past the marker of an item, a definition or a note. */
+function wordsOfLine(md: string, start: number, end: number): number {
+  ITEM_FIRST.lastIndex = start;
+  OTHER_MARKER.lastIndex = start;
+  const marker = ITEM_FIRST.test(md) ? ITEM_FIRST : OTHER_MARKER.test(md) ? OTHER_MARKER : null;
+  const line = md.slice(start, end);
+  if (marker === null || NO_ITEM.test(line)) return Math.min(end, start + /^[ \t]*/.exec(line)![0].length);
+  TASK_BOX.lastIndex = marker.lastIndex;
+  return Math.min(end, TASK_BOX.test(md) ? TASK_BOX.lastIndex : marker.lastIndex);
+}
+
+/** The end of each LaTeX environment of `md` by its start, each `\end{...}` read with the last open `\begin{...}` of its name. */
+function environmentsOf(md: string, code: readonly Range[]): ReadonlyMap<number, number> {
+  const ends = new Map<number, number>();
+  const begun = new Map<string, number[]>();
+  const lastComment = md.lastIndexOf('-->');
+  const marks = new RegExp(ENVIRONMENT_MARK);
+  for (let m = marks.exec(md); m !== null; m = marks.exec(md)) {
+    const [mark, end, name] = m;
+    const next = m.index + mark.length;
+    if (inSorted(code, m.index)) continue;
+    if (name === undefined) {
+      if (next <= lastComment) marks.lastIndex = md.indexOf('-->', next);
+    } else if (end === 'end') {
+      const from = begun.get(name)?.pop();
+      if (from !== undefined) ends.set(from, next);
+    } else if (begun.has(name)) begun.get(name)!.push(m.index);
+    else begun.set(name, [m.index]);
+  }
+  return ends;
+}
+
+/**
+ * Where a draft's blocks stand, whole and with blank lines inside: a formula or
+ * code as Pandoc reads one, a LaTeX environment, a comment, and a fence or a
+ * figure on lines of its own. A mark that nothing closes opens none. Two marks
+ * are only a pair where they stand inside an environment or a caption, or hold
+ * a blank line: `$$` is no formula then, and an environment is paragraphs.
+ */
+function blocksOf(md: string, lines: readonly TypedLine[]): { blocks: TypedBlock[]; pairs: Range[] } {
+  const { math, code } = structureOf(md);
+  const known = new Map([...math, ...code]);
+  const blocks: TypedBlock[] = [];
+  const pairs: Range[] = [];
+  // Where each closing mark stands next, the shortest fence of each kind that
+  // nothing closes, a mark of each kind that opens no block and waits for
+  // another like it, and where the environment or the caption around ends.
+  const nextAt = new Map<string, number>();
+  let around = 0;
+  const unclosed = new Map<string, number>();
+  const waiting = new Map<string, number>();
+  const closing = (mark: string, from: number): number => {
+    let at = nextAt.get(mark);
+    if (at === undefined || (at !== -1 && at < from)) nextAt.set(mark, at = md.indexOf(mark, from));
+    return at;
+  };
+  const pair = (kind: string, from: number, inside: number): void => {
+    const other = waiting.get(kind);
+    if (other === undefined) waiting.set(kind, from);
+    else {
+      pairs.push([other, inside]);
+      waiting.delete(kind);
+    }
+  };
+  const environments = environmentsOf(md, code);
+  const open = new RegExp(MAY_OPEN_BLOCK);
+  let i = 0;
+  for (let m = open.exec(md); m !== null; m = open.exec(md)) {
+    const [mark] = m;
+    const from = m.index;
+    const inside = from + mark.length;
+    while (lines[i]!.end < from) i += 1;
+    const alone = lines[i]!.words === from;
+    const line = alone ? md.slice(from, lines[i]!.end) : '';
+    let to = known.get(from) ?? -1;
+    let inline = false;
+    let prose = false;
+    let text = '';
+    if (to !== -1) {
+      inline = mark === '$' || !(mark === '$$' || OPENS_CODE.test(line));
+      to = from + md.slice(from, to).trimEnd().length;
+      if (!inline) {
+        const close = mark === '$$' ? to - 2 : md.lastIndexOf('\n', to - 1);
+        text = md.slice(Math.max(inside, close - LINE_TAIL), close);
+      }
+    } else if (mark === '![') {
+      if (FIGURE_LINE.test(line)) to = lines[i]!.end;
+      prose = true;
+    } else if (mark[0] === '`' || mark[0] === '~') {
+      if (OPENS_CODE.test(line) && mark.length < (unclosed.get(mark[0]) ?? Infinity)) {
+        let j = i + 1;
+        while (j < lines.length && !closesFence(md.slice(lines[j]!.words, lines[j]!.end), mark[0], mark.length)) j += 1;
+        if (j === lines.length) unclosed.set(mark[0], mark.length);
+        else {
+          to = lines[j]!.end;
+          text = md.slice(Math.max(lines[i]!.end, lines[j]!.start - LINE_TAIL), lines[j]!.start);
+        }
+      }
+      if (to === -1 && mark.length >= 3) pair(mark[0], from, inside);
+    } else if (mark[0] === '$') {
+      // It may be `\$` and the mark of a formula after it.
+      open.lastIndex = from + 1;
+      if (mark === '$$' && md[from - 1] !== '\\') {
+        const at = alone ? closing(mark, inside) : -1;
+        if (at !== -1 && at < nextBlankLine(md, from)) {
+          to = at + 2;
+          text = md.slice(Math.max(inside, at - LINE_TAIL), at);
+        } else {
+          pair(mark, from, inside);
+          open.lastIndex = inside;
+        }
+      }
+    } else if (mark === '<!--') {
+      const at = inSorted(code, from) ? -1 : closing('-->', inside);
+      if (at !== -1) to = at + 3;
+    } else {
+      const end = environments.get(from) ?? -1;
+      if (end > nextBlankLine(md, from)) pairs.push([from, end]);
+      else if (end !== -1) {
+        to = end;
+        prose = true;
+        text = md.slice(Math.max(inside, end - LINE_TAIL), end);
+      }
+    }
+    if (to === -1) continue;
+    if (from < around) pairs.push([from, to]);
+    else blocks.push({ from, to, inline, prose, text, ends: false });
+    if (prose) around = Math.max(around, to);
+    else open.lastIndex = to;
+  }
+  return { blocks, pairs };
+}
+
+/**
+ * The paragraphs and the blocks of `md` for the repair that takes a sentence
+ * out. The verifier reads what is typed right under a heading, a rule, a figure,
+ * a formula or another block, with no blank line, with the line above. Here it
+ * is a paragraph of its own, and so is a list right under words. A block that
+ * the words above run on into is a part of their sentence, and ends it only
+ * where the block's own text ends in a stop.
+ */
+function typedBlocks(md: string): TypedDraft {
+  if (lastTyped?.md === md) return lastTyped;
+  const lines = mdLines(md).map(({ start, text }): TypedLine => {
+    const end = start + text.trimEnd().length;
+    const words = wordsOfLine(md, start, end);
+    return { start, words, end, marked: /\S/.test(md.slice(start, words)) };
+  });
+  const { blocks, pairs } = blocksOf(md, lines);
+  const breaks = paragraphBreaks(md);
+
+  // Whether the words after each block go on with it: read past the blocks right under it.
+  const goesOn: boolean[] = blocks.map(() => false);
+  const runsOn = (i: number, k: number): boolean => {
+    const line = lines[i];
+    if (!line || line.marked || line.words >= line.end) return false;
+    return blocks[k]?.from === line.words && !blocks[k]!.inline ? goesOn[k]! : WORD_RUNS_ON.test(md.slice(line.words, line.words + 2));
+  };
+  for (let k = blocks.length - 1, i = lines.length - 1; k >= 0; k -= 1) {
+    while (lines[i]!.start >= blocks[k]!.to) i -= 1;
+    const rest = md.slice(blocks[k]!.to, lines[i]!.end);
+    if (!blocks[k]!.inline && BLOCK_LABEL.test(rest)) blocks[k]!.to = Math.max(blocks[k]!.to, lines[i]!.end);
+    goesOn[k] = blocks[k]!.to >= lines[i]!.end ? runsOn(i + 1, k + 1) : WORD_RUNS_ON.test(rest.trimStart());
+  }
+
+  // How what stands above the line, or above the block on it, ends: at the
+  // start of a paragraph or an item nothing stands there.
+  let above: 'start' | 'stop' | 'colon' | 'open' = 'start';
+  const read = (words: string): void => {
+    const tail = words.trimEnd().slice(-LINE_TAIL);
+    if (tail.trim() !== '') above = WORDS_ENDED.test(tail) ? 'stop' : /:[*_]*$/.test(tail) ? 'colon' : 'open';
+  };
+  let k = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const first = lines[i]!;
+    if (first.marked || first.words >= first.end) above = 'start';
+    if (first.words >= first.end) continue;
+    let at = first.words;
+    let block: TypedBlock | undefined;
+    for (; k < blocks.length && blocks[k]!.from < lines[i]!.end; k += 1) {
+      const { from, to, inline } = blocks[k]!;
+      if (!inline) {
+        block = blocks[k]!;
+        read(md.slice(at, from));
+        at = to;
+      } else if (to > lines[i]!.end) {
+        block = undefined;
+        above = 'open';
+        at = to;
+      }
+      while (lines[i]!.end < to) i += 1;
+    }
+    const under = lines[i + 1];
+    if (block !== undefined && at >= lines[i]!.end) {
+      const ended: boolean = above === 'start' || (above !== 'open' && !goesOn[k - 1]!);
+      block.ends = ended || (!goesOn[k - 1]! && BLOCK_ENDS_SENTENCE.test(block.text));
+      above = block.ends ? 'start' : 'open';
+      if (block.ends && under) breaks.push(under.start);
+      continue;
+    }
+    const words = md.slice(at, lines[i]!.end);
+    const list = under !== undefined && LIST_LINE.test(md.slice(under.start, under.end + 1));
+    const heading = at === first.words && (PARTS_WORDS.test(words) || (above !== 'open' && /^#[ \t]/.test(words))
+      || (EMPHASISED_LINE.test(words) && ((above === 'start' && !runsOn(i + 1, k)) || (above !== 'open' && list))));
+    if (under && (heading || (list && LIST_MAY_FOLLOW.test(words)))) breaks.push(under.start);
+    if (heading) above = 'start';
+    else read(words);
+  }
+  const typed = { blocks, starts: blocks.map((b) => b.from) };
+  // A blank line inside a block parts nothing.
+  lastTyped = { md, breaks: breaks.filter((x) => !blockAround(typed, x)).sort((x, y) => x - y), pairs, ...typed };
+  return lastTyped;
+}
+
+/** The block that `at` stands inside, past its first character and before its end. */
+function blockAround({ blocks, starts }: TypedBlocks, at: number): TypedBlock | undefined {
+  const block = blocks[upperBound(starts, at - 1) - 1];
+  return block !== undefined && at < block.to ? block : undefined;
+}
+
+// A mark that comes in twos, whatever a reader makes of it; or a code span on one
+// line or a character after a backslash, where such a mark is only named.
+const HALF_MARK = /(?<named>(?<!`)(`{1,2})(?!`)[^\n]*?(?<!`)\2(?!`)|\\[^A-Za-z\n])|\$\$|(?<fence>[`~])\k<fence>{2,}|<!--|-->|\\(?:begin|end)\{[^{}\n]+\}/g;
+
+/** The kinds of mark that `text` holds without their other half. */
+function halvesIn(text: string): Set<string> {
+  const count = new Map<string, number>();
+  for (const { 0: mark, groups } of text.matchAll(HALF_MARK)) {
+    if (groups?.named !== undefined) continue;
+    const fence = groups?.fence;
+    const kind = fence ?? mark.replace(/^\\(?:begin|end)|^<!--$|^-->$/, '');
+    const n = count.get(kind) ?? 0;
+    count.set(kind, fence !== undefined || mark === '$$' ? 1 - n : /^(?:<|\\b)/.test(mark) ? n + 1 : n - 1);
+  }
+  return new Set([...count].filter(([, n]) => n !== 0).map(([kind]) => kind));
+}
+
+/**
+ * Whether taking [s, e) out of `md` would leave one end of a block, a formula or
+ * an environment without the other, or is a cut inside code, a comment or a
+ * formula. The marks themselves are counted too, so that one the reader pairs
+ * with the wrong one is not left alone where `md` has them all in twos.
+ */
+export function splitsBlock(md: string, [s, e]: readonly [number, number]): boolean {
+  const cut = halvesIn(md.slice(s, e));
+  if (cut.size > 0) {
+    const whole = halvesIn(md);
+    for (const kind of cut) if (!whole.has(kind)) return true;
+  }
+  const { blocks, pairs } = typedBlocks(md);
+  const splits = (from: number, to: number): boolean => (from >= s && from < e) !== (to > s && to <= e);
+  return blocks.some(({ from, to, prose }) => splits(from, to) || (!prose && from < s && to > e)) || pairs.some(([from, to]) => splits(from, to));
+}
+
+/** nextBlankLine as the repair that takes a sentence out reads it: past the blocks that hold a blank line. */
+function nextRemovalBreak(md: string, from: number): number {
+  const { blocks, starts } = typedBlocks(md);
+  let at = nextBlankLine(md, from);
+  for (let k = upperBound(starts, from); k < blocks.length && blocks[k]!.from < at; k += 1) {
+    if (at < blocks[k]!.to) at = nextBlankLine(md, blocks[k]!.to);
+  }
+  return at;
+}
+
+/** paragraphBreaks as the repair that takes a sentence out reads them (typedBlocks). */
+export function removalBreaks(md: string): readonly number[] {
+  return typedBlocks(md).breaks;
 }
 
 /** Index of the first value of ascending `a` greater than `x` (`a.length` when none is). */
@@ -3138,6 +3499,20 @@ function sentenceStart(md: string, i: number, to: number): 'sure' | 'runs-on' | 
   if (!emphasised && OPENS_SENTENCE.test(char)) return 'sure';
   if (RUNS_ON.test(char)) return 'runs-on';
   return 'unsure';
+}
+
+// How a line opens a block or shows a figure.
+const BLOCK_UNDER = /[ \t]*\r?\n[ \t]*((?:[-*+]|#{1,6})[ \t]|`{3}|~{3}|:{3}|\$\$|!\[|<!--|<\/?div|\\begin\{|[>|]|\[[^\]\s@]+\]:|(?:\*{3,}|_{3,})[ \t]*(?:\r?\n|$))/y;
+
+/**
+ * Whether the line that ends at `at` has a block typed right under it, with no
+ * blank line. One that goes on with the mark its own line opens with (`>`, `|`)
+ * is the same block.
+ */
+export function blockUnder(md: string, at: number): boolean {
+  BLOCK_UNDER.lastIndex = at;
+  const block = BLOCK_UNDER.exec(md)?.[1];
+  return block !== undefined && md.slice(md.lastIndexOf('\n', at - 1) + 1, at).trimStart()[0] !== block[0];
 }
 
 /** A footnote's mark, `[^label]`, which Pandoc prints after the stop it follows. */
@@ -3272,7 +3647,7 @@ function* sentenceStops(md: string, from: number, to: number, closing: ReadonlyS
       if (boundary >= to || md[boundary] !== '<') continue;
     } else {
       if (next >= to) continue;
-      const start = sentenceStart(md, next, to);
+      const start = forRemoval && blockUnder(md, boundary) ? 'sure' : sentenceStart(md, next, to);
       if (start === 'runs-on') continue;
       unsure = start === 'unsure' && !(forRemoval && OPENS_SET_OFF.test(md.slice(next, next + 8)));
     }
@@ -3289,6 +3664,14 @@ function paragraphStops(md: string, from: number, to: number, closing: ReadonlyS
     return lastStops.stops;
   }
   const stops = [...sentenceStops(md, from, to, closing, forRemoval)];
+  if (forRemoval) {
+    // The end of a block that ends its sentence is a stop too.
+    const { blocks, starts } = typedBlocks(md);
+    for (let k = upperBound(starts, from - 1); k < blocks.length && blocks[k]!.from < to; k += 1) {
+      if (blocks[k]!.ends) stops.push({ at: blocks[k]!.to, boundary: blocks[k]!.to, unsure: false });
+    }
+    stops.sort((x, y) => x.at - y.at);
+  }
   lastStops = { md, from, to, closing, forRemoval, stops };
   return stops;
 }
@@ -3302,7 +3685,7 @@ function paragraphStops(md: string, from: number, to: number, closing: ReadonlyS
  * `quotes` are the draft's.
  */
 export function stopClosingQuotation(md: string, start: number, end: number, breaks: readonly number[], quotes: readonly Quote[]): number | null {
-  const stop = paragraphStops(md, paragraphStart(breaks, start), nextBlankLine(md, end), quotationIndexOf(quotes).closing, true)
+  const stop = paragraphStops(md, paragraphStart(breaks, start), nextRemovalBreak(md, end), quotationIndexOf(quotes).closing, true)
     .find((s) => s.at >= start && s.at < end && s.boundary >= end);
   return stop && !stop.unsure ? stop.boundary : null;
 }
@@ -3388,6 +3771,58 @@ function nextBlankLine(md: string, from: number): number {
   return blankLines.at[upperBound(blankLines.at, from - 1)] ?? md.length;
 }
 
+// What may number an item: digits, a letter or a roman numeral.
+export const ITEM_NUMBER = String.raw`\d{1,3}|[ivxl]{1,6}|[a-z]`;
+// A list number's one bracket (`1)`) is read with its number.
+const BRACKETS = new RegExp(String.raw`\\[^]|\^?\[|[()\]]|(?<!\S)(?:${ITEM_NUMBER})\)(?=\s)`, 'gi');
+let lastBrackets: { md: string; pairs: readonly Range[] } | null = null;
+
+/**
+ * The pairs of brackets of `md` with a stop inside them, each as [its opening
+ * bracket, just past its closing one), in the order they close. An inline
+ * note's starts at its `^`. A citation's brackets are none, nor is a pair a
+ * blank line parts. Read once for the quotations that ask in a row.
+ */
+export function bracketsWithStops(md: string, cites: readonly Citation[], breaks: readonly number[]): readonly Range[] {
+  if (lastBrackets?.md === md) return lastBrackets.pairs;
+  const skip = structureOf(md).notProse;
+  const cited = new Set(cites.map((c) => c.start));
+  const pairs: Range[] = [];
+  // `items`: whether a list numbered with one bracket has started inside it.
+  let open: Array<{ at: number; closes: string; items: boolean }> = [];
+  let paragraph = 0;
+  for (const { index: at, 0: mark } of md.matchAll(BRACKETS)) {
+    if (mark.startsWith('\\') || inSorted(skip, at)) continue;
+    if (paragraph < breaks.length && breaks[paragraph]! <= at) {
+      paragraph = upperBound(breaks, at);
+      open = [];
+    }
+    if (/[[(]$/.test(mark)) {
+      open.push({ at, closes: mark === '(' ? ')' : ']', items: false });
+      continue;
+    }
+    // `(see section 2)` and `(2019, p. 4)` close with what looks like a list's
+    // number. Inside a parenthesis a list starts after a mark, with its first.
+    const last = open.at(-1);
+    if (mark.length > 1) {
+      if (last?.closes !== ')') continue;
+      const before = md.slice(Math.max(last.at, at - 60), at);
+      if (!numbersAfterAbbreviation(before, ' a') && (last.items || (/^[1ai]\)/i.test(mark) && /[.,:;!?\n]\s*$/.test(before)))) {
+        last.items = true;
+        continue;
+      }
+    }
+    let opener = open.length - 1;
+    while (opener >= 0 && open[opener]!.closes !== mark.at(-1)) opener -= 1;
+    if (opener < 0) continue;
+    const from = open[opener]!.at;
+    open.length = opener;
+    if (!cited.has(from) && /[.!?…]/.test(md.slice(from, at))) pairs.push([from, at + mark.length]);
+  }
+  lastBrackets = { md, pairs };
+  return pairs;
+}
+
 /**
  * The sentence of `md` that holds [start, end), as [sentenceStart, sentenceEnd).
  * A sentence never crosses a blank line, and an item of a list starts one. A
@@ -3398,6 +3833,9 @@ function nextBlankLine(md: string, from: number): number {
  * text, not the writer's (`"short. Then more"`, `"short … Then more"`), unless
  * it closes the quotation (`"a point." "..."`: the sentence ends there).
  * `forRemoval` is for the repair that takes a sentence out: see ABBREVIATIONS.
+ * It also reads a stop between brackets the span stands outside of
+ * (`He wrote "..." (see one. And two).`) as one that ends no sentence of its own,
+ * and so the one that closes an inline note after a comma.
  */
 export function sentenceSpan(
   md: string,
@@ -3409,7 +3847,7 @@ export function sentenceSpan(
   forRemoval = false,
 ): [number, number] {
   const paraStart = paragraphStart(breaks, start);
-  const paraEnd = nextBlankLine(md, end);
+  const paraEnd = forRemoval ? nextRemovalBreak(md, end) : nextBlankLine(md, end);
   const masked = (i: number): boolean =>
     (i >= start && i < end) || cites.some((c) => i >= c.start && i < c.end);
   const index = quotes.length > 0 ? quotationIndexOf(quotes) : null;
@@ -3418,17 +3856,29 @@ export function sentenceSpan(
   let e = paraEnd;
   // Looked for outwards from the span, so that a paragraph of thousands of
   // quotations is not walked from its start for each of them.
+  // Their boundaries need not stand in order: that of a stop with an inline
+  // note after it lies past the stops inside the note. So the repair searches by
+  // where the stops stand. The verifier's search is by boundary, as it was, so
+  // that no verdict changes with the repair.
   const stops = paragraphStops(md, paraStart, paraEnd, index?.closing ?? NONE_CLOSING, forRemoval);
   let after = 0;
   for (let hi = stops.length; after < hi;) {
     const mid = (after + hi) >> 1;
-    if (stops[mid]!.boundary <= start) after = mid + 1;
+    if (forRemoval ? stops[mid]!.at < start : stops[mid]!.boundary <= start) after = mid + 1;
     else hi = mid;
   }
+  const brackets = forRemoval ? bracketsWithStops(md, cites, breaks) : [];
+  // Nor does one inside a block that the span stands outside of.
+  const typed = forRemoval ? typedBlocks(md) : null;
+  const inBlock = (at: number): boolean => {
+    const block = typed === null ? undefined : blockAround(typed, at);
+    return block !== undefined && !(start >= block.from && end <= block.to);
+  };
   const ends = ({ at, boundary, unsure }: (typeof stops)[number]): boolean =>
-    !unsure && !masked(at) && !(index !== null && inQuotationWords(index, at, boundary));
+    !unsure && !masked(at) && !inBlock(at) && !(index !== null && inQuotationWords(index, at, boundary))
+    && !brackets.some(([o, c]) => at > o && (boundary < c || (boundary === c && /,\^/.test(md.slice(o - 1, o + 1)))) && (start < o || end > c));
   for (let k = after - 1; k >= 0; k -= 1) {
-    if (ends(stops[k]!)) { s = stops[k]!.boundary; break; }
+    if ((!forRemoval || stops[k]!.boundary <= start) && ends(stops[k]!)) { s = stops[k]!.boundary; break; }
   }
   for (let k = after; k < stops.length; k += 1) {
     if (stops[k]!.at >= end && ends(stops[k]!)) { e = stops[k]!.boundary; break; }
@@ -6987,13 +7437,27 @@ interface NotedCitations {
 
 // What stands before the first citation of a note that gives a source: nothing
 // (`[^1]: @b, p. 3.`), or words that introduce one (`See @b`, `Qtd. in @b`,
-// `zitiert nach @b`), after a few of the writer's own at most (`Emphasis added.
-// @b`, `My translation; see @b`). Any others make it a remark: `Compare @b`,
-// `cf. @b`, `See also @b`, `@b` in a sentence.
-const SOURCE_NOTE_LEAD = new RegExp(
-  String.raw`^[\s[(*_-]*(?!(?:but\s+)?(?:compare|cf|vgl|contra|e\.g)(?![\p{L}\p{N}]))(?:(?:[^\s.;:]+\s+){0,3}[^\s.;:]+[.;:]+,?[\s[(*_-]*)?` +
-  String.raw`(?:(?:see(?:\s+(?:especially|esp\.))?|siehe|voir|vedi|véase|zie|from|in|aus|dans|en|n\.|sources?|quelle|(?:as\s+)?(?:quoted|qtd\.|cited|reported|printed)\s+(?:in|by|from)` +
-  String.raw`|zitiert\s+(?:nach|in)|cité\s+(?:dans|par)|citado\s+(?:en|por)|citato\s+in|geciteerd\s+(?:in|door))[\s:[(*_-]*)?$`, 'iu');
+// `zitiert nach @b`), after a few of the writer's own at most: up to four that a
+// stop ends (`My translation; see @b`, `Fuente: @b`), or a remark on the
+// quotation (`Emphasis added, @b`). Any others make it a remark: `Compare @b`,
+// `See also @b`, `@b` in a sentence.
+// The marks that may open a note are taken whole: none is given back to the words.
+const NOTE_OPENER = String.raw`[\s([*_-]`;
+const BEFORE_NOTE_WORDS = String.raw`${NOTE_OPENER}*(?!${NOTE_OPENER})`;
+// Words that compare are none of the writer's own. `compare` and `contra` do so
+// where they open the note's words, or are the whole of their last clause
+// (`Emphasis added; compare @b`): `Hard to compare: @b` compares nothing.
+const NOTE_COMPARES = String.raw`(?:cfr?|vgl|e\.\s*g|z\.\s*b|s\.\s*a|but\s+see|see\s+also|siehe\s+auch|voir\s+aussi|véase\s+también|vedi\s+anche|zie\s+ook)(?![\p{L}\p{N}])`;
+const NOTE_OPPOSES = String.raw`(?:but\s+)?(?:compare|contra)(?![\p{L}\p{N}])`;
+const NOTE_OWN_WORD = String.raw`(?![([*_"“„«]*(?:${NOTE_COMPARES}|(?<=[.;:,)—–-][\s)\]([*_-]*)${NOTE_OPPOSES}[\s.;:,)\]([*_-]*$))[^\s.;:]+`;
+const NOTE_OWN_WORDS = String.raw`(?:${NOTE_OWN_WORD}(?:[.;:]+,?)?\s+){0,3}${NOTE_OWN_WORD}[.;:]+,?[\s)\]([*_-]*`;
+const NOTE_SOURCE_LEAD = String.raw`(?:see(?:\s+(?:especially|esp\.))?|siehe|voir|vedi|véase|zie|from|in|aus|dans|en|n\.|sources?|quelle` +
+  String.raw`|(?:as\s+)?(?:quoted|qtd\.|cited|reported|printed)\s+(?:in|by|from)|(?:zitiert|zit\.)\s+(?:nach|in)` +
+  String.raw`|cité\s+(?:dans|par)|citado\s+(?:en|por)|citato\s+in|geciteerd\s+(?:in|door))[\s:([*_-]*`;
+const SOURCE_NOTE = new RegExp(
+  String.raw`^${BEFORE_NOTE_WORDS}(?!${NOTE_OPPOSES})(?:${NOTE_OWN_WORDS}|${QUOTATION_REMARK}[\s,)\]([*_—–-]+)?(?:${NOTE_SOURCE_LEAD})?$`, 'iu');
+// Longer than any of those: what stands before the citation is a remark.
+const SOURCE_NOTE_LENGTH = 200;
 
 function notedCitations(md: string, notes: DraftNotes, cites: readonly Citation[]): NotedCitations {
   const typed = cites.filter((c) => !inSorted(notes.spans, c.start));
@@ -7011,7 +7475,8 @@ function notedCitations(md: string, notes: DraftNotes, cites: readonly Citation[
     };
     note.set(stands, first);
     at.set(start, stands);
-    if (SOURCE_NOTE_LEAD.test(md.slice(mark.note.start, first.start) + (first.items[0]?.prefix ?? ''))) sources.add(stands);
+    if (first.start - mark.note.start <= SOURCE_NOTE_LENGTH &&
+      SOURCE_NOTE.test(md.slice(mark.note.start, first.start) + (first.items[0]?.prefix ?? '').slice(0, SOURCE_NOTE_LENGTH))) sources.add(stands);
   }
   return { typed, all: [...typed, ...note.keys()].sort((a, b) => a.start - b.start), note, at, sources };
 }
@@ -7749,8 +8214,8 @@ function blockQuoteSpans(md: string, notProse: (i: number) => boolean): Array<{ 
  * the author out). A dash of another kind is not passed over.
  */
 function citationAt(md: string, cites: readonly Citation[], at: number): Citation | undefined {
-  const bare = md[at] === '-' && md[at + 1] === '@';
-  return cites.find((c) => c.start === at || (bare && c.start === at + 1));
+  const found = cites[firstFrom(cites, at)];
+  return found && (found.start === at || (found.start === at + 1 && md[at] === '-' && md[at + 1] === '@')) ? found : undefined;
 }
 
 /** A citation of the prose, and where what it stands in ends: its parenthesis, or itself. */
@@ -7793,16 +8258,55 @@ const SENTENCE_GOES_ON = /^[*_~]*(?:['’]s)?[ \t\r]*,?[ \t\r]*\n?[ \t]*[*_~]*\p
 // Words about the quotation after its source, which end there: `@b, emphasis added.`
 const REMARK_ENDS = new RegExp(String.raw`^${QUOTATION_REMARK}\s*(?:[.,;:)\]]|$)`, 'iu');
 
+// The end of the clause a place in a work stands in.
+const PLACE_ENDS = String.raw`(?=(?:\.(?!\s+\p{Ll})|[;)\]|])(?:[\s*_)\]|^[]|$)|[\^[]|\s*$|\s*\n\s*\n)`;
+// A place the locators do not read, up to the end of its clause: `S. 4.`,
+// `pp. 4ff.`, `xii.`, `passim.` The names are a closed list, and a roman numeral
+// with none is a small one of two letters at least, of i, v, x and l: `mi`, `di`
+// and `mix` are words, and so is what stands before a number (`in 1999.`,
+// `found 12.`, `c. 1999.`).
+const PLACE_NAME = String.raw`(?:(?:S|Ss|pp?|p[áa]gs?|fols?|Bl|Sp|Rn|Rz|Abb|Anm|Kap|Bd|cap|locs?|sigs?|str|blz|ll?|vv?|nn?|art)\.|§§?|¶¶?|(?:Seiten?|Blatt|pages?|p[áa]ginas?|pagin[ae]|bladzijden?)(?!\p{L}))`;
+// `f.` and `ff.`, whose stop may stand before another mark.
+const PLACE_FOLLOWING = String.raw`\s*ff?(?!\p{L})(?:\.(?=;))?`;
+const PLACE_NUMBER = String.raw`(?:\p{Lu}{0,2}\d{1,5}[a-z]{0,2}|${ROMAN})(?![\p{L}\p{N}])`;
+const IBID = String.raw`ibid(?:em)?|ebd|ebenda`;
+const OTHER_PLACE = new RegExp(
+  String.raw`^(?:passim|${IBID}|(?:${PLACE_NAME}\s*|(?=\d|[ivxl]{2,}(?!\p{L})))${PLACE_NUMBER}(?:\s*[-–—,&]\s*${PLACE_NUMBER})*(?:${PLACE_FOLLOWING})?)${PLACE_ENDS}`, 'u');
+// What may stand before a place that is no bare number: `@b, esp. p. 4`.
+const PLACE_LEAD = /^(?:esp\.|especially|bes\.|besonders|here|hier|at)\s+(?!\d)/u;
+const PLACE_CLOSES = new RegExp(String.raw`^${PLACE_ENDS}`, 'u');
+const FOLLOWING_PAGES = new RegExp(String.raw`^${PLACE_FOLLOWING}${PLACE_ENDS}`, 'u');
+
+/** What is left of `text`, which follows a citation, after the place in the work it opens with; null where it opens with none. `comma`: a comma stood before it. */
+function afterPlace(text: string, comma: boolean): string | null {
+  const typed = splitLabel(text);
+  if (typed.value !== '') return typed.remainder.replace(FOLLOWING_PAGES, '');
+  if (!comma) return null;
+  const words = text.replace(PLACE_LEAD, '');
+  const { label, remainder } = splitLabel(words);
+  if (label !== undefined && PLACE_CLOSES.test(remainder)) return remainder;
+  const other = OTHER_PLACE.exec(words);
+  return other ? words.slice(other[0].length) : null;
+}
+
+/** Where a bare citation that ends at `end` is over: past the marks of its emphasis, and past a locator in brackets that they part from its key (`*@b* [p. 4]`). */
+function pastKey(md: string, end: number): number {
+  return end + /^(?:[*_~]+(?:[ \t]*\[(?!\^)[^\]@\n]{0,60}\](?!\())?)?/.exec(md.slice(end, end + 80))![0].length;
+}
+
 /**
  * Whether the bare citation `c` (`@b`, `-@b [p. 4]`) is followed by words of
- * its sentence, as its subject is. A locator typed there (`@b, p. 4`) is none,
- * and neither are words about the quotation (`@b [p. 4], emphasis added.`).
+ * its sentence, as its subject is. A place in the work typed there (`@b, p. 4`)
+ * is none, and neither are words about the quotation (`@b [p. 4], emphasis added.`).
  */
 function goesOn(md: string, c: Citation): boolean {
-  const rest = md.slice(c.end, c.end + 80);
-  if (!c.narrative || !SENTENCE_GOES_ON.test(rest)) return false;
-  const words = rest.replace(/^[*_~]*\s*,?\s*/, '');
-  return splitLabel(words).label === undefined && !REMARK_ENDS.test(words);
+  if (!c.narrative) return false;
+  const past = pastKey(md, c.end);
+  // The end of the look is no end of the clause.
+  const rest = md.slice(past, past + 80) + (past + 80 < md.length ? 'x' : '');
+  if (!SENTENCE_GOES_ON.test(rest)) return false;
+  const words = rest.replace(/^\s*,?\s*/, '');
+  return afterPlace(words, /^\s*,/.test(rest)) === null && !REMARK_ENDS.test(words);
 }
 
 // What may follow the last of a quotation's words: its closing mark and what
@@ -7857,6 +8361,11 @@ function firstFrom(cites: readonly Citation[], at: number): number {
   return lo;
 }
 
+/** The citations of `cites`, in order, that start at or after `from` and before `to`. */
+function startingIn(cites: readonly Citation[], from: number, to: number): Citation[] {
+  return cites.slice(firstFrom(cites, from), firstFrom(cites, to));
+}
+
 /**
  * The citation in the paragraph before `at` that introduces what follows it:
  * the last one, where the paragraph ends in a colon or a comma
@@ -7893,7 +8402,7 @@ function blockAttribution(
   noting: Noting,
 ): { citation: Citation | null; rival?: Citation; rivalFromLine?: true } {
   // A citation inside the block, usually on its last line.
-  const inside = cites.filter((c) => c.start >= start && c.start < end);
+  const inside = startingIn(cites, start, end);
   if (inside.length > 0) {
     // One typed right before a note's mark is the block's own, not the note's.
     const last = inside.at(-1)!;
@@ -7917,7 +8426,7 @@ function blockAttribution(
   // A citation that opens the next paragraph: `[@key, p. 4]` on its own line.
   // A bare one that is the subject of a sentence there (`@b disagrees`) leaves
   // an introduced quotation to its introduction.
-  const bare = citationAt(md, cites, next);
+  const bare = citationAt(md, cites, next + /^[*_~]{0,3}/.exec(md.slice(next, next + 3))![0].length);
   const opening = bare ?? openingParenthesis(md, cites, next)?.citation;
   if (opening && !(intro && bare && goesOn(md, bare))) return { citation: opening };
   return { citation: intro ?? null };
@@ -7946,18 +8455,18 @@ const CLAUSE_ENDS_HERE = /^[\s*_~)\]"'”’»›\\]*?(?:[.?!](?!\.)|[;|]|\n[ \t
 
 /** Whether nothing but a locator, note marks and closing marks stands between a citation that ends at `end` and the end of its clause. */
 function endsItsClause(md: string, end: number, breaks: readonly number[], noting: Noting): boolean {
-  // No longer than a locator and its marks: a paragraph of thousands of
-  // quotations is not read to its end from each.
+  // No further than a locator and the marks after a note's mark may reach.
   const last = paragraphBreakAfter(breaks, end, md.length);
   const to = Math.min(last, end + CLAUSE_LOOKAHEAD);
-  let at = end + /^[*_~]*/.exec(md.slice(end, to))![0].length;
+  let at = Math.min(last, pastKey(md, end));
   const rest = md.slice(at, to);
   const typed = rest.replace(/^\s*,\s*/, '');
-  const { value, remainder } = splitLabel(typed);
-  if (value !== '' && typed !== rest) at += rest.length - remainder.length;
+  const left = typed === rest ? null : afterPlace(typed, true);
+  if (left !== null) at += rest.length - left.length;
   for (let mark = noting?.notes.marks.get(at); mark; mark = noting?.notes.marks.get(at)) at = mark.end;
   // Where the look ends before the paragraph does, its end is no clause's.
-  return CLAUSE_ENDS_HERE.test(md.slice(at, Math.max(at, to)) + (to < last ? 'x' : ''));
+  const seen = Math.min(last, at + CLAUSE_LOOKAHEAD);
+  return CLAUSE_ENDS_HERE.test(md.slice(at, seen) + (seen < last ? 'x' : ''));
 }
 
 /**
@@ -8065,14 +8574,14 @@ function inlineAttribution(
   const stopped = subject && (/\.|\n[ \t\r]*\n/.test(between) || last === '.' || last === '\u2026');
   const asked = !stopped && (last === '?' || last === '!');
   if (typed && !stopped && !asked) return { citation: typed };
-  const inner = cites.filter((c) => c.start > start && c.end <= end);
+  const inner = startingIn(cites, start + 1, end).filter((c) => c.end <= end);
   const [s, e] = sentenceSpan(md, start, end, cites, breaks, quotes);
   // A footnote's mark in a table's row or a heading credits nothing on another
   // line. An inline note's citation (`^[@key]`) is typed there, like any other.
   const bound = lineOfRowOrHeading(md, start, end, noting);
   const near = (c: Citation): boolean =>
     !bound || !noting!.cited.note.has(c) || md[c.start] === '^' || (c.start >= bound[0] && c.start < bound[1]);
-  const preceding = cites.filter((c) => c.start >= s && c.end <= start && near(c));
+  const preceding = startingIn(cites, s, start).filter((c) => c.end <= start && near(c));
   if (direct && !stopped && !asked) {
     // A note right after the quotation, and a work the sentence names as
     // the words' author that the note does not cite: two works could be the
@@ -8091,7 +8600,7 @@ function inlineAttribution(
     return asked && direct.items.some((i) => !named.has(i.key)) ? { citation: earlier, rival: direct } : { citation: earlier };
   }
   if (inner.length > 0) return { citation: inner.at(-1)! };
-  const following = cites.find((c) => c.start >= end && c.start < e && near(c));
+  const following = startingIn(cites, end, e).find(near);
   // A work the sentence names before the quotation as its author (`@key`,
   // `[-@key]`: the prose says who wrote the words) keeps it over a citation
   // that only comes later in the sentence, while the clause that names it
@@ -8283,7 +8792,7 @@ const CLEAN_BEFORE = /[\s([{«‹—–/'‘]/u;
 // multiline table of two or more columns (`---- ------`), which splits by
 // column, so that one space can end a cell.
 export const GRID_TABLE_RULE = /^[ \t]*\+(?:[-=:]+\+)+[ \t]*$/;
-const PIPE_TABLE_RULE = new RegExp(String.raw`^[ \t]*\|?${PIPE_RULE_CELL}(?:[|+]${PIPE_RULE_CELL})*\|?[ \t]*$`);
+export const PIPE_TABLE_RULE = new RegExp(String.raw`^[ \t]*\|?${PIPE_RULE_CELL}(?:[|+]${PIPE_RULE_CELL})*\|?[ \t]*$`);
 export const COLUMNS_RULE = /^[ \t]*-+(?:[ \t]+-+)+[ \t]*$/;
 export const DASHED_LINE = /^[ \t]*-+(?:[ \t]+-+)*[ \t]*$/;
 
@@ -8319,6 +8828,11 @@ function tableRanges(md: string): Range[] {
     blockStart = end + 1;
   }
   return out;
+}
+
+/** The spans of `md` that may be tables (tableRanges): the repair that takes a sentence out cuts no table apart. */
+export function tableSpans(md: string): Array<[number, number]> {
+  return tableRanges(md).map(([a, b]): [number, number] => [a, b]);
 }
 
 /**

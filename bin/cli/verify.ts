@@ -195,8 +195,10 @@ export const verifyCommand = defineCommand({
     if (acks.unreadable) {
       process.stderr.write(`pensmith verify: WARN — ${ackPath} could not be read, so no acknowledgement in it applies.\n`);
     }
+    // Read once: the record names the style the draft was read under.
+    const style = styleForChecks(projectRoot());
     const { pass1, pass3, citedKeys: cited, pandoc } = await checkCitationsAndQuotes(draftMd, {
-      bib, acknowledgements: acks.acknowledgements, section: n, style: styleForChecks(projectRoot()),
+      bib, acknowledgements: acks.acknowledgements, section: n, style,
     });
     // The full check compares the grammar's reading with Pandoc's; without
     // Pandoc it did not run, which must not look like a full check.
@@ -228,6 +230,7 @@ export const verifyCommand = defineCommand({
       assignedSources,
       bibEntries: bibEntryHashes(cited, bib),
       acknowledgementsSha256: acks.sha256,
+      citationStyle: style ?? null,
       pass1,
       pass3,
       advisoryMarkdown,
